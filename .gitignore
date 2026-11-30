@@ -1,0 +1,12 @@
+node_modules/
+.prototype/
+.prototype-local.json
+dist/
+release/
+target/
+models/
+.env
+.env.*
+*.mqt
+*.mqt.release.json
+.DS_Store

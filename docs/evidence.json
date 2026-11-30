@@ -1,0 +1,292 @@
+{
+  "date": "2026-11-30",
+  "method": "Purposive discovery sample. Distinct threads/reports, multi-label coding, no comment/vote counts. Historical and closed reports retained as requirements evidence, not claims of current defects.",
+  "records": [
+    {
+      "id": "E01",
+      "source": "Penpot",
+      "url": "https://github.com/penpot/penpot/issues/10208",
+      "observation": "Font substitution clips exported text",
+      "tags": [
+        "text",
+        "export"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E02",
+      "source": "Penpot",
+      "url": "https://github.com/penpot/penpot/issues/1871",
+      "observation": "PDF loses text and changes image size",
+      "tags": [
+        "text",
+        "export"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E03",
+      "source": "Penpot",
+      "url": "https://github.com/penpot/penpot/issues/1062",
+      "observation": "PDF export requested with selectable text",
+      "tags": [
+        "text",
+        "export"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E04",
+      "source": "Penpot",
+      "url": "https://github.com/penpot/penpot/issues/11385",
+      "observation": "Selectable SVG text export requested",
+      "tags": [
+        "text",
+        "export"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E05",
+      "source": "Inkscape",
+      "url": "https://gitlab.com/inkscape/inbox/-/issues/9164",
+      "observation": "CMYK JPEG becomes inverted in PDF",
+      "tags": [
+        "color",
+        "export"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E06",
+      "source": "Krita",
+      "url": "https://bugs.kde.org/show_bug.cgi?id=518179",
+      "observation": "Text editing latency and interaction complaint; resolved intentional",
+      "tags": [
+        "text",
+        "usability",
+        "performance"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E07",
+      "source": "Photopea",
+      "url": "https://github.com/photopea/photopea/issues/8350",
+      "observation": "Vector mask on adjustment layer fails",
+      "tags": [
+        "non-destructive"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E08",
+      "source": "Photopea",
+      "url": "https://github.com/photopea/photopea/issues/2830",
+      "observation": "Smart-filter raster mask editing fails",
+      "tags": [
+        "non-destructive"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E09",
+      "source": "Photopea",
+      "url": "https://github.com/photopea/photopea/issues/8991",
+      "observation": "Smart-object save complaint; not a blanket current failure",
+      "tags": [
+        "non-destructive",
+        "recovery"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E10",
+      "source": "pixls.us",
+      "url": "https://discuss.pixls.us/t/adjustment-layers-in-gimp-3-2-a-plugin/61055",
+      "observation": "Plugin author and users discuss editable adjustment stacks",
+      "tags": [
+        "non-destructive"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E11",
+      "source": "pixls.us",
+      "url": "https://discuss.pixls.us/t/new-plugin-copy-paste-fx-for-gimp-3-2/60787",
+      "observation": "Reuse editable effects between layers",
+      "tags": [
+        "non-destructive",
+        "reuse"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E12",
+      "source": "Scribus tracker",
+      "url": "https://bugs.scribus.net/view.php?id=11065",
+      "observation": "Transparent images print incorrectly; historical duplicate",
+      "tags": [
+        "export"
+      ],
+      "access": "indexed-primary-only",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E13",
+      "source": "Scribus tracker",
+      "url": "https://bugs.scribus.net/view.php?id=10887",
+      "observation": "Unsaved drafts lack crash recovery; historical fixed report",
+      "tags": [
+        "recovery"
+      ],
+      "access": "indexed-primary-only",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E14",
+      "source": "Scribus forum",
+      "url": "https://forums.scribus.net/index.php?topic=6390.0",
+      "observation": "Exclusion blend differs in print PDF",
+      "tags": [
+        "export",
+        "color",
+        "non-destructive"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E15",
+      "source": "Scribus forum",
+      "url": "https://forums.scribus.net/index.php?topic=3536.0",
+      "observation": "PDF/X-4 unavailable without document color setup",
+      "tags": [
+        "export",
+        "color",
+        "usability"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E16",
+      "source": "Canva users",
+      "url": "https://www.reddit.com/r/canva/comments/1fcak3y/are_there_any_good_cheaper_alternatives_to_canva/",
+      "observation": "Simple interface and palette matching retain user",
+      "tags": [
+        "usability",
+        "brand"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E17",
+      "source": "Canva users",
+      "url": "https://www.reddit.com/r/selfhosted/comments/1xmp21h/any_valid_canva_alternative/",
+      "observation": "Hands-on poster design desired in private alternative",
+      "tags": [
+        "usability",
+        "privacy"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E18",
+      "source": "Krita users",
+      "url": "https://www.reddit.com/r/krita/comments/1desk0u/",
+      "observation": "Text editing friction and PSD text rasterization",
+      "tags": [
+        "text",
+        "interop",
+        "usability"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E19",
+      "source": "Penpot",
+      "url": "https://github.com/penpot/penpot/issues/10207",
+      "observation": "Text metrics stale after automatic sizing",
+      "tags": [
+        "text",
+        "layout"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E20",
+      "source": "Penpot",
+      "url": "https://github.com/penpot/penpot/issues/8520",
+      "observation": "Flex auto-sizing and token/text setters silently fail",
+      "tags": [
+        "layout",
+        "brand"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E21",
+      "source": "Penpot",
+      "url": "https://github.com/penpot/penpot/issues/9965",
+      "observation": "Image fit, crop and anchoring requested",
+      "tags": [
+        "layout"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E22",
+      "source": "Penpot",
+      "url": "https://github.com/penpot/penpot/issues/12773",
+      "observation": "Component edit causes autosave failure",
+      "tags": [
+        "recovery",
+        "reuse"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E23",
+      "source": "Photopea",
+      "url": "https://github.com/photopea/photopea/issues/5219",
+      "observation": "Faster background removal requested; user also discusses inpainting/upscale",
+      "tags": [
+        "background",
+        "retouch"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "id": "E24",
+      "source": "Photopea",
+      "url": "https://github.com/photopea/photopea/issues/8291",
+      "observation": "Explicit opt-out from cloud AI requested",
+      "tags": [
+        "privacy",
+        "usability"
+      ],
+      "access": "primary-page-or-primary-index",
+      "retrieved": "2026-11-30"
+    }
+  ]
+}
