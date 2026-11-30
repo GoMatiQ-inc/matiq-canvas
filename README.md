@@ -30,22 +30,21 @@ npm run prototype -- --suite /path/to/matiq-solutions
 
 Set `MATIQ_SOLUTIONS_PROTOTYPE` to reuse that checkout. Restore local mappings for every existing registered tool before building the full suite. Generated `.prototype/` output and local mappings are ignored. The SDK supplies both shared shells, assets and the production setup presentation helper. `src/` is the one reusable renderer; `prototype/bridge.js` supplies simulated native operations and separate standalone/hosted browser state. `src/tool.cjs` fails visibly because native behavior has not been authorized.
 
-Open the generated suite index, choose Canvas through Marketplace, explicitly install the demo, then Open. Standalone uses `tools/com.matiq.canvas/index.html?mode=standalone`. Every settings section must be reviewed on first Open. Preview scenarios include denied storage, restart/resume, failed save and safe quit. This tool does not record.
+Open the generated suite index, choose Canvas through Marketplace, explicitly install the demo, then Open. Standalone uses `tools/com.matiq.canvas/src/index.html?mode=standalone`. Every settings section must be reviewed on first Open. Preview scenarios include denied storage, restart/resume, failed save. This tool does not record.
 
-The expanded preview has a 16-tool editing toolbar; canvas selection, drag/resize/rotation and keyboard transforms; editable text, shapes, paths and brush strokes; visibility, locks, reordering, grouping, resize constraints and group auto-layout; independent pages and reusable local components. Brands is a separate management workspace for multiple identities, logo variants, named palettes, typography roles, assets, guidelines and branded templates. Double-click images to open their own pixel/retouch, adjustment and mask stack, with crop, clone/heal, curves/levels and other adjustment controls. Browser previews show the interaction model; native image-processing fidelity is not claimed. Native files, ML inference, float compositor, PDF/X-4 encoding and OS grants are not implemented. The unchanged suite prototype resets its demonstration installed-app list on full page reload; Canvas setup and project draft still resume from browser storage after reopening.
+The design workspace embeds the full Doory renderer in the desktop shell. It provides its real Fabric canvas, text and object controls, layers, grouping, pages, image crop/filters, local fonts, ten editable templates and 572 generated CC0 graphics/shapes. The Canvas adapter supplies local prototype documents, assets and brand kits. Brands has dedicated identity, logo, palette, typography, asset, guideline and template sections. Doory retains its Attribution Assurance License and prominent startup credit; see [vendor patches](vendor/doory/PATCHES.md).
 
-Run the focused prototype tests against an authorized served SDK export:
+Photo is a separate interactive workspace with the existing 16-tool interaction prototype, image stacks, adjustments, masks and undo history. Its PhotoCraft capability browser is a source-derived reference for proposed native operations, explicitly marked as simulated. This does not execute PhotoCraft, qualify image processing or demonstrate feature parity with Photoshop.
+
+Run the focused prototype checks against a current SDK export:
 
 ```sh
-CANVAS_PREVIEW_URL=https://your-authorized-preview/path/to/export npm run test:prototype
+CANVAS_SDK_EXPORT=/path/to/matiq-solutions/.prototype npm run test:prototype
+npm run test:model
 ```
 
-Tests use isolated temporary browser profiles with finite timeouts and verify their owned browser processes are gone before removing profiles. Browser checks qualify the interaction prototype, not native artifacts. Native qualification follows approval.
+The prototype tests create a finite loopback fixture and isolated browser profiles, exercise both shell modes, and verify owned process and port cleanup. Set CANVAS_CHROMIUM only to reuse an existing compatible test browser. Passing these checks is interaction evidence, not native desktop release qualification.
 
 ## Prototype limitations
 
-Content-aware fill records a reversible simulated request. Healing, sharpening, RAW development, color adjustments and mask compositing are browser approximations or explicit native-operation simulations, not qualified algorithms. Imported prototype images are limited to 1.5 MB for browser storage. Components create editable instances; synchronized master/override propagation is not implemented. Auto-layout is a small row/column subset; it is not full CSS Flexbox conformance. RAW/PSD/PDF decoding, profile-correct compositing, native files and model inference remain behind the design-approval gate. No recording is part of Canvas.
-
-Prototype v2 reads prior demo data without overwriting the earlier preview’s storage key. It migrates editable document content, retains legacy draft/save copies, and asks only for the newly introduced editing preference when prior setup was complete. Run `npm run test:model` for geometry, grouping/locks, resizing, migration and brand behavior; `npm run test:prototype` exercises both shells plus browser-state migration.
-
-The repository-reuse revision adds smart snapping guides, contextual editing controls, accurate rotated geometry, grouped transforms, internal clipboard/context actions, text-on-path preview, bounded image-selection coverage with clipped painting, and explicit local brand-font import. `src/editing.mjs` includes attributed MIT adaptations from VectorCraft and PhotoCraft; upstream notices are packaged with both review forms. Local font files are limited to 2 MB and selection previews to 4 megapixels.
+The native adapter remains behind the explicit design approval gate. Photo processing, OS permissions, model installation, native project files, PSD/RAW decoding and print colour qualification are simulated or unimplemented. No model is downloaded and no account is required. Doory renderer exports are ordinary renderer output, not qualified PDF/X-4 or native PSD output. Older prototype documents remain preserved in their original format and can be exported from Projects; automatic conversion is intentionally omitted because it could lose unsupported layers. Standalone and hosted review data are isolated. No recording is part of Canvas.

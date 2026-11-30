@@ -53,6 +53,8 @@
       persist(); return {closed:true,simulated:true};
     }
     ready();
+    if(name==='photo-load')return copy({draft:state.photoDraft||null,saved:state.photoSaved||null});
+    if(name==='photo-draft'||name==='photo-save'){if(name==='photo-save'&&state.failSave)throw Error('The photo save failed. Your prototype edits remain open; clear the failure scenario and retry.');if(name==='photo-save')state.photoSaved=copy(value);state.photoDraft=copy(value);persist();return {simulated:true};}
     if (name === 'load') return copy({saved:state.saved,draft:state.draft,modelInstalled:state.modelInstalled,library:state.library||null});
     if (name === 'library') { state.library=copy(value);persist();return true; }
     if (name === 'draft') { if(state.draft&&state.draft.schema!==2&&value.schema===2&&!state.legacyDraft)state.legacyDraft=copy(state.draft);state.draft=copy(value);persist();return true; }

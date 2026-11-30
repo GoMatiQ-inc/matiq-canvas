@@ -1,11 +1,9 @@
-# Canvas renderer prototype
+# Canvas desktop renderer prototype
 
-The SDK 0.1.7 builds the actual src/ renderer with prototype/bridge.js, using its exact shared standalone and hosted shells. The bridge simulates native operations and persists only demo browser state, separately for each mode. No weights, OS permissions, accounts or native project files are created.
+SDK 0.1.7 exports the repository-owned renderer with the exact standalone and Solutions shells. The private web links are renderer review surfaces for this desktop tool. They are not a browser product.
 
-The tool-owned setup-steps.json is passed to the existing production mountSetup helper through the simulated desktop bridge. Its command boundary enforces incomplete setup, selected print prerequisites and explicit model-install consent. Production createSetup integration will follow approval, not a second setup implementation.
+The desktop adapter remains a draft gate. prototype/bridge.js simulates native operations and stores isolated demo state for each shell. The production SDK mountSetup presentation helper uses the tool-owned setup steps. First Open requires every settings section; dismissal and denied storage cannot unlock the prototype.
 
-Review both forms before applying the design. approval.json stays draft. Never infer approval from feedback or passing tests. See the root README for build and test instructions.
+src/design-entry.tsx mounts the reused Doory editor. src/local-adapter.ts provides prototype-only local services. src/desktop.js composes the shell workspaces and src/brand-manager.mjs owns brand management. src/photo-workspace.mjs reuses the interaction prototype and explicitly marks native PhotoCraft execution as simulated. The capability catalogue is a reference, not an implemented feature count.
 
-Original sample artwork in src/assets is authored for this project and distributed under the repository license. Shared fonts and branding come from the SDK shell and retain their licenses.
-
-The revised renderer has document objects and independent pages, a full editing toolbar, direct manipulation, nested image stacks, brand management, assets/components and project organization. Its model is in src/model.mjs; src/editor.mjs owns editor interactions and src/app.js composes the tool-owned workspaces. Shared SDK shell/setup files remain unchanged. Browser approximations are not native correctness evidence.
+Keep generated bundles, catalogues and exports ignored. Rebuild through npm run prototype. Explicit owner approval of both forms is required before production behavior; feedback and tests are not approval.

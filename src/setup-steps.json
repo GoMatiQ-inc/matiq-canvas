@@ -3,20 +3,20 @@
     "id": "storage",
     "kind": "check",
     "title": "Files and recovery",
-    "body": "Canvas keeps projects, embedded images and recovery data on this device. {app} will request access only to a folder you choose. Preview the folder and CPU checks; no OS permission changes occur.",
+    "body": "Canvas keeps files and recovery data on this device. In this desktop prototype, preview the storage and CPU checks; {app} does not request or change OS permissions.",
     "action": "Verify local prerequisites",
-    "help": "Prototype: checks a sample project folder, recovery storage and CPU fallback. Access denied? Choose another folder or retry; setup stays incomplete."
+    "help": "Prototype checks are simulated. Try the denied-storage scenario; setup remains locked until you resolve it."
   },
   {
     "id": "rendering",
     "kind": "choice",
     "title": "Rendering",
-    "body": "Choose how Canvas renders your work. CPU fallback stays available. This preview simulates the hardware check.",
+    "body": "Preview the rendering preference for the desktop tool. Hardware detection and native processing are simulated.",
     "label": "Rendering mode",
     "options": [
       [
         "auto",
-        "Use available GPU, with CPU fallback"
+        "Prefer available GPU with CPU fallback"
       ],
       [
         "cpu",
@@ -33,11 +33,7 @@
     "options": [
       [
         "later",
-        "Set up print later"
-      ],
-      [
-        "sample",
-        "Use the sample CMYK profile for this preview"
+        "Work in sRGB; configure print profiles later"
       ]
     ]
   },
@@ -45,8 +41,8 @@
     "id": "fonts",
     "kind": "review",
     "title": "Fonts and assets",
-    "body": "The demo uses the SDK\u2019s bundled Source fonts and original SVG artwork. Local fonts are added only when you choose them; export must respect font embedding rights.",
-    "label": "Use bundled fonts and the original demo artwork."
+    "body": "Bundled fonts and original CC0 artwork are available offline. Import additional fonts only when you choose them and have the required rights.",
+    "label": "Review bundled fonts, artwork and font embedding rights."
   },
   {
     "id": "models",
@@ -103,6 +99,6 @@
     "id": "ready",
     "kind": "summary",
     "title": "Ready to create",
-    "body": "Review your choices. You can revisit every section in Settings. This is a design prototype: files, permissions, models and exports are simulated."
+    "body": "Review your choices. This is a desktop prototype: native files, permissions, models and photo processing are simulated. No accounts or automatic downloads are required."
   }
 ]

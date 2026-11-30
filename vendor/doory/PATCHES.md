@@ -1,0 +1,9 @@
+# Canvas renderer integration
+
+Upstream: https://github.com/shaongitbd/doory at a05f1a86ecf8b7769b6329387f071b3ca988e126.
+
+Doory retains its original signed Attribution Assurance License. Canvas-owned integration code retains the MatiQ No-Sale License. The running editor displays the required Doory credit.
+
+Narrow changes: use built-in offline size presets; isolate preview IndexedDB names by shell mode; omit audio, video, animation and comments panels; restrict export registrations to still images, SVG and PDF; remove collaboration/presentation/timeline actions; load embedded local fonts through ArrayBuffer. Canvas supplies local document, asset, font, brand, template and element services through the existing adapter contract. No Django server, remote stock search, account or model service is configured.
+
+The tool-owned adapter, entry point, catalogue generator and desktop shell controller are outside this vendor directory. Generated renderer bundles and catalogues are ignored. PhotoCraft native work is deferred until prototype approval; its command reference is a simulated UI reference, not native execution.

@@ -8,6 +8,22 @@
     "licenses"
   ],
   "bridge": "prototype/bridge.js",
-  "overrides": {},
+  "overrides": {
+    "src/catalog/thumbs/night-bloom-concert-poster.webp": "src/catalog/thumbs/night-bloom-concert-poster.webp",
+    "src/catalog/thumbs/modern-pitch-deck.webp": "src/catalog/thumbs/modern-pitch-deck.webp",
+    "src/catalog/thumbs/modern-resume.webp": "src/catalog/thumbs/modern-resume.webp",
+    "src/catalog/thumbs/grand-opening-flyer.webp": "src/catalog/thumbs/grand-opening-flyer.webp",
+    "src/catalog/thumbs/serif-quote-card.webp": "src/catalog/thumbs/serif-quote-card.webp",
+    "src/catalog/thumbs/clean-business-card.webp": "src/catalog/thumbs/clean-business-card.webp",
+    "src/catalog/thumbs/botanical-celebration-invitation.webp": "src/catalog/thumbs/botanical-celebration-invitation.webp",
+    "src/catalog/thumbs/bold-youtube-thumbnail.webp": "src/catalog/thumbs/bold-youtube-thumbnail.webp",
+    "src/catalog/thumbs/bold-sale-announcement.webp": "src/catalog/thumbs/bold-sale-announcement.webp",
+    "src/catalog/thumbs/rooftop-event-story.webp": "src/catalog/thumbs/rooftop-event-story.webp",
+    "src/catalog/photos/deck-architecture.webp": "src/catalog/photos/deck-architecture.webp",
+    "src/catalog/photos/resume-portrait.webp": "src/catalog/photos/resume-portrait.webp",
+    "src/catalog/photos/youtube-face.webp": "src/catalog/photos/youtube-face.webp",
+    "src/catalog/photos/rooftop-friends.webp": "src/catalog/photos/rooftop-friends.webp",
+    "src/catalog/photos/sale-bags.webp": "src/catalog/photos/sale-bags.webp"
+  },
   "baselineVersion": "0.1.0"
 }

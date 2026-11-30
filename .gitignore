@@ -12,3 +12,11 @@ models/
 .DS_Store
 prototype/registration.local.json
 prototype/last-build.local.json
+
+# Reproducible renderer bundles and local catalogues
+src/design-dist/
+.generated/
+src/catalog/
+
+__pycache__/
+*.py[cod]

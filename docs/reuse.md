@@ -50,3 +50,7 @@ PhotoCraft's engine facade now re-exports engine-core, engine-paint and engine-v
 Full v1 means design documents plus non-destructive image editing, including single-image RAW, brand management and the requested interop/print workflows. Video, animation, photo-library/batch-RAW workflows, cloud collaboration, hosted accounts and server services remain outside the supplied brief. These videos do not silently expand that scope.
 
 See [capabilities.md](capabilities.md) for the actual implementation boundary and [phase-0-qualification.md](phase-0-qualification.md) for native oracles. Native production implementation still requires explicit design approval.
+
+## Desktop prototype integration
+
+Doory renderer revision a05f1a86ecf8b7769b6329387f071b3ca988e126 is retained under its signed Attribution Assurance License, with attribution and dependency notices in licenses/doory. Canvas supplies local simulated desktop services through its existing EditorAdapter contract. PhotoCraft v0.23.1 (45066c48292e92229ada3459a83453439514c83d) supplies the source-derived capability reference; native execution remains deferred pending prototype approval. The native build is not part of this prototype and no native qualification is claimed.
