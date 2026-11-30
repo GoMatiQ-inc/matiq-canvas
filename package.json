@@ -1,17 +1,53 @@
 {
-  "name": "@matiq-solutions/canvas",
-  "version": "0.0.0",
+  "name": "com.matiq.canvas",
+  "productName": "Canvas",
+  "version": "0.1.0",
   "private": true,
-  "description": "Canvas Phase 0 evidence and architecture; no application implementation.",
   "license": "SEE LICENSE IN LICENSE",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "main": "src/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "prestart": "matiq-tool prototype check",
+    "prepackage": "matiq-tool prototype check",
+    "prototype": "matiq-tool prototype build",
+    "prototype:check": "matiq-tool prototype check",
+    "package": "electron-builder --publish never",
+    "tool:validate": "matiq-tool validate",
+    "tool:pack": "matiq-tool pack --output tool.mqt",
+    "tool:pack-app": "matiq-tool pack-app",
+    "test:prototype": "node --test test/prototype.test.cjs"
+  },
+  "dependencies": {
+    "@matiq-solutions/runtime": "https://github.com/GoMatiQ-inc/matiq-solutions/releases/download/sdk-v0.1.7/matiq-solutions-runtime-0.1.7.tgz",
+    "@matiq-solutions/shell": "https://github.com/GoMatiQ-inc/matiq-solutions/releases/download/sdk-v0.1.7/matiq-solutions-shell-0.1.7.tgz"
+  },
+  "devDependencies": {
+    "@matiq-solutions/sdk": "https://github.com/GoMatiQ-inc/matiq-solutions/releases/download/sdk-v0.1.7/matiq-solutions-sdk-0.1.7.tgz",
+    "electron": "45.2.3",
+    "electron-builder": "26.18.0",
+    "playwright": "1.64.1"
+  },
+  "build": {
+    "appId": "com.matiq.canvas",
+    "productName": "Canvas",
+    "icon": "node_modules/@matiq-solutions/shell/assets/app-icon.png",
+    "mac": {
+      "icon": "node_modules/@matiq-solutions/shell/assets/app-icon.icns"
+    },
+    "files": [
+      "src/**/*",
+      "matiq-tool.json",
+      "package.json",
+      "LICENSE",
+      "NOTICE"
+    ]
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/GoMatiQ-inc/matiq-canvas.git"
   },
-  "files": [
-    "LICENSE",
-    "NOTICE",
-    "README.md",
-    "docs/"
-  ]
+  "description": "Local design documents and non-destructive image editing."
 }

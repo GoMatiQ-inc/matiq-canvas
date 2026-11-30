@@ -1,3 +1,5 @@
+> Milestone update: the owner clarified that the original prompt authorizes prototype delivery without a separate Phase 0 approval. That clarification supersedes the research-only stop and proposed approval controls below. The renderer prototype is now the review milestone; production still requires explicit approval of both working previews. Historical research and limitations remain for context.
+
 # Canvas — qualification and delivery gates
 
 Status: no Canvas implementation, prototype, engine benchmark, native installer, model inference or interoperability qualification has run. This document defines evidence needed to claim each milestone.

@@ -10,3 +10,5 @@ models/
 *.mqt
 *.mqt.release.json
 .DS_Store
+prototype/registration.local.json
+prototype/last-build.local.json

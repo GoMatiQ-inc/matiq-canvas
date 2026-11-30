@@ -1,3 +1,5 @@
+> Milestone update: reasonable defaults are selected for the prototype under the original prompt. The owner requires prototype delivery next, without a separate research/defaults approval gate. Native implementation remains gated on explicit approval of both working previews.
+
 # Canvas — Phase 0 design proposal
 
 Status: proposed, awaiting owner confirmation. No app code. Name: **Canvas**. Repository: **GoMatiQ-inc/matiq-canvas**. Proposed tool ID: `com.matiq.canvas`. One source implementation, two distribution forms.
