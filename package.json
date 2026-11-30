@@ -21,7 +21,8 @@
     "test:prototype": "node --test test/prototype.test.cjs",
     "test:model": "node --test test/model.test.mjs test/editing.test.mjs",
     "build:renderer": "python3 scripts/build-catalog.py && vite build",
-    "preprototype": "npm run build:renderer"
+    "preprototype": "npm run build:renderer",
+    "test:depth": "node --test test/depth.test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/caveat": "^5.3.0",

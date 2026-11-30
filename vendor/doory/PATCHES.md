@@ -9,3 +9,5 @@ Narrow changes: bundle the upstream backend/data/size_presets.json catalogue as 
 The tool-owned adapter, entry point, catalogue generator and desktop shell controller are outside this vendor directory. Generated renderer bundles and catalogues are ignored. PhotoCraft native work is deferred until prototype approval; its command reference is a simulated UI reference, not native execution.
 
 Preserve Canvas-owned canvasPhoto and canvasComponent object metadata in the existing serializer and object types. This keeps original images, editable Photo graphs and component provenance through saves, undo/redo and project archives; rendering stays in the single tool-owned integration.
+
+Preserve Canvas layout/constraint metadata alongside Photo/component metadata. The tool-owned resize entry reuses upstream magicResize rather than replacing its mapping, then applies explicit anchors and group flow. Tool-owned linked-instance refresh operates on serialized documents and retains local overrides.

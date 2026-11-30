@@ -28,6 +28,8 @@ export interface QrSpec {
 export type ShapeKind = 'rect' | 'ellipse' | 'triangle' | 'polygon' | 'star' | 'path'
 
 export interface DoryProps {
+  canvasLayout?: Record<string, unknown>
+  canvasConstraints?: Record<string, unknown>
   canvasPhoto?: Record<string, unknown>
   canvasComponent?: { id: string; name: string }
   id?: string

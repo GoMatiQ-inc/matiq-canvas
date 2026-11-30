@@ -1,0 +1,99 @@
+// Tool families follow the inspected PhotoCraft tool registry; Canvas owns the UI and simulation.
+export const toolGroups = [
+ ['Move','V',[['move','Move','move'],['artboard','Artboard','region']]],
+ ['Marquee','M',[['marquee','Rectangular selection','select'],['ellipseMarquee','Elliptical marquee','select'],['rowMarquee','Single row marquee','select'],['columnMarquee','Single column marquee','select']]],
+ ['Lasso','L',[['lasso','Lasso selection','select'],['polygonLasso','Polygonal lasso','polygon'],['magneticLasso','Magnetic lasso','polygon']]],
+ ['Smart selection','W',[['objectSelection','Object selection','select'],['quickSelection','Quick selection','select'],['magicWand','Magic wand','point']]],
+ ['Crop and slices','C',[['crop','Crop','crop'],['perspectiveCrop','Perspective crop','region'],['slice','Slice','region'],['sliceSelect','Slice select','point']]],
+ ['Frame','K',[['frame','Frame','region']]],
+ ['Sample and measure','I',[['eyedropper','Eyedropper','sample'],['colorSampler','Color sampler','sample'],['ruler','Ruler','region'],['note','Note','point'],['count','Count','point']]],
+ ['Retouch','J',[['spotHeal','Spot healing brush','nativeStroke'],['remove','Remove','nativeStroke'],['heal','Healing brush','stroke'],['patch','Patch','region'],['contentAwareMove','Content-aware move','region'],['redEye','Red eye','region']]],
+ ['Paint','B',[['brush','Brush','stroke'],['pencil','Pencil','stroke'],['colorReplacement','Color replacement','stroke'],['mixerBrush','Mixer brush','stroke']]],
+ ['Stamp','S',[['clone','Clone stamp','stroke'],['patternStamp','Pattern stamp','nativeStroke']]],
+ ['History brush','Y',[['historyBrush','History brush','nativeStroke'],['artHistoryBrush','Art history brush','nativeStroke']]],
+ ['Eraser','E',[['erase','Eraser / mask','stroke'],['backgroundEraser','Background eraser','nativeStroke'],['magicEraser','Magic eraser','point']]],
+ ['Fill','G',[['gradient','Gradient','region'],['paintBucket','Paint bucket','point']]],
+ ['Blur and smudge','R',[['blur','Blur','nativeStroke'],['sharpen','Sharpen','nativeStroke'],['smudge','Smudge','nativeStroke']]],
+ ['Dodge and burn','O',[['dodge','Dodge','nativeStroke'],['burn','Burn','nativeStroke'],['sponge','Sponge','nativeStroke']]],
+ ['Pen','P',[['pen','Pen / path','path'],['freeformPen','Freeform pen','nativeStroke'],['curvaturePen','Curvature pen','path'],['addAnchor','Add anchor point','point'],['deleteAnchor','Delete anchor point','point'],['convertPoint','Convert point','point']]],
+ ['Type','T',[['text','Text','text'],['verticalType','Vertical type','text'],['typeMask','Horizontal type mask','text'],['verticalTypeMask','Vertical type mask','text']]],
+ ['Path selection','A',[['pathSelection','Path selection','point'],['directSelection','Direct selection','point']]],
+ ['Shape','U',[['rect','Rectangle','shape'],['ellipse','Ellipse','shape'],['triangle','Triangle','shape'],['polygon','Polygon','shape'],['star','Star','shape'],['line','Line','shape'],['customShape','Custom shape','shape']]],
+ ['Hand','H',[['hand','Hand / pan','pan'],['rotateView','Rotate view','region']]],
+ ['Zoom','Z',[['zoom','Zoom','zoom']]],
+];
+export const photoTools = toolGroups.flatMap(([group,key,items])=>items.map(([id,label,gesture])=>({id,label,gesture,group,key})));
+export const photoTool = id=>photoTools.find(t=>t.id===id)||photoTools[0];
+const number=(id,label,value,min,max)=>({id,label,value,min,max,type:'number'});
+const choice=(id,label,value,values)=>({id,label,value,type:'select',values});
+const flag=(id,label,value=false)=>({id,label,value,type:'checkbox'});
+export function toolFields(id){
+ const t=photoTool(id),fields=[];
+ if(['stroke','nativeStroke'].includes(t.gesture))fields.push(number('size','Brush size',24,1,2000),number('hardness','Hardness',80,0,100),number('flow','Flow',100,1,100),number('spacing','Spacing',20,1,1000),number('opacity','Tool opacity',100,1,100),number('smoothing','Smoothing',0,0,100),flag('pressure','Pen pressure'),choice('tip','Brush tip','round',['round','square','textured']));
+ if(['select','polygon'].includes(t.gesture)||['magicWand','magicEraser','paintBucket'].includes(id))fields.push(choice('selectionMode','Selection operation','replace',['replace','add','subtract','intersect']),number('feather','Feather',0,0,250),flag('antiAlias','Anti-alias',true));
+ if(['quickSelection','objectSelection','magicWand','magicEraser','paintBucket','backgroundEraser','colorReplacement'].includes(id))fields.push(number('tolerance','Tolerance',32,0,255),flag('contiguous','Contiguous',true),flag('sampleAll','Sample all layers'));
+ if(['polygonLasso','magneticLasso'].includes(id))fields.push(number('frequency','Anchor frequency',50,1,100),number('edgeContrast','Edge contrast',10,1,100));
+ if(['clone','heal','spotHeal','remove','patch','contentAwareMove'].includes(id))fields.push(choice('sample','Sample','current and below',['current layer','current and below','all layers']),flag('aligned','Aligned',true));
+ if(['patch','contentAwareMove','spotHeal','remove'].includes(id))fields.push(choice('method','Retouch method','content aware',['content aware','proximity','texture']),number('structure','Structure',4,1,7),number('color','Color adaptation',0,0,10));
+ if(['dodge','burn'].includes(id))fields.push(choice('range','Tonal range','midtones',['shadows','midtones','highlights']),number('exposure','Tool exposure',50,1,100),flag('protectTones','Protect tones',true));
+ if(id==='sponge')fields.push(choice('mode','Sponge mode','desaturate',['desaturate','saturate']),flag('vibrance','Vibrance',true));
+ if(id==='smudge')fields.push(number('strength','Strength',50,1,100),flag('fingerPainting','Finger painting'));
+ if(id==='mixerBrush')fields.push(number('wet','Wet',50,0,100),number('load','Load',50,0,100),number('mix','Mix',50,0,100),flag('clean','Clean after stroke',true));
+ if(['historyBrush','artHistoryBrush'].includes(id))fields.push(choice('source','History source','saved original',['saved original','latest snapshot']),choice('style','History style','tight short',['tight short','loose medium','dab']));
+ if(id==='patternStamp'||id==='paintBucket')fields.push(choice('pattern','Pattern','checker',['checker','stripes','dots']));
+ if(id==='backgroundEraser')fields.push(choice('sampling','Sampling','continuous',['continuous','once','background swatch']),choice('limits','Limits','contiguous',['contiguous','discontiguous','find edges']),flag('protectForeground','Protect foreground'));
+ if(id==='gradient')fields.push(choice('style','Gradient style','linear',['linear','radial','angle','reflected','diamond']),flag('reverse','Reverse'),flag('dither','Dither',true));
+ if(['crop','perspectiveCrop','artboard','frame','slice'].includes(id))fields.push(choice('ratio','Aspect ratio','free',['free','1:1','4:5','9:16','16:9']),flag('deletePixels','Delete cropped pixels'),number('resolution','Resolution',300,1,1200));
+ if(t.gesture==='shape')fields.push(number('sides','Polygon sides',5,3,64),number('starInset','Star inset',50,1,99),number('radius','Corner radius',0,0,500),choice('mode','Shape mode','shape',['shape','path','pixels']));
+ if(t.gesture==='path'||['addAnchor','deleteAnchor','convertPoint','directSelection'].includes(id))fields.push(choice('mode','Path mode','path',['path','shape']),flag('rubberBand','Rubber band',true));
+ if(t.gesture==='text')fields.push(choice('orientation','Text orientation',id.startsWith('vertical')?'vertical':'horizontal',['horizontal','vertical']),choice('antiAlias','Text anti-alias','sharp',['none','sharp','crisp','strong','smooth']));
+ if(['eyedropper','colorSampler'].includes(id))fields.push(choice('sampleSize','Sample size','point',['point','3 × 3','5 × 5','11 × 11','31 × 31']),choice('sample','Sample','all layers',['current layer','all layers']));
+ if(id==='zoom')fields.push(flag('scrubby','Scrubby zoom',true));
+ return fields;
+}
+export const adjustmentKinds=['Exposure','Brightness','Contrast','Levels','Curves','Saturation','Hue / saturation','White balance','Black & white','Color balance','Vibrance','Channel mixer','Gradient map','Photo filter','Selective color','Color lookup','Invert','Posterize','Threshold','Shadows / highlights','Gaussian blur','Sharpen','Local contrast','RAW develop'];
+export const filterFamilies={
+ Blur:['Gaussian blur','Motion blur','Radial blur','Surface blur','Lens blur','Average'],
+ Sharpen:['Unsharp mask','Smart sharpen','High pass'],
+ Noise:['Add noise','Reduce noise','Dust and scratches','Median'],
+ Distort:['Liquify','Lens correction','Perspective warp','Displace','Ripple','Wave','Twirl'],
+ Texture:['Emboss','Find edges','Oil paint','Mosaic','Halftone'],
+};
+export const workflowFields={
+ 'Select and mask':[number('radius','Edge radius',2,0,100),number('smooth','Smooth',0,0,100),number('feather','Feather',0,0,100),number('contrast','Edge contrast',0,0,100),number('shift','Shift edge',0,-100,100),flag('decontaminate','Decontaminate colors'),choice('output','Output','layer mask',['selection','layer mask','new layer with mask'])],
+ 'Color range':[choice('sample','Sampled range','sampled colors',['sampled colors','reds','greens','blues','highlights','midtones','shadows']),number('fuzziness','Fuzziness',40,0,200),flag('invert','Invert selection')],
+ 'RAW develop':[number('exposure','Develop exposure',0,-5,5),number('temperature','Temperature',5500,2000,50000),number('tint','Tint',0,-150,150),number('highlights','Highlights',0,-100,100),number('shadows','Shadows',0,-100,100),number('whites','Whites',0,-100,100),number('blacks','Blacks',0,-100,100),choice('demosaic','Demosaic','RCD',['RCD','AMaZE','AHD']),choice('lens','Lens corrections','embedded profile',['embedded profile','manual','none']),number('denoise','Luminance denoise',0,0,100)],
+ 'Layer styles':[choice('effect','Effect','drop shadow',['drop shadow','inner shadow','outer glow','inner glow','bevel and emboss','stroke','color overlay','gradient overlay','pattern overlay']),number('opacity','Effect opacity',75,0,100),number('size','Effect size',12,0,250),number('angle','Light angle',120,-180,180),number('distance','Distance',8,0,500)],
+ 'Transform and warp':[choice('transform','Transform','free transform',['free transform','perspective','distort','warp','puppet warp']),choice('interpolation','Interpolation','bicubic',['nearest','bilinear','bicubic']),number('angle','Rotation',0,-180,180),number('bend','Warp bend',0,-100,100),flag('preserve','Preserve original',true)],
+ 'Image color and depth':[choice('model','Color model','RGB',['RGB','Grayscale','CMYK','Lab']),choice('depth','Bit depth','32-bit float',['8-bit','16-bit','32-bit float']),choice('profile','Working profile','sRGB',['sRGB','Display P3','Adobe RGB','ProPhoto RGB','custom ICC']),choice('intent','Rendering intent','relative colorimetric',['perceptual','relative colorimetric','saturation','absolute colorimetric']),flag('bpc','Black point compensation',true),flag('proof','Soft proof')],
+ 'Smart object':[choice('action','Smart object action','edit contents',['edit contents','replace contents','convert to smart object','reset transforms','relink local source']),flag('linked','Link to local source')],
+};
+
+export function filterFields(name){
+ const amount=number('amount','Amount',50,0,500),radius=number('radius','Radius',4,.1,1000),angle=number('angle','Angle',0,-180,180);
+ const byName={
+ 'Gaussian blur':[radius], 'Motion blur':[angle,number('distance','Distance',20,1,2000)], 'Radial blur':[amount,choice('method','Method','spin',['spin','zoom']),choice('quality','Quality','best',['draft','good','best'])], 'Surface blur':[radius,number('threshold','Threshold',15,0,255)], 'Lens blur':[radius,choice('iris','Iris','hexagon',['triangle','square','pentagon','hexagon','octagon']),number('brightness','Highlight brightness',0,0,100)],Average:[],
+ 'Unsharp mask':[amount,radius,number('threshold','Threshold',0,0,255)], 'Smart sharpen':[amount,radius,choice('remove','Remove blur','lens blur',['gaussian blur','lens blur','motion blur'])], 'High pass':[radius],
+ 'Add noise':[amount,choice('distribution','Distribution','gaussian',['uniform','gaussian']),flag('monochromatic','Monochromatic')], 'Reduce noise':[number('strength','Strength',5,0,10),number('details','Preserve details',50,0,100),number('colorNoise','Reduce color noise',25,0,100)], 'Dust and scratches':[radius,number('threshold','Threshold',0,0,255)],Median:[radius],
+ Liquify:[number('size','Brush size',100,1,2000),number('pressure','Brush pressure',50,0,100),choice('mode','Liquify tool','forward warp',['forward warp','reconstruct','smooth','twirl','pucker','bloat','freeze mask','thaw mask'])],
+ 'Lens correction':[number('distortion','Remove distortion',0,-100,100),number('vignette','Vignette',0,-100,100),number('vertical','Vertical perspective',0,-100,100),number('horizontal','Horizontal perspective',0,-100,100)],
+ 'Perspective warp':[choice('grid','Grid','quad',['quad','linked planes']),flag('straighten','Straighten vertical lines')],Displace:[number('horizontal','Horizontal scale',10,-999,999),number('vertical','Vertical scale',10,-999,999),choice('edges','Edges','repeat',['repeat','wrap'])],Ripple:[amount,choice('size','Ripple size','medium',['small','medium','large'])],Wave:[number('generators','Generators',5,1,999),number('wavelength','Wavelength',120,1,999),number('amplitude','Amplitude',35,1,999),choice('type','Wave type','sine',['sine','triangle','square'])],Twirl:[angle],
+ Emboss:[angle,number('height','Height',3,1,100),amount],'Find edges':[], 'Oil paint':[number('stylization','Stylization',5,.1,10),number('cleanliness','Cleanliness',5,.1,10),number('scale','Scale',1,.1,10),flag('lighting','Lighting',true)],Mosaic:[number('cell','Cell size',12,2,200)],Halftone:[radius,choice('pattern','Pattern','dot',['dot','line','circle'])],
+ };
+ return [...(byName[name]||[amount,radius]),flag('useSelection','Use selection as filter mask',false)];
+}
+export function adjustmentFields(kind){
+ const signed=(id,label)=>number(id,label,0,-100,100);
+ return ({
+ 'Channel mixer':[choice('output','Output channel','red',['red','green','blue']),number('red','Red contribution',100,-200,200),number('green','Green contribution',0,-200,200),number('blue','Blue contribution',0,-200,200),signed('constant','Constant'),flag('monochrome','Monochrome')],
+ 'Gradient map':[choice('gradient','Gradient preset','black to white',['black to white','warm sunset','cool shadows','custom']),flag('reverse','Reverse'),flag('dither','Dither',true)],
+ 'Photo filter':[choice('filter','Warming or cooling','warming',['warming','cooling','sepia','custom']),number('density','Density',25,0,100),flag('luminance','Preserve luminosity',true)],
+ 'Selective color':[choice('colors','Colors','reds',['reds','yellows','greens','cyans','blues','magentas','whites','neutrals','blacks']),signed('cyan','Cyan'),signed('magenta','Magenta'),signed('yellow','Yellow'),signed('black','Black'),choice('method','Method','relative',['relative','absolute'])],
+ 'Color lookup':[choice('lut','Lookup table','neutral',['neutral','warm film','cool film','high contrast']),number('intensity','LUT intensity',100,0,100)],
+ 'Black & white':['Red','Yellow','Green','Cyan','Blue','Magenta'].map(label=>number(label.toLowerCase(),label,40,-200,300)),
+ 'Color balance':[choice('range','Tone range','midtones',['shadows','midtones','highlights']),signed('cyanRed','Cyan / red'),signed('magentaGreen','Magenta / green'),signed('yellowBlue','Yellow / blue'),flag('luminance','Preserve luminosity',true)],
+ Posterize:[number('levels','Levels',4,2,255)],Threshold:[number('threshold','Threshold',128,1,255)],
+ 'Shadows / highlights':[number('shadows','Shadows amount',35,0,100),number('highlights','Highlights amount',0,0,100),number('radius','Tonal radius',30,0,250)],
+ 'RAW develop':workflowFields['RAW develop'],
+ })[kind]||[];
+}
