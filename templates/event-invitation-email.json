@@ -1,0 +1,183 @@
+{
+  "slug": "event-invitation-email",
+  "title": "Event invitation email",
+  "category": "email",
+  "tags": [
+    "email"
+  ],
+  "description": "An original editable email layout concept; email delivery and responsive HTML export are outside this prototype.",
+  "preset": "",
+  "is_featured": false,
+  "fonts": [
+    "Inter"
+  ],
+  "license": "MatiQ No-Sale License",
+  "document": {
+    "schemaVersion": 1,
+    "width": 600,
+    "height": 1000,
+    "unit": "px",
+    "pages": [
+      {
+        "id": "587bcd60-b31c-4fd2-b719-709c98f1d381",
+        "name": "Event invitation email",
+        "width": 600,
+        "height": 1000,
+        "background": {
+          "type": "solid",
+          "color": "#f6e8df"
+        },
+        "objects": [
+          {
+            "id": "9acd601c-a88f-4365-b30d-5b793ba117fa",
+            "name": "Brand",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 40,
+            "width": 504,
+            "fontSize": 18,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#4b332d",
+            "text": "THE STUDIO",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "f4b412f8-47c4-4a3c-a26b-37e2826eeba3",
+            "name": "Header line",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 87,
+            "width": 504,
+            "height": 2,
+            "fill": "#4b332d",
+            "strokeWidth": 0
+          },
+          {
+            "id": "62b323d6-a808-43be-a369-b13276b89a19",
+            "name": "Headline",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 140,
+            "width": 504,
+            "fontSize": 52,
+            "fontFamily": "Inter",
+            "fontWeight": 700,
+            "fill": "#4b332d",
+            "text": "You\u2019re invited.",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "9d15f0fb-d7ef-4a31-bdcc-f97103809182",
+            "name": "Feature block",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 315,
+            "width": 504,
+            "height": 240,
+            "fill": "#e9b297",
+            "strokeWidth": 0
+          },
+          {
+            "id": "d27c0adf-a538-454d-b992-08f7eb5de09f",
+            "name": "Feature",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 80,
+            "top": 405,
+            "width": 440,
+            "fontSize": 31,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#4b332d",
+            "text": "A NEW CHAPTER",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "5ab0c8c3-5a75-41c8-bd26-110dd0754db6",
+            "name": "Body",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 600,
+            "width": 504,
+            "fontSize": 19,
+            "fontFamily": "Inter",
+            "fontWeight": 400,
+            "fill": "#4b332d",
+            "text": "An evening of conversation and new ideas.\nJoin us for something special.",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "804584ad-22b6-40a0-8737-d7c4a2361176",
+            "name": "Button",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 725,
+            "width": 245,
+            "height": 58,
+            "fill": "#4b332d",
+            "strokeWidth": 0
+          },
+          {
+            "id": "f4569631-8593-4da5-bb4d-8eb4892c8fd7",
+            "name": "Button label",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 70,
+            "top": 744,
+            "width": 215,
+            "fontSize": 15,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#f6e8df",
+            "text": "TAKE A LOOK  \u2192",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "3f16fad2-0dd6-4ae8-a355-84466c140d90",
+            "name": "Footer line",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 850,
+            "width": 504,
+            "height": 1,
+            "fill": "#4b332d",
+            "strokeWidth": 0
+          },
+          {
+            "id": "6bd3bd5b-491b-4a2a-abd6-7a7a15ac94d9",
+            "name": "Footer",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 885,
+            "width": 504,
+            "fontSize": 13,
+            "fontFamily": "Inter",
+            "fontWeight": 400,
+            "fill": "#4b332d",
+            "text": "The Studio \u00b7 Your address\nWebsite  /  Preferences  /  Unsubscribe",
+            "lineHeight": 1.2
+          }
+        ]
+      }
+    ]
+  }
+}

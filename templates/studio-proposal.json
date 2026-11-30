@@ -1,0 +1,277 @@
+{
+  "slug": "studio-proposal",
+  "title": "Studio proposal",
+  "category": "presentations",
+  "tags": [
+    "presentations"
+  ],
+  "description": "An original three-page pitch deck with an idea, opportunity and next step.",
+  "preset": "",
+  "is_featured": false,
+  "fonts": [
+    "Inter"
+  ],
+  "license": "MatiQ No-Sale License",
+  "document": {
+    "schemaVersion": 1,
+    "width": 1600,
+    "height": 900,
+    "unit": "px",
+    "pages": [
+      {
+        "id": "d26680fa-d048-4256-8317-511c7296ad5c",
+        "name": "The idea",
+        "width": 1600,
+        "height": 900,
+        "background": {
+          "type": "solid",
+          "color": "#eee9e1"
+        },
+        "objects": [
+          {
+            "id": "f01b2353-dc40-42c1-8598-db06e1baa746",
+            "name": "Accent",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 1100,
+            "top": 0,
+            "width": 500,
+            "height": 900,
+            "fill": "#c45b3f",
+            "strokeWidth": 0
+          },
+          {
+            "id": "40d0337a-20f2-475b-9b1e-609b4b1147ca",
+            "name": "Label",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 90,
+            "width": 900,
+            "fontSize": 25,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#242624",
+            "text": "FIELD / STUDIO",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "89884f6a-0ff8-428d-b78d-1e4e492498f0",
+            "name": "Headline",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 270,
+            "width": 1000,
+            "fontSize": 112,
+            "fontFamily": "Inter",
+            "fontWeight": 700,
+            "fill": "#242624",
+            "text": "A better way\nto move forward.",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "9c8d5c3f-ab11-4959-9230-0f12990862a1",
+            "name": "Description",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 105,
+            "top": 630,
+            "width": 900,
+            "fontSize": 28,
+            "fontFamily": "Inter",
+            "fontWeight": 400,
+            "fill": "#242624",
+            "text": "Studio proposal\nA clear idea. A thoughtful plan. Real progress.",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "8843ca89-b088-4495-ae61-8bd9c2882ba8",
+            "name": "Page number",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 1430,
+            "top": 780,
+            "width": 120,
+            "fontSize": 30,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#eee9e1",
+            "text": "01",
+            "lineHeight": 1.2
+          }
+        ]
+      },
+      {
+        "id": "5c203227-758f-497b-a9a4-5be778ea37d6",
+        "name": "The opportunity",
+        "width": 1600,
+        "height": 900,
+        "background": {
+          "type": "solid",
+          "color": "#eee9e1"
+        },
+        "objects": [
+          {
+            "id": "1497140a-6646-4b25-9ccd-7c2ae4990ae1",
+            "name": "Label",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 90,
+            "width": 1000,
+            "fontSize": 24,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#242624",
+            "text": "THE OPPORTUNITY",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "756ca39f-2bad-4df2-aa38-d253eb79cdc0",
+            "name": "Headline",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 205,
+            "width": 1250,
+            "fontSize": 92,
+            "fontFamily": "Inter",
+            "fontWeight": 700,
+            "fill": "#242624",
+            "text": "Make room for\nwhat comes next.",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "da7086f6-28c6-4d43-b11e-802b8326d861",
+            "name": "Metric card",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 530,
+            "width": 420,
+            "height": 230,
+            "fill": "#c45b3f",
+            "strokeWidth": 0
+          },
+          {
+            "id": "5133c8f5-28c9-47b2-a699-1fda17148487",
+            "name": "Metric",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 135,
+            "top": 555,
+            "width": 330,
+            "fontSize": 88,
+            "fontFamily": "Inter",
+            "fontWeight": 700,
+            "fill": "#242624",
+            "text": "3\u00d7",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "7b7d3fce-4a7d-4616-ada7-259d57c14d8c",
+            "name": "Metric label",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 140,
+            "top": 680,
+            "width": 340,
+            "fontSize": 24,
+            "fontFamily": "Inter",
+            "fontWeight": 400,
+            "fill": "#242624",
+            "text": "Your key result here",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "c5b11fe2-e2e3-41c1-9d13-c900d908b10d",
+            "name": "Supporting text",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 650,
+            "top": 535,
+            "width": 770,
+            "fontSize": 38,
+            "fontFamily": "Inter",
+            "fontWeight": 400,
+            "fill": "#242624",
+            "text": "Define the problem.\nShow why it matters.\nMake the opportunity clear.",
+            "lineHeight": 1.2
+          }
+        ]
+      },
+      {
+        "id": "4f71f831-0fb4-49d1-9496-3bcbe8a79ab4",
+        "name": "The next step",
+        "width": 1600,
+        "height": 900,
+        "background": {
+          "type": "solid",
+          "color": "#c45b3f"
+        },
+        "objects": [
+          {
+            "id": "7a8c47b3-652f-4742-9304-6a11aa5d6841",
+            "name": "Label",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 90,
+            "width": 1200,
+            "fontSize": 24,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#242624",
+            "text": "LET\u2019S MAKE IT HAPPEN",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "fae2d739-f1ba-4f54-9b60-6a803c8dc890",
+            "name": "Headline",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 260,
+            "width": 1300,
+            "fontSize": 110,
+            "fontFamily": "Inter",
+            "fontWeight": 700,
+            "fill": "#242624",
+            "text": "Start with\nsomething great.",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "163874f7-2552-4e37-b16f-f7edc22ddad4",
+            "name": "Contact",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 105,
+            "top": 660,
+            "width": 1000,
+            "fontSize": 30,
+            "fontFamily": "Inter",
+            "fontWeight": 400,
+            "fill": "#242624",
+            "text": "Your name / studio\nhello@example.com",
+            "lineHeight": 1.2
+          }
+        ]
+      }
+    ]
+  }
+}

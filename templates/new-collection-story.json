@@ -1,0 +1,141 @@
+{
+  "slug": "new-collection-story",
+  "title": "New collection",
+  "category": "social-media",
+  "tags": [
+    "social-media"
+  ],
+  "description": "An original portrait story with editable text and graphic blocks.",
+  "preset": "instagram-story",
+  "is_featured": false,
+  "fonts": [
+    "Inter"
+  ],
+  "license": "MatiQ No-Sale License",
+  "document": {
+    "schemaVersion": 1,
+    "width": 1080,
+    "height": 1920,
+    "unit": "px",
+    "pages": [
+      {
+        "id": "b34a429b-369d-44d5-9041-be16fb3c2cb7",
+        "name": "New collection",
+        "width": 1080,
+        "height": 1920,
+        "background": {
+          "type": "solid",
+          "color": "#e8e4da"
+        },
+        "objects": [
+          {
+            "id": "e2d44373-17c8-4dba-af9c-1c99c58e86a6",
+            "name": "Top rule",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 170,
+            "width": 880,
+            "height": 8,
+            "fill": "#405a47",
+            "strokeWidth": 0
+          },
+          {
+            "id": "c34fbb7a-86a3-4123-9297-6f5d8ede3fd3",
+            "name": "Label",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 230,
+            "width": 850,
+            "fontSize": 32,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#405a47",
+            "text": "THE NEW COLLECTION",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "406f0d0f-a85a-49d4-a3c7-d32a025569c3",
+            "name": "Headline",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 500,
+            "width": 880,
+            "fontSize": 116,
+            "fontFamily": "Inter",
+            "fontWeight": 700,
+            "fill": "#202a2c",
+            "text": "A fresh\nperspective.",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "fe61b0f1-a712-44fb-9510-cf660683c0f2",
+            "name": "Feature block",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 1000,
+            "width": 880,
+            "height": 490,
+            "fill": "#405a47",
+            "strokeWidth": 0
+          },
+          {
+            "id": "f6112631-f54e-46fa-848b-a9e39a3f2ebf",
+            "name": "Feature",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 155,
+            "top": 1120,
+            "width": 770,
+            "fontSize": 58,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#e8e4da",
+            "text": "MAKE SPACE\nFOR SOMETHING NEW",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "39cb4a47-2ac4-491a-85e5-9b329bc4edf0",
+            "name": "Details",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 1580,
+            "width": 850,
+            "fontSize": 38,
+            "fontFamily": "Inter",
+            "fontWeight": 400,
+            "fill": "#202a2c",
+            "text": "Your details go here\nDate \u00b7 Time \u00b7 Location",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "8953b089-5057-4f98-8be1-363bf2801436",
+            "name": "Call to action",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 1790,
+            "width": 850,
+            "fontSize": 30,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#405a47",
+            "text": "DISCOVER MORE  \u2192",
+            "lineHeight": 1.2
+          }
+        ]
+      }
+    ]
+  }
+}
