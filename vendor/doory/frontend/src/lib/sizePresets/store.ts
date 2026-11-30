@@ -1,5 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { BUILTIN_PRESET_TREE } from './builtin'
+import offlineTree from './offline.json'
+import type { PresetTree } from './catalogue'
 import { buildCatalogue, type SizePresetCatalogue } from './catalogue'
 
 export const BUILTIN_CATALOGUE = buildCatalogue(BUILTIN_PRESET_TREE) as SizePresetCatalogue
@@ -7,7 +9,7 @@ export const BUILTIN_CATALOGUE = buildCatalogue(BUILTIN_PRESET_TREE) as SizePres
 /** How long a page that needs the catalogue (`/create?preset=…`) waits for it before using the built-in one. */
 const WAIT_MS = 4000
 
-let current: SizePresetCatalogue = BUILTIN_CATALOGUE
+let current: SizePresetCatalogue = buildCatalogue(offlineTree as PresetTree)
 let request: Promise<SizePresetCatalogue> | null = null
 const listeners = new Set<() => void>()
 

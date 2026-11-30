@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
+import {getSizePresets} from '@/lib/sizePresets';
 import {EditorApp} from '@/editor/EditorApp';
 import {useEditor} from '@/editor/context';
 import {repository,bridge,createAdapter,templates} from './local-adapter';
@@ -62,6 +63,8 @@ function App(){const [doc,setDoc]=useState<DoryDocument|null>(null),[meta,setMet
  async open(id:string){if(ref.current?.isDirty())await saveCurrent();const next=await repository.getDesign(id);if(!next)throw Error('That project is missing from local storage.');currentId=id;setDoc(next.document);setMeta({id:next.id,title:next.title,mode:'account'});},
  async createFromDocument(title:string,document:DoryDocument){if(ref.current?.isDirty())await saveCurrent();const next=await repository.createDesign({title,document:structuredClone(document)});currentId=next.id;setDoc(next.document);setMeta({id:next.id,title:next.title,mode:'account'});},
  async setSelectionColor(color:string){if(!engine?.selectedObjects().length)throw Error('Select an object in the editor first.');engine.style.setFill({type:'solid',color});},
+ formats:()=>getSizePresets().presets.filter(p=>p.path[0]?.slug!=='video'&&!/(?:video|reel|shorts|tiktok)/i.test(p.id)),
+ async createPreset(id:string){const p=getSizePresets().byId.get(id);if(!p)throw Error('Choose an available starting format.');const document=blank(p.width,p.height);document.unit=p.unit;await api.createFromDocument(p.label,document);},
  listProjects:()=>repository.listDesigns(),removeProject:(id:string)=>repository.deleteDesign(id),templates,
  async save(){await saveCurrent();},getDocument:()=>ref.current?.getDocument(),isDirty:()=>!!ref.current?.isDirty(),
  async export(format='png'){if(!engine)throw Error('Wait for the editor to finish loading.');const files=await runExport(engine,{formatId:format,pages:{kind:'all'},options:DEFAULT_EXPORT_OPTIONS});downloadFiles(files);return files.map(f=>({filename:f.filename,size:f.blob.size,type:f.blob.type}));},
