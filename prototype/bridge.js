@@ -1,11 +1,12 @@
 // Design-only desktop simulation. Never calls native APIs, downloads or OS grants.
 (() => {
   const mode = new URLSearchParams(location.search).get('mode') === 'standalone' ? 'standalone' : 'hosted';
-  const key = 'canvas-prototype-v1:' + mode;
+  const key = 'canvas-prototype-v2:' + mode;
+  const legacyKey = 'canvas-prototype-v1:' + mode;
   const hostName = mode === 'standalone' ? 'Canvas' : 'MatiQ Solutions';
   const initial = {setup:{schema:1,completed:false,step:0,values:{}},saved:null,draft:null,modelInstalled:false,denyStorage:false,failSave:false};
   let state;
-  try { state = JSON.parse(localStorage.getItem(key)) || initial; }
+  try { state = JSON.parse(localStorage.getItem(key) || localStorage.getItem(legacyKey)) || initial; }
   catch { throw Error('The demo state could not be read. Preserve it before resetting the prototype.'); }
   const stepsPromise = fetch(new URL('../src/setup-steps.json', document.currentScript.src)).then(r => { if(!r.ok) throw Error('Reload the preview: its setup definitions could not be loaded.'); return r.json(); });
   const copy = value => structuredClone(value);
@@ -18,7 +19,7 @@
     if (name === 'setup') {
       const current = state.setup;
       const step = steps.find(s => s.id === value.id);
-      if (value.command === 'state') return {...copy(current),steps:copy(steps)};
+      if (value.command === 'state') { const missing=steps.findIndex(s=>s.kind!=='summary'&&!current.values[s.id]);if(current.completed&&missing>=0){current.completed=false;current.step=missing;persist();}return {...copy(current),steps:copy(steps)}; }
       if (value.command === 'review') {
         if (!step || (step.kind === 'choice' ? !step.options.some(o => o[0] === value.value) : step.kind !== 'review' || !['reviewed',''].includes(value.value))) throw Error('Choose a listed option for this setup section.');
         current.values[step.id] = value.value; current.completed = false;
@@ -52,20 +53,21 @@
       persist(); return {closed:true,simulated:true};
     }
     ready();
-    if (name === 'load') return copy({saved:state.saved,draft:state.draft,modelInstalled:state.modelInstalled});
-    if (name === 'draft') { state.draft=copy(value);persist();return true; }
+    if (name === 'load') return copy({saved:state.saved,draft:state.draft,modelInstalled:state.modelInstalled,library:state.library||null});
+    if (name === 'library') { state.library=copy(value);persist();return true; }
+    if (name === 'draft') { if(state.draft&&state.draft.schema!==2&&value.schema===2&&!state.legacyDraft)state.legacyDraft=copy(state.draft);state.draft=copy(value);persist();return true; }
     if (name === 'save') {
       if(state.failSave) throw Error('Could not save the demo project. Your edits remain in the recovery draft. Retry after clearing the failed-save scenario.');
-      state.saved=copy(value);state.draft=copy(value);persist();return {simulated:true};
+      if(state.saved&&state.saved.schema!==2&&value.schema===2&&!state.legacySaved)state.legacySaved=copy(state.saved);state.saved=copy(value);state.draft=copy(value);if(state.library){state.library.documents=state.library.documents||[];const index=state.library.documents.findIndex(d=>d.id===value.id);if(index>=0)state.library.documents[index]=copy(value);else state.library.documents.push(copy(value));}persist();return {simulated:true};
     }
     if (name === 'install-model') {
       if(value.consent!==true) throw Error('Choose Install explicitly before adding a model.');
-      state.modelInstalled=true;persist();return {simulated:true};
+      state.installedModels||=[];const model=value.model||'selection';if(!state.installedModels.includes(model))state.installedModels.push(model);if(model==='selection')state.modelInstalled=true;persist();return {simulated:true};
     }
     if (name === 'export') {
-      if(!['png','pdf'].includes(value.format))throw Error('Choose PNG or print PDF.');
+      if(!['png','jpeg','webp','avif','svg','pdf','psd'].includes(value.format))throw Error('Choose PNG or print PDF.');
       if(value.format==='pdf' && state.setup.values.color!=='sample')throw Error('Choose a print profile in Settings → Color and print before exporting a print PDF.');
-      return {simulated:true,filename:(value.title||'Untitled')+(value.format==='pdf'?'.pdf':'.png')};
+      return {simulated:true,filename:(value.title||'Untitled')+'.'+(value.format==='jpeg'?'jpg':value.format)};
     }
     throw Error('This prototype command is unavailable: '+name);
   }};

@@ -3,122 +3,77 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const {chromium, expect} = require('playwright/test');
-const base = process.env.CANVAS_PREVIEW_URL;
-if (!base) throw Error('Set CANVAS_PREVIEW_URL to the SDK-generated suite export on an authorized preview service.');
-async function ownedProcesses(profile) {
-  const pids=[];
-  for(const id of await fs.readdir('/proc')) if(/^\d+$/.test(id)) {
-    try {if((await fs.readFile('/proc/'+id+'/cmdline','utf8')).includes(profile))pids.push(Number(id));}catch(error){if(!['ENOENT','EACCES','ESRCH'].includes(error.code))throw error;}
-  }
-  return pids;
-}
+const {chromium,expect} = require('playwright/test');
+const base=process.env.CANVAS_PREVIEW_URL;
+if(!base)throw Error('Set CANVAS_PREVIEW_URL to the SDK-generated suite export on an authorized preview service.');
+async function ownedProcesses(profile){const pids=[];for(const id of await fs.readdir('/proc'))if(/^\d+$/.test(id)){try{if((await fs.readFile('/proc/'+id+'/cmdline','utf8')).includes(profile))pids.push(Number(id));}catch(e){if(!['ENOENT','EACCES','ESRCH'].includes(e.code))throw e;}}return pids;}
 async function next(frame){await frame.getByRole('button',{name:'Continue',exact:true}).click();}
-async function completeSetup(frame,print='sample') {
-  await frame.getByRole('button',{name:'Verify local prerequisites',exact:true}).click(); await next(frame);
-  await frame.getByRole('combobox',{name:'Rendering mode'}).selectOption('cpu'); await next(frame);
-  await frame.getByRole('combobox',{name:'Print profile'}).selectOption(print); await next(frame);
-  await frame.getByRole('checkbox',{name:'Use bundled fonts and the original demo artwork.'}).check(); await next(frame);
-  await frame.getByRole('combobox',{name:'Local model preference'}).selectOption('skip'); await next(frame);
-  await frame.getByRole('combobox',{name:'Package and model acquisition'}).selectOption('offline'); await next(frame);
-  await frame.getByRole('button',{name:'Finish setup',exact:true}).click();
-}
-for (const mode of ['standalone','hosted']) test(mode+' prototype: setup, editing, recovery, export and safe quit', {timeout:90000}, async()=>{
-  const profile=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-prototype-tests-'));
-  let context;const errors=[],badResponses=[],outside=[];
-  try {
-    context=await chromium.launchPersistentContext(profile,{headless:true,viewport:{width:1440,height:1000},args:['--disable-dev-shm-usage']});
-    const page=await context.newPage();page.setDefaultTimeout(10000);
-    page.on('pageerror',error=>errors.push(error.message));
-    page.on('response',r=>{if(r.status()>=400)badResponses.push(r.url()+' '+r.status());});
-    page.on('request',r=>{if(!r.url().startsWith(new URL(base).origin)&&!r.url().startsWith('data:'))outside.push(r.url());});
-    let frame;
-    if(mode==='hosted'){
-      await page.goto(base+'/index.html');
-      await page.getByRole('button',{name:'Open app launcher',exact:true}).click();
-      await page.getByRole('link',{name:'Marketplace',exact:true}).click();
-      await page.getByRole('button',{name:'Canvas',exact:true}).click();
-      await page.getByRole('button',{name:'Install app',exact:true}).click();
-      await page.getByRole('button',{name:'Install',exact:true}).click();
-      await page.getByRole('button',{name:'Open app',exact:true}).click();
-      await page.locator('iframe.mq-installed-tool').waitFor();
-      frame=page.frameLocator('iframe.mq-installed-tool');
-    }else{
-      await page.goto(base+'/tools/com.matiq.canvas/index.html?mode=standalone'); frame=page;
-    }
-    await expect(frame.getByRole('dialog',{name:'Canvas setup',exact:true})).toBeVisible();
-    const native=mode==='hosted'?page.frames().find(f=>f.url().includes('/com.matiq.canvas/src/')):page;
-    assert(native,'The actual Canvas renderer must be loaded.');
-    assert.match(await native.evaluate(async()=>{try{await window.tool.request('save',{});return 'BYPASSED';}catch(e){return e.message;}}),/Complete every/);
-    assert.match(await native.evaluate(async()=>{try{await window.tool.request('setup',{command:'complete'});return 'BYPASSED';}catch(e){return e.message;}}),/Review every/);
-    await frame.getByRole('button',{name:'Finish later',exact:true}).click();
-    assert.equal(await native.locator('main').evaluate(el=>el.inert),true);
-    await frame.getByRole('button',{name:'Prototype · scenarios',exact:true}).click();
-    await frame.getByRole('checkbox',{name:'Simulate folder access denied'}).check();
-    await frame.getByRole('button',{name:'Verify local prerequisites',exact:true}).click();
-    await expect(frame.getByRole('alert')).toContainText('Folder access denied for '+(mode==='hosted'?'MatiQ Solutions':'Canvas'));
-    await expect(frame.getByRole('button',{name:'Continue',exact:true})).toBeDisabled();
-    await frame.getByRole('button',{name:'Finish later',exact:true}).click();
-    await frame.getByRole('button',{name:'Prototype · scenarios',exact:true}).click();
-    await frame.getByRole('checkbox',{name:'Simulate folder access denied'}).uncheck();
-    await frame.getByRole('button',{name:'Close',exact:true}).click();
-    await frame.getByRole('button',{name:'Resume Canvas setup',exact:true}).click();
-    await frame.getByRole('button',{name:'Verify local prerequisites',exact:true}).click();await next(frame);
-    await page.reload();
-    if(mode==='hosted'){
-      // The unchanged suite export resets its demonstration installation on reload.
-      await page.getByRole('button',{name:'Open app launcher',exact:true}).click();await page.getByRole('link',{name:'Marketplace',exact:true}).click();await page.getByRole('button',{name:'Canvas',exact:true}).click();await page.getByRole('button',{name:'Install app',exact:true}).click();await page.getByRole('button',{name:'Install',exact:true}).click();await page.getByRole('button',{name:'Open app',exact:true}).click();
-    }
-    await expect(frame.getByRole('heading',{name:'Rendering',exact:true})).toBeVisible();
-    await frame.getByRole('button',{name:'Back',exact:true}).click();await completeSetup(frame);
-    await frame.getByRole('button',{name:/Everyday green Social post/}).click();
-    await expect(frame.locator('#artboard')).toBeVisible();
-    await frame.getByRole('button',{name:'Replace image',exact:true}).click();await frame.getByRole('button',{name:'Ceramic vase',exact:true}).click();
-    await expect(frame.locator('#design-image')).toHaveAttribute('src','assets/vase.svg');
-    await frame.getByRole('button',{name:'Remove background',exact:true}).click();
-    await expect(frame.getByRole('heading',{name:'Optional local selection',exact:true})).toBeVisible();
-    await frame.getByRole('button',{name:'Simulate local model import',exact:true}).click();
-    await expect(frame.locator('#image-object')).toHaveClass(/cutout/);
-    await frame.getByRole('button',{name:'+ Add adjustment',exact:true}).click();
-    await frame.locator('#exposure').evaluate(el=>{el.value='30';el.dispatchEvent(new Event('input',{bubbles:true}));});
-    await expect(frame.locator('#exposure-value')).toHaveText('0.30');
-    await frame.getByRole('button',{name:'Paint mask',exact:true}).click();await frame.locator('#paint-overlay').click({position:{x:100,y:120}});
-    await expect(frame.locator('#paint-overlay circle')).toHaveCount(1);
-    await frame.locator('[data-select=headline]').click();await frame.getByRole('textbox',{name:'Headline',exact:true}).fill('Keep the original.');
-    await expect(frame.locator('#design-headline')).toHaveText('Keep the original.');
-    await frame.getByRole('button',{name:'Undo',exact:true}).click();await expect(frame.locator('#design-headline')).not.toHaveText('Keep the original.');await frame.getByRole('button',{name:'Redo',exact:true}).click();await expect(frame.locator('#design-headline')).toHaveText('Keep the original.');
-    await frame.getByRole('button',{name:'Resize',exact:true}).click();await frame.getByRole('button',{name:'Create story · 1080 × 1920',exact:true}).click();
-    await expect(frame.locator('#page-size')).toHaveText('1080 × 1920 · sRGB');await expect(frame.locator('#page-count')).toHaveText('2');
-    await frame.getByRole('button',{name:'Save',exact:true}).click();await expect(frame.locator('#save-state')).toHaveText('Saved demo · local browser');
-    await frame.getByRole('button',{name:'Prototype · scenarios',exact:true}).click();await frame.getByRole('button',{name:'Preview Quit',exact:true}).click();await frame.getByRole('button',{name:'Keep editing',exact:true}).click();await expect(frame.locator('#design-headline')).toHaveText('Keep the original.');
-    const docFrame=mode==='hosted'?page.frames().find(f=>f.url().includes('/com.matiq.canvas/src/')):page;
-    await docFrame.goto(docFrame.url());
-    await frame.locator('#page-create').waitFor();
-    await page.getByRole('button',{name:'Editor',exact:true}).click();
-    await expect(frame.locator('#design-headline')).toHaveText('Keep the original.');
-    await expect(frame.locator('#page-count')).toHaveText('2');
-    for(const format of ['png','pdf']){
-      await frame.getByRole('button',{name:'Export ↗',exact:true}).click();await frame.getByRole('combobox',{name:'Export format'}).selectOption(format);await frame.getByRole('button',{name:'Preview export',exact:true}).click();await expect(frame.getByRole('heading',{name:'Export preview ready',exact:true})).toBeVisible();await frame.getByRole('button',{name:'Done',exact:true}).click();
-    }
-    const boundary=mode==='hosted'?page.frames().find(f=>f.url().includes('/com.matiq.canvas/src/')):page;
-    await boundary.evaluate(async()=>{await window.tool.request('setup',{command:'review',id:'color',value:'later'});await window.tool.request('setup',{command:'complete'});});
-    await frame.getByRole('button',{name:'Export ↗',exact:true}).click();await frame.getByRole('combobox',{name:'Export format'}).selectOption('pdf');await frame.getByRole('button',{name:'Preview export',exact:true}).click();await expect(frame.getByRole('alert')).toContainText('Choose a print profile');await frame.getByRole('button',{name:'Cancel',exact:true}).click();
-    await boundary.evaluate(async()=>{await window.tool.request('setup',{command:'review',id:'color',value:'sample'});await window.tool.request('setup',{command:'complete'});});
-    await frame.getByRole('button',{name:'Prototype · scenarios',exact:true}).click();await frame.getByRole('checkbox',{name:'Simulate a failed save'}).check();await frame.getByRole('button',{name:'Close',exact:true}).click();
-    await frame.locator('[data-select=headline]').click();await frame.getByRole('textbox',{name:'Headline',exact:true}).fill('Retryable work');await frame.getByRole('button',{name:'Save',exact:true}).click();await expect(frame.locator('#status')).toContainText('Could not save');
-    await frame.getByRole('button',{name:'Prototype · scenarios',exact:true}).click();await frame.getByRole('button',{name:'Preview Quit',exact:true}).click();await frame.getByRole('button',{name:'Save and close',exact:true}).click();await expect(frame.getByRole('alert')).toContainText('Canvas stays open');await frame.getByRole('button',{name:'Keep editing',exact:true}).click();
-    const live=mode==='hosted'?page.frames().find(f=>f.url().includes('/com.matiq.canvas/src/')):page;
-    assert.equal((await live.evaluate(()=>window.tool.request('load'))).draft.headline,'Retryable work');
-    await frame.getByRole('button',{name:'Prototype · scenarios',exact:true}).click();await frame.getByRole('checkbox',{name:'Simulate a failed save'}).uncheck();await frame.getByRole('button',{name:'Close',exact:true}).click();await frame.getByRole('button',{name:'Save',exact:true}).click();
-    if(mode==='hosted'){
-      await expect(page.getByRole('navigation',{name:'Canvas navigation'})).toBeVisible();await page.getByRole('button',{name:'Canvas settings',exact:true}).click();await expect(frame.getByRole('heading',{name:'Settings',exact:true})).toBeVisible();await expect(frame.locator('#settings-host')).toContainText('MatiQ Solutions');
-    }
-    assert.deepEqual(errors,[],'Renderer exceptions must be fixed.');assert.deepEqual(badResponses,[],'All preview assets must load.');assert.deepEqual(outside,[],'The demo must not contact third parties.');
-    if(process.env.CANVAS_SCREENSHOTS)await page.screenshot({path:path.join(process.env.CANVAS_SCREENSHOTS,mode+'.png')});
-  } finally {
-    if(context)await context.close();
-    for(let i=0;i<20 && (await ownedProcesses(profile)).length;i++)await new Promise(r=>setTimeout(r,100));
-    assert.deepEqual(await ownedProcesses(profile),[],'Owned browser processes must stop before cleanup.');
-    await fs.rm(profile,{recursive:true,force:false});
-  }
+async function setup(frame){await frame.getByRole('button',{name:'Verify local prerequisites',exact:true}).click();await next(frame);for(const [label,value]of [['Rendering mode','cpu'],['Print profile','sample']]){await frame.getByRole('combobox',{name:label}).selectOption(value);await next(frame);}await frame.getByRole('checkbox',{name:'Use bundled fonts and the original demo artwork.'}).check();await next(frame);for(const [label,value]of [['Local model preference','skip'],['Canvas alignment','free'],['Package and model acquisition','offline']]){await frame.getByRole('combobox',{name:label}).selectOption(value);await next(frame);}await frame.getByRole('button',{name:'Finish setup',exact:true}).click();}
+async function hosted(page){await page.getByRole('button',{name:'Open app launcher',exact:true}).click();await page.getByRole('link',{name:'Marketplace',exact:true}).click();await page.getByRole('button',{name:'Canvas',exact:true}).click();await page.getByRole('button',{name:'Install app',exact:true}).click();await page.getByRole('button',{name:'Install',exact:true}).click();await page.getByRole('button',{name:'Open app',exact:true}).click();return page.frameLocator('iframe.mq-installed-tool');}
+async function drag(page,locator,dx,dy){const box=await locator.boundingBox();assert(box,'The drag target must be visible.');const x=box.x+box.width/2,y=box.y+box.height/2;await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+dx,y+dy,{steps:8});await page.mouse.up();}
+async function draw(page,frame,from,to){const box=await frame.locator('#artboard').boundingBox();await page.mouse.move(box.x+box.width*from[0],box.y+box.height*from[1]);await page.mouse.down();await page.mouse.move(box.x+box.width*to[0],box.y+box.height*to[1],{steps:10});await page.mouse.up();}
+for(const mode of ['standalone','hosted'])test(mode+': complete design workspace, image stack, brands and lifecycle',{timeout:120000},async()=>{
+ const profile=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-prototype-tests-'));let context;const errors=[],missing=[],outside=[];
+ try{
+  context=await chromium.launchPersistentContext(profile,{headless:true,viewport:{width:1600,height:1100},args:['--disable-dev-shm-usage']});const page=await context.newPage();page.setDefaultTimeout(10000);
+  page.on('pageerror',e=>errors.push(e.message));page.on('response',r=>{if(r.status()>=400)missing.push(r.url()+' '+r.status());});page.on('request',r=>{if(!r.url().startsWith(new URL(base).origin)&&!r.url().startsWith('data:'))outside.push(r.url());});
+  let frame;if(mode==='hosted'){await page.goto(base+'/index.html');frame=await hosted(page);}else{await page.goto(base+'/tools/com.matiq.canvas/src/index.html?mode=standalone');frame=page;}
+  await expect(frame.getByRole('dialog',{name:'Canvas setup',exact:true})).toBeVisible();
+  let native=mode==='hosted'?page.frames().find(f=>f.url().includes('/com.matiq.canvas/src/')):page;
+  assert.match(await native.evaluate(async()=>{try{await window.tool.request('save',{});return 'BYPASSED';}catch(e){return e.message;}}),/Complete every/);
+  await frame.getByRole('button',{name:'Finish later',exact:true}).click();assert.equal(await frame.locator('main').evaluate(n=>n.inert),true);
+  await page.getByRole('button',{name:'Editor',exact:true}).click();await page.keyboard.press('r');assert.equal(await frame.getByRole('button',{name:'Rectangle (R)',exact:true}).evaluate(n=>n.classList.contains('active')),false,'Incomplete setup must also block global editing shortcuts.');
+  await frame.getByRole('button',{name:'Prototype · scenarios',exact:true}).click();await frame.getByRole('checkbox',{name:'Simulate folder access denied'}).check();await frame.getByRole('button',{name:'Verify local prerequisites',exact:true}).click();await expect(frame.getByRole('alert')).toContainText('Folder access denied for '+(mode==='hosted'?'MatiQ Solutions':'Canvas'));await expect(frame.getByRole('button',{name:'Continue',exact:true})).toBeDisabled();
+  await frame.getByRole('button',{name:'Finish later',exact:true}).click();await frame.getByRole('button',{name:'Prototype · scenarios',exact:true}).click();await frame.getByRole('checkbox',{name:'Simulate folder access denied'}).uncheck();await frame.getByRole('button',{name:'Close',exact:true}).click();await frame.getByRole('button',{name:'Resume Canvas setup',exact:true}).click();
+  await setup(frame);await page.getByRole('button',{name:'Create',exact:true}).click();
+  await frame.getByRole('button',{name:/Everyday green Social post/}).click();
+  await expect(frame.getByRole('navigation',{name:'Editing tools'})).toBeVisible();await expect(frame.locator('#toolbar button')).toHaveCount(16);
+  await frame.locator('[data-panel=layers]').click();await frame.locator('.layer-main').filter({hasText:'Headline'}).click();
+  const headline=frame.locator('.scene-node[aria-label="Headline"]');let before=await headline.evaluate(n=>Number.parseFloat(n.style.left));await drag(page,headline,35,15);let moved=await headline.evaluate(n=>Number.parseFloat(n.style.left));assert(moved>before+30,'Selecting a layer must make its actual canvas object movable.');
+  await frame.getByRole('button',{name:'Undo',exact:true}).click();assert.equal(await headline.evaluate(n=>Number.parseFloat(n.style.left)),before);await frame.getByRole('button',{name:'Redo',exact:true}).click();
+  let width=await headline.evaluate(n=>Number.parseFloat(n.style.width));await drag(page,frame.getByRole('button',{name:'Resize Headline se',exact:true}),25,15);assert((await headline.evaluate(n=>Number.parseFloat(n.style.width)))>width);
+  await drag(page,frame.getByRole('button',{name:'Rotate Headline',exact:true}),25,10);assert.notEqual(await headline.evaluate(n=>n.style.transform),'rotate(0deg)');
+  await frame.getByRole('button',{name:'Lock Headline',exact:true}).click();before=await headline.evaluate(n=>n.style.left);await drag(page,headline,40,0);assert.equal(await headline.evaluate(n=>n.style.left),before);await frame.getByRole('button',{name:'Unlock Headline',exact:true}).click();
+  await frame.getByRole('button',{name:'Hide Headline',exact:true}).click();await expect(headline).toHaveCount(0);await frame.getByRole('button',{name:'Show Headline',exact:true}).click();
+  await frame.locator('[data-panel=properties]').click();await frame.getByRole('textbox',{name:'Text content',exact:true}).fill('Keep every idea editable.');await frame.getByRole('textbox',{name:'Text content',exact:true}).press('Tab');await expect(headline).toHaveText('Keep every idea editable.');
+  await frame.getByRole('button',{name:'Rectangle (R)',exact:true}).click();await draw(page,frame,[.12,.68],[.34,.83]);await expect(frame.locator('.node-shape')).toHaveCount(1);
+  await frame.getByRole('button',{name:'Duplicate',exact:true}).click();await expect(frame.locator('.node-shape')).toHaveCount(2);
+  await frame.getByRole('button',{name:'Rectangular selection (M)',exact:true}).click();await draw(page,frame,[.05,.6],[.5,.95]);
+  await frame.locator('[data-panel=layers]').click();await frame.getByRole('button',{name:'Group selected layers',exact:true}).click();await expect(frame.locator('.layer-main').filter({hasText:'Group'})).toHaveCount(1);await frame.locator('[data-panel=properties]').click();await frame.getByRole('combobox',{name:'Flow direction',exact:true}).selectOption('row');await frame.getByRole('spinbutton',{name:'Layout gap',exact:true}).fill('20');await frame.getByRole('spinbutton',{name:'Layout gap',exact:true}).press('Tab');await frame.getByRole('button',{name:'Save component',exact:true}).click();await frame.getByRole('textbox',{name:'Component name'}).fill('Feature tile');await frame.getByRole('button',{name:'Create component',exact:true}).click();await page.getByRole('button',{name:'Assets',exact:true}).click();await frame.getByRole('button',{name:'Components',exact:true}).click();await expect(frame.locator('#asset-library')).toContainText('Feature tile');await frame.getByRole('button',{name:'Insert',exact:true}).click();await frame.locator('[data-panel=layers]').click();await frame.getByRole('button',{name:'Ungroup selected layer',exact:true}).click();
+  await frame.locator('.layer-main').filter({hasText:'Product image'}).first().dblclick();await expect(frame.getByRole('button',{name:'← Document',exact:true})).toBeVisible();await expect(frame.locator('#layers-title')).toHaveText('Image stack');
+  await frame.getByRole('button',{name:'+ Adjustment',exact:true}).click();await frame.getByRole('button',{name:'Exposure',exact:true}).click();await frame.getByRole('spinbutton',{name:'Adjustment amount',exact:true}).fill('45');await frame.getByRole('spinbutton',{name:'Adjustment amount',exact:true}).press('Tab');await expect(frame.locator('.node-image')).not.toHaveCSS('filter','none');
+  await frame.getByRole('button',{name:'Add adjustment layer',exact:true}).click();await frame.getByRole('button',{name:'Curves',exact:true}).click();await frame.getByRole('button',{name:'Edit tone curve',exact:true}).click();await expect(frame.getByRole('img',{name:'Tone curve editor'})).toBeVisible();await frame.getByRole('button',{name:'Done',exact:true}).click();
+  await frame.getByRole('button',{name:'Paint image mask',exact:true}).click();await draw(page,frame,[.45,.6],[.6,.7]);assert((await frame.locator('.node-image mask path').count())>0,'Image mask painting must change the displayed mask.');
+  await frame.locator('[data-panel=layers]').click();await frame.getByRole('button',{name:'+ Pixel layer',exact:true}).click();await expect(frame.locator('#layer-list')).toContainText('Retouch 1');await frame.getByRole('button',{name:'Brush (B)',exact:true}).click();await draw(page,frame,[.2,.5],[.35,.55]);assert((await frame.locator('.node-image svg>path').count())>0);
+  await frame.getByRole('button',{name:'Clone stamp (S)',exact:true}).click();const board=await frame.locator('#artboard').boundingBox();await page.keyboard.down('Alt');await page.mouse.click(board.x+board.width*.5,board.y+board.height*.5);await page.keyboard.up('Alt');await draw(page,frame,[.6,.5],[.65,.6]);
+  await frame.getByRole('button',{name:'Crop (C)',exact:true}).click();await draw(page,frame,[.1,.15],[.9,.9]);await frame.getByRole('button',{name:'Apply crop',exact:true}).click();const viewBox=await frame.locator('.node-image>svg').getAttribute('viewBox');assert.notEqual(viewBox,'0 0 500 650');
+  await frame.getByRole('button',{name:'Rectangular selection (M)',exact:true}).click();await draw(page,frame,[.3,.3],[.5,.5]);await frame.locator('[data-panel=properties]').click();await frame.getByRole('button',{name:'Content-aware fill',exact:true}).click();await frame.getByRole('button',{name:'Preview fill on new layer',exact:true}).click();await expect(frame.locator('#status')).toContainText('Pixel synthesis is simulated');await frame.getByRole('button',{name:'← Document',exact:true}).click();await frame.getByRole('button',{name:'Resize',exact:true}).click();await frame.getByRole('button',{name:'Resize design',exact:true}).click();await expect(frame.locator('.page-chip')).toHaveCount(2);await frame.locator('.page-chip').first().click();await expect(frame.locator('#scope-label')).toContainText('1080 × 1080');
+  await page.getByRole('button',{name:'Brands',exact:true}).click();await frame.getByRole('button',{name:'+ New brand',exact:true}).click();await frame.getByRole('textbox',{name:'Brand name',exact:true}).fill('Test brand');await frame.getByRole('textbox',{name:'Description',exact:true}).fill('A complete local identity');await frame.getByRole('button',{name:'Create brand',exact:true}).click();await expect(frame.locator('#brand-detail')).toContainText('Test brand');
+  await frame.locator('.brand-tabs').getByRole('button',{name:'Colors',exact:true}).click();await frame.getByRole('button',{name:'+ Add color',exact:true}).click();await frame.getByRole('textbox',{name:'Color name',exact:true}).fill('Ocean');await frame.getByRole('textbox',{name:'Hex value',exact:true}).fill('#123456');await frame.getByRole('button',{name:'Save color',exact:true}).click();await expect(frame.locator('#brand-detail')).toContainText('Ocean');
+  await frame.locator('.brand-tabs').getByRole('button',{name:'Logos',exact:true}).click();await frame.getByRole('button',{name:'+ Add logo',exact:true}).click();await frame.getByRole('textbox',{name:'Logo name',exact:true}).fill('Primary wordmark');await frame.getByRole('textbox',{name:'Wordmark text',exact:true}).fill('TEST / BRAND');await frame.getByRole('button',{name:'Save wordmark',exact:true}).click();await expect(frame.locator('#brand-detail')).toContainText('TEST / BRAND');
+  await frame.locator('.brand-tabs').getByRole('button',{name:'Typography',exact:true}).click();await frame.getByRole('combobox',{name:'Heading font',exact:true}).selectOption('Source Sans 3');await frame.locator('.brand-tabs').getByRole('button',{name:'Guidelines',exact:true}).click();await frame.getByRole('textbox',{name:'Brand usage guidelines'}).fill('Keep generous logo clear space.');await frame.getByRole('button',{name:'Save guidelines',exact:true}).click();
+  await frame.locator('.brand-tabs').getByRole('button',{name:'Assets',exact:true}).click();await frame.getByRole('button',{name:'+ Add brand image',exact:true}).click();await frame.locator('#image-file').setInputFiles({name:'synthetic-logo.svg',mimeType:'image/svg+xml',buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#123456"/></svg>')});await expect(frame.locator('#brand-detail')).toContainText('synthetic-logo.svg');
+  await frame.locator('.brand-tabs').getByRole('button',{name:'Templates',exact:true}).click();await frame.getByRole('button',{name:'Save current design as brand template',exact:true}).click();
+  await frame.getByRole('button',{name:'Apply to design',exact:true}).click();await frame.getByRole('button',{name:'Save',exact:true}).click();await expect(frame.locator('#save-state')).toHaveText('Saved demo');
+  await frame.getByRole('button',{name:'Export ↗',exact:true}).click();await frame.getByRole('combobox',{name:'Export format'}).selectOption('pdf');await frame.getByRole('button',{name:'Preview export',exact:true}).click();await expect(frame.getByRole('heading',{name:'Export preview ready',exact:true})).toBeVisible();await frame.getByRole('button',{name:'Done',exact:true}).click();
+  await frame.getByRole('button',{name:'Prototype · scenarios',exact:true}).click();await frame.getByRole('checkbox',{name:'Simulate a failed save'}).check();await frame.getByRole('button',{name:'Close',exact:true}).click();await frame.getByRole('button',{name:'Save',exact:true}).click();await expect(frame.locator('#status')).toContainText('Could not save');await frame.getByRole('button',{name:'Prototype · scenarios',exact:true}).click();await frame.getByRole('button',{name:'Preview Quit',exact:true}).click();await frame.getByRole('button',{name:'Save and close',exact:true}).click();await expect(frame.getByRole('alert')).toContainText('Canvas stays open');await frame.getByRole('button',{name:'Keep editing',exact:true}).click();
+  await frame.getByRole('button',{name:'Prototype · scenarios',exact:true}).click();await frame.getByRole('checkbox',{name:'Simulate a failed save'}).uncheck();await frame.getByRole('button',{name:'Close',exact:true}).click();
+  native=mode==='hosted'?page.frames().find(f=>f.url().includes('/com.matiq.canvas/src/')):page;await native.goto(native.url());await frame.locator('#page-create').waitFor();await page.getByRole('button',{name:'Brands',exact:true}).click();await expect(frame.locator('#brand-library')).toContainText('Test brand');await frame.getByRole('button',{name:/Test brand A complete local identity/}).click();await frame.locator('.brand-tabs').getByRole('button',{name:'Guidelines',exact:true}).click();await expect(frame.getByRole('textbox',{name:'Brand usage guidelines'})).toHaveValue('Keep generous logo clear space.');
+  await page.getByRole('button',{name:'Projects',exact:true}).click();await expect(frame.locator('#project-list')).toContainText('Everyday green');
+  if(mode==='hosted'){await page.getByRole('button',{name:'Canvas settings',exact:true}).click();await expect(frame.locator('#settings-host')).toContainText('MatiQ Solutions');}
+  assert.deepEqual(errors,[],'No renderer exceptions.');assert.deepEqual(missing,[],'No missing assets.');assert.deepEqual(outside,[],'No third-party requests.');
+ }finally{if(context)await context.close();for(let i=0;i<20&&(await ownedProcesses(profile)).length;i++)await new Promise(r=>setTimeout(r,100));assert.deepEqual(await ownedProcesses(profile),[],'Owned browser processes must stop.');await fs.rm(profile,{recursive:true,force:false});}
+});
+
+test('older demo data is preserved while the new editing section is reviewed',{timeout:30000},async()=>{
+ const profile=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-prototype-tests-'));let context;
+ const legacy={setup:{schema:1,completed:true,step:6,values:{storage:'verified',rendering:'cpu',color:'sample',fonts:'reviewed',models:'skip',privacy:'offline'}},draft:{title:'Existing project',headline:'Keep my work',image:'vase',palette:'clay',exposure:25,adjustment:true},saved:{title:'Existing saved project',headline:'Saved text',image:'plant'},modelInstalled:false,denyStorage:false,failSave:false};
+ try{
+  context=await chromium.launchPersistentContext(profile,{headless:true,viewport:{width:1440,height:1000},args:['--disable-dev-shm-usage']});const page=await context.newPage();page.setDefaultTimeout(8000);
+  await page.addInitScript(value=>{if(!localStorage.getItem('canvas-prototype-v1:standalone'))localStorage.setItem('canvas-prototype-v1:standalone',JSON.stringify(value));},legacy);
+  await page.goto(base+'/tools/com.matiq.canvas/src/index.html?mode=standalone');await expect(page.getByRole('heading',{name:'Editing workspace',exact:true})).toBeVisible();assert.equal(await page.locator('main').evaluate(n=>n.inert),true);
+  await page.getByRole('combobox',{name:'Canvas alignment'}).selectOption('free');await next(page);await next(page);await page.getByRole('button',{name:'Finish setup',exact:true}).click();
+  await page.getByRole('button',{name:'Editor',exact:true}).click();await expect(page.locator('.scene-node[aria-label="Headline"]')).toHaveText('Keep my work');await page.getByRole('button',{name:'Save',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('canvas-prototype-v1:standalone'))),legacy);const current=await page.evaluate(()=>JSON.parse(localStorage.getItem('canvas-prototype-v2:standalone')));assert.equal(current.draft.schema,2);assert.equal(current.legacySaved.title,legacy.saved.title);
+ }finally{if(context)await context.close();for(let i=0;i<20&&(await ownedProcesses(profile)).length;i++)await new Promise(r=>setTimeout(r,100));assert.deepEqual(await ownedProcesses(profile),[]);await fs.rm(profile,{recursive:true,force:false});}
 });

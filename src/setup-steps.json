@@ -66,6 +66,23 @@
     ]
   },
   {
+    "id": "editing",
+    "kind": "choice",
+    "title": "Editing workspace",
+    "body": "Choose the starting canvas behavior. You can change tools, zoom and layer controls while you work. Brands and imported assets stay local.",
+    "label": "Canvas alignment",
+    "options": [
+      [
+        "snap",
+        "Snap moved objects to a 10 px grid"
+      ],
+      [
+        "free",
+        "Move objects freely"
+      ]
+    ]
+  },
+  {
     "id": "privacy",
     "kind": "choice",
     "title": "Privacy and updates",

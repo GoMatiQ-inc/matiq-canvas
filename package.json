@@ -18,7 +18,8 @@
     "tool:validate": "matiq-tool validate",
     "tool:pack": "matiq-tool pack --output tool.mqt",
     "tool:pack-app": "matiq-tool pack-app",
-    "test:prototype": "node --test test/prototype.test.cjs"
+    "test:prototype": "node --test test/prototype.test.cjs",
+    "test:model": "node --test test/model.test.mjs"
   },
   "dependencies": {
     "@matiq-solutions/runtime": "https://github.com/GoMatiQ-inc/matiq-solutions/releases/download/sdk-v0.1.7/matiq-solutions-runtime-0.1.7.tgz",
