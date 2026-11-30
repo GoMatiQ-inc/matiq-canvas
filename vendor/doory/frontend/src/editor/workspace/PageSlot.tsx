@@ -5,7 +5,6 @@ import type { DocPage } from '@/types/document'
 import { useEditor, useEditorState } from '../context'
 import { gradientCss } from '../engine/objects/fills'
 import { backgroundToFill } from '../engine/objects/background'
-import { DurationChip } from '../presenter/DurationChip'
 import { t } from '../strings'
 import { IconButton } from '../ui/Button'
 import { Skeleton } from '../ui/Skeleton'
@@ -105,7 +104,6 @@ export const PageSlot = memo(function PageSlot({ page, index, total, width, heig
             </button>
           )}
           <PageSizeChip pageId={page.id} number={index + 1} />
-          <DurationChip pageId={page.id} className={styles.time} />
         </div>
         {readOnly ? null : (
           <div className={styles.actions}>

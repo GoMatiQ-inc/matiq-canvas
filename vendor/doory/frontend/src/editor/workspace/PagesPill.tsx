@@ -1,10 +1,7 @@
-import { ChevronLeft, ChevronRight, Clapperboard, LayoutGrid, Plus, StickyNote } from 'lucide-react'
+import { ChevronLeft, ChevronRight, LayoutGrid, Plus } from 'lucide-react'
 import { useEditor, useEditorState } from '../context'
-import { toggleNotes, useNotesOpen } from '../panels/notesVisibility'
 import { t } from '../strings'
 import { Tooltip } from '../ui/Tooltip'
-import { LazyTimelineHost } from './TimelineLoader'
-import { toggleTimeline, useTimelineView } from './timelineVisibility'
 import styles from './Floating.module.css'
 
 interface PagesPillProps {
@@ -18,8 +15,6 @@ export function PagesPill({ stripOpen, onToggleStrip }: PagesPillProps) {
   const doc = useEditorState((s) => s.doc)
   const activeId = useEditorState((s) => s.activePageId)
   const readOnly = useEditorState((s) => s.readOnly)
-  const notesOpen = useNotesOpen()
-  const timelineOpen = useTimelineView().open
   const index = Math.max(0, doc.pages.findIndex((p) => p.id === activeId))
   return (
     <div className={styles.pages} role="group" aria-label={t.pagesPill.group} data-testid="ed-pages-pill">
@@ -39,16 +34,6 @@ export function PagesPill({ stripOpen, onToggleStrip }: PagesPillProps) {
       <Tooltip label={t.statusBar.next} shortcut="PageDown" side="top" disabled={index >= doc.pages.length - 1}>
         <button type="button" className={styles.zoomBtn} aria-label={t.statusBar.next} disabled={index >= doc.pages.length - 1} onClick={() => editor.pages.activate(doc.pages[index + 1].id)}>
           <ChevronRight size={14} aria-hidden="true" />
-        </button>
-      </Tooltip>
-      <Tooltip label={t.notes.title} shortcut="Shift+N" side="top">
-        <button type="button" className={`${styles.zoomBtn} ${styles.roomy}`} aria-label={t.notes.title} aria-pressed={notesOpen} data-testid="ed-notes-toggle" onClick={() => toggleNotes(editor)}>
-          <StickyNote size={14} aria-hidden="true" />
-        </button>
-      </Tooltip>
-      <Tooltip label={timelineOpen ? t.animation.timeline.hide : t.animation.timeline.show} shortcut="Shift+T" side="top">
-        <button type="button" className={`${styles.zoomBtn} ${styles.roomy}`} aria-label={timelineOpen ? t.animation.timeline.hide : t.animation.timeline.show} aria-pressed={timelineOpen} data-testid="ed-timeline-toggle" onPointerEnter={() => void LazyTimelineHost.preload()} onFocus={() => void LazyTimelineHost.preload()} onClick={() => toggleTimeline(editor)}>
-          <Clapperboard size={14} aria-hidden="true" />
         </button>
       </Tooltip>
       {readOnly ? null : (
