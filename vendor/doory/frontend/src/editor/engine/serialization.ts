@@ -27,6 +27,8 @@ import { t } from '../strings'
 export const EXTRA_PROPS: readonly string[] = [
   /** Stable identity (layers panel, comments, undo diffing). */
   'id',
+  'canvasPhoto',
+  'canvasComponent',
   /** User-editable layer name. */
   'name',
   /** Position lock. */

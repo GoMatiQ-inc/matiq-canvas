@@ -215,5 +215,15 @@ export function mountEditor({workspaceId='page-editor',state,mutate,commit,save,
  async function paste(){if(!clipboard?.length)throw Error('Copy objects in Canvas before pasting.');await edit('Paste objects',()=>{const source={objects:clone(clipboard)},ids=source.objects.filter(n=>!n.parent||!source.objects.some(p=>p.id===n.parent)).map(n=>n.id),copies=duplicateObjects(source,ids);page().objects.push(...source.objects.filter(n=>!clipboard.some(c=>c.id===n.id)));state.selection=copies;});}
  $('#viewport').oncontextmenu=e=>{e.preventDefault();const target=selectedAt(point(e));if(target&&!state.selection.includes(target.id))select([target.id]);const root=openDialog('Object actions');for(const [name,fn] of [['Copy',copy],['Paste',paste],['Duplicate',duplicate],['Bring forward',()=>reorder(1)],['Send backward',()=>reorder(-1)],['Delete',remove],['Arrange',arrangeDialog]])root.append(button(name,()=>{closeDialog();return fn();}));actions(root,button('Close',closeDialog));};
  new ResizeObserver(()=>{if(!$('#'+workspaceId).hidden&&state.doc)renderScene();}).observe($('#viewport'));
- return {render,renderScene,panel,select,setTool,activeImage,page,addText,showAdjustments};
+ return {render,renderScene,panel,select,setTool,activeImage,page,addText,showAdjustments,
+ async previewImage(node=activeImage()){
+  if(!node)throw Error('Select an image before applying its Photo preview.');
+  const w=Math.round(node.crop?.w||node.nativeWidth||500),h=Math.round(node.crop?.h||node.nativeHeight||650);
+  if(w<1||h<1||w*h>4_000_000)throw Error('Use an image up to 4 megapixels for this prototype preview. Your original and edits remain open.');
+  const svg=imageSvg(node);svg.setAttribute('xmlns','http://www.w3.org/2000/svg');svg.setAttribute('width',w);svg.setAttribute('height',h);
+  const image=new Image();image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(svg));await image.decode();
+  const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');ctx.filter=filterFor(node);ctx.globalAlpha=node.visible===false?0:(node.opacity??100)/100;ctx.drawImage(image,0,0,w,h);
+  const blob=await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(Error('The photo preview could not be rendered. Keep editing and retry.')),'image/png'));
+  return {blob,width:w,height:h};
+ }};
 }
