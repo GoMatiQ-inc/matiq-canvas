@@ -124,11 +124,11 @@ export class LocalRepository {
   }
 
   /** Deletes the design and any uploaded image that no other local design still uses. */
-  async deleteDesign(id: string): Promise<void> {
+  async deleteDesign(id: string, { keepAssets = false }: { keepAssets?: boolean } = {}): Promise<void> {
     const store = await this.store()
     const design = await store.getDesign(id)
     await store.deleteDesign(id)
-    if (design) await this.deleteAssetsIfUnused(collectLocalAssetIds(design.document))
+    if (design && !keepAssets) await this.deleteAssetsIfUnused(collectLocalAssetIds(design.document))
   }
 
   /** Removes the given assets unless a remaining local design still references them. */

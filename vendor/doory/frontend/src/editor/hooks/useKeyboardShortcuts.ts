@@ -24,7 +24,7 @@ export function useKeyboardShortcuts(engine: EditorEngine, rootRef: RefObject<HT
     const onKeyDown = (e: KeyboardEvent): void => {
       const root = rootRef.current
       const target = e.target as HTMLElement | null
-      if (!root || !target) return
+      if (!root || !target || root.closest('[hidden],[inert]')) return
       const inside = root.contains(target) || target === document.body || target === document.documentElement
       if (!inside || e.defaultPrevented || engine.state.ui.dialog) return
       const fabricText = target.dataset?.fabric === 'textarea'
@@ -76,7 +76,7 @@ export function useClipboardEvents(engine: EditorEngine, rootRef: RefObject<HTML
     const applicable = (e: Event): boolean => {
       const root = rootRef.current
       const target = e.target as HTMLElement | null
-      if (!root || !target || engine.state.ui.dialog || engine.state.selection.editing) return false
+      if (!root || !target || root.closest('[hidden],[inert]') || engine.state.ui.dialog || engine.state.selection.editing) return false
       if (!(root.contains(target) || target === document.body)) return false
       return !isEditableTarget(target)
     }

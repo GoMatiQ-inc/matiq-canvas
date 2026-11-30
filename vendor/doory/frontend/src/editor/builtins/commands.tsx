@@ -79,10 +79,11 @@ export function registerBuiltinCommands(): void {
     label: t.cmd.fileExportProject,
     group: t.cmdGroup.file,
     icon: <Archive size={18} />,
-    enabled: ({ editor, state }) => state.mode === 'guest' && !!editor.adapter.exportProject,
+    enabled: ({ editor, state }) => !state.readOnly && !!editor.adapter.exportProject,
     run: async (e) => {
       try {
         await e.persistence.saveNow()
+        if (e.persistence.isDirty() || e.state.save.status === 'error') throw new Error('Save this design successfully before exporting a backup.')
         const project = await e.adapter.exportProject?.()
         if (!project) return
         downloadBlob(project.blob, project.filename)
