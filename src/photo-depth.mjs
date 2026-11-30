@@ -1,3 +1,4 @@
+import {photoIcon} from './photo-icons.mjs';
 import {toolGroups,photoTools,photoTool,toolFields,workflowFields,filterFamilies,filterFields} from './photo-tools.mjs';
 import {clone,uid,object} from './model.mjs';
 import {selectionMask,combineCoverage} from './editing.mjs';
@@ -21,7 +22,7 @@ export function mountPhotoDepth(api){
   const toolbar=$('#toolbar');toolbar.replaceChildren();toolbar.setAttribute('aria-label','Editing tools');toolbar.setAttribute('aria-description','69 tools organized into families');
   for(const group of toolGroups){const active=group[2].some(t=>t[0]===state.tool),remembered=preferences().groups?.[group[0]],id=active?state.tool:group[2].some(t=>t[0]===remembered)?remembered:group[2][0][0],tool=photoTool(id),slot=el('div',undefined,'photo-tool-slot');
    const main=button('',()=>choose(id));main.setAttribute('aria-label',tool.label+' ('+group[1]+')');main.title=tool.label+' · '+group[1]+(group[2].length>1?' · right-click for variants':'');main.classList.toggle('active',active);main.setAttribute('aria-pressed',String(active));
-   const icon=svgNode('svg',{viewBox:'0 0 24 24'}),path=legacyTools.find(t=>t[0]===id)?.[3]||legacyTools.find(t=>t[0]===group[2][0][0])?.[3]||'M4 4H20V20H4ZM8 8L16 16M16 8L8 16';icon.append(svgNode('path',{d:path}));main.append(icon);main.oncontextmenu=e=>{e.preventDefault();pickGroup(group,slot);};slot.append(main);
+   const icon=svgNode('svg',{viewBox:'0 0 24 24'}),path=photoIcon(tool);icon.append(svgNode('path',{d:path}));main.append(icon);main.oncontextmenu=e=>{e.preventDefault();pickGroup(group,slot);};slot.append(main);
    if(group[2].length>1){const arrow=button('▾',()=>pickGroup(group,slot),'photo-tool-arrow');arrow.setAttribute('aria-label',group[0]+' tool variants');slot.append(arrow);}toolbar.append(slot);
   }
   const all=button('•••',allTools);all.setAttribute('aria-label','All Photo tools (69)');toolbar.append(all);
