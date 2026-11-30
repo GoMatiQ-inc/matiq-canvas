@@ -1,3 +1,5 @@
 MatiQ Solutions is published by MatiQ Inc. MatiQ names and wordmarks remain MatiQ Inc trademarks. Third-party dependencies retain their own licenses.
 
 Canvas is published by MatiQ Inc. This repository contains the Canvas Phase 0 research and design proposal. The approved MatiQ Solutions license and attribution are retained unchanged above. Third-party specifications, algorithms, libraries, models, fonts and assets remain subject to their respective licenses.
+
+Renderer geometry includes adaptations of VectorCraft snapping and PhotoCraft selection combination by the ArtCraft Team and contributors, under their MIT licenses. Exact revisions and source paths are documented in docs/reuse.md; original license texts are retained in licenses/. These components retain their MIT license.

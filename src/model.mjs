@@ -65,3 +65,14 @@ export function filterFor(node){
  }
  return `brightness(${2**(exposure/100)}) saturate(${Math.max(0,saturation)}%) contrast(${Math.max(0,contrast)}%) blur(${blur}px) grayscale(${Math.min(1,gray)}) sepia(${Math.min(1,warm)}) hue-rotate(${hue}deg)`;
 }
+
+export function transformGroup(page,group,original,before){
+ const ids=descendants(page,[group.id]),a=-(original.rotation||0)*Math.PI/180,b=(group.rotation||0)*Math.PI/180,sx=group.w/original.w,sy=group.h/original.h;
+ for(const n of page.objects)if(n.id!==group.id&&ids.has(n.id)){
+  const old=before.objects.find(o=>o.id===n.id);if(!old)continue;
+  const dx=old.x+old.w/2-original.x-original.w/2,dy=old.y+old.h/2-original.y-original.h/2,lx=(dx*Math.cos(a)-dy*Math.sin(a))*sx,ly=(dx*Math.sin(a)+dy*Math.cos(a))*sy;
+  n.w=old.w*sx;n.h=old.h*sy;n.x=group.x+group.w/2+lx*Math.cos(b)-ly*Math.sin(b)-n.w/2;n.y=group.y+group.h/2+lx*Math.sin(b)+ly*Math.cos(b)-n.h/2;
+  n.rotation=(old.rotation||0)+(group.rotation||0)-(original.rotation||0);if(n.type==='text')n.size=old.size*sx;
+ }
+ if(group.layout?.direction&&group.layout.direction!=='none')layoutGroup(page,group);
+}

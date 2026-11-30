@@ -4,7 +4,8 @@
   "name": "Canvas",
   "workspace": "src/index.html",
   "roots": [
-    "src"
+    "src",
+    "licenses"
   ],
   "bridge": "prototype/bridge.js",
   "overrides": {},

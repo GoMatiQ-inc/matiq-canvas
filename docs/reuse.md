@@ -1,0 +1,52 @@
+# Video and repository reuse review — 2026-11-30
+
+The three supplied videos were reviewed using their creator descriptions, chapters and full available transcripts. Repository code and license files were inspected separately. Video statements and upstream test counts are not Canvas qualification evidence.
+
+## Sources and pinned revisions
+
+| Video | Actual source | Inspected revision | Finding |
+|---|---|---|---|
+| [Code Bear: ArtCraft](https://www.youtube.com/watch?v=T0rgndq5w_o) | [PhotoCraft](https://github.com/storytold/photocraft) | `6c28867ac04c8fd88c8b3b09039f18c5ba63b18f` | Layered Rust image editor; separate engine, algorithms, compositor and format crates. |
+| Same video | [VectorCraft](https://github.com/storytold/vectorcraft) | `35aafebd0e16334608aef814e081086a9156f649` | Rust vector tools and independent geometry, including snapping. |
+| Same video | [DesignCraft](https://github.com/storytold/designcraft) | `f038b2c0c31f5f0e8532f8d70d6b4ad8ca3d0911` | Page composition, typography, prepress and format candidates. |
+| [Akash Ingole: REA recreation](https://www.youtube.com/watch?v=YmXykjyFz2A) | [REA](https://github.com/morluto/rea) | `4b19f283d349cfa32589122635a084e9d87067f4` | Investigation tooling, not a reusable Canva editor. The creator describes the result as a static look-alike and supplies no generated-editor repository link in the description. |
+| [Kru Mark: Doory first look](https://www.youtube.com/watch?v=c_3Uft3-5Qw) | [Doory](https://github.com/shaongitbd/doory) | `a05f1a86ecf8b7769b6329387f071b3ca988e126` | React/Fabric design editor with Django account/server features. Useful interaction and implementation reference. |
+
+## Reused in this renderer revision
+
+`src/editing.mjs` adapts these small, UI-independent algorithms under the upstream MIT option:
+
+- VectorCraft [`crates/geom/src/snap.rs`](https://github.com/storytold/vectorcraft/blob/35aafebd0e16334608aef814e081086a9156f649/crates/geom/src/snap.rs): nearest target inside a tolerance. Canvas adds page/object edge and center candidates and on-canvas guides. Tolerance remains constant in screen pixels as zoom changes; selected descendants are excluded from targets.
+- PhotoCraft [`crates/algo/src/selection/combine_mask.rs`](https://github.com/storytold/photocraft/blob/6c28867ac04c8fd88c8b3b09039f18c5ba63b18f/crates/algo/src/selection/combine_mask.rs): Replace/Add/Subtract/Intersect coverage rules. Canvas uses bounded dense masks for the renderer prototype and clips paint/retouch strokes with them. This does not port PhotoCraft's sparse tile implementation, antialiasing or native compositor.
+
+Original MIT texts remain in `licenses/photocraft-MIT.txt` and `licenses/vectorcraft-MIT.txt`; NOTICE records the reuse. These files are included in both generated review exports and the standalone package file inventory. The root MatiQ No-Sale License remains unchanged. Upstream components retain their original MIT permissions; MatiQ's restrictions describe MatiQ's own software, not a relicensing of those components.
+
+Doory code has **not** been copied. Its [GPG-signed Attribution Assurance License](https://github.com/shaongitbd/doory/blob/a05f1a86ecf8b7769b6329387f071b3ca988e126/LICENSE) requires retaining that signed text and prominent author identification each launch for binary redistribution. A future adoption must meet those conditions. Its underlying MIT Fabric dependency is a separate reuse option, not an excuse to remove Doory attribution from copied Doory code.
+
+## What the demos change in Canvas
+
+Doory's `frontend/src/editor/engine/snapping.ts`, `crop.ts`, `panels/brandOps.ts` and `frontend/package.json` were inspected. They support a contextual editing workflow, smart guides, direct object controls and brand operations. Canvas keeps its own renderer and the qualified Electron SDK; adding React, Fabric, Django, accounts and a server wholesale would replace the agreed stack and local-only model.
+
+The revised prototype adds contextual text/color/style controls, underline/case, text on a curved path, flip/shadow, arrange/distribute, internal copy/cut/paste/select-all, right-click actions and space-to-pan. Rotated hit tests and resize anchors are calculated in object coordinates. Groups transform their descendants together. Image selections use actual rectangle, ellipse or lasso geometry with replace/add/subtract/intersection and selection-clipped painting. Brand typography supports explicit local font import with a recorded license/source and browser-local reload.
+
+The REA video reinforces the need to test behavior behind the interface. Its tooling is not installed or shipped in Canvas; no proprietary application code, icons or UI assets were copied.
+
+## Native reuse candidates after explicit design approval
+
+| Required capability | Source seam to evaluate | Required proof before claiming support |
+|---|---|---|
+| Float, tiled non-destructive compositing, masks and blend modes | PhotoCraft `crates/color`, `raster`, `doc`, `compose`; `craft-cms` | W3C formulas, PSD composite diffs, float64 CPU/GPU comparison, ICC/lcms2 comparisons. |
+| Clone, healing, filters, selections and single-image RAW | PhotoCraft `crates/algo`, `engine-paint`, `raw`; pinned craft-develop dependencies | Selection/brush pixel oracles, published algorithm fixtures, redistribution/licensing audit of the complete dependency closure. |
+| PSD/PSB and common raster import/export | PhotoCraft `crates/io` and its pinned `craft-psd`/codec dependencies | Redistributable real-file corpus, importer fuzzing, roundtrip/composite comparisons, memory bounds and malformed-file rejection. |
+| Vector paths and SVG | VectorCraft geometry/path operations; compare resvg/usvg as planned | resvg reference renders, transform and text preservation, SVG input limits. |
+| Text, print and PDF/X-4 | DesignCraft text/compose/pdf and pinned craft-pdf/prepress dependencies | Unicode/HarfBuzz conformance; veraPDF plus Ghostscript/pdfium comparisons; ICC output intent, bleed and crop marks. |
+| Components/constraints/brand links | Canvas document model; Doory reference only | Master/instance override propagation, nested constraints, source-preserving undo and migrations. |
+| Local ML | Existing brief's SAM 2, LaMa, Real-ESRGAN and Depth Anything candidates | Weight-specific license check, explicit install/size choice, cancellation, CPU fallback and offline validation. No weights installed by this prototype. |
+
+PhotoCraft's engine facade now re-exports engine-core, engine-paint and engine-vector. The inspected algo crate is egui-free but depends on several other crates; the io crate has an explicitly experimental editable-PDF feature. These are integration candidates, not drop-in guarantees. Source inspection does not establish a stable API, security, performance, complete license closure or cross-platform correctness. Do not import the ArtCraft UI, updater, account/network facilities or agent/MCP features into Canvas.
+
+## Scope and evidence
+
+Full v1 means design documents plus non-destructive image editing, including single-image RAW, brand management and the requested interop/print workflows. Video, animation, photo-library/batch-RAW workflows, cloud collaboration, hosted accounts and server services remain outside the supplied brief. These videos do not silently expand that scope.
+
+See [capabilities.md](capabilities.md) for the actual implementation boundary and [phase-0-qualification.md](phase-0-qualification.md) for native oracles. Native production implementation still requires explicit design approval.

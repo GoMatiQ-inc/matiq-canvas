@@ -7,6 +7,8 @@ Local design documents with non-destructive image editing, planned as one implem
 - [Evidence, ranking and source ledger](docs/phase-0-evidence.md)
 - [Architecture and project decisions](docs/phase-0-design.md)
 - [Qualification and delivery gates](docs/phase-0-qualification.md)
+- [Video/repository inspection and actual reuse](docs/reuse.md)
+- [Complete capability contract and remaining work](docs/capabilities.md)
 
 The desktop integration targets the current [MatiQ Solutions SDK 0.1.7](https://github.com/GoMatiQ-inc/matiq-solutions/blob/main/packages/sdk/README.md). This is separate from the Go MatiQ platform feature SDK. The Electron shell remains the host; a Rust image engine is proposed behind its existing adapter.
 
@@ -45,3 +47,5 @@ Tests use isolated temporary browser profiles with finite timeouts and verify th
 Content-aware fill records a reversible simulated request. Healing, sharpening, RAW development, color adjustments and mask compositing are browser approximations or explicit native-operation simulations, not qualified algorithms. Imported prototype images are limited to 1.5 MB for browser storage. Components create editable instances; synchronized master/override propagation is not implemented. Auto-layout is a small row/column subset; it is not full CSS Flexbox conformance. RAW/PSD/PDF decoding, profile-correct compositing, native files and model inference remain behind the design-approval gate. No recording is part of Canvas.
 
 Prototype v2 reads prior demo data without overwriting the earlier preview’s storage key. It migrates editable document content, retains legacy draft/save copies, and asks only for the newly introduced editing preference when prior setup was complete. Run `npm run test:model` for geometry, grouping/locks, resizing, migration and brand behavior; `npm run test:prototype` exercises both shells plus browser-state migration.
+
+The repository-reuse revision adds smart snapping guides, contextual editing controls, accurate rotated geometry, grouped transforms, internal clipboard/context actions, text-on-path preview, bounded image-selection coverage with clipped painting, and explicit local brand-font import. `src/editing.mjs` includes attributed MIT adaptations from VectorCraft and PhotoCraft; upstream notices are packaged with both review forms. Local font files are limited to 2 MB and selection previews to 4 megapixels.
