@@ -12,3 +12,5 @@
 #page-photo:not([hidden]){display:flex;flex-direction:column;overflow:hidden}#page-photo .context-bar{display:grid;grid-template-columns:minmax(150px,220px) minmax(0,1fr);padding:5px 8px}#page-photo .context-bar>.actions{display:none}#page-photo .breadcrumbs{flex-wrap:wrap;gap:4px}#page-photo #tool-options{min-width:0}#page-photo .toolbar .photo-tool-slot{flex:0 0 32px;width:34px}#page-photo .toolbar .photo-tool-arrow{height:12px;width:12px;display:block;padding:0;right:-3px;bottom:0}#page-photo .stage-column{min-height:0}#page-photo .photo-depth-menu{flex-shrink:0}
 
 .canvas-design-menu{position:relative}.canvas-design-popover{position:absolute;top:calc(100% + 5px);right:0;z-index:50;min-width:180px;display:grid;gap:3px;padding:5px;background:white;border:1px solid var(--rule);box-shadow:0 5px 16px #0002;border-radius:5px}.canvas-design-popover button{text-align:left}
+
+#page-photo .editor-layout{grid-template-columns:62px minmax(250px,1fr) 255px}#page-photo .toolbar{scrollbar-gutter:stable;align-items:flex-start}#page-photo .toolbar .photo-tool-arrow{right:0}
