@@ -167,3 +167,18 @@ their adjustment-layer scope. Pixel checks cover two imported layers, focus
 changes, checkpoint reopening and visible failure for missing targets. Historical
 strokes without a saved target retain the existing fallback behavior; their
 original target cannot be reconstructed from a later selection.
+
+## Moving created pixel layers
+
+Select a created pixel layer in Layers, choose Move, then drag or use arrow keys
+(Shift moves ten pixels). Locks refuse movement; undo/redo retain the same stroke
+history. Each translation is recorded at its stroke position, then replayed using
+the native nearest-neighbor affine transform after those strokes. This moves
+existing pixels without resampling old clone/heal source coordinates. Later
+painting and erasing occur at their new document coordinates. Renderer placement
+uses the same event ordering; native Apply remains the final pixel result.
+
+Tests cover interleaved paint/move/erase, clone sampling, empty layers, repeated
+moves, invalid event ordering, exact native/PSD reopening and the connected
+drag/nudge/lock/undo UI. This does not yet expose movement for imported native
+layers or transform/warp controls.

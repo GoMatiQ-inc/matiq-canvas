@@ -1,7 +1,13 @@
 const assert=require('node:assert/strict');
 async function vectorJourney(page){
  const choose=async name=>{await page.locator('.photo-depth-menu').getByRole('button',{name:'All tools',exact:true}).click();await page.locator('#dialog-content').getByRole('button',{name,exact:true}).click();};
- await choose('Rectangle');const box=await page.locator('#artboard').boundingBox();
+ const box=await page.locator('#artboard').boundingBox();await choose('Move');
+ await page.mouse.move(box.x+40,box.y+40);await page.mouse.down();await page.mouse.move(box.x+48,box.y+44,{steps:4});await page.mouse.up();await page.waitForFunction(()=>window.canvasDesktop.photo.editor.activeImage().pixelLayers[0].moves?.[0]?.dx===8);
+ await page.keyboard.press('ArrowRight');await page.waitForFunction(()=>window.canvasDesktop.photo.editor.activeImage().pixelLayers[0].moves?.length===2);
+ const pixelMoves=await page.evaluate(()=>structuredClone(window.canvasDesktop.photo.editor.activeImage().pixelLayers[0].moves));assert.equal(pixelMoves[0].dy,4);assert.equal(pixelMoves[1].dx,1);
+ await page.keyboard.press('Control+z');await page.waitForFunction(()=>window.canvasDesktop.photo.editor.activeImage().pixelLayers[0].moves.length===1);await page.keyboard.press('Control+Shift+z');await page.waitForFunction(()=>window.canvasDesktop.photo.editor.activeImage().pixelLayers[0].moves.length===2);
+ await page.locator('[data-panel=layers]').click();const pixelName=await page.evaluate(()=>window.canvasDesktop.photo.editor.activeImage().pixelLayers[0].name);await page.getByRole('button',{name:'Lock '+pixelName,exact:true}).click();await page.keyboard.press('ArrowRight');assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.editor.activeImage().pixelLayers[0].moves.length),2);await page.getByRole('button',{name:'Unlock '+pixelName,exact:true}).click();
+ await choose('Rectangle');
  await page.mouse.move(box.x+16,box.y+16);await page.mouse.down();await page.mouse.move(box.x+48,box.y+48,{steps:4});await page.mouse.up();
  await page.waitForFunction(()=>window.canvasDesktop.photo.editor.activeImage().vectorLayers?.length===1);
  const before=await page.evaluate(()=>structuredClone(window.canvasDesktop.photo.editor.activeImage().vectorLayers[0]));

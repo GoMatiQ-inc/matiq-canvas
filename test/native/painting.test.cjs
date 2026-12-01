@@ -103,3 +103,14 @@ test('Imported mask strokes retain their original layers after focus changes',{t
  const both=await renderer.render({id:'mask-both-layers',graph:{...graph,mask:[mask,{...mask,nativeLayer:base.id}]}});assert.equal(pixel(both)[3],0);
  await assert.rejects(renderer.render({id:'mask-missing-target',graph:{...graph,mask:[{...mask,nativeLayer:999999}]}}),/retained imported layer/);
 }));
+
+test('Pixel moves preserve stroke chronology, erasing and exact checkpoints',{timeout:30000},()=>fixture(async({renderer,source,engine,store})=>{
+ const red=stroke('pencil',{points:[{x:16,y:20}],size:8}),blue=stroke('pencil',{points:[{x:16,y:20}],size:8,color:'#0000ff'}),layer={id:'moving',name:'Moving pixels',strokes:[red,blue],moves:[{after:1,dx:16,dy:0}]},graph={source,pixelLayers:[layer]},result=await renderer.render({id:'move-between-strokes',graph});
+ assert.deepEqual(pixel(result,32,20),[255,0,0,255]);assert.deepEqual(pixel(result,16,20),[0,0,255,255]);assert.deepEqual(pixel(result,4,4),[64,128,96,255]);
+ const record=await store.read('graphs',result.nativeProject.id);assert.deepEqual(record.graph,graph);await engine.request('doc.open',{path:record.checkpoint});assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,result.base64);const psd=path.join(path.dirname(record.checkpoint),'moved-pixels.psd');await engine.request('doc.save',{path:psd,format:'psd'});await engine.request('doc.close');await engine.request('doc.open',{path:psd});assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,result.base64);await engine.request('doc.close');
+ const erased=await renderer.render({id:'erase-after-move',graph:{source,pixelLayers:[{...layer,strokes:[red,stroke('erase',{points:[{x:32,y:20}],size:8})]}]}});assert.deepEqual(pixel(erased,32,20),[64,128,96,255]);
+ const cloned=await renderer.render({id:'clone-before-move',graph:{source,pixelLayers:[{...layer,strokes:[red,stroke('clone',{points:[{x:40,y:20}],size:8,source:{x:16,y:20},settings:{hardness:100,sample:'current layer'}})],moves:[{after:2,dx:8,dy:0}]}]}});assert.deepEqual(pixel(cloned,48,20),[255,0,0,255]);assert.deepEqual(pixel(cloned,40,20),[64,128,96,255]);
+ const blank=await renderer.render({id:'move-empty',graph:{source,pixelLayers:[{...layer,strokes:[red,stroke('erase',{points:[{x:16,y:20}],size:16})],moves:[{after:2,dx:8,dy:4}]}]}});assert.deepEqual(pixel(blank,24,24),[64,128,96,255]);
+ const back=await renderer.render({id:'move-back',graph:{source,pixelLayers:[{...layer,moves:[...layer.moves,{after:2,dx:-8,dy:4}]}]}});assert.deepEqual(pixel(back,24,24),[255,0,0,255]);assert.deepEqual(pixel(back,8,24),[0,0,255,255]);
+ for(const moves of [[{after:3,dx:1,dy:0}],[{after:1,dx:NaN,dy:0}],[{after:2,dx:1,dy:0},{after:1,dx:1,dy:0}]])await assert.rejects(renderer.render({id:'invalid-move',graph:{source,pixelLayers:[{...layer,moves}]}}),/pixel layer move/);
+}));
