@@ -25,6 +25,7 @@ function validateGraph(graph){
   const seen=new Set();for(const action of graph.nativeEdits){
    if(['paint','mask'].includes(action.kind)){const key=action.kind+':'+action.id,stroke=(action.kind==='paint'?graph.strokes:graph.mask)?.find(stroke=>stroke.id===action.id);if(typeof action.id!=='string'||!stroke||seen.has(key)||!(stroke.nativeLayer==='base'||Number.isSafeInteger(stroke.nativeLayer)))throw Error('Restore each imported edit stroke and its original layer exactly once.');seen.add(key);}
    else if(action.kind==='transform'){if(!(action.layer==='base'||Number.isSafeInteger(action.layer)))throw Error('Choose a retained layer for the imported transform.');try{transformParams(action);}catch(error){throw Error('Invalid imported transform: '+error.message);}}
+   else if(action.kind==='delete'){if(!Number.isSafeInteger(action.layer))throw Error('Choose a retained imported layer to delete.');}
    else if(action.kind==='props'){const patch=action.patch;if(!Number.isSafeInteger(action.layer)||!patch||Object.entries(patch).some(([key,value])=>key==='opacity'?typeof value!=='number'||!Number.isFinite(value)||value<0||value>1:!['visible','locked'].includes(key)||typeof value!=='boolean'))throw Error('Use valid visibility, opacity or lock values for the imported edit.');}
    else throw Error('Restore a supported imported edit action.');
   }
@@ -94,8 +95,14 @@ class GraphRenderer{
     if(action.kind==='paint')await paintPixels(baseLayer,[graph.strokes.find(stroke=>stroke.id===action.id)]);
     else if(action.kind==='mask'){if(graph.maskEnabled!==false)await paintMask(baseLayer,[graph.mask.find(stroke=>stroke.id===action.id)],true);}
     else{const layer=resolveLayer(action.layer==='base'?baseLayer:action.layer);if(action.layer!=='base'&&(!imported||!nativeLayers(imported.layers).some(item=>item.id===action.layer)))throw Error('Restore the retained native layer for this imported edit.');
-     await clearSelection();await execute('layer.select',{layer});
-     if(action.kind==='props')await execute('layer.setProps',{layer,...action.patch});
+     await clearSelection();if(action.kind!=='delete')await execute('layer.select',{layer});
+     if(action.kind==='delete'){
+      const doc=await this.engine.request('doc.inspect'),target=nativeLayers(doc.layers).find(item=>item.id===layer);if(!target)throw Error('Restore the retained layer before deleting it; it may already be deleted.');
+      const subtree=nativeLayers([target]),states=await this.engine.request('canvas.layerStates');for(const item of subtree)if(states.find(state=>state.id===item.id)?.locked)throw Error('Unlock '+item.name+' before deleting it.');
+      if(doc.layers.length===1&&doc.layers[0].id===layer)await execute('layer.new.layer',{name:'Empty image'});
+      await execute('layer.delete',{layer});const ids=new Set(subtree.map(item=>item.id));for(const [key,id]of layerIds)if(ids.has(resolveLayer(id)))layerIds.delete(key);
+      if(ids.has(baseLayer)){baseLayer=(await this.engine.request('doc.inspect')).activeLayer;layerIds.set('base',baseLayer);}
+     }else if(action.kind==='props')await execute('layer.setProps',{layer,...action.patch});
      else await transformLayer(layer,action);
     }
    }
