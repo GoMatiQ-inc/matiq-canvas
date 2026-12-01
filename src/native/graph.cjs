@@ -48,6 +48,26 @@ function validateGraph(graph){
 }
 class GraphRenderer{
  constructor({engine,root,store,fontRoot=path.resolve(__dirname,'../../vendor/designcraft/assets/fonts')}){this.engine=engine;this.root=root;this.store=store;this.fonts=new NativeFonts({engine,root,resources:fontRoot});}
+ async prepareSelection({width,height,shape,settings={},existingSource}){
+  for(const [key,value]of Object.entries({width,height}))if(!Number.isInteger(value)||value<1||value>4096)throw Error('Use a selection '+key+' from 1 to 4096 pixels.');if(width*height>16_000_000)throw Error('Use selection coverage up to 16 megapixels. The original remains retained.');
+  if(!shape||!['rect','ellipse','lasso'].includes(shape.kind))throw Error('Choose a rectangular, elliptical or lasso selection.');
+  const mode=shape.mode||'replace';if(!['replace','add','subtract','intersect'].includes(mode))throw Error('Choose a supported selection combination.');
+  const feather=number(settings.feather,0,0,250,'selection feather');if(settings.antiAlias!==undefined&&typeof settings.antiAlias!=='boolean')throw Error('Choose an explicit anti-alias setting.');
+  let command,params={mode,feather,antiAlias:settings.antiAlias??true};
+  if(shape.kind==='lasso'){if(!Array.isArray(shape.points)||shape.points.length<3||shape.points.length>10000)throw Error('Keep a lasso between three and ten thousand points.');command='select.lasso';params={...params,points:shape.points.map(p=>[number(p.x,undefined,-100000,100000,'lasso X'),number(p.y,undefined,-100000,100000,'lasso Y')]),polygonal:settings.polygonal??false};if(typeof params.polygonal!=='boolean')throw Error('Choose an explicit polygonal-lasso setting.');}
+  else{const rect=shape.rect||{};command='select.rect';params={...params,x:Math.round(number(rect.x,undefined,-100000,100000,'selection X')),y:Math.round(number(rect.y,undefined,-100000,100000,'selection Y')),width:Math.round(number(rect.w,undefined,0,100000,'selection width')),height:Math.round(number(rect.h,undefined,0,100000,'selection height')),ellipse:shape.kind==='ellipse'};if(settings.line!==undefined){if(!['row','column'].includes(settings.line))throw Error('Choose a single row or column selection.');params.line=settings.line;}}
+  let maskFile;
+  if(existingSource&&mode!=='replace'){if(typeof existingSource!=='string'||!/^data:image\/png;base64,/.test(existingSource)||existingSource.length>24*1024*1024)throw Error('Use an embedded PNG selection mask below 18 MiB.');const bytes=Buffer.from(existingSource.split(',')[1],'base64');if(bytes.length<24||!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||bytes.readUInt32BE(16)!==width||bytes.readUInt32BE(20)!==height)throw Error('The existing selection must match the original image dimensions.');maskFile=path.join(this.root,'selections',createHash('sha256').update(bytes).digest('hex')+'.png');await writeAtomicFile(maskFile,bytes);}
+  const previous=await this.engine.request('session.list'),execute=(command,params={})=>this.engine.request('engine.execute',{command,params});let document,primaryError;
+  try{
+   const created=await this.engine.request('doc.new',{width,height,mode:'rgb',depth:32,background:'transparent'});document=created.document;if(!Number.isInteger(document))throw Error('The native selection document did not return its identity.');
+   const base=(await this.engine.request('doc.inspect')).activeLayer;
+   if(maskFile){const placed=await this.engine.request('doc.place',{path:maskFile});if(placed.scale!==100||placed.bounds.some((value,index)=>value!==[0,0,width,height][index]))throw Error('Restore an unscaled selection mask at the original dimensions.');await execute('select.loadSelection',{channel:'transparency',layer:placed.layer});await execute('layer.delete',{layer:placed.layer});await execute('layer.select',{layer:base});}
+   await execute(command,params);const selected=(await this.engine.request('doc.inspect')).hasSelection;if(typeof selected!=='boolean')throw Error('The native selection did not report its coverage. Preserve the mask and retry.');
+   if(!selected)return {width,height,mime:'image/png',base64:Buffer.from(encode({width,height,data:new Uint8Array(width*height*4),channels:4})).toString('base64'),empty:true};
+   await execute('edit.fill',{layer:base,contents:'white',opacity:100,mode:'normal'});return {...await this.engine.request('canvas.render',{maxSide:4096}),empty:false};
+  }catch(error){primaryError=error;throw error;}finally{if(document!==undefined)try{await this.engine.request('doc.close',{index:document});if(previous.active!==null&&previous.active!==undefined)await execute('document.activate',{document:previous.active});}catch(error){if(primaryError)throw new AggregateError([primaryError,error],'Selection preparation failed and its temporary document could not close. Preserve the photo and reopen Canvas.');throw error;}}
+ }
  async capture({id,graph,name}){
   if(typeof name!=='string'||!name.trim()||name.trim().length>120)throw Error('Enter a history snapshot name between 1 and 120 characters.');
   return this.render({id,graph,historyCapture:name.trim()});
