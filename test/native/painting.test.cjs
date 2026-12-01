@@ -235,3 +235,26 @@ test('Imported bucket fills retain their target and chronological moves before l
  assert.deepEqual(pixel(result,2,24),[0,0,255,255]);assert.deepEqual(pixel(result,5,24),[64,128,96,255]);assert.deepEqual(pixel(result,12,24),[255,0,0,255]);
  const record=await store.read('graphs',result.nativeProject.id);await engine.request('doc.open',{path:record.checkpoint});assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,result.base64);await engine.request('doc.close');
 }));
+
+test('Native pattern stamps retain colour, placement, selection and exact checkpoint/PSD pixels',{timeout:30000},()=>fixture(async({root,renderer,source,engine,store})=>{
+ const stamp=(settings={},extra={})=>stroke('brush',{variant:'patternStamp',size:24,points:[{x:32,y:24}],settings:{hardness:100,pattern:'checker',...settings},...extra});
+ for(const depth of ['8-bit','16-bit','32-bit float']){
+  const graph={source,pixelLayers:[{id:'stamp',name:'Pattern retouch',strokes:[stamp()]}],operations:[{label:'Image color and depth',settings:{model:'RGB',profile:'sRGB',depth}}]},result=await renderer.render({id:'stamp-'+depth,graph});
+  assert.deepEqual(pixel(result,28,24),[204,204,204,255],depth);assert.deepEqual(pixel(result,2,2),[64,128,96,255]);
+  const record=await store.read('graphs',result.nativeProject.id);await engine.request('doc.open',{path:record.checkpoint});assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,result.base64);const output=path.join(root,'stamp-'+depth+'.psd');await engine.request('doc.save',{path:output,format:'psd'});await engine.request('doc.close');await engine.request('doc.open',{path:output});assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,result.base64);await engine.request('doc.close');
+ }
+ const data=new Uint8Array(64*48*4);for(let y=0;y<48;y++)for(let x=0;x<32;x++)data.set([255,255,255,255],(y*64+x)*4);const selectionSource='data:image/png;base64,'+Buffer.from(encode({width:64,height:48,data,channels:4})).toString('base64');
+ const render=strokes=>renderer.render({id:'stamp-placement',graph:{source,pixelLayers:[{id:'stamp',name:'Pattern retouch',strokes}]}}),clipped=await render([stamp({}, {selectionSource})]);assert.notDeepEqual(pixel(clipped,28,24),[64,128,96,255]);assert.deepEqual(pixel(clipped,36,24),[64,128,96,255]);
+ const previous=(await engine.request('engine.execute',{command:'brush.get'}));await render([stamp({tip:'square',pressure:true},{points:[{x:32,y:24,pressure:.5}],brush:{'Shape dynamics':true,'Size jitter':30,'Transfer':true,'Opacity jitter':25}})]);assert.deepEqual(await engine.request('engine.execute',{command:'brush.get'}),previous,'Pattern brush state must not leak into subsequent retouch tools.');
+ const small=await render([stamp({pressure:true},{points:[{x:32,y:24,pressure:.25}]})]),large=await render([stamp({pressure:true},{points:[{x:32,y:24,pressure:1}]})]);assert.notEqual(small.base64,large.base64,'Retained pen pressure must affect native stamp coverage.');
+ const round=await render([stamp()]),square=await render([stamp({tip:'square'})]);assert.notEqual(round.base64,square.base64,'Square pattern tips must affect real coverage.');
+ const plain=await render([stamp()]);for(const settings of [{pattern:'stripes'},{pattern:'dots'},{scale:150},{angle:45},{aligned:false},{impressionist:true}]){const changed=await render([stamp(settings)]);assert.notEqual(changed.base64,plain.base64,JSON.stringify(settings));assert.equal((await render([stamp(settings)])).base64,changed.base64,'Every stamp must replay deterministically.');}
+ const half=await render([stamp({}, {opacity:50})]),record=await store.read('graphs',half.nativeProject.id);await engine.request('doc.open',{path:record.checkpoint});const info=await engine.request('doc.inspect');await engine.request('engine.execute',{command:'layer.setProps',params:{layer:info.layers.find(layer=>layer.name!=='Pattern retouch').id,visible:false}});assert(Math.abs(pixel(await engine.request('canvas.render',{maxSide:4096}))[3]-128)<=1);await engine.request('doc.close');
+ const behind=await render([stamp(),stamp({pattern:'dots',mode:'behind'})]);assert.deepEqual(pixel(behind,28,24),pixel(plain,28,24),'Behind must preserve the already opaque stamped pixels.');
+}));
+
+test('Pattern stamps reject unlisted presets, invalid options and unsupported combinations',()=>{
+ const value=stroke('brush',{variant:'patternStamp'});for(const settings of [{pattern:'toString'},{pattern:'unknown'},{mode:'passThrough'},{aligned:1},{impressionist:'yes'},{scale:0},{angle:181},{mode:'behind',impressionist:true}])assert.throws(()=>nativeStroke({...value,settings}),/pattern|stamp|Impressionist|scale|angle/i);
+ assert.throws(()=>nativeStroke({...value,opacity:0}),/opacity/);for(const brush of [{tilt:true},{rotation:true},{'Color dynamics':true}])assert.throws(()=>nativeStroke({...value,brush}),/does not support/);
+ assert.throws(()=>nativeStroke({tool:'paintBucket',points:[{x:0,y:0}],selectionSource:'data:image/png;base64,',settings:{regionPrepared:true,pattern:'toString'}}),/listed/);
+});

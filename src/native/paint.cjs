@@ -3,7 +3,7 @@ const {nativeColor}=require('./color.cjs');
 function number(value,fallback,min,max,label){const v=value??fallback;if(!Number.isFinite(v)||v<min||v>max)throw Error('Use '+label+' between '+min+' and '+max+'.');return v;}
 function bucketSettings(s={}){
  const n=(key,fallback,min,max)=>number(s[key],fallback,min,max,'bucket '+key),flag=(key,fallback)=>{if(s[key]!==undefined&&typeof s[key]!=='boolean')throw Error('Choose an explicit bucket '+key+' setting.');return s[key]??fallback;};
- const contents=s.contents??'foreground',mode=s.mode??'normal',pattern={checker:'Checkerboard',stripes:'Diagonal Lines',dots:'Dots'}[s.pattern??'checker'];if(!['foreground','pattern'].includes(contents)||!pattern)throw Error('Choose a listed foreground or pattern fill.');if(![...blendModes,'clear'].includes(mode))throw Error('Choose a listed bucket blend mode.');
+ const contents=s.contents??'foreground',mode=s.mode??'normal',pattern={checker:'Checkerboard',stripes:'Diagonal Lines',dots:'Dots'}[s.pattern??'checker'];if(!['foreground','pattern'].includes(contents)||typeof pattern!=='string')throw Error('Choose a listed foreground or pattern fill.');if(![...blendModes,'clear'].includes(mode))throw Error('Choose a listed bucket blend mode.');
  return {contents,pattern,mode,opacity:n('opacity',100,1,100),scale:n('scale',100,1,1000),angle:n('angle',0,-180,180),tolerance:n('tolerance',32,0,255),contiguous:flag('contiguous',true),antiAlias:flag('antiAlias',true),sampleAllLayers:flag('sampleAll',false),feather:n('feather',0,0,250)};
 }
 function nativeStroke(stroke,{depth=32}={}){
@@ -23,6 +23,14 @@ function nativeStroke(stroke,{depth=32}={}){
  if(tool==='mixerBrush')return {command:'paint.mixerBrush',params:{points,size,brush,color,wet:n('wet',50,0,100),load:n('load',50,0,100),mix:n('mix',50,0,100),flow:n('flow',100,0,100),cleanAfterStroke:s.clean??true,seed:0}};
  if(tool==='colorReplacement'&&s.sampleAll)throw Error('Color replacement currently targets only the selected native pixel layer. Turn off Sample all layers.');
  if(tool==='colorReplacement')return {command:'paint.colorReplacement',params:{points,size,brush,color,tolerance:Math.max(1,n('tolerance',32,0,255)/255*100),limits:s.contiguous===false?'discontiguous':'contiguous',seed:0}};
+ if(tool==='patternStamp'){
+  if(opacity===0)throw Error('Pattern stamps require opacity above zero. Disable the stroke instead of changing its opacity.');
+  const pattern={checker:'Checkerboard',stripes:'Diagonal Lines',dots:'Dots'}[s.pattern??'checker'],mode=s.mode??'normal',flag=(key,fallback)=>{if(s[key]!==undefined&&typeof s[key]!=='boolean')throw Error('Choose an explicit pattern '+key+' setting.');return s[key]??fallback;},aligned=flag('aligned',true),impressionist=flag('impressionist',false);
+  if(typeof pattern!=='string'||![...blendModes,'behind'].includes(mode))throw Error('Choose a listed pattern and stamp blend mode.');
+  if(impressionist&&mode==='behind')throw Error('Choose Normal or another blend mode for Impressionist; the native engine does not combine it with Behind.');
+  if(b.tilt||b.rotation||b['Color dynamics'])throw Error('Pattern stamping does not support pen tilt/rotation or foreground color dynamics. Use pressure, shape, scatter and transfer dynamics.');
+  return {command:'paint.patternStamp',brushState:brush,params:{points,size,hardness:n('hardness',80,0,100),opacity:opacity*100,flow:n('flow',100,1,100),spacing:n('spacing',20,1,1000),smoothing:n('smoothing',0,0,100),target:'pixels',seed:0,pattern,mode,scale:n('scale',100,1,1000),angle:n('angle',0,-180,180),aligned,impressionist}};
+ }
  const command={clone:'cloneStamp',heal:'healingBrush',spotHeal:'spotHealing',remove:'remove',dodge:'dodge',burn:'burn',sponge:'sponge',blur:'blur',sharpen:'sharpen',smudge:'smudge'}[tool];if(!command)throw Error('The '+tool+' native painting tool is not connected; its stroke remains retained.');
  if(Object.entries(b).some(([key,value])=>value===true&&key!=='Smoothing')||tip!=='round'||s.pressure||b.pressure&&b.pressure!=='linear')throw Error('This retouch/tonal command requires a round brush without Brush studio dynamics. Keep its settings retained and choose the basic brush.');
  if(opacity===0)throw Error('Retouch tools require opacity above zero. Disable the stroke instead of silently changing its opacity.');
