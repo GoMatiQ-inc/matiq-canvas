@@ -7,6 +7,10 @@ license-file = "../../LICENSE"
 publish = false
 
 [dependencies]
+photocraft-geom = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-raster = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std"] }
+photocraft-gpu = { path = "../../vendor/photocraft-gpu", features = ["native"] }
 photocraft-automation = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d", default-features = false }
 photocraft-engine = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d", default-features = false }
 photocraft-doc = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d", default-features = false }

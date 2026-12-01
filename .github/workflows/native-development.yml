@@ -51,7 +51,7 @@ jobs:
         id: native-cache
         with:
           path: native/bin/linux-x64
-          key: canvas-native-debug-ubuntu24-rust1.95-${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'native/print-engine/Cargo.*', 'native/print-engine/src/**', 'scripts/build-native.mjs', 'vendor/designcraft/**') }}
+          key: canvas-native-debug-ubuntu24-rust1.95-${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'native/print-engine/Cargo.*', 'native/print-engine/src/**', 'scripts/build-native.mjs', 'vendor/designcraft/**', 'vendor/photocraft-gpu/Cargo.toml', 'vendor/photocraft-gpu/src/**', 'vendor/photocraft-gpu/tests/**') }}
           restore-keys: canvas-native-debug-ubuntu24-rust1.95-8c1d53872c790442dc08cbc4a63caba1a6ddaabd2b5658496ab7a1ea7db14251
       - name: Use the pinned Rust toolchain
         if: steps.native-cache.outputs.cache-hit != 'true'
@@ -93,17 +93,24 @@ jobs:
           else
             npm run build:native -- --debug
           fi
+      - name: Check the changed native float compositor source
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        run: |
+          timeout 180 cargo test --manifest-path native/engine/Cargo.toml --locked --bin canvas-engine gpu::tests -- --nocapture
+          timeout 180 cargo test --manifest-path vendor/photocraft-gpu/Cargo.toml --locked --features native --lib
+          timeout 180 cargo test --manifest-path vendor/photocraft-gpu/Cargo.toml --locked --features native --test it bounded_readback -- --nocapture
+          timeout 180 cargo test --manifest-path vendor/photocraft-gpu/Cargo.toml --locked --features native --test it device_loss -- --nocapture
       - name: Verify native component provenance and bytes
         env:
-          NATIVE_SOURCE_HASH: ${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'native/print-engine/Cargo.*', 'native/print-engine/src/**', 'scripts/build-native.mjs', 'vendor/designcraft/**') }}
+          NATIVE_SOURCE_HASH: ${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'native/print-engine/Cargo.*', 'native/print-engine/src/**', 'scripts/build-native.mjs', 'vendor/designcraft/**', 'vendor/photocraft-gpu/Cargo.toml', 'vendor/photocraft-gpu/src/**', 'vendor/photocraft-gpu/tests/**') }}
           NATIVE_CACHE_HIT: ${{ steps.native-cache.outputs.cache-hit }}
         run: |
           node - <<'JS'
           const fs=require('node:fs'),crypto=require('node:crypto'),assert=require('node:assert/strict'),{execFileSync}=require('node:child_process');
           const root='native/bin/linux-x64/',file=root+'build-receipt.json',sha256=crypto.createHash('sha256').update(fs.readFileSync(root+'canvas-engine')).digest('hex'),printSha256=crypto.createHash('sha256').update(fs.readFileSync(root+'canvas-print-engine')).digest('hex');
           if(process.env.NATIVE_CACHE_HIT==='true'){
-            const receipt=JSON.parse(fs.readFileSync(file,'utf8'));assert.equal(receipt.sourceHash,process.env.NATIVE_SOURCE_HASH);assert.equal(receipt.binarySha256,sha256);assert.equal(receipt.printBinarySha256,printSha256);assert.equal(receipt.target,'linux-x64');assert.equal(receipt.mode,'development');
-          }else fs.writeFileSync(file,JSON.stringify({schema:1,target:'linux-x64',mode:'development',sourceHash:process.env.NATIVE_SOURCE_HASH,binarySha256:sha256,printBinarySha256:printSha256,printProducerCommit:process.env.CANVAS_REUSE_PRINT==='true'?'589899382a1364569026f850680cc2adb9202e7e':execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),producerCommit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()},null,2)+'\n');
+            const receipt=JSON.parse(fs.readFileSync(file,'utf8'));assert.equal(receipt.sourceHash,process.env.NATIVE_SOURCE_HASH);assert.equal(receipt.binarySha256,sha256);assert.equal(receipt.printBinarySha256,printSha256);assert.equal(receipt.target,'linux-x64');assert.equal(receipt.mode,'development');assert.equal(receipt.compositorChecks,'gpu-f32-v1');
+          }else fs.writeFileSync(file,JSON.stringify({schema:1,target:'linux-x64',mode:'development',compositorChecks:'gpu-f32-v1',sourceHash:process.env.NATIVE_SOURCE_HASH,binarySha256:sha256,printBinarySha256:printSha256,printProducerCommit:process.env.CANVAS_REUSE_PRINT==='true'?'589899382a1364569026f850680cc2adb9202e7e':execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),producerCommit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()},null,2)+'\n');
           console.log('Native component source and byte receipt verified.');
           JS
       - name: Install pinned independent development PDF proof tools

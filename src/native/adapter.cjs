@@ -14,7 +14,7 @@ const exists=require('node:fs').existsSync;
 const definitions=require('../setup-steps.json');
 const nativeBodies={
  storage:'Canvas keeps projects, assets and recovery snapshots on this device. Verify writable storage and the native CPU engine. {app} opens an OS file chooser only when you choose an import or export.',
- rendering:'Prefer an available qualified GPU path, with CPU fallback. The native CPU engine is required and checked before setup completes.',
+ rendering:'Auto uses the local 32-bit float GPU compositor when available, with a reported CPU fallback. CPU only does not initialize the native image GPU compositor. No OS permission is granted automatically.',
  models:'Models are optional. No account or automatic model download is required. Installation requires a separate explicit choice and a verified model package.',
  ready:'Your settings are saved locally. Complete the resource check and every section before using Canvas. No OS permission is granted by this dialog.',
 };
@@ -98,6 +98,8 @@ async function activate(host,options={}){
   if(name==='print-cancel')return print.cancel(value.id);
   if(name==='model-cancel')return models.cancel();
   await setup.assertReady();
+  const rendering=(await setup.read()).values.rendering;if(!['auto','cpu'].includes(rendering))throw Error('Review Rendering in Canvas Settings before using the native engine.');photo.renderMode=rendering;
+  if(name==='rendering-state')return {mode:rendering,photo:photo.renderInfo,design:designRaster.renderInfo||null};
   if(name==='navigation-changed'){navigationPending=true;refreshNavigation();return {notified:true};}
   if(name==='load')return {library:await store.read('state','library'),draft:await store.read('state','draft'),saved:await store.read('state','saved'),modelInstalled:(await models.state()).installed};
   if(name==='library')return write(()=>store.write('state','library',value));

@@ -327,3 +327,20 @@ decoder is the same pinned wuff version used by print. Expanded byte counts and
 private export aliases let design export enforce aggregate font capacity and
 exact face selection without altering global Photo fonts. Root licensing is
 unchanged; licenses/native includes the updated dependency notices.
+
+
+The attributed compositor library in vendor/photocraft-gpu is retained from the
+same pinned PhotoCraft revision as the native document engine. Its UPSTREAM.json,
+original-file hashes, local patch and both upstream license texts identify the
+source and precision/planner changes. Canvas-owned native selection and band
+reduction live in native/engine/src/gpu.rs; no upstream GUI or service is started.
+
+The existing rendering choice reaches both Photo and design PNG. Auto reports
+the actual adapter/API/software flag or a CPU fallback; CPU only performs no
+native compositor device initialization. Five native wrapper tests include strict graphics-API
+float64/HDR/mask parity, no-device CPU behavior, fallback and premultiplied
+reduction. Retained library unit, bounded-readback and device-loss regressions
+qualify changed sources on a native-cache miss. Source/byte receipts retain those
+checks so unchanged workers can be reused. This remains a development path;
+physical adapter vendors, native OS artifacts, full design viewport/mipmap/cache
+behavior and final release qualification are separate requirements.

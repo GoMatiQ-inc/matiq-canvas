@@ -31,7 +31,7 @@ class DesignRaster{
  async render(id,scene){
   if(typeof id!=='string'||!/^[0-9a-f-]{36}$/.test(id))throw Error('Start native design export with a new job ID.');if(this.busy)throw Error('Finish or cancel the current design PNG export.');
   validateScene(scene);if(Buffer.byteLength(JSON.stringify(scene))>64*1024*1024)throw Error('Export a native design page below 64 MiB of embedded sources.');
-  const root=path.join(this.root,id),entry={id,root,captured:[],canceled:false,settled:false,engine:new PhotoEngine({binary:this.binary,root,label:'design'})};this.active.set(id,entry);
+  const root=path.join(this.root,id),entry={id,root,captured:[],canceled:false,settled:false,engine:new PhotoEngine({binary:this.binary,root,label:'design',renderMode:this.photoEngine.renderMode})};this.active.set(id,entry);
   const captured=entry.captured,check=()=>{if(entry.canceled)throw Error('Design PNG export canceled. Your design remains open.');},execute=(command,params={})=>entry.engine.request('engine.execute',{command,params});
   let result,failure;
   try{
@@ -63,7 +63,7 @@ class DesignRaster{
     if(node.stroke)params.stroke={width:node.stroke.width,color:nativeColor(node.stroke.color,32),cap:node.stroke.cap||'butt',join:node.stroke.join||'miter',miterLimit:node.stroke.miterLimit||4};
     const created=await execute('shape.create',params);await execute('shape.edit',{layer:created.layer,transform:matrix});await execute('layer.setProps',{layer:created.layer,...props});
    }
-   check();result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32'};check();if(result.width!==scene.width||result.height!==scene.height)throw Error('The native design export dimensions changed; keep the design and retry.');
+   check();result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32'};this.renderInfo=result.rendering;check();if(result.width!==scene.width||result.height!==scene.height)throw Error('The native design export dimensions changed; keep the design and retry.');
    await entry.engine.request('doc.close',{index:page.document});
   }catch(error){failure=entry.canceled?Error('Design PNG export canceled. Your design remains open.'):error;}
   entry.settled=true;try{await this.cleanup(entry);}catch(error){throw new AggregateError([failure,error].filter(Boolean),'Design export cleanup needs recovery. Keep Canvas open and retry PNG export: '+error.message);}if(failure)throw failure;return result;

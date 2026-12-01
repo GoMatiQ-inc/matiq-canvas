@@ -192,3 +192,20 @@ native PNG and selectable PDF text, and repeats PDF export after reopening.
 Desktop journeys also repeat that PDF export after an actual application restart.
 This does not qualify all font styles, rich/bidirectional shaping or portable
 custom-font project archives.
+
+
+The native Photo preview and native design PNG renderer now connect the retained
+PhotoCraft GPU compositor to the existing Auto/CPU preference. CPU only never
+initializes a native compositor GPU device. Auto requires RGBA32F accumulation and preserves U16/F32
+color and mask uploads as float textures; unsupported plans or device failures
+report a CPU fallback. Settings distinguishes the last Photo frame from the last
+design export, including software adapters and fallback reasons.
+
+Native readback processes bounded bands with 32 MiB staging, 128 MiB compositor
+residency/cache budget and a separate 16 MiB pattern budget. Preview reduction
+averages premultiplied float pixels before sRGB conversion. Contexts/pipelines and
+the upstream per-document caches live with the native worker. Replay-based Photo
+graph reconstruction and per-export worker lifetime still limit cache reuse across
+UI edits. Main design display still uses Fabric; full scene conversion, viewport
+mipmaps, persistent design caching, larger source bounds and hardware performance
+remain requirements. Software Vulkan parity is not physical-GPU or release proof.

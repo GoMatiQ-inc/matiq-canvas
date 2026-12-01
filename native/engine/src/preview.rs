@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 /// Display conversion is performed on float samples before the PNG quantizes them.
 /// The first qualified image path uses sRGB; unsupported profiles fail rather than mislabel pixels.
-pub fn render(engine: &Headless, params: &Value) -> Result<Value, String> {
+pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Renderer) -> Result<Value, String> {
     let side = params.get("maxSide").and_then(Value::as_u64).unwrap_or(2048);
     if !(1..=4096).contains(&side) { return Err("Choose a native preview side from 1 to 4096 pixels.".into()); }
     let active = engine.session.active().ok_or("Open an image before rendering.")?;
@@ -17,7 +17,8 @@ pub fn render(engine: &Headless, params: &Value) -> Result<Value, String> {
     if doc.icc_profile.as_ref().is_some_and(|profile| profile.as_slice() != srgb.as_slice()) {
         return Err("Convert the image to sRGB before previewing; this profile path is not qualified.".into());
     }
-    let mut buffer = photocraft_compose::thumbnail_buffer(doc, side as u32);
+    let mode = match params.get("mode") { Some(value) => value.as_str().ok_or("Choose Auto or CPU only in Canvas Rendering settings.")?, None => "cpu" };
+    let (mut buffer, rendering) = renderer.composite(doc, side as u32, mode)?;
     if doc.depth == SampleType::F32 {
         for pixel in &mut buffer.px {
             for value in &mut pixel[..3] { *value = photocraft_color::convert::linear_to_srgb(value.max(0.0)); }
@@ -27,7 +28,7 @@ pub fn render(engine: &Headless, params: &Value) -> Result<Value, String> {
     let encoded = Image::from_u8(image.width, image.height, ChannelLayout::Rgba, image.pixels)
         .map_err(|error| error.to_string())?.with_icc(Some(srgb.to_vec()));
     let png = photocraft_codecs::encode(&encoded, Format::Png, &Default::default()).map_err(|error| error.to_string())?;
-    Ok(json!({"mime":"image/png", "width":image.width,"height":image.height,"profile":"sRGB","base64":base64::engine::general_purpose::STANDARD.encode(png)}))
+    Ok(json!({"mime":"image/png", "width":image.width,"height":image.height,"profile":"sRGB","rendering":rendering,"base64":base64::engine::general_purpose::STANDARD.encode(png)}))
 }
 
 
