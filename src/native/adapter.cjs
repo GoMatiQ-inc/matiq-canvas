@@ -6,6 +6,7 @@ const {GraphRenderer}=require('./graph.cjs');
 const {PrintService}=require('./print.cjs');
 const {NativeFiles}=require('./files.cjs');
 const {NativeProjectArchive}=require('./project-archive.cjs');
+const {Refinement}=require('./refine.cjs');
 const {LocalModels}=require('./models.cjs');
 const {writeAtomicFile}=require('./atomic-file.cjs');
 const exists=require('node:fs').existsSync;
@@ -27,6 +28,7 @@ async function activate(host,options={}){
  const projectArchive=new NativeProjectArchive({engine:photo,root:photoRoot,store});
  const resourceBase=path.basename(host.resourceDir)==='app.asar'?path.dirname(host.resourceDir):host.resourceDir,fontRoot=[path.join(resourceBase,'canvas-fonts'),path.join(host.resourceDir,'vendor/designcraft/assets/fonts')].find(exists);
  const graphRenderer=new GraphRenderer({engine:photo,root:photoRoot,store,fontRoot});
+ const refinement=new Refinement({engine:photo,root:photoRoot,store,renderer:graphRenderer,files:nativeFiles});
  const print=new PrintService({binary:options.printBinary||enginePath(host,'canvas-print-engine'),root:path.join(root,'print-jobs')});
  let writes=0,dirty=false,nativeDirty=false,graphDirty=false,photoTail=Promise.resolve();
  const hostName=host.window.webContents===host.view.webContents?'Canvas':'MatiQ Solutions';
@@ -51,6 +53,7 @@ async function activate(host,options={}){
    case 'prepare-smart-selection':if(!value.selection||typeof value.selection!=='object')throw Error('Choose a smart selection and its retained image before preparing coverage.');if(nativeDirty)throw Error('Save the open native photo session before preparing another selection.');return graphRenderer.render({id:value.id,graph:value.graph,preview:true,selectionSample:value.selection});
    case 'prepare-selection':if(nativeDirty)throw Error('Save the open native photo session before preparing another selection.');return graphRenderer.prepareSelection({width:value.width,height:value.height,shape:value.shape,settings:value.settings,existingSource:value.existingSource});
    case 'prepare-retouch':if(nativeDirty)throw Error('Save the open native photo session before preparing retouch.');return graphRenderer.captureSampling({id:value.id,graph:value.graph,target:value.target,sample:value.sample});
+   case 'prepare-refinement':if(nativeDirty)throw Error('Save the open native photo before refining another image.');return refinement.prepare(value);
    case 'capture-history':if(nativeDirty)throw Error('Save the open native photo session before capturing history.');return graphRenderer.capture({id:value.id,graph:value.graph,name:value.name});
    case 'prepare-fill':if(nativeDirty)throw Error('Save the open native photo session before preparing another fill.');if(!value.fillSample||typeof value.fillSample!=='object')throw Error('Choose a bucket point and pixel layer before preparing a fill.');return graphRenderer.render({id:value.id,graph:value.graph,fillSample:value.fillSample,preview:true});
    case 'preview-graph':if(nativeDirty)throw Error('Save the open native photo session before previewing another image graph.');return graphRenderer.render({id:value.id,graph:value.graph,preview:true,selectionStroke:value.selectionStroke});
@@ -88,6 +91,7 @@ async function activate(host,options={}){
   if(name==='setup'){
    switch(value.command){case 'state':return {...await setup.read(),steps:setupSteps};case 'review':return setup.review(value.id,value.value);case 'check':return setup.check(value.id,prerequisites);case 'progress':return setup.progress(value.step);case 'complete':return setup.complete();case 'reopen':return setup.reopen();default:throw Error('Choose a listed setup action.');}
   }
+  if(name==='refinement-finish')return write(()=>serializePhoto(()=>refinement.finish(value.token,value.keep===true)));
   if(name==='print-cancel')return print.cancel(value.id);
   if(name==='model-cancel')return models.cancel();
   await setup.assertReady();
@@ -120,6 +124,6 @@ async function activate(host,options={}){
  const startup=await Promise.allSettled([host.view.webContents.loadFile(path.join(host.resourceDir,'src','index.html')),ready]);
  const startupErrors=startup.filter(result=>result.status==='rejected').map(result=>result.reason);
  if(startupErrors.length){try{await photo.dispose();}catch(error){startupErrors.push(error);}throw new AggregateError(startupErrors,'Canvas could not start: '+startupErrors.map(error=>error.message).join('; '));}
- return {onVisibility(value){visible=value;if(visible)refreshNavigation();},async status(){return {busy:!!writes||!!projectArchive.pending.size||dirty||graphDirty||nativeDirty||photo.busy||print.busy||models.busy,reason:projectArchive.pending.size?'Finish restoring this project before closing Canvas.':(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||projectArchive.pending.size||dirty||graphDirty||nativeDirty||photo.busy||print.busy||models.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await photo.dispose();}};
+ return {onVisibility(value){visible=value;if(visible)refreshNavigation();},async status(){return {busy:!!writes||!!projectArchive.pending.size||!!refinement.pending.size||dirty||graphDirty||nativeDirty||photo.busy||print.busy||models.busy,reason:projectArchive.pending.size?'Finish restoring this project before closing Canvas.':refinement.pending.size?'Apply or cancel Select and Mask before closing Canvas.':(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||projectArchive.pending.size||refinement.pending.size||dirty||graphDirty||nativeDirty||photo.busy||print.busy||models.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await photo.dispose();}};
 }
 module.exports={activate,steps,enginePath};

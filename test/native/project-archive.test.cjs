@@ -52,3 +52,15 @@ test('Partial native record write failure removes only owned restore files and p
  assert.deepEqual((await fs.readdir(path.join(b.folder,'imports'))).sort(),retained.map(r=>r.id).sort());
  assert.deepEqual((await fs.readdir(path.join(b.folder,'history'))).sort(),history.map(r=>r.id+'.pcraft').sort());
 }));
+
+test('Filtered all-layer retouch sources remain portable when filters wrap their old target IDs',{timeout:30000},()=>fixture(async({open})=>{
+ const a=await open('source'),b=await open('destination'),{graph}=await source(a);
+ graph.pixelLayers=[{id:'paint',name:'Retouch target',strokes:[{tool:'pencil',points:[{x:8,y:8}],size:10,color:'#ff0000',settings:{hardness:100}}]}];
+ graph.operations=[{label:'Gaussian blur',settings:{radius:1}}];
+ const sampled=await a.renderer.captureSampling({id:'filtered-retouch',graph,target:{kind:'pixel',id:'paint'},sample:'all layers'});
+ graph.pixelLayers[0].strokes.push({tool:'brush',variant:'clone',points:[{x:20,y:8}],source:{x:8,y:8},size:6,color:'#ff0000',settings:{sample:'all layers',hardness:100},sampleSource:{id:sampled.id}});
+ const expected=await a.renderer.render({id:'filtered-before',graph}),document=doc(graph),bundle=await a.archive.export(document),restored=await b.archive.restore(document,bundle);
+ const actual=await b.renderer.render({id:'filtered-after',graph:restored.document.pages[0].objects[0].canvasPhoto.graph});assert.deepEqual(decode(Buffer.from(actual.base64,'base64')).data,decode(Buffer.from(expected.base64,'base64')).data);await b.archive.finish(restored.token,true);
+ const invalidHistory=structuredClone(bundle);invalidHistory.records.find(r=>r.kind==='history').record.kind='history';await assert.rejects(b.archive.restore(document,invalidHistory),/missing a retained layer identity/);
+ const current=await a.renderer.captureSampling({id:'filtered-current',graph,target:{kind:'pixel',id:'paint'},sample:'current and below'}),currentGraph=structuredClone(graph);currentGraph.pixelLayers[0].strokes.at(-1).sampleSource={id:current.id};currentGraph.pixelLayers[0].strokes.at(-1).settings.sample='current and below';const currentDoc=doc(currentGraph),invalidCurrent=await a.archive.export(currentDoc);invalidCurrent.records.find(r=>r.kind==='history').record.layers['pixel:paint']=999999;await assert.rejects(b.archive.restore(currentDoc,invalidCurrent),/missing a retained layer identity/);
+}));

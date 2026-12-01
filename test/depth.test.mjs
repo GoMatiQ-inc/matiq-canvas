@@ -25,3 +25,12 @@ test('Photo stacking preserves existing display order and reconciles additions, 
  const after=structuredClone(before);after.vectorLayers.push({id:'new'});reconcilePhotoLayerOrder(before,after);assert.deepEqual(keys(after),['pixel:p','vector:v','adjustment:a','vector:new']);const deleted=structuredClone(after);deleted.pixelLayers=[];reconcilePhotoLayerOrder(after,deleted);assert.deepEqual(keys(deleted),['vector:v','adjustment:a','vector:new']);const reordered=structuredClone(deleted);reordered.layerOrder=['vector:new','vector:v','adjustment:a'];reconcilePhotoLayerOrder(deleted,reordered);assert.deepEqual(keys(reordered),reordered.layerOrder);assert.deepEqual(keys(before),['pixel:p','vector:v','adjustment:a']);
  for(const order of [['pixel:p'],['pixel:p','pixel:p','adjustment:a'],['pixel:p','vector:v','missing:a']])assert.throws(()=>photoLayers({...before,layerOrder:order}),/stacking/);
 });
+
+import {refinementGraph} from '../src/photo-refinement.mjs';
+test('Refinement graph outputs keep stacking, native placement and independent local previews',()=>{
+ const graph={pixelLayers:[{id:'p',strokes:[]}],vectorLayers:[{id:'v'}]},preview={mime:'image/png',base64:'AA=='},result={output:'newLayerWithMask',reference:{id:'source',layer:'result'},preview,mask:{enabled:true,linked:true,preview}};
+ const next=refinementGraph(graph,{kind:'pixel',id:'p'},result,'new');assert.deepEqual(next.layerOrder,['pixel:p','pixel:new','vector:v']);assert.equal(next.pixelLayers[0].visible,false);const layer=next.pixelLayers[1];assert.notEqual(layer.nativeLayerSource,layer.mask[0].nativeMaskSource);assert.equal(layer.mask[0].nativeMaskSource.preview,'data:image/png;base64,AA==');assert.equal(graph.pixelLayers.length,1);
+ const native={importedLayers:[{id:3,parent:2}],nativeSource:{id:'import'}},placed=refinementGraph(native,{kind:'native',id:3},result,'derived');assert.deepEqual(placed.pixelLayers[0].nativePlacement,{above:{kind:'native',id:3},parent:2});assert.deepEqual(placed.nativeEdits,[{kind:'props',layer:3,patch:{visible:false}}]);assert.deepEqual(placed.nativeBaselineChanges,[]);
+ const masked=refinementGraph(native,{kind:'native',id:3},{...result,output:'layerMask'},'m');assert.equal(masked.mask[0].nativeLayer,3);assert.deepEqual(masked.nativeEdits,[{kind:'mask',id:'m-mask'}]);
+ assert.throws(()=>refinementGraph(graph,{kind:'pixel',id:'missing'},result,'new'),/Restore/);assert.throws(()=>refinementGraph(graph,{kind:'pixel',id:'p'},{...result,preview:{mime:'image/svg+xml',base64:'AA=='}},'new'),/PNG/);
+});

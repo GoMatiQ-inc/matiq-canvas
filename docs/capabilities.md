@@ -57,8 +57,8 @@ meaning; newly targeted mask erasing restores coverage. Target/color retention,
 lock checks, undo/reopening, native-frame preservation after export and stale
 export refusal are exercised by the shared renderer/desktop journey. Its actual
 PSD export is reopened by an isolated native worker for pixel/mask comparison.
-Vector masks, other mask tools, channel viewing/painting, Select and Mask
-outputs and broader precision/interoperability gates remain unfinished.
+Other mask tools, channel viewing/painting and broader precision/interoperability
+gates remain unfinished. The connected refinement slice below includes vector masks.
 
 Native project backups now include the retained originals, native import checkpoints,
 history-brush snapshots and frozen retouch sampling sources referenced by linked
@@ -76,3 +76,25 @@ image-only backups remain supported. This slice retains the current aggregate
 128 MiB native-sidecar limit, 4096-side native workflow limit and existing archive
 limits. It does not qualify custom-font portability, large projects, crash recovery
 or all cross-version/platform interoperability.
+
+
+Select and Mask connects the actual local native engine to preview, cancel and Apply.
+It supports selection, layer mask, new layer, new layer with mask, new document and
+new document with mask outputs, with edge radius, smart radius, smoothing, feather,
+contrast, edge shift, all-layer sampling and color decontamination. Decontamination
+promotes outputs to a new layer with a mask when required by the native algorithm.
+Preview does not mutate the live graph, changed targets/selections invalidate results,
+and pending results block normal shutdown until applied or canceled. Setup remains
+enforced; canceling an existing result remains possible after settings reopen setup.
+
+Raw pixels retain their working depth in native checkpoint references. Refined masks
+retain native coverage and enabled/link state; the current matting algorithm produces
+8-bit coverage. Small embedded PNGs are display previews. Refinements retain source group placement,
+including group masks and opacity; source deletion and unsupported rearrangement fail
+visibly while derived layers still depend on that placement. Refined masks can target
+original, own pixel/vector/adjustment and imported layers. Pixel painting, mask painting,
+later transforms, Photo Apply, portable archives and local reopening use the same graph.
+New-document outputs create separate local design projects. Existing workflow size,
+selection-precision, approximate gesture rendering, wider hierarchy and full
+interoperability/qualification limits still apply. This is connected functionality,
+not a claim of complete Photoshop parity or final release qualification.

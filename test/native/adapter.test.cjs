@@ -10,6 +10,17 @@ async function fixture(mode,run,onStart=()=>{}){const root=await fs.mkdtemp(path
  try{const activation=activate(host,{engineBinary:binary});let startupError;try{onStart(host);}catch(error){startupError=error;}instance=await activation;if(startupError)throw startupError;await run({instance,request,root,host,restart});}finally{if(instance){const status=await instance.status();assert.equal(status.busy,false,'The adapter fixture must save its work before cleanup.');await instance.dispose();}const processes=[];for(const entry of await fs.readdir('/proc'))if(/^\d+$/.test(entry)){try{if((await fs.readFile('/proc/'+entry+'/cmdline','utf8')).includes(root))processes.push(entry);}catch(error){if(!['ENOENT','EACCES','ESRCH'].includes(error.code))throw error;}}assert.deepEqual(processes,[]);await fs.rm(root,{recursive:true,force:true});}}
 async function complete(request){const state=await request('setup',{command:'state'});for(const [index,step]of state.steps.entries()){if(step.kind==='check')await request('setup',{command:'check',id:step.id});else if(step.kind==='choice')await request('setup',{command:'review',id:step.id,value:step.options.find(o=>['cpu','later','skip','free','offline'].includes(o[0]))?.[0]||step.options[0][0]});else if(step.kind==='review')await request('setup',{command:'review',id:step.id,value:'reviewed'});if(index<state.steps.length-1)await request('setup',{command:'progress',step:index+1});}await request('setup',{command:'complete'});}
 for(const mode of ['standalone','hosted']){
+ test(mode+': refinement setup, pending-close and cleanup gates retain local state',{timeout:30000},()=>fixture(mode,async({instance,request,root})=>{
+  const {encode}=require('fast-png'),data=new Uint8Array(16*16*4).fill(255),source='data:image/png;base64,'+Buffer.from(encode({width:16,height:16,data,channels:4})).toString('base64'),args={action:'prepare-refinement',id:'adapter-refine',graph:{source,nativeWidth:16,nativeHeight:16},target:{kind:'base'},selection:{source,width:16,height:16},settings:{output:'layer mask'}};
+  await assert.rejects(request('photo',args),/Complete setup/);await complete(request);
+  const result=await request('photo',args);
+  try{
+   assert.equal((await instance.status()).busy,true);assert.match((await instance.status()).reason,/Select and Mask/);await assert.rejects(instance.dispose(),/save active work/);
+   await request('setup',{command:'reopen'});await assert.rejects(request('photo',args),/Complete setup/);
+  }finally{await request('refinement-finish',{token:result.token,keep:false});}
+  assert.equal((await instance.status()).busy,false);assert.deepEqual(await fs.readdir(path.join(root,'canvas','photo','history')).catch(error=>{if(error.code==='ENOENT')return [];throw error;}),[]);await complete(request);
+ }));
+
  test(mode+': PDF/X requires an explicit print-profile choice',{timeout:30000},()=>fixture(mode,async({request})=>{await complete(request);await assert.rejects(request('print',{id:'not-started',input:{standard:'pdfx4'}}),/Choose Coated FOGRA39/);}));
 
  test(mode+': renderer startup failure stops the prerequisite worker',{timeout:30000},()=>fixture(mode,async({request,host,restart})=>{await complete(request);host.view.webContents.loadFile=async()=>{throw Error('Synthetic renderer load failure');};await assert.rejects(restart(binary),/Synthetic renderer load failure/);}));

@@ -50,7 +50,8 @@ class NativeProjectArchive{
      const target=path.join(stage,id,role+extension);await writeAtomicFile(target,bytes);saved[role]=target;entries.add(file.path);
     }
     let opened;try{opened=await this.engine.request('doc.open',{path:saved.checkpoint});if(opened.warnings?.length)throw Error('Review native checkpoint warnings before restoring: '+opened.warnings.join('; '));const info=await this.engine.request('doc.inspect');if(info.depth!==record.depth||opened.width!==record.width||opened.height!==record.height)throw Error('The native checkpoint does not match its archived dimensions or depth.');
-     const ids=new Set(nativeLayers(info.layers).map(l=>l.id));if(kind==='history'&&Object.values(record.layers).some(id=>!ids.has(id))||kind==='imports'&&nativeLayers(record.layers).some(layer=>!ids.has(layer.id)))throw Error('The native checkpoint is missing a retained layer identity.');
+     // All-layer retouch samples the retained scene; its pre-filter target IDs are not read.
+     const ids=new Set(nativeLayers(info.layers).map(l=>l.id));if(kind==='history'&&!(record.kind==='retouch'&&record.scope==='all layers')&&Object.values(record.layers).some(id=>!ids.has(id))||kind==='imports'&&nativeLayers(record.layers).some(layer=>!ids.has(layer.id)))throw Error('The native checkpoint is missing a retained layer identity.');
     }finally{if(opened)await this.engine.request('doc.close',{index:opened.index});}
     const nextId=randomUUID(),directory=path.join(this.root,'imports',nextId),checkpoint=kind==='imports'?path.join(directory,'original.pcraft'):path.join(this.root,'history',nextId+'.pcraft'),next={...record,id:nextId,checkpoint};
     created.push({kind,id:nextId,directory,checkpoint});await writeAtomicFile(checkpoint,await fs.readFile(saved.checkpoint));
