@@ -23,7 +23,8 @@ async function activate(host,options={}){
  const photo=new PhotoEngine({binary:options.engineBinary||enginePath(host),root:photoRoot});
  const models=new LocalModels(path.join(root,'models'));
  const nativeFiles=new NativeFiles({engine:photo,root:photoRoot,store});
- const graphRenderer=new GraphRenderer({engine:photo,root:photoRoot,store});
+ const resourceBase=path.basename(host.resourceDir)==='app.asar'?path.dirname(host.resourceDir):host.resourceDir,fontRoot=[path.join(resourceBase,'canvas-fonts'),path.join(host.resourceDir,'vendor/designcraft/assets/fonts')].find(exists);
+ const graphRenderer=new GraphRenderer({engine:photo,root:photoRoot,store,fontRoot});
  const print=new PrintService({binary:options.printBinary||enginePath(host,'canvas-print-engine'),root:path.join(root,'print-jobs')});
  let writes=0,dirty=false,nativeDirty=false,graphDirty=false,photoTail=Promise.resolve();
  const hostName=host.window.webContents===host.view.webContents?'Canvas':'MatiQ Solutions';

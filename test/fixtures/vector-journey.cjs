@@ -9,6 +9,10 @@ async function vectorJourney(page){
  await page.waitForFunction(x=>window.canvasDesktop.photo.editor.activeImage().vectorLayers[0].x>x,before.x);
  const moved=await page.evaluate(()=>structuredClone(window.canvasDesktop.photo.editor.activeImage().vectorLayers[0]));assert(moved.y>before.y);
  await page.keyboard.press('ArrowRight');await page.waitForFunction(x=>window.canvasDesktop.photo.editor.activeImage().vectorLayers[0].x>x,moved.x);
+ await choose('Text');await page.mouse.click(box.x+12,box.y+54);
+ await page.waitForFunction(()=>window.canvasDesktop.photo.editor.activeImage().vectorLayers?.length===2);
+ await page.getByRole('textbox',{name:'Vector text',exact:true}).fill('Canvas café');await page.getByRole('textbox',{name:'Vector text',exact:true}).press('Tab');
+ await page.getByRole('spinbutton',{name:'Vector font size',exact:true}).fill('16');await page.getByRole('spinbutton',{name:'Vector font size',exact:true}).press('Tab');
  return before.id;
 }
 module.exports={vectorJourney};

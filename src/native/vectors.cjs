@@ -3,12 +3,18 @@ const {number}=require('./paint.cjs');
 function vectorColor(value,fallback,depth){value=value??fallback;if(value==='none')return null;if(typeof value!=='string'||!/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value))throw Error('Choose a hexadecimal vector fill or stroke color.');return nativeColor(value,depth);}
 function nativeVector(layer,{depth=32}={}){
  const color=(value,fallback)=>vectorColor(value,fallback,depth);
- if(!layer||!['shape','path'].includes(layer.type))throw Error('Native editable text needs its font integration. Keep the text layer retained; shape and path layers can Apply now.');
+ if(!layer||!['shape','path','text'].includes(layer.type))throw Error('Choose an editable shape, path or text layer before native Apply.');
  const n=(key,fallback,min=-100000,max=100000)=>number(layer[key],fallback,min,max,'vector '+key);
  const x=n('x',0),y=n('y',0),w=n('w',1,0.001),h=n('h',1,0.001),angle=n('rotation',0)*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
  const transform=[c,s,-s,c,x+w/2-c*w/2+s*h/2,y+h/2-s*w/2-c*h/2];
  const params={name:layer.name||'Vector layer',fill:color(layer.fill,'#243d2d')};
  const strokeWidth=n('strokeWidth',0,0,2000);if(strokeWidth)params.stroke={width:strokeWidth,color:color(layer.stroke,layer.fill||'#243d2d'),cap:'butt',join:'miter'};
+ if(layer.type==='text'){
+  if(typeof layer.text!=='string'||layer.text.length>100000)throw Error('Keep native editable text below 100000 characters.');
+  if(layer.typeMask)throw Error('Type masks need a qualified native selection path; keep the requested mask retained.');
+  const size=n('size',24,0.1,1296),baseline=[transform[4]-s*size,transform[5]+c*size];
+  return {text:true,font:layer.font||'Inter',size,params:{text:layer.text,name:layer.name||'Text',x:0,y:0,font:layer.font||'Inter',size,color:color(layer.color,'#243d2d'),leading:size*1.2,orientation:layer.vertical?'vertical':'horizontal'},transform:[c,s,-s,c,...baseline],opacity:n('opacity',100,0,100)/100,visible:layer.visible!==false,locked:!!layer.locked};
+ }
  if(layer.type==='path'){
   if(!Array.isArray(layer.points)||layer.points.length<2||layer.points.length>10000)throw Error('Use a vector path with 2–10000 finite points.');
   const points=layer.points.map(p=>[number(p.x,undefined,-100000,100000,'path X'),number(p.y,undefined,-100000,100000,'path Y')]);

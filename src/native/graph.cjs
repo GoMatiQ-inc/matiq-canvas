@@ -5,6 +5,7 @@ const {nativeStroke,number}=require('./paint.cjs');
 const {nativeFilter}=require('./smart.cjs');
 const {nativeVector}=require('./vectors.cjs');
 const {nativeColor}=require('./color.cjs');
+const {NativeFonts}=require('./fonts.cjs');
 const {nativeLayers}=require('./files.cjs');
 function workingDepth(graph){const settings=(graph.operations||[]).filter(o=>o.enabled!==false&&o.label==='Image color and depth').at(-1)?.settings;if(!settings)return 32;if(settings.model!=='RGB'||settings.profile!=='sRGB'||settings.proof)throw Error('This native workflow supports RGB with sRGB and no soft proof. Preserve the other requested color settings for later qualification.');const depth={'8-bit':8,'16-bit':16,'32-bit float':32}[settings.depth];if(!depth)throw Error('Choose an explicit native image bit depth.');return depth;}
 function validateGraph(graph){
@@ -29,7 +30,7 @@ function validateGraph(graph){
  for(const stroke of strokes){if(stroke.selectionSource&&(!/^data:image\/png;base64,/.test(stroke.selectionSource)||stroke.selectionSource.length>24*1024*1024))throw Error('Use an embedded PNG selection mask below 18 MiB.');if(!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw Error('Keep the image open and replace the invalid mask stroke.');}
 }
 class GraphRenderer{
- constructor({engine,root,store}){this.engine=engine;this.root=root;this.store=store;}
+ constructor({engine,root,store,fontRoot=path.resolve(__dirname,'../../vendor/designcraft/assets/fonts')}){this.engine=engine;this.root=root;this.store=store;this.fonts=new NativeFonts({engine,root,resources:fontRoot});}
  async render({id,graph}){
   if(typeof id!=='string'||!id)throw Error('Use a stable image-session identity before applying Photo.');validateGraph(graph);
   const imported=graph.nativeSource?await this.store.read('imports',graph.nativeSource.id):null;if(graph.nativeSource&&(!imported||imported.sourceHash!==graph.nativeSource.sourceHash||!imported.acceptedWarnings))throw Error('Review and accept the retained native import before applying it.');
@@ -63,7 +64,7 @@ class GraphRenderer{
    if(graph.pixelLayers?.length)await execute('layer.select',{layer:original.layers[0].id});
    for(const pixel of graph.pixelLayers||[]){const layer=await execute('layer.new.layer',{name:pixel.name||'Paint layer',opacity:(pixel.opacity??100)/100});await paintPixels(layer.layer,pixel.strokes);await execute('layer.setProps',{layer:layer.layer,visible:pixel.visible!==false,locked:!!pixel.locked});}
    for(const adjustment of graph.adjustments||[]){if(adjustment.enabled===false)continue;const operation=nativeAdjustment(adjustment),layer=await execute(operation.command,operation.params);await paintMask(layer.layer,adjustment.mask);}
-   for(const vector of graph.vectorLayers||[]){const operation=nativeVector(vector,{depth}),created=await execute('shape.create',operation.params);await execute('shape.edit',{layer:created.layer,transform:operation.transform});await execute('layer.setProps',{layer:created.layer,opacity:operation.opacity,visible:operation.visible,locked:operation.locked});}
+   for(const vector of graph.vectorLayers||[]){const operation=nativeVector(vector,{depth});if(operation.text){await this.fonts.ensure(operation.font);const dpi=number(original.resolution,72,1,9600,'document resolution');operation.params.size=operation.size*72/dpi;operation.params.leading=operation.size*1.2*72/dpi;}const created=await execute(operation.text?'type.create':'shape.create',operation.params);if(created.warnings?.length)throw Error('Review native type warnings before applying: '+created.warnings.join('; '));await execute(operation.text?'type.edit':'shape.edit',{layer:created.layer,transform:operation.transform});await execute('layer.setProps',{layer:created.layer,opacity:operation.opacity,visible:operation.visible,locked:operation.locked});}
    let smartLayer,smartLayerMasked=false;
    for(const operation of graph.operations||[]){
     if(operation.enabled===false||operation.label==='Image color and depth')continue;const filter=nativeFilter(operation);

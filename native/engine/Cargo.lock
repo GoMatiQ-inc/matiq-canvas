@@ -272,6 +272,7 @@ dependencies = [
  "photocraft-codecs",
  "photocraft-color",
  "photocraft-compose",
+ "photocraft-text",
  "serde_json",
 ]
 

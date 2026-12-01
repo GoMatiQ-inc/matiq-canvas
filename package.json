@@ -100,6 +100,10 @@
       {
         "from": "native/bin",
         "to": "canvas-native"
+      },
+      {
+        "from": "vendor/designcraft/assets/fonts",
+        "to": "canvas-fonts"
       }
     ]
   },
