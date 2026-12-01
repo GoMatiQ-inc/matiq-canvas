@@ -65,7 +65,7 @@ jobs:
           sudo apt-get install --no-install-recommends -y libvulkan1 mesa-vulkan-drivers vulkan-tools
           mkdir -p "$GITHUB_WORKSPACE/.ci/gpu-runtime"
           chmod 700 "$GITHUB_WORKSPACE/.ci/gpu-runtime"
-          canvas_vulkan_icd="$(dpkg-query -L mesa-vulkan-drivers | rg '/lvp_icd[^/]*\.json$')"
+          canvas_vulkan_icd="$(dpkg-query -L mesa-vulkan-drivers | sed -n '/\/lvp_icd[^/]*\.json$/p')"
           test -f "$canvas_vulkan_icd"
           export VK_DRIVER_FILES="$canvas_vulkan_icd"
           export XDG_RUNTIME_DIR="$GITHUB_WORKSPACE/.ci/gpu-runtime"
