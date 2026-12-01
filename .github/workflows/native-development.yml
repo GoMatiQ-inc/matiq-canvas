@@ -58,6 +58,19 @@ jobs:
         run: |
           rustup toolchain install 1.95.0 --profile minimal
           rustup override set 1.95.0
+      - name: Prepare the isolated software Vulkan test runtime
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y libvulkan1 mesa-vulkan-drivers vulkan-tools
+          mkdir -p "$GITHUB_WORKSPACE/.ci/gpu-runtime"
+          chmod 700 "$GITHUB_WORKSPACE/.ci/gpu-runtime"
+          canvas_vulkan_icd="$(dpkg-query -L mesa-vulkan-drivers | rg '/lvp_icd[^/]*\.json$')"
+          test -f "$canvas_vulkan_icd"
+          export VK_DRIVER_FILES="$canvas_vulkan_icd"
+          export XDG_RUNTIME_DIR="$GITHUB_WORKSPACE/.ci/gpu-runtime"
+          timeout 20 vulkaninfo --summary
+          printf 'VK_DRIVER_FILES=%s\nXDG_RUNTIME_DIR=%s\n' "$VK_DRIVER_FILES" "$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
       - name: Build the current renderer
         run: npm run build:renderer
       - name: Verify the preserved design approval and current production receipt
@@ -147,6 +160,7 @@ jobs:
           CANVAS_SAM2_ROOT="$PWD/.ci/sam2-candidate" timeout 150 npm run test:local-model
       - name: Exercise both actual SDK desktop shells
         env:
+          CANVAS_GPU_REQUIRED: '1'
           CANVAS_SAM2_ROOT: ${{ github.workspace }}/.ci/sam2-candidate
           CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
           CANVAS_PDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/pdf-proof/bin/python
