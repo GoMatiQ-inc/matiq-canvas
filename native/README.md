@@ -153,3 +153,17 @@ opacity without losing color/target, and selection changes between pixel/vector
 and adjustment layers. The current compositor does not render effects on
 adjustment-only layers; those requests fail visibly instead of saving invisible
 effects. Choose a drawable layer for styles.
+
+## Pen and imported mask ownership
+
+The standard Pen uses the same Photo path saver as freeform and curved paths.
+Its vector stays inside the image stack and retains its editable anchor link;
+the outer design document does not receive a separate invisible path.
+
+New imported-image mask strokes retain their original native layer ID, including
+sampled-color erasing. Native replay validates each target and creates or updates
+that layer's mask independently of current layer focus. Adjustment masks retain
+their adjustment-layer scope. Pixel checks cover two imported layers, focus
+changes, checkpoint reopening and visible failure for missing targets. Historical
+strokes without a saved target retain the existing fallback behavior; their
+original target cannot be reconstructed from a later selection.
