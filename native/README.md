@@ -6,7 +6,7 @@ Build with Rust 1.95 and a compatible C/C++ toolchain: `npm run build:native`. `
 
 Set CANVAS_NATIVE_ENGINE to the Photo executable and CANVAS_PDF_PROOF_PYTHON to the pinned development PDF proof environment, then run npm run test:native. These tests require the real worker. They cover float compositing against an independent sRGB reference, native painted masks, editable checkpoint reopen, crop, SDK setup enforcement, dirty-state protection, atomic storage recovery and process-transport failure handling. Adapter tests use a host fixture and do not qualify an installed desktop shell.
 
-The first connected native Photo path handles exposure adjustments, painted masks and nondestructive crop in sRGB float documents. Originals above 4096 pixels per side and other retained edit types fail visibly during Apply until their native integration is qualified. The renderer's other Photo controls remain prototype behavior. The approved prototype is preserved by the `canvas-prototype-approved-20261130` tag and its existing review artifacts.
+The connected native Photo path handles 18 adjustment families, painted masks and nondestructive crop in sRGB float documents: exposure, brightness, contrast, levels, curves, saturation, hue/saturation, vibrance, black and white, color balance, channel mixer, gradient map, photo filter, selective color, built-in color lookup, invert, posterize and threshold. Originals above 4096 pixels per side and other retained edit types fail visibly during Apply until their native integration is qualified. The renderer's other Photo controls remain prototype behavior. The approved prototype is preserved by the `canvas-prototype-approved-20261130` tag and its existing review artifacts.
 
 Optional SAM 2.1 files are never bundled or downloaded by tests. `models/sam2.1-tiny.json` pins a qualification candidate, not an approved production installer. After explicit acquisition, set `CANVAS_SAM2_ROOT` to its verified directory and run `npm run test:local-model`. The test evaluates a known foreground and must exceed 0.95 mask intersection-over-union. Real photograph quality, conversion licensing provenance and the production installation/selection UI still require qualification.
 
@@ -50,3 +50,25 @@ These tools and Kura are not shipped, linked or required at runtime. See
 test/qualification/pdf-proof.py and test/native/print.test.cjs. Separate print
 dependency notices and exact lock identity are in licenses/native-print.
 Generate them with the same notice collector and --engine print.
+
+## Editable adjustment stacks
+
+Adjustment values are translated from the shared renderer graph into the pinned
+engine's typed commands before any document processing. Curves convert the UI's
+downward screen axis into native output levels and retain independent RGB
+channels. Custom gradient stops and photo-filter colors, levels output endpoints
+and colorized HSL use the same tool-owned graph in both forms. Every layer keeps
+its own mask, opacity, settings and enabled state; the original graph is retained
+alongside the editable native checkpoint.
+
+The editing viewport remains an approximate renderer preview; Apply produces the
+native pixels. White balance, RAW development, shadows/highlights and the blur,
+sharpen and local-contrast adjustment choices are not yet connected by this
+stack adapter. Other paint/vector/smart-operation graphs remain explicitly
+unsupported during native Apply until their integrations are qualified.
+
+Native tests cover every connected family, real changed pixels, saved/reopened
+editable checkpoints, per-channel curves, custom gradient/filter settings,
+independent float complements, channel mixing, opacity, ordering and masks.
+The desktop journey also exercises real folder/component/brand persistence,
+then exposure/levels/red-channel curves, print exports and reopening together.

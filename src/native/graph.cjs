@@ -1,16 +1,15 @@
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
 const {writeAtomicFile}=require('./atomic-file.cjs');
+const {nativeAdjustment}=require('./adjustments.cjs');
 function validateGraph(graph){
  if(!graph||typeof graph.source!=='string'||!/^data:image\/(png|jpeg|webp);base64,/.test(graph.source))throw Error('Choose an embedded PNG, JPEG or WebP image for the current native workflow.');
  if(graph.source.length>56*1024*1024)throw Error('Use an original image under 40 MiB for this native design workflow.');
  if(graph.cutout)throw Error('A simulated cutout cannot be used as a native mask. Run a qualified local selection model or paint an image mask.');
- if(graph.strokes?.length||graph.pixelLayers?.length||graph.vectorLayers?.length||graph.operations?.length)throw Error('This native slice currently supports exposure layers, painted masks and nondestructive crop. Keep the other edit layers retained until their native integration is qualified.');
+ if(graph.strokes?.length||graph.pixelLayers?.length||graph.vectorLayers?.length||graph.operations?.length)throw Error('Native Apply currently supports qualified adjustment layers, painted masks and nondestructive crop. Keep the other edit layers retained until their native integration is qualified.');
  if((graph.opacity??100)!==100||graph.blend&&graph.blend!=='normal')throw Error('Keep image-stack opacity at 100% and Normal for this native slice; the design object retains its own opacity and blend setting.');
  for(const adjustment of graph.adjustments||[]){
   if(adjustment.enabled===false)continue;
-  if(adjustment.kind!=='Exposure')throw Error('The '+adjustment.kind+' native adjustment is not qualified yet. Its settings remain retained.');
-  if(!Number.isFinite(adjustment.value??0)||Math.abs(adjustment.value??0)>2000)throw Error('Use exposure between -20 and 20 stops.');
-  if(!Number.isFinite(adjustment.opacity??100)||(adjustment.opacity??100)<0||(adjustment.opacity??100)>100)throw Error('Use adjustment opacity between 0 and 100.');
+  nativeAdjustment(adjustment);
  }
  if(graph.crop&&['x','y','w','h'].some(key=>!Number.isFinite(graph.crop[key])||graph.crop[key]<(['w','h'].includes(key)?1:0)))throw Error('Use a crop with finite positive dimensions inside the source image.');
  const strokes=[...(graph.mask||[]),...(graph.adjustments||[]).flatMap(a=>a.mask||[])];
@@ -33,7 +32,7 @@ class GraphRenderer{
    const original=await this.engine.request('doc.inspect'),baseLayer=original.activeLayer;
    const paint=async(layer,strokes)=>{if(!strokes?.length)return;await execute('layer.select',{layer});await execute('layer.layerMask.revealAll',{layer});for(const stroke of strokes){const settings=stroke.settings||{};await execute('paint.stroke',{target:'mask',points:stroke.points.map(p=>settings.pressure?[p.x,p.y,p.pressure??1,p.tiltX||0,p.tiltY||0]:[p.x,p.y]),size:stroke.size||24,hardness:(settings.hardness??100)/100,opacity:(stroke.opacity??100)/100,flow:(settings.flow??100)/100,spacing:(settings.spacing??20)/100,color:'#000000',seed:0});}};
    if(graph.maskEnabled!==false)await paint(baseLayer,graph.mask);
-   for(const adjustment of graph.adjustments||[]){if(adjustment.enabled===false)continue;const stops=(adjustment.value??0)/100;if(!Number.isFinite(stops)||Math.abs(stops)>20)throw Error('Use exposure between -20 and 20 stops.');const layer=await execute('layer.newAdjustmentLayer.exposure',{exposure:stops,opacity:(adjustment.opacity??100)/100,name:adjustment.kind});await paint(layer.layer,adjustment.mask);}
+   for(const adjustment of graph.adjustments||[]){if(adjustment.enabled===false)continue;const operation=nativeAdjustment(adjustment),layer=await execute(operation.command,operation.params);await paint(layer.layer,adjustment.mask);}
    if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}
    const revision=randomUUID(),checkpoint=path.join(this.root,'projects',key,revision+'.pcraft');await fs.mkdir(path.dirname(checkpoint),{recursive:true,mode:0o700});
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'});if(saved.warnings?.length)throw Error('The native checkpoint reported warnings: '+saved.warnings.join('; '));

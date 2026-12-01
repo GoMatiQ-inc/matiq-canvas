@@ -85,12 +85,15 @@ export function filterFields(name){
 export function adjustmentFields(kind){
  const signed=(id,label)=>number(id,label,0,-100,100);
  return ({
+ 'Hue / saturation':[number('lightness','HSL lightness',0,-100,100),flag('colorize','Colorize')],
+ Levels:[number('outBlack','Output black point',0,0,255),number('outWhite','Output white point',255,0,255)],
+ Exposure:[number('offset','Exposure offset',0,-.5,.5),number('gamma','Exposure gamma',1,.01,9.99)],
  'Channel mixer':[choice('output','Output channel','red',['red','green','blue']),number('red','Red contribution',100,-200,200),number('green','Green contribution',0,-200,200),number('blue','Blue contribution',0,-200,200),signed('constant','Constant'),flag('monochrome','Monochrome')],
  'Gradient map':[choice('gradient','Gradient preset','black to white',['black to white','warm sunset','cool shadows','custom']),flag('reverse','Reverse'),flag('dither','Dither',true)],
  'Photo filter':[choice('filter','Warming or cooling','warming',['warming','cooling','sepia','custom']),number('density','Density',25,0,100),flag('luminance','Preserve luminosity',true)],
  'Selective color':[choice('colors','Colors','reds',['reds','yellows','greens','cyans','blues','magentas','whites','neutrals','blacks']),signed('cyan','Cyan'),signed('magenta','Magenta'),signed('yellow','Yellow'),signed('black','Black'),choice('method','Method','relative',['relative','absolute'])],
  'Color lookup':[choice('lut','Lookup table','neutral',['neutral','warm film','cool film','high contrast']),number('intensity','LUT intensity',100,0,100)],
- 'Black & white':['Red','Yellow','Green','Cyan','Blue','Magenta'].map(label=>number(label.toLowerCase(),label,40,-200,300)),
+ 'Black & white':Object.entries({Red:40,Yellow:60,Green:40,Cyan:60,Blue:20,Magenta:80}).map(([label,value])=>number(label.toLowerCase(),label,value,-200,300)),
  'Color balance':[choice('range','Tone range','midtones',['shadows','midtones','highlights']),signed('cyanRed','Cyan / red'),signed('magentaGreen','Magenta / green'),signed('yellowBlue','Yellow / blue'),flag('luminance','Preserve luminosity',true)],
  Posterize:[number('levels','Levels',4,2,255)],Threshold:[number('threshold','Threshold',128,1,255)],
  'Shadows / highlights':[number('shadows','Shadows amount',35,0,100),number('highlights','Highlights amount',0,0,100),number('radius','Tonal radius',30,0,250)],
