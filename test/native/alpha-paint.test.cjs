@@ -26,3 +26,13 @@ test('The alpha reader is bounded, read-only and rejects invalid indices without
  await engine.request('canvas.alphaPreview',{channel:0});assert.deepEqual(await engine.request('doc.inspect'),before);await engine.request('doc.close',{index:opened.document});
  const large=await engine.request('doc.new',{width:4097,height:1,mode:'rgb',depth:32,background:'transparent'});await engine.request('engine.execute',{command:'channel.new',params:{name:'Bounded',fill:'black'}});await assert.rejects(engine.request('canvas.alphaPreview',{channel:0}),/4096/);await engine.request('doc.close',{index:large.document});
 }));
+
+test('Mid-gray alpha painting retains scalar coverage in native and PSD output while legacy strokes keep their color meaning',{timeout:15000},()=>fixture(async({renderer,engine,files,root})=>{
+ for(const depth of [8,16,32]){
+  const g=graph(depth),stroke=g.channels[0].strokes[0];stroke.color='#808080';stroke.coverageColor='scalar';
+  const result=await renderer.render({id:'alpha-gray-'+depth,graph:g,channelView:'alpha-owned'});assert.deepEqual(pixel(result.channelPreview),[128,128,128,255],'The chosen gray is coverage, independent of image gamma at depth '+depth);
+  const file=path.join(root,'gray-'+depth+'.psd'),output=await files.export(result.nativeProject,'psd');await fs.writeFile(file,output.bytes);const opened=await engine.request('doc.open',{path:file});assert.deepEqual(pixel(await engine.request('canvas.alphaPreview',{channel:0})),[128,128,128,255]);await engine.request('doc.close',{index:opened.index});
+  delete stroke.coverageColor;const legacy=await renderer.render({id:'alpha-gray-legacy-'+depth,graph:g,preview:true,channelView:'alpha-owned'});assert.equal(pixel(legacy.channelPreview)[0],depth===32?55:128,'Older saved strokes retain their existing interpretation.');
+  stroke.coverageColor='unknown';await assert.rejects(renderer.render({id:'alpha-invalid-coverage',graph:g,preview:true}),/scalar coverage/);
+ }
+}));

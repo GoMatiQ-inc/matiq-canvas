@@ -45,7 +45,7 @@ not reopen Channels or replace a newer dialog when persistence completes.
 Soft coverage, explicitly empty channels, crop, 8/16/float working depths,
 filtered/masked scenes and preservation of imported channels are tested.
 Imported channels with conflicting names are preserved and additions fail visibly.
-Imported-channel controls and complete alpha-tool coverage remain unfinished.
+Imported alpha controls are connected below; spot-channel controls and complete alpha-tool coverage remain unfinished.
 Component viewing/painting and Select and Mask output targets are connected below.
 
 Explicit layer-mask editing now connects Brush/Pencil/Eraser for original,
@@ -112,7 +112,7 @@ Grayscale component views are display-only and do not replace native saved or
 exported RGB pixels. The selected view persists with the local Photo document.
 Component stroke metadata survives native checkpoints, undo/reload, Photo Apply,
 PSD export and portable project restoration. This does not qualify full component
-tool coverage, complete alpha-tool coverage, imported channel management or wider HDR and
+tool coverage, complete alpha-tool coverage, spot-channel management or wider HDR and
 color interoperability.
 
 Saved alpha-channel editing now retains the original coverage plus Brush, Pencil
@@ -121,7 +121,7 @@ of selected image layers. A read-only bounded scalar preview supplies grayscale
 viewing and edited selection loading without image color conversion. RGB image
 pixels remain unchanged; native checkpoints and PSD retain the painted channel.
 View state survives reopening. Preparation uses the same cancel and changed-target
-guards as component strokes. Other alpha tools and imported-channel controls remain
+guards as component strokes. Other alpha tools and spot-channel controls remain
 unfinished. Display/selection coverage uses 8-bit PNGs; this does not qualify full
 high-precision mask UI, HDR matting or a final release.
 
@@ -133,3 +133,20 @@ methods; source alignment belongs to Clone/Healing; Structure/Color adaptation
 remain available in Patch and Content-Aware Move. Old preference keys remain
 stored, and earlier native Remove strokes keep their default enclosing behavior.
 These option corrections do not change the remaining release gates.
+
+Imported PSD/native alpha channels now appear in Channels with stable references to
+the retained original: view, load, rename, replace, Brush/Pencil/Eraser painting
+and delete share the saved-alpha workflow. Deletions retain an explicit record so
+undo and native replay resolve surviving channel indices correctly. Replacement
+can deliberately clear all coverage. Native replay checks each original index/name
+and refuses references to spot inks or missing channels; it never rewrites the
+imported source. Previously saved graphs without frontend channel metadata expose
+Manage imported alpha channels from the current native inventory. Save/reload,
+native Apply, selection loading and undo/redo use the same renderer in both shells.
+Spot inks remain visible as retained metadata with editing explicitly unavailable.
+This does not qualify spot editing, complete alpha tools, high-precision coverage
+UI, arbitrary channel counts, broad third-party PSD interoperability or final release.
+
+Brush-option persistence compares image changes before awaiting the local save, so a delayed settings write does not resume a full-image comparison during a later stroke. A controlled renderer regression releases that saved-setting request during an alpha gesture and checks that no complete-image serialization occurs.
+
+New saved/imported alpha strokes retain explicit scalar color semantics: a mid-gray swatch paints mid-gray coverage at 8/16/float working depth without RGB gamma conversion. Older strokes without that marker keep their previous replay interpretation. Native/PSD regressions cover both paths; this does not change image-color painting.

@@ -84,7 +84,8 @@ function pixelStroke(stroke,{depth=32}={}){
 }
 function nativeAlphaStroke(stroke,{depth=32,channel}={}){
  if(!Number.isSafeInteger(channel)||channel<0||stroke.component!==undefined||stroke.target!==undefined&&stroke.target!=='pixels'||!['brush','pencil','erase'].includes(stroke.variant||stroke.tool||'brush'))throw Error('Paint a saved alpha channel with Brush, Pencil or Eraser on its own channel target.');
- const operation=nativeStroke(stroke,{depth});operation.params.target={channel};return operation;
+ if(stroke.coverageColor!==undefined&&stroke.coverageColor!=='scalar')throw Error('Restore this alpha stroke with its retained scalar coverage color.');
+ const operation=nativeStroke(stroke,{depth});if(stroke.coverageColor==='scalar')operation.params.color=nativeColor(stroke.color||'#243d2d',8);operation.params.target={channel};return operation;
 }
 function nativeMaskStroke(stroke){
  if(stroke?.component!==undefined)throw Error('Paint layer masks with their mask target; color components apply to pixels.');

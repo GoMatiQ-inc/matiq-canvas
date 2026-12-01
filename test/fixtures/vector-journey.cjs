@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 async function withoutGraphSerialization(page,action){
- await page.evaluate(()=>{const probe={original:JSON.stringify,calls:0};window.canvasSerializationProbe=probe;JSON.stringify=function(value,...args){if(value===window.canvasDesktop.photo.editor.activeImage())probe.calls++;return Reflect.apply(probe.original,this,[value,...args]);};});
- try{await action();assert.equal(await page.evaluate(()=>window.canvasSerializationProbe.calls),0,'Pointer frames must not serialize the complete embedded image graph.');}finally{await page.evaluate(()=>{JSON.stringify=window.canvasSerializationProbe.original;delete window.canvasSerializationProbe;});}
+ await page.evaluate(()=>{const probe={original:JSON.stringify,calls:0,stacks:[]};window.canvasSerializationProbe=probe;JSON.stringify=function(value,...args){if(value===window.canvasDesktop.photo.editor.activeImage()){probe.calls++;probe.stacks.push(new Error('Graph serialization caller').stack);}return Reflect.apply(probe.original,this,[value,...args]);};});
+ try{await action();assert.equal(await page.evaluate(()=>window.canvasSerializationProbe.calls),0,'Pointer frames must not serialize the complete embedded image graph. '+JSON.stringify(await page.evaluate(()=>window.canvasSerializationProbe.stacks)));}finally{await page.evaluate(()=>{JSON.stringify=window.canvasSerializationProbe.original;delete window.canvasSerializationProbe;});}
 }
 async function verifyMaskExport(file,binary,expected){
  const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{decode}=require('fast-png'),{PhotoEngine}=require('../../src/native/photo.cjs'),{nativeLayers}=require('../../src/native/files.cjs'),root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-mask-export-')),engine=new PhotoEngine({binary,root,timeout:15000});
