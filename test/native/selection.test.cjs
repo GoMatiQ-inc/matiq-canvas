@@ -33,3 +33,14 @@ test('Preparation restores preexisting document focus and closes only its tempor
 test('Selection preparation rejects malformed geometry, oversized coverage and unsupported combinations',{timeout:15000},()=>fixture(async({select})=>{
  for(const input of [{width:4097,shape:rect(0,0,1,1)},{width:4096,height:4096,shape:rect(0,0,1,1)},{shape:rect(0,0,2,2,'unknown')},{shape:{kind:'lasso',points:[{x:0,y:0}]}},{shape:rect(0,0,1,1),settings:{antiAlias:'yes'}},{shape:rect(0,0,1,1),settings:{feather:251}},{shape:rect(0,0,1,1,'add'),existingSource:'data:image/png;base64,invalid'}])await assert.rejects(select(input));
 }));
+test('Native mask modifiers change coverage without creating image operations',{timeout:15000},()=>fixture(async({select,store})=>{
+ const original=await select({shape:rect(8,8,16,16)}),source=uri(original),modify=(operation,amount=2,extra={})=>select({shape:{kind:'modify',operation},existingSource:source,settings:{amount,...extra}});
+ const inverse=await modify('inverse');assert.equal(alpha(inverse,12,12),0);assert.equal(alpha(inverse,2,2),255);
+ const expanded=await modify('expand');assert.equal(alpha(expanded,7,16),255);const contracted=await modify('contract');assert.equal(alpha(contracted,8,16),0);assert.equal(alpha(contracted,12,16),255);
+ const feathered=await modify('feather');assert.equal(alpha(feathered,8,8),92);assert.equal(alpha(feathered,7,8),61);const smooth=await modify('smooth');assert.equal(alpha(smooth,8,8),0);assert.equal(alpha(smooth,12,12),255);const border=await modify('border');assert.equal(alpha(border,8,8),255);assert.equal(alpha(border,16,16),0);
+ const cropped=await modify('expand',4,{crop:{x:8,y:8,w:16,h:16}});assert.equal(alpha(cropped,7,16),0);assert.equal(alpha(cropped,8,16),255);assert.deepEqual(await store.list('graphs'),[]);
+}));
+test('Empty and invalid modifier masks fail safely or preserve explicit empty coverage',{timeout:15000},()=>fixture(async({select,engine})=>{
+ const source=png(new Uint8Array(width*height*4)),empty=await select({shape:{kind:'modify',operation:'expand'},existingSource:source,settings:{amount:2}});assert.equal(empty.empty,true);assert.equal(alpha(empty,12,12),0);
+ for(const input of [{shape:{kind:'modify',operation:'unknown'},existingSource:source},{shape:{kind:'modify',operation:'expand'}},{shape:{kind:'modify',operation:'border'},existingSource:source,settings:{amount:201}},{shape:{kind:'modify',operation:'feather'},existingSource:source,settings:{amount:0}},{shape:{kind:'modify',operation:'expand'},existingSource:source,settings:{applyAtCanvasBounds:'yes'}}])await assert.rejects(select(input));assert.deepEqual((await engine.request('session.list')).documents,[]);
+}));

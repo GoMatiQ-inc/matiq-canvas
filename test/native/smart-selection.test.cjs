@@ -24,7 +24,7 @@ test('Object and Magnetic selection return real heuristic coverage; magnetic det
 }));
 test('Read-only selection restores prior native focus and rejects invalid controls',{timeout:15000},()=>fixture(async({select,source,engine})=>{
  await engine.request('doc.new',{width:8,height:8});await engine.request('doc.new',{width:8,height:8});await engine.request('engine.execute',{command:'document.activate',params:{document:0}});const before=await engine.request('session.list');await select({source});assert.deepEqual(await engine.request('session.list'),before);
- for(const selection of [{kind:'unknown'},{settings:{sampleAll:'yes'}},{kind:'magnetic',points:[{x:1,y:1}]},{settings:{size:0}},{target:{kind:'pixel',id:'absent'}}])await assert.rejects(select({source},selection));
+ for(const selection of [{kind:'unknown'},{settings:{sampleAll:'yes'}},{kind:'magnetic',points:[{x:1,y:1}]},{settings:{size:0}},{target:{kind:'pixel',id:'absent'}},{kind:'range',settings:{sample:'constructor'}},{kind:'range',settings:{sample:'midtones',fuzziness:150}},{kind:'wand',points:[{x:1,y:1},{x:2,y:2}]}])await assert.rejects(select({source},selection));
  assert.deepEqual(await engine.request('session.list'),before);await engine.request('doc.close',{index:1});await engine.request('doc.close',{index:0});
 }));
 
@@ -38,4 +38,31 @@ test('Imported native pixel identities remain valid during read-only smart selec
 test('Subtracting a feathered smart region uses alpha difference rather than inverse intersection',{timeout:15000},()=>fixture(async({select,source})=>{
  const existingSource=image(()=>[255,255,255,128]),soft=await select({source},{settings:{size:8,feather:2}}),subtracted=await select({source},{settings:{size:8,feather:2},mode:'subtract',existingSource});
  for(let x=56;x<65;x++){const expected=Math.max(0,128-alpha(soft,x,50));assert(Math.abs(alpha(subtracted,x,50)-expected)<=1,'Soft subtraction at '+x+' must keep max(0, old coverage minus new coverage); expected '+expected+', got '+alpha(subtracted,x,50));}
+}));
+test('Wand and Color Range sample actual native pixels and retain explicit empty range results',{timeout:15000},()=>fixture(async({select})=>{
+ const source=image(x=>x<60?[255,0,0,255]:[0,0,255,255]),wand=await select({source},{kind:'wand',points:[{x:20,y:50}],settings:{tolerance:0,sampleAll:true}});assert.equal(alpha(wand,10,50),255);assert.equal(alpha(wand,100,50),0);
+ const red=await select({source},{kind:'range',points:[],settings:{sample:'reds',sampleAll:true}});assert.equal(alpha(red,10,50),255);assert.equal(alpha(red,100,50),0);
+ const inverted=await select({source},{kind:'range',points:[],settings:{sample:'sampled colors',paintColor:'#ff0000',invert:true,sampleAll:true}});assert.equal(alpha(inverted,10,50),0);assert.equal(alpha(inverted,100,50),255);
+ const existingSource=image(()=>[255,255,255,128]),empty=await select({source},{kind:'range',points:[],existingSource,settings:{sample:'sampled colors',paintColor:'#00ff00',fuzziness:0,sampleAll:true}});assert.equal(empty.matched,true,'A deliberate empty color range is not a missed heuristic.');assert.equal(alpha(empty,10,50),0);assert.equal(alpha(empty,100,50),0);
+ for(const [mode,expected]of [['add',128],['subtract',128],['intersect',0]]){const mixed=await select({source},{kind:'range',points:[],mode,existingSource,settings:{sample:'sampled colors',paintColor:'#00ff00',fuzziness:0,sampleAll:true}});assert.equal(alpha(mixed,10,50),expected,mode+' an empty color range');}
+}));
+test('Grow stays contiguous while Similar includes matching disconnected regions',{timeout:15000},()=>fixture(async({select})=>{
+ const source=image(x=>x<30||x>=90?[255,0,0,255]:[0,0,255,255]),existingSource=image((x,y)=>x>=8&&x<16&&y>=8&&y<16?[255,255,255,255]:[255,255,255,0]);
+ await assert.rejects(select({source},{kind:'grow',mode:'add',points:[],existingSource,settings:{tolerance:0,sampleAll:true}}),/existing mask directly/);
+ for(const kind of ['grow','similar']){const result=await select({source},{kind,points:[],existingSource,settings:{tolerance:0,sampleAll:true}});assert.equal(alpha(result,20,50),255);assert.equal(alpha(result,60,50),0);assert.equal(alpha(result,100,50),kind==='grow'?0:255);}
+ const empty=await select({source},{kind:'grow',points:[],existingSource:image(()=>[255,255,255,0]),settings:{sampleAll:true}});assert.equal(empty.empty,true);
+}));
+test('Native Subject and Sky heuristic selectors require no model installation',{timeout:15000},()=>fixture(async({select})=>{
+ const subject=image((x,y)=>x>=40&&x<80&&y>=30&&y<70?[0,0,0,255]:[255,255,255,255]),selected=await select({source:subject},{kind:'subject',points:[],settings:{sampleAll:true}});assert.equal(alpha(selected,60,50),255);assert.equal(alpha(selected,5,5),0);
+ const sky=image((x,y)=>y<50?[100,180,255,255]:[30,100,20,255]),result=await select({source:sky},{kind:'sky',points:[],settings:{sampleAll:true}});assert(alpha(result,30,10)>200);assert.equal(alpha(result,30,90),0);
+}));
+test('Sampled Color Range interprets picker colors in the actual working depth',{timeout:15000},()=>fixture(async({select})=>{
+ const source=image(x=>x<60?[64,128,96,255]:[160,80,40,255]);
+ for(const depth of ['8-bit','16-bit','32-bit float']){const result=await select({source,operations:[{label:'Image color and depth',settings:{model:'RGB',profile:'sRGB',depth}}]},{kind:'range',points:[],settings:{sample:'sampled colors',paintColor:'#408060',fuzziness:0,sampleAll:true}});assert.equal(alpha(result,10,50),255,depth+' must match the visible sampled midtone.');assert.equal(alpha(result,100,50),0,depth+' must leave a different midtone unselected.');}
+}));
+test('Color Range refines an existing selection while Add may extend it',{timeout:15000},()=>fixture(async({select})=>{
+ const source=image(x=>x<60?[255,0,0,255]:[0,0,255,255]),existingSource=image((x,y)=>x>=8&&x<24&&y>=8&&y<24?[255,255,255,128]:[255,255,255,0]);
+ const refined=await select({source},{kind:'range',points:[],existingSource,settings:{sample:'reds',sampleAll:true}});assert.equal(alpha(refined,12,12),128);assert.equal(alpha(refined,30,30),0,'Replace must refine the existing mask instead of selecting matching pixels outside it.');
+ const added=await select({source},{kind:'range',points:[],mode:'add',existingSource,settings:{sample:'blues',sampleAll:true}});assert.equal(alpha(added,12,12),128);assert.equal(alpha(added,100,50),255);
+ const empty=await select({source},{kind:'range',points:[],existingSource:image(()=>[255,255,255,0]),settings:{sample:'reds',sampleAll:true}});assert.equal(empty.empty,true,'An explicitly empty selection must not become an unrestricted Color Range.');
 }));
