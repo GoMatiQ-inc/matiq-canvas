@@ -124,3 +124,12 @@ View state survives reopening. Preparation uses the same cancel and changed-targ
 guards as component strokes. Other alpha tools and imported-channel controls remain
 unfinished. Display/selection coverage uses 8-bit PNGs; this does not qualify full
 high-precision mask UI, HDR matting or a final release.
+
+Blur and Sharpen now expose their native Strength controls alongside Smudge.
+Remove's explicit enclosed-area choice reaches native replay: enabled repairs
+the area inside a closed stroke; disabled removes only the brushed region.
+Tool-specific options follow the native commands: Spot Healing retains its three
+methods; source alignment belongs to Clone/Healing; Structure/Color adaptation
+remain available in Patch and Content-Aware Move. Old preference keys remain
+stored, and earlier native Remove strokes keep their default enclosing behavior.
+These option corrections do not change the remaining release gates.

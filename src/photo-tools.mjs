@@ -38,12 +38,15 @@ export function toolFields(id){
  if(id==='quickSelection')fields.push(number('size','Selection brush size',24,1,2000),flag('sampleAll','Sample all layers'),flag('enhanceEdge','Enhance edge'));
  if(id==='objectSelection')fields.push(flag('sampleAll','Sample all layers'));
  if(id==='redEye')fields.push(number('pupilSize','Pupil size',50,1,100),number('darken','Darken amount',50,0,100));
- if(['clone','heal','spotHeal','remove'].includes(id))fields.push(choice('sample','Sample','current and below',['current layer','current and below','all layers']),flag('aligned','Aligned',true));
- if(['spotHeal','remove'].includes(id))fields.push(choice('method','Retouch method','content aware',['content aware','proximity','texture']),number('structure','Structure',4,1,7),number('color','Color adaptation',0,0,10));
+ if(['clone','heal','spotHeal','remove'].includes(id))fields.push(choice('sample','Sample','current and below',['current layer','current and below','all layers']));
+ if(['clone','heal'].includes(id))fields.push(flag('aligned','Aligned',true));
+ if(id==='spotHeal')fields.push(choice('method','Retouch method','content aware',['content aware','proximity','texture']));
+ if(id==='remove')fields.push(flag('closeLoops','Remove enclosed areas',true));
  if(['patch','contentAwareMove'].includes(id)){if(id==='patch')fields.push(choice('method','Patch method','content aware',['normal','content aware']),choice('mode','Patch mode','source',['source','destination']));else fields.push(choice('mode','Move mode','move',['move','extend']),number('scaleX','Drop width (%)',100,-10000,10000),number('scaleY','Drop height (%)',100,-10000,10000),number('rotate','Drop rotation',0,-360,360));fields.push(choice('sample','Sample','current and below',['current layer','current and below','all layers']),number('structure','Structure',4,1,7),number('color','Color adaptation',0,0,10));}
  if(['dodge','burn'].includes(id))fields.push(choice('range','Tonal range','midtones',['shadows','midtones','highlights']),number('exposure','Tool exposure',50,1,100),flag('protectTones','Protect tones',true));
  if(id==='sponge')fields.push(choice('mode','Sponge mode','desaturate',['desaturate','saturate']),flag('vibrance','Vibrance',true));
- if(id==='smudge')fields.push(number('strength','Strength',50,1,100),flag('fingerPainting','Finger painting'));
+ if(['blur','sharpen','smudge'].includes(id))fields.push(number('strength','Strength',50,1,100));
+ if(id==='smudge')fields.push(flag('fingerPainting','Finger painting'));
  if(id==='mixerBrush')fields.push(number('wet','Wet',50,0,100),number('load','Load',50,0,100),number('mix','Mix',50,0,100),flag('clean','Clean after stroke',true));
  if(['historyBrush','artHistoryBrush'].includes(id))fields.push(choice('source','History source','saved original',['saved original','latest snapshot']));
  if(id==='historyBrush')fields.push(choice('mode','History blend mode','normal',blendModes));
