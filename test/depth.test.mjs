@@ -18,3 +18,10 @@ test('Transform controls validate geometry and keep inactive mode settings harml
  assert.deepEqual(transformParams({settings:{transform:'warp',warpStyle:'cylinder'}},frame).values,[10,70,110,20,.25,.25,.5]);
  assert.equal(transformParams({settings:{transform:'free transform',bend:25}}).rotate,0,'Switching away from warp must ignore its retained bend control.');
 });
+
+import {photoLayers,reconcilePhotoLayerOrder} from '../src/photo-layer-order.mjs';
+test('Photo stacking preserves existing display order and reconciles additions, deletion and explicit arrangement',()=>{
+ const before={pixelLayers:[{id:'p'}],vectorLayers:[{id:'v'}],adjustments:[{id:'a'}]},keys=x=>photoLayers(x).map(entry=>entry.key);assert.deepEqual(keys(before),['pixel:p','vector:v','adjustment:a']);
+ const after=structuredClone(before);after.vectorLayers.push({id:'new'});reconcilePhotoLayerOrder(before,after);assert.deepEqual(keys(after),['pixel:p','vector:v','adjustment:a','vector:new']);const deleted=structuredClone(after);deleted.pixelLayers=[];reconcilePhotoLayerOrder(after,deleted);assert.deepEqual(keys(deleted),['vector:v','adjustment:a','vector:new']);const reordered=structuredClone(deleted);reordered.layerOrder=['vector:new','vector:v','adjustment:a'];reconcilePhotoLayerOrder(deleted,reordered);assert.deepEqual(keys(reordered),reordered.layerOrder);assert.deepEqual(keys(before),['pixel:p','vector:v','adjustment:a']);
+ for(const order of [['pixel:p'],['pixel:p','pixel:p','adjustment:a'],['pixel:p','vector:v','missing:a']])assert.throws(()=>photoLayers({...before,layerOrder:order}),/stacking/);
+});
