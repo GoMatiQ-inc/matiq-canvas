@@ -23,6 +23,13 @@ async function componentJourney(page,control,{folder,navigation=page}={}){
  const beforeMove=await page.evaluate(()=>JSON.stringify(window.canvasDesktop.photo.editor.activeImage()));await choose('Move');await page.keyboard.press('ArrowRight');assert.match(await page.locator('#status').innerText(),/RGB composite/);assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesktop.photo.editor.activeImage())),beforeMove);
  await channel('Green');assert.deepEqual(await viewPixel('Green'),[original[1],original[1],original[1],original[3]]);await choose('Brush');await size();await color('#000000');const beforeGreen=await pixel(36,16);await paint(36,16);assert.deepEqual(await pixel(36,16),[beforeGreen[0],0,beforeGreen[2],beforeGreen[3]]);
  await channel('Blue');assert.deepEqual(await viewPixel('Blue'),[original[2],original[2],original[2],original[3]]);await choose('Eraser / mask');await size();const beforeBlue=await pixel(26,16);await paint(26,16);assert.deepEqual(await pixel(26,16),[beforeBlue[0],beforeBlue[1],255,beforeBlue[3]]);
+ const framePixels=()=>page.evaluate(async()=>{const i=new Image();i.src=window.canvasDesktop.photo.state.nativePreview.source;await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const x=c.getContext('2d');x.drawImage(i,0,0);return [...x.getImageData(0,0,c.width,c.height).data];});
+ for(const label of ['Blur','Sharpen','Smudge','Dodge','Burn','Sponge']){
+  const before=await framePixels(),graph=await page.evaluate(()=>JSON.stringify(window.canvasDesktop.photo.editor.activeImage()));await choose(label);await size();await paint(16,16);
+  assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.editor.activeImage().strokes.at(-1).variant),label.toLowerCase());assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.editor.activeImage().strokes.at(-1).component),'blue');
+  const after=await framePixels();for(let i=0;i<after.length;i++)if(i%4!==2)assert.equal(after[i],before[i],label+' must preserve every unselected component and alpha.');
+  await page.locator('#undo').click();await ready();assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesktop.photo.editor.activeImage())),graph);assert.deepEqual(await framePixels(),before);
+ }
  if(control){
   const wait=async()=>{let timer;try{await Promise.race([control.wait(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('The owned component preview delay did not start.')),10000);})]);}finally{clearTimeout(timer);}};
   for(const stale of [false,true]){

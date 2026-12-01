@@ -1,4 +1,4 @@
-const {componentIndex}=require('../photo-channels.mjs');
+const {componentIndex,componentPaintTools}=require('../photo-channels.mjs');
 const {blendModes}=require('../photo-tools.mjs');
 const {nativeColor}=require('./color.cjs');
 function number(value,fallback,min,max,label){const v=value??fallback;if(!Number.isFinite(v)||v<min||v>max)throw Error('Use '+label+' between '+min+' and '+max+'.');return v;}
@@ -9,7 +9,7 @@ function bucketSettings(s={}){
 }
 function nativeStroke(stroke,options={}){
  const component=componentIndex(stroke.component),tool=stroke.variant||stroke.tool||'brush';
- if(component!==null&&!['brush','pencil','erase'].includes(tool))throw Error('Use Brush, Pencil or Eraser for component painting. Select RGB composite before using this tool.');
+ if(component!==null&&!componentPaintTools.includes(tool))throw Error('Choose Brush, Pencil, Eraser, Blur, Sharpen, Smudge, Dodge, Burn or Sponge for component painting. Select RGB composite before using this tool.');
  const operation=pixelStroke(stroke,options);if(component!==null)operation.params.target={color:component};return operation;
 }
 function pixelStroke(stroke,{depth=32}={}){

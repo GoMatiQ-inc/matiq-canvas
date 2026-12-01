@@ -7,7 +7,7 @@ const source='data:image/png;base64,'+Buffer.from(encode({width:32,height:24,cha
 async function fixture(run){const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-components-')),engine=new PhotoEngine({binary,root}),store=createStore(path.join(root,'records')),renderer=new GraphRenderer({engine,root,store});try{await run({root,engine,store,renderer});}finally{const pid=engine.child?.pid;await engine.dispose();if(pid)assert.throws(()=>process.kill(pid,0),error=>error.code==='ESRCH');await fs.rm(root,{recursive:true,force:true});}}
 test('Component targets reject malformed names, unsupported tools and mask redirection',()=>{
  for(const value of ['constructor','rgb','Red',null,0,[]])assert.throws(()=>nativeStroke(stroke(value)),/Choose/);
- for(const tool of ['clone','heal','mixerBrush','blur','historyBrush'])assert.throws(()=>nativeStroke(stroke('red',tool)),/RGB composite/);
+ for(const tool of ['clone','heal','mixerBrush','redEye','historyBrush'])assert.throws(()=>nativeStroke(stroke('red',tool)),/RGB composite/);
  assert.throws(()=>nativeMaskStroke({...stroke('red'),target:'mask'}),/layer masks/);
  assert.deepEqual(nativeStroke(stroke('green')).params.target,{color:1});assert.equal(nativeStroke(stroke(undefined)).params.target,'pixels');
 });
@@ -35,4 +35,21 @@ test('Component strokes retain pixel-layer targets and selection clipping after 
  const graph={source:'data:'+imported.preview.mime+';base64,'+imported.preview.base64,nativeSource:imported.nativeSource,nativeTarget:other.id,strokes:[{...paint,nativeLayer:target.id}]};
  const first=await renderer.render({id:'component-imported-target',graph});assert.equal(first.base64,edited.base64,'Imported component paint must use its retained layer rather than current focus.');
  const second=await renderer.render({id:'component-imported-focus',graph:{...graph,nativeTarget:target.id}});assert.equal(second.base64,first.base64);
+}));
+test('Component tonal and detail tools match their RGB operation while preserving untouched samples',{timeout:60000},()=>fixture(async({renderer,engine,store})=>{
+ const data=new Uint8Array(32*24*4);for(let y=0;y<24;y++)for(let x=0;x<32;x++)data.set([(x%4)*48+48,(y%4)*40+48,((x+y)%4)*48+48,128],(y*32+x)*4);
+ const source='data:image/png;base64,'+Buffer.from(encode({width:32,height:24,channels:4,data})).toString('base64');
+ for(const depth of [8,16,32]){
+  const operations=[{label:'Image color and depth',settings:{model:'RGB',profile:'sRGB',depth:depth===32?'32-bit float':depth+'-bit'}}],base=await renderer.render({id:'tonal-base-'+depth,graph:{source,operations}}),original=decode(Buffer.from(base.base64,'base64')).data;
+  for(const tool of ['blur','sharpen','smudge','dodge','burn','sponge']){
+   const normal={tool:'brush',variant:tool,points:[{x:12,y:12},{x:20,y:12}],size:12,settings:{hardness:100,strength:80,exposure:80,range:'midtones'}},rgb=await renderer.render({id:'tonal-rgb-'+depth+'-'+tool,graph:{source,operations,strokes:[normal]}}),expected=decode(Buffer.from(rgb.base64,'base64')).data;
+   for(const [index,component]of ['red','green','blue'].entries()){
+    const output=await renderer.render({id:'tonal-component-'+depth+'-'+tool+'-'+component,graph:{source,operations,strokes:[{...normal,component}]}}),pixels=decode(Buffer.from(output.base64,'base64')).data;
+    for(let k=0;k<pixels.length;k++)assert.equal(pixels[k],k%4===index?expected[k]:original[k],depth+' '+tool+' '+component+' sample '+k);
+    const record=await store.read('graphs',output.nativeProject.id),opened=await engine.request('doc.open',{path:record.checkpoint});assert.equal((await engine.request('doc.inspect')).depth,depth);const after=await engine.request('engine.execute',{command:'document.sampleColor',params:{x:16,y:12,size:'point',sampleLayer:'current'}});await engine.request('doc.close',{index:opened.index});
+    const beforeRecord=await store.read('graphs',base.nativeProject.id),beforeOpened=await engine.request('doc.open',{path:beforeRecord.checkpoint}),before=await engine.request('engine.execute',{command:'document.sampleColor',params:{x:16,y:12,size:'point',sampleLayer:'current'}});for(let k=0;k<4;k++)if(k!==index)assert.equal(after[k],before[k],'Preserve unselected native samples at the working depth.');await engine.request('doc.close',{index:beforeOpened.index});
+   }
+   assert(expected.some((value,k)=>k%4<3&&value!==original[k]),'The '+tool+' fixture must exercise a real RGB pixel change.');
+  }
+ }
 }));

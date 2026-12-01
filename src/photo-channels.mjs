@@ -1,3 +1,4 @@
+export const componentPaintTools=Object.freeze(['brush','pencil','erase','blur','sharpen','smudge','dodge','burn','sponge']);
 const components={red:0,green:1,blue:2};
 export function componentIndex(value){
  if(value===undefined)return null;

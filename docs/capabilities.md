@@ -99,8 +99,8 @@ selection-precision, approximate gesture rendering, wider hierarchy and full
 interoperability/qualification limits still apply. This is connected functionality,
 not a claim of complete Photoshop parity or final release qualification.
 
-RGB component painting connects Red, Green and Blue to native Brush, Pencil and
-Eraser operations. A stroke retains its component, coverage, layer and brush options.
+RGB component painting connects Red, Green and Blue to native Brush, Pencil,
+Eraser, Blur, Sharpen, Smudge, Dodge, Burn and Sponge operations. A stroke retains its component, coverage, layer and brush options.
 Prepared native output is checked before the live graph commits; cancellation and
 changed targets preserve the earlier graph. Color-component edits keep the other
 components and image alpha unchanged. The component Eraser paints the retained
