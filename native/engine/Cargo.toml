@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 photocraft-automation = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d", default-features = false }
 photocraft-engine = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d", default-features = false }
+photocraft-doc = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d", default-features = false }
 
 photocraft-compose = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
 photocraft-codecs = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }

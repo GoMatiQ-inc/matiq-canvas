@@ -1,7 +1,8 @@
+const {encode,decode}=require('fast-png');
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
 const {writeAtomicFile}=require('./atomic-file.cjs');
 const {nativeAdjustment}=require('./adjustments.cjs');
-const {nativeStroke,number}=require('./paint.cjs');
+const {nativeStroke,number,bucketSettings}=require('./paint.cjs');
 const {nativeFilter}=require('./smart.cjs');
 const {nativeVector}=require('./vectors.cjs');
 const {nativeColor}=require('./color.cjs');
@@ -46,7 +47,8 @@ function validateGraph(graph){
 }
 class GraphRenderer{
  constructor({engine,root,store,fontRoot=path.resolve(__dirname,'../../vendor/designcraft/assets/fonts')}){this.engine=engine;this.root=root;this.store=store;this.fonts=new NativeFonts({engine,root,resources:fontRoot});}
- async render({id,graph,preview:ephemeral=false}){
+ async render({id,graph,preview:ephemeral=false,fillSample}){
+  if(fillSample&&!ephemeral)throw Error('Prepare a bucket region through the read-only sampling operation.');
   if(typeof id!=='string'||!id)throw Error('Use a stable image-session identity before applying Photo.');validateGraph(graph);
   const imported=graph.nativeSource?await this.store.read('imports',graph.nativeSource.id):null;if(graph.nativeSource&&(!imported||imported.sourceHash!==graph.nativeSource.sourceHash||!imported.acceptedWarnings))throw Error('Review and accept the retained native import before applying it.');
   const key=createHash('sha256').update(id).digest('hex'),comma=graph.source.indexOf(','),bytes=Buffer.from(graph.source.slice(comma+1),'base64'),sourceHash=imported?.sourceHash||createHash('sha256').update(bytes).digest('hex'),extension=graph.source.slice(11,comma).split(';')[0],source=path.join(this.root,'originals',sourceHash+'.'+extension);
@@ -66,16 +68,16 @@ class GraphRenderer{
    const remapped=new Map(),resolveLayer=id=>{while(remapped.has(id))id=remapped.get(id);return id;};
    let selectionActive=original.hasSelection;
    const clearSelection=async()=>{if(selectionActive){if((await this.engine.request('doc.inspect')).hasSelection)await execute('select.deselect');selectionActive=false;}};
-   const selection=async(source,layer)=>{
-    await clearSelection();if(!source)return;
+   const placeMask=async source=>{
     if(!/^data:image\/png;base64,/.test(source)||source.length>24*1024*1024)throw Error('Use an embedded PNG selection mask below 18 MiB.');
     const bytes=Buffer.from(source.split(',')[1],'base64'),file=path.join(this.root,'selections',createHash('sha256').update(bytes).digest('hex')+'.png');await writeAtomicFile(file,bytes);
     const placed=await this.engine.request('doc.place',{path:file});
     if(placed.scale!==100||placed.bounds[0]!==0||placed.bounds[1]!==0||placed.bounds[2]!==opened.width||placed.bounds[3]!==opened.height)throw Error('The saved selection mask must match the original image dimensions exactly.');
-    await execute('select.loadSelection',{channel:'transparency',layer:placed.layer});selectionActive=true;await execute('layer.delete',{layer:placed.layer});await execute('layer.select',{layer});
+    return placed.layer;
    };
+   const selection=async(source,layer)=>{await clearSelection();if(!source)return;const placed=await placeMask(source);await execute('select.loadSelection',{channel:'transparency',layer:placed});selectionActive=true;await execute('layer.delete',{layer:placed});await execute('layer.select',{layer});};
    const paintMask=async(layer,strokes,importedTargets=false)=>{if(!strokes?.length)return;for(const stroke of strokes){const target=resolveLayer(importedTargets?(stroke.nativeLayer==='base'?baseLayer:stroke.nativeLayer??layer):layer);if(importedTargets&&stroke.nativeLayer!==undefined&&stroke.nativeLayer!=='base'&&(!imported||!nativeLayers(imported.layers).some(l=>l.id===stroke.nativeLayer)))throw Error('Choose a retained imported layer for this mask stroke.');await execute('layer.select',{layer:target});if(!nativeLayers((await this.engine.request('doc.inspect')).layers).find(l=>l.id===target)?.hasMask)await execute('layer.layerMask.revealAll',{layer:target});await selection(stroke.selectionSource,target);const settings=stroke.settings||{};await execute('paint.stroke',{target:'mask',points:stroke.points.map(p=>settings.pressure?[p.x,p.y,p.pressure??1,p.tiltX||0,p.tiltY||0]:[p.x,p.y]),size:stroke.size||24,hardness:(settings.hardness??100)/100,opacity:(stroke.opacity??100)/100,flow:(settings.flow??100)/100,spacing:(settings.spacing??20)/100,color:'#000000',seed:0});}await clearSelection();};
-   const paintPixels=async(layer,strokes)=>{await execute('layer.select',{layer});for(const stroke of strokes||[]){const target=resolveLayer(stroke.nativeLayer==='base'?baseLayer:stroke.nativeLayer??layer);if(stroke.nativeLayer!==undefined&&stroke.nativeLayer!=='base'&&(!imported||!nativeLayers(imported.layers).some(l=>l.id===stroke.nativeLayer)))throw Error('Choose a retained imported layer for this stroke.');await execute('layer.select',{layer:target});await selection(stroke.selectionSource,target);const operation=nativeStroke(stroke,{depth});await execute('tools.setColors',{foreground:nativeColor(stroke.color||'#243d2d',depth)});await execute(operation.command,operation.params);}await clearSelection();};
+   const paintPixels=async(layer,strokes)=>{await execute('layer.select',{layer});for(const stroke of strokes||[]){const target=resolveLayer(stroke.nativeLayer==='base'?baseLayer:stroke.nativeLayer??layer);if(stroke.nativeLayer!==undefined&&stroke.nativeLayer!=='base'&&(!imported||!nativeLayers(imported.layers).some(l=>l.id===stroke.nativeLayer)))throw Error('Choose a retained imported layer for this stroke.');await execute('layer.select',{layer:target});await selection(stroke.selectionSource,target);const operation=nativeStroke(stroke,{depth});if(operation.params.contents==='pattern')operation.params.pattern=(await this.engine.request('canvas.pattern',{name:operation.params.pattern,depth})).pattern;await execute('tools.setColors',{foreground:nativeColor(stroke.color||'#243d2d',depth)});await execute(operation.command,operation.params);}await clearSelection();};
    const transformLayer=async(layer,action)=>{
     layer=resolveLayer(layer);await clearSelection();const mode=action.settings?.transform||'free transform';let frame;
     if(mode!=='free transform'){
@@ -114,8 +116,32 @@ class GraphRenderer{
    else if(entry.kind==='vector'){const vector=entry.layer;const operation=nativeVector(vector,{depth});if(operation.text){await this.fonts.ensure(operation.font);const dpi=number(original.resolution,72,1,9600,'document resolution');operation.params.size=operation.size*72/dpi;operation.params.leading=operation.size*1.2*72/dpi;}const created=await execute(operation.text?'type.create':'shape.create',operation.params);await placeOnTop(created.layer);if(vector.id)layerIds.set('vector:'+vector.id,created.layer);if(created.warnings?.length)throw Error('Review native type warnings before applying: '+created.warnings.join('; '));await execute(operation.text?'type.edit':'shape.edit',{layer:created.layer,transform:operation.transform});for(const action of vector.transforms||[])await transformLayer(created.layer,action);await execute('layer.setProps',{layer:resolveLayer(created.layer),opacity:operation.opacity,visible:operation.visible,locked:operation.locked});}
    else if(entry.kind==='adjustment'){const adjustment=entry.layer;if(adjustment.enabled===false)continue;const operation=nativeAdjustment(adjustment),layer=await execute(operation.command,operation.params);await placeOnTop(layer.layer);unstyleable.add(layer.layer);await paintMask(layer.layer,adjustment.mask);}
    }
-   for(const operation of graph.operations||[]){if(operation.enabled===false||operation.label!=='Layer styles')continue;const target=operation.target||{kind:'base'},layer=layerIds.get(target.kind==='base'?'base':target.kind+':'+target.id);if(layer===undefined)throw Error('Restore or enable the selected style target layer before applying its effects.');if(unstyleable.has(layer))throw Error('Choose a drawable pixel, text, shape or group layer before applying a style; adjustment layers have no drawable pixels.');const style=nativeStyle(operation,{depth});await execute(style.command,{...style.params,layer});}
+   for(const operation of graph.operations||[]){if(operation.enabled===false||operation.label!=='Layer styles')continue;const target=operation.target||{kind:'base'},layer=layerIds.get(target.kind==='base'?'base':target.kind+':'+target.id);if(layer===undefined)throw Error('Restore or enable the selected style target layer before applying its effects.');if(unstyleable.has(layer))throw Error('Choose a drawable pixel, text, shape or group layer before applying a style; adjustment layers have no drawable pixels.');const style=nativeStyle(operation,{depth});if(style.command==='layer.layerStyle.patternOverlay')style.params.pattern=(await this.engine.request('canvas.pattern',{name:'Checkerboard',depth})).pattern;await execute(style.command,{...style.params,layer});}
    const nativeBounds=await this.engine.request('canvas.layerStates'),layerBounds=Object.fromEntries([...layerIds].map(([key,id])=>[key,nativeBounds.find(state=>state.id===resolveLayer(id))?.bounds]));
+   let fillOptions,fillTarget;
+   const prepareBucket=async()=>{
+    const crop=graph.crop?{x:Math.round(graph.crop.x),y:Math.round(graph.crop.y),w:Math.round(graph.crop.w),h:Math.round(graph.crop.h)}:{x:0,y:0,w:opened.width,h:opened.height};
+    if(crop.x+crop.w>opened.width||crop.y+crop.h>opened.height)throw Error('Keep this fill crop inside the retained original bounds; expanded-image canvas filling still needs qualification.');
+    const x=number(fillSample.point?.x,undefined,-100000,100000,'bucket X')-crop.x,y=number(fillSample.point?.y,undefined,-100000,100000,'bucket Y')-crop.y;
+    if(x<0||y<0||x>=crop.w||y>=crop.h)return {empty:true};
+    await clearSelection();const active=(await this.engine.request('doc.inspect')).activeLayer;let clip;
+    if(fillSample.selectionSource){clip=await placeMask(fillSample.selectionSource);await execute('layer.setProps',{layer:clip,visible:false});}
+    await execute('layer.select',{layer:fillOptions.sampleAllLayers?active:fillTarget});
+    if(graph.crop)await execute('image.crop',{x:crop.x,y:crop.y,width:crop.w,height:crop.h,deleteCroppedPixels:false});
+    const selected=await execute('select.magicWand',{x,y,tolerance:fillOptions.tolerance,contiguous:fillOptions.contiguous,antiAlias:fillOptions.antiAlias,sampleAllLayers:fillOptions.sampleAllLayers,mode:'replace'});selectionActive=selected.selected;if(!selected.selected)return {empty:true};
+    if(fillOptions.feather)await execute('select.modify.feather',{radius:fillOptions.feather});
+    if(clip)await execute('select.loadSelection',{channel:'transparency',layer:clip,operation:'intersect'});
+    const mask=await execute('layer.new.layer',{name:'Bucket region preview'});await placeOnTop(mask.layer);
+    for(const layer of (await this.engine.request('doc.inspect')).layers)if(layer.id!==mask.layer)await execute('layer.setProps',{layer:layer.id,visible:false});
+    await execute('edit.fill',{layer:mask.layer,contents:'white',opacity:100,mode:'normal'});
+    const result=await this.engine.request('canvas.render',{maxSide:4096}),png=decode(Buffer.from(result.base64,'base64'));if(png.width!==crop.w||png.height!==crop.h||png.channels!==4||png.depth!==8)throw Error('Keep the image open: native bucket coverage dimensions did not match the sampled canvas.');
+    if(!png.data[(Math.floor(y)*png.width+Math.floor(x))*4+3])return {empty:true};
+    const data=new Uint8Array(opened.width*opened.height*4);for(let row=0;row<png.height;row++)data.set(png.data.subarray(row*png.width*4,(row+1)*png.width*4),((crop.y+row)*opened.width+crop.x)*4);
+    return {selectionSource:'data:image/png;base64,'+Buffer.from(encode({width:opened.width,height:opened.height,data,channels:4})).toString('base64'),width:opened.width,height:opened.height};
+   };
+   if(fillSample){
+    fillOptions=bucketSettings(fillSample.settings);const target=fillSample.target||{},key=target.kind==='base'?'base':['pixel','native'].includes(target.kind)?target.kind+':'+target.id:null;fillTarget=resolveLayer(layerIds.get(key));const layer=nativeLayers((await this.engine.request('doc.inspect')).layers).find(layer=>layer.id===fillTarget);if(!layer||!['Pixel','Background'].includes(layer.kind))throw Error('Select a retained pixel layer before filling.');const state=(await this.engine.request('canvas.layerStates')).find(state=>state.id===fillTarget);if(state?.pixelsLocked)throw Error('Unlock '+layer.name+' before filling it.');if(!fillOptions.sampleAllLayers)return await prepareBucket();
+   }
    let smartLayer,smartLayerMasked=false;
    for(const operation of graph.operations||[]){
     if(operation.enabled===false||operation.label==='Image color and depth'||operation.label==='Layer styles')continue;if(operation.tool==='gradient'&&operation.label==='Gradient'){const gradient=nativeGradient(operation,{depth}),layer=await execute('layer.new.layer',{name:operation.label||'Gradient',opacity:gradient.opacity});await placeOnTop(layer.layer);await selection(operation.selection?.source,layer.layer);await execute(gradient.command,gradient.params);await clearSelection();smartLayer=null;smartLayerMasked=false;continue;}const filter=nativeFilter(operation);
@@ -126,6 +152,7 @@ class GraphRenderer{
     await execute(filter.command,filter.params);smartLayerMasked=!!operation.settings?.useSelection;await execute('layer.smartFilter.blendingOptions',{layer:smartLayer,opacity:filter.opacity});await clearSelection();
    }
    if(graph.maskCoverage&&graph.maskEnabled!==false){await execute('select.allLayers');await execute('layer.groupLayers',{name:'Editable subject mask source'});const merged=await execute('layer.smartObjects.convertToSmartObject');await selection(graph.maskCoverage,merged.layer);await execute('layer.layerMask.revealSelection',{layer:merged.layer});await clearSelection();}
+   if(fillSample)return await prepareBucket();
    if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}
    if(ephemeral)return {...await this.engine.request('canvas.render',{maxSide:4096}),layerBounds};
    const revision=randomUUID(),checkpoint=path.join(this.root,'projects',key,revision+'.pcraft');await fs.mkdir(path.dirname(checkpoint),{recursive:true,mode:0o700});

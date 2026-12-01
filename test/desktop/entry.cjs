@@ -8,6 +8,9 @@ ipcMain.handle=(channel,listener)=>handle(channel,async(event,...args)=>{
  if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayPreview&&args[0]==='photo'&&args[1]?.action==='preview-graph'){
   globalThis.canvasDelayPreview=false;await new Promise(resolve=>{globalThis.canvasPreviewRelease=resolve;});
  }
+ if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayFill&&args[0]==='photo'&&args[1]?.action==='prepare-fill'){
+  globalThis.canvasDelayFill=false;await new Promise(resolve=>{globalThis.canvasFillRelease=resolve;});
+ }
  return listener(event,...args);
 });
 

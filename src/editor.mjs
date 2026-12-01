@@ -1,13 +1,12 @@
 import {photoLayers} from './photo-layer-order.mjs';
 import {transformParams} from './photo-transform.mjs';
 import {mountPhotoDepth} from './photo-depth.mjs';
-import {adjustmentKinds,adjustmentFields} from './photo-tools.mjs';
+import {adjustmentKinds,adjustmentFields,blendModes} from './photo-tools.mjs';
 import {snapTranslation,contains,pointInPolygon,selectionMask,resizeGeometry} from './editing.mjs';
 import {object,uid,clone,moveObjects,isLocked,bounds,descendants,duplicateObjects,groupObjects,resizePage,layoutGroup,transformGroup,filterFor,fonts} from './model.mjs';
 import {$,el,button,input,message,run,openDialog,closeDialog,actions,svgNode} from './ui.mjs';
 const tools=[['move','Move','V','M3 2L20 13L12 14L8 21Z'],['marquee','Rectangular selection','M','M3 3H21V21H3Z'],['lasso','Lasso selection','L','M7 18C-2 15 3 3 13 4S25 14 15 17S5 17 9 23'],['crop','Crop','C','M6 2V18H22M2 6H18V22'],['brush','Brush','B','M9 15L19 3L22 6L11 18M9 15C2 14 2 22 2 22S11 23 11 18'],['erase','Eraser / mask','E','M3 15L14 3L22 11L11 22H8ZM14 22H23'],['clone','Clone stamp','S','M6 18H18L17 13H7ZM10 13V9C4 2 20 2 14 9V13M5 21H19'],['heal','Healing brush','J','M4 14L14 4C20-2 27 5 20 11L10 21C4 26-2 19 4 14ZM8 10L15 17M10 13H10M13 10H13'],['text','Text','T','M3 4H21M12 4V21M8 21H16'],['rect','Rectangle','R','M3 5H21V20H3Z'],['ellipse','Ellipse','O','M21 12A9 8 0 1 1 3 12A9 8 0 1 1 21 12'],['pen','Pen / path','P','M3 21L7 8L18 2L22 6L16 17ZM3 21L13 11M14 10A1 1 0 1 1 12 10A1 1 0 1 1 14 10'],['gradient','Gradient','G','M3 4H21V21H3ZM7 4V21M12 4V21M18 4V21'],['eyedropper','Eyedropper','I','M4 19L17 6M14 3L22 11M4 15L8 19L2 23Z'],['hand','Hand / pan','H','M5 13V6C5 3 8 3 8 6V11V3C8 0 11 0 11 3V11V4C11 1 14 1 14 4V12V7C14 4 17 4 17 7V17C17 25 8 25 5 19L1 13C0 10 3 9 5 13'],['zoom','Zoom','Z','M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M16 16L23 23M7 10H13M10 7V13']];
 const adjustments=adjustmentKinds;
-const blendModes=['normal','multiply','screen','overlay','darken','lighten','color-dodge','color-burn','hard-light','soft-light','difference','exclusion','hue','saturation','color','luminosity'];
 export function mountEditor({workspaceId='page-editor',context={simulated:true},request,state,mutate,commit,save,onResize,onExport,onFile,onBrand,onImage,onPage,onComponent,onBackground,onLocalSelection}){
  let depth,nativeFrameCache=null,curveDragging=false;
  let scale=.5,gesture=null,drawPoints=[],marquee=null,penPoints=[],clonePoint=null,snapGuides=[],clipboard=null;
@@ -35,6 +34,16 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
  function transformLayer(settings,existing=null){const img=activeImage(),index=transformIndex(img,existing);transformParams({settings});return edit(existing?'Edit layer transform':'Transform layer',()=>changeTransform(img,settings,index));}
  async function previewTransform(settings,existing=null){const img=activeImage(),index=transformIndex(img,existing),graph=clone(img);changeTransform(graph,settings,index);return request({action:'preview-graph',id:'transform-preview:'+img.id,graph});}
  function resetTransforms(){const img=activeImage(),target=transformTarget(img);if(!target)throw Error('Select a drawable layer before resetting its transforms.');if(target.locked)throw Error('Unlock '+target.name+' before resetting transforms.');return edit('Reset layer transforms',()=>{if(target.kind==='vector')target.owner.transforms=[];else if(target.kind==='pixel')target.owner.moves=[];else img.nativeEdits=(img.nativeEdits||[]).filter(e=>e.kind!=='transform'||e.layer!==target.id);});}
+ async function fillPoint(point,settings){
+  const img=activeImage();if(!state.scopeImage||!img)throw Error('Open the image stack before filling pixels.');if(state.preparingFill)throw Error('Wait for the current bucket region to finish, then click again.');
+  const target=()=>{const pixel=img.pixelLayers?.find(layer=>layer.id===state.selectedPixel);if(state.selectedVector||state.selectedAdjustment||state.selectedPixel&&!pixel)throw Error('Select a retained pixel layer before filling.');const native=importedTarget(img),change=img.nativeLayerChanges?.find(layer=>layer.id===native?.id)||native;if(native&&!['Pixel','Background'].includes(native.kind)||img.nativeSource&&!native&&!pixel&&retainedImportedLayers(img).length)throw Error('Select a retained pixel layer before filling.');if(pixel?.locked||change?.locked||!pixel&&!native&&img.locked)throw Error('Unlock the selected pixel layer before filling.');return pixel?{kind:'pixel',id:pixel.id}:native?{kind:'native',id:native.id}:{kind:'base'};};
+  const chosen=target(),before=JSON.stringify(img),options=clone(settings),color=state.paintColor||'#243d2d',coverage=()=>state.imageSelection?.imageId===img.id?state.imageSelection.source:null,clip=coverage();state.preparingFill=true;
+  try{message('Preparing the local native fill region…');const result=await request({action:'prepare-fill',id:'bucket:'+state.doc.id+':'+img.id,graph:clone(img),fillSample:{target:chosen,point:{x:point.x,y:point.y},settings:options,selectionSource:clip}});
+   if(activeImage()!==img||JSON.stringify(img)!==before||JSON.stringify(target())!==JSON.stringify(chosen)||coverage()!==clip)throw Error('The photo or selected layer changed while preparing this fill. Click again on the current layer.');
+   if(result.empty){message('Nothing filled: the point is outside the current crop or selection.');return;}
+   await edit('Paint bucket',()=>appendImageStroke({id:uid('stroke'),tool:'paintBucket',points:[{x:point.x,y:point.y}],color,opacity:options.opacity??100,settings:{...options,regionPrepared:true},selectionSource:result.selectionSource,selectionWidth:result.width,selectionHeight:result.height}));
+  }finally{state.preparingFill=false;}
+ }
  function appendImageStroke(stroke){
   const img=activeImage(),pixel=img.pixelLayers?.find(l=>l.id===state.selectedPixel);if(!context.simulated&&state.selectedVector)throw Error('Select a pixel layer before painting; text and shapes remain editable.');if(pixel?.locked)throw Error('Unlock the selected pixel layer before painting.');if(pixel){pixel.strokes.push(stroke);return;}
   const adjustment=stroke.tool==='erase'&&img.adjustments.find(a=>a.id===state.selectedAdjustment);if(adjustment){adjustment.mask.push(stroke);return;}
@@ -294,7 +303,7 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
  async function paste(){if(!clipboard?.length)throw Error('Copy objects in Canvas before pasting.');await edit('Paste objects',()=>{const source={objects:clone(clipboard)},ids=source.objects.filter(n=>!n.parent||!source.objects.some(p=>p.id===n.parent)).map(n=>n.id),copies=duplicateObjects(source,ids);page().objects.push(...source.objects.filter(n=>!clipboard.some(c=>c.id===n.id)));state.selection=copies;});}
  $('#viewport').oncontextmenu=e=>{e.preventDefault();const target=selectedAt(point(e));if(target&&!state.selection.includes(target.id))select([target.id]);const root=openDialog('Object actions');for(const [name,fn] of [['Copy',copy],['Paste',paste],['Duplicate',duplicate],['Bring forward',()=>reorder(1)],['Send backward',()=>reorder(-1)],['Delete',remove],['Arrange',arrangeDialog]])root.append(button(name,()=>{closeDialog();return fn();}));actions(root,button('Close',closeDialog));};
  new ResizeObserver(()=>{if(!$('#'+workspaceId).hidden&&state.doc)renderScene();}).observe($('#viewport'));
- depth=mountPhotoDepth({state,page,activeImage,edit,render,renderScene,setTool,point,appendImageStroke,context,onLocalSelection,legacyTools:tools,applyCrop,finishPath,showAdjustments,onResize,onComponent,insertVector,transformLayer,previewTransform});
+ depth=mountPhotoDepth({state,page,activeImage,edit,render,renderScene,setTool,point,appendImageStroke,context,onLocalSelection,legacyTools:tools,applyCrop,finishPath,showAdjustments,onResize,onComponent,insertVector,transformLayer,previewTransform,fillPoint});
  return {render,renderScene,panel,select,setTool,activeImage,page,addText,showAdjustments,depth,
  async previewImage(node=activeImage()){
   if(!node)throw Error('Select an image before applying its Photo preview.');

@@ -1,9 +1,16 @@
+const {blendModes}=require('../photo-tools.mjs');
 const {nativeColor}=require('./color.cjs');
 function number(value,fallback,min,max,label){const v=value??fallback;if(!Number.isFinite(v)||v<min||v>max)throw Error('Use '+label+' between '+min+' and '+max+'.');return v;}
+function bucketSettings(s={}){
+ const n=(key,fallback,min,max)=>number(s[key],fallback,min,max,'bucket '+key),flag=(key,fallback)=>{if(s[key]!==undefined&&typeof s[key]!=='boolean')throw Error('Choose an explicit bucket '+key+' setting.');return s[key]??fallback;};
+ const contents=s.contents??'foreground',mode=s.mode??'normal',pattern={checker:'Checkerboard',stripes:'Diagonal Lines',dots:'Dots'}[s.pattern??'checker'];if(!['foreground','pattern'].includes(contents)||!pattern)throw Error('Choose a listed foreground or pattern fill.');if(![...blendModes,'clear'].includes(mode))throw Error('Choose a listed bucket blend mode.');
+ return {contents,pattern,mode,opacity:n('opacity',100,1,100),scale:n('scale',100,1,1000),angle:n('angle',0,-180,180),tolerance:n('tolerance',32,0,255),contiguous:flag('contiguous',true),antiAlias:flag('antiAlias',true),sampleAllLayers:flag('sampleAll',false),feather:n('feather',0,0,250)};
+}
 function nativeStroke(stroke,{depth=32}={}){
  const s=stroke.settings||{},b=stroke.brush||{},tool=stroke.variant||stroke.tool||'brush';
  const n=(key,fallback,min,max)=>number(s[key],fallback,min,max,key),pct=(key,fallback=0)=>n(key,fallback,0,100)/100;
  if(!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.length>10000)throw Error('Keep each native stroke between one and ten thousand points.');
+ if(tool==='paintBucket'){const options=bucketSettings(s);if(stroke.points.length!==1||s.regionPrepared!==true||!stroke.selectionSource)throw Error('Prepare the native bucket region before retaining this fill.');const point=stroke.points[0];return {command:'paint.bucket',params:{contents:options.contents,pattern:options.pattern,mode:options.mode,scale:options.scale,angle:options.angle,x:number(point.x,undefined,-100000,100000,'bucket X'),y:number(point.y,undefined,-100000,100000,'bucket Y'),opacity:number(stroke.opacity,options.opacity,1,100,'bucket opacity'),color:nativeColor(stroke.color||'#243d2d',depth),target:'pixels',tolerance:255,contiguous:false,antiAlias:false,sampleAllLayers:false}};}
  const curve={linear:[[0,0],[1,1]],soft:[[0,0],[.5,.75],[1,1]],firm:[[0,0],[.5,.25],[1,1]]}[b.pressure||'linear'];if(!curve)throw Error('Choose a supported brush pressure response.');
  const points=stroke.points.map(p=>[number(p.x,undefined,-100000,100000,'stroke X'),number(p.y,undefined,-100000,100000,'stroke Y'),s.pressure?number(p.pressure,1,0,1,'pen pressure'):1,number(p.tiltX,0,-90,90,'pen tilt'),number(p.tiltY,0,-90,90,'pen tilt'),number(p.rotation,0,0,360,'pen rotation'),number(p.timeMs,0,0,1e12,'stroke time')]);
  const size=number(stroke.size,s.size??24,.5,2000,'brush size'),opacity=number(stroke.opacity,s.opacity??100,0,100,'stroke opacity')/100,color=nativeColor(stroke.color||'#243d2d',depth);
@@ -28,4 +35,4 @@ function nativeStroke(stroke,{depth=32}={}){
  if(tool==='smudge')retouch.fingerPainting=s.fingerPainting??false;
  return {command:'paint.'+command,params:retouch};
 }
-module.exports={nativeStroke,number};
+module.exports={nativeStroke,number,bucketSettings};

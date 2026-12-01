@@ -1,3 +1,4 @@
+export const blendModes=['normal','multiply','screen','overlay','darken','lighten','color-dodge','color-burn','hard-light','soft-light','difference','exclusion','hue','saturation','color','luminosity'];
 import {warpStyles} from './photo-transform.mjs';
 // Tool families follow the inspected PhotoCraft tool registry; Canvas owns the UI and simulation.
 export const toolGroups = [
@@ -31,7 +32,7 @@ const flag=(id,label,value=false)=>({id,label,value,type:'checkbox'});
 export function toolFields(id){
  const t=photoTool(id),fields=[];
  if(['stroke','nativeStroke'].includes(t.gesture))fields.push(number('size','Brush size',24,1,2000),number('hardness','Hardness',80,0,100),number('flow','Flow',100,1,100),number('spacing','Spacing',20,1,1000),number('opacity','Tool opacity',100,1,100),number('smoothing','Smoothing',0,0,100),flag('pressure','Pen pressure'),choice('tip','Brush tip','round',['round','square','textured']));
- if(['select','polygon'].includes(t.gesture)||['magicWand','magicEraser','paintBucket'].includes(id))fields.push(choice('selectionMode','Selection operation','replace',['replace','add','subtract','intersect']),number('feather','Feather',0,0,250),flag('antiAlias','Anti-alias',true));
+ if(['select','polygon'].includes(t.gesture)||['magicWand','magicEraser'].includes(id))fields.push(choice('selectionMode','Selection operation','replace',['replace','add','subtract','intersect']),number('feather','Feather',0,0,250),flag('antiAlias','Anti-alias',true));
  if(['quickSelection','objectSelection','magicWand','magicEraser','paintBucket','backgroundEraser','colorReplacement'].includes(id))fields.push(number('tolerance','Tolerance',32,0,255),flag('contiguous','Contiguous',true),flag('sampleAll','Sample all layers'));
  if(['polygonLasso','magneticLasso'].includes(id))fields.push(number('frequency','Anchor frequency',50,1,100),number('edgeContrast','Edge contrast',10,1,100));
  if(['clone','heal','spotHeal','remove','patch','contentAwareMove'].includes(id))fields.push(choice('sample','Sample','current and below',['current layer','current and below','all layers']),flag('aligned','Aligned',true));
@@ -42,6 +43,7 @@ export function toolFields(id){
  if(id==='mixerBrush')fields.push(number('wet','Wet',50,0,100),number('load','Load',50,0,100),number('mix','Mix',50,0,100),flag('clean','Clean after stroke',true));
  if(['historyBrush','artHistoryBrush'].includes(id))fields.push(choice('source','History source','saved original',['saved original','latest snapshot']),choice('style','History style','tight short',['tight short','loose medium','dab']));
  if(id==='patternStamp'||id==='paintBucket')fields.push(choice('pattern','Pattern','checker',['checker','stripes','dots']));
+ if(id==='paintBucket')fields.push(choice('contents','Fill with','foreground',['foreground','pattern']),number('opacity','Tool opacity',100,1,100),choice('mode','Fill mode','normal',[...blendModes,'clear']),number('feather','Feather',0,0,250),flag('antiAlias','Anti-alias',true),number('scale','Pattern scale (%)',100,1,1000),number('angle','Pattern angle',0,-180,180));
  if(id==='backgroundEraser')fields.push(choice('sampling','Sampling','continuous',['continuous','once','background swatch']),choice('limits','Limits','contiguous',['contiguous','discontiguous','find edges']),flag('protectForeground','Protect foreground'));
  if(id==='gradient')fields.push(choice('style','Gradient style','linear',['linear','radial','angle','reflected','diamond']),flag('reverse','Reverse'),flag('dither','Dither',true));
  if(['crop','perspectiveCrop','artboard','frame','slice'].includes(id))fields.push(choice('ratio','Aspect ratio','free',['free','1:1','4:5','9:16','16:9']),flag('deletePixels','Delete cropped pixels'),number('resolution','Resolution',300,1,1200));
