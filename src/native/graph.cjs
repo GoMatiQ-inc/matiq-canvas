@@ -6,6 +6,7 @@ const {nativeFilter}=require('./smart.cjs');
 const {nativeVector}=require('./vectors.cjs');
 const {nativeColor}=require('./color.cjs');
 const {NativeFonts}=require('./fonts.cjs');
+const {nativeGradient}=require('./fills.cjs');
 const {nativeLayers}=require('./files.cjs');
 function workingDepth(graph){const settings=(graph.operations||[]).filter(o=>o.enabled!==false&&o.label==='Image color and depth').at(-1)?.settings;if(!settings)return 32;if(settings.model!=='RGB'||settings.profile!=='sRGB'||settings.proof)throw Error('This native workflow supports RGB with sRGB and no soft proof. Preserve the other requested color settings for later qualification.');const depth={'8-bit':8,'16-bit':16,'32-bit float':32}[settings.depth];if(!depth)throw Error('Choose an explicit native image bit depth.');return depth;}
 function validateGraph(graph){
@@ -19,7 +20,7 @@ function validateGraph(graph){
  for(const layer of graph.pixelLayers||[]){number(layer.opacity,100,0,100,'pixel layer opacity');for(const stroke of layer.strokes||[])nativeStroke(stroke);}
  const depth=workingDepth(graph);
  for(const stroke of [...(graph.strokes||[]),...(graph.pixelLayers||[]).flatMap(l=>l.strokes||[])])if((stroke.variant||stroke.tool)==='colorReplacement'&&depth===32)throw Error('Color replacement requires 8-bit or 16-bit processing. Choose it explicitly in Image → Image color and depth; the float source is retained.');
- for(const operation of graph.operations||[])if(operation.enabled!==false&&operation.label!=='Image color and depth')nativeFilter(operation);
+ for(const operation of graph.operations||[])if(operation.enabled!==false&&operation.label!=='Image color and depth'){if(operation.tool==='gradient'&&operation.label==='Gradient')nativeGradient(operation);else nativeFilter(operation);}
  if((graph.opacity??100)!==100||graph.blend&&graph.blend!=='normal')throw Error('Keep image-stack opacity at 100% and Normal for this native slice; the design object retains its own opacity and blend setting.');
  for(const adjustment of graph.adjustments||[]){
   if(adjustment.enabled===false)continue;
@@ -67,7 +68,7 @@ class GraphRenderer{
    for(const vector of graph.vectorLayers||[]){const operation=nativeVector(vector,{depth});if(operation.text){await this.fonts.ensure(operation.font);const dpi=number(original.resolution,72,1,9600,'document resolution');operation.params.size=operation.size*72/dpi;operation.params.leading=operation.size*1.2*72/dpi;}const created=await execute(operation.text?'type.create':'shape.create',operation.params);if(created.warnings?.length)throw Error('Review native type warnings before applying: '+created.warnings.join('; '));await execute(operation.text?'type.edit':'shape.edit',{layer:created.layer,transform:operation.transform});await execute('layer.setProps',{layer:created.layer,opacity:operation.opacity,visible:operation.visible,locked:operation.locked});}
    let smartLayer,smartLayerMasked=false;
    for(const operation of graph.operations||[]){
-    if(operation.enabled===false||operation.label==='Image color and depth')continue;const filter=nativeFilter(operation);
+    if(operation.enabled===false||operation.label==='Image color and depth')continue;if(operation.tool==='gradient'&&operation.label==='Gradient'){const gradient=nativeGradient(operation,{depth}),layer=await execute('layer.new.layer',{name:operation.label||'Gradient',opacity:gradient.opacity});await selection(operation.selection?.source,layer.layer);await execute(gradient.command,gradient.params);await clearSelection();smartLayer=null;smartLayerMasked=false;continue;}const filter=nativeFilter(operation);
     if(!smartLayer){await execute('select.allLayers');await execute('layer.groupLayers',{name:'Editable filter source'});smartLayer=(await execute('layer.smartObjects.convertToSmartObject')).layer;}
     else if(operation.settings?.useSelection||smartLayerMasked){await execute('layer.groupLayers',{layer:smartLayer,name:'Editable masked filter source'});smartLayer=(await execute('layer.smartObjects.convertToSmartObject')).layer;}
     await selection(operation.settings?.useSelection?operation.selection?.source:null,smartLayer);

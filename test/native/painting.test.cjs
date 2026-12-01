@@ -63,3 +63,14 @@ test('Native painting and vector colors match sRGB at every supported working de
   for(const [kind,result] of [['paint',paint],['vector',vector]])pixel(result).forEach((v,i)=>assert(Math.abs(v-[34,85,136,255][i])<=1,kind+' '+depth+'-bit color channel '+i+' was '+v));
  }
 }));
+
+test('Native gradient styles retain endpoints, color, selection, opacity and filter ordering',{timeout:30000},()=>fixture(async({renderer,source,engine,store})=>{
+ const gradient={tool:'gradient',label:'Gradient',settings:{paintColor:'#225588',dither:false},geometry:{points:[{x:0,y:0},{x:63,y:0}]}},result=await renderer.render({id:'gradient',graph:{source,operations:[gradient]}});
+ pixel(result,0,24).forEach((v,i)=>assert(Math.abs(v-[34,85,136,255][i])<=1));pixel(result,63,24).forEach((v,i)=>assert(Math.abs(v-255)<=1));
+ const reversed=await renderer.render({id:'reverse-gradient',graph:{source,operations:[{...gradient,settings:{...gradient.settings,reverse:true}}]}});assert.equal(pixel(reversed,0,24)[0],255);
+ const hidden=await renderer.render({id:'transparent-gradient',graph:{source,operations:[{...gradient,opacity:0}]}});assert.deepEqual(pixel(hidden),[64,128,96,255]);
+ for(const style of ['radial','angle','reflected','diamond']){const out=await renderer.render({id:'gradient-'+style,graph:{source,operations:[{...gradient,settings:{...gradient.settings,style}}]}});assert.notEqual(out.base64,hidden.base64,style);}
+ const data=new Uint8Array(64*48*4);for(let y=0;y<48;y++)for(let x=0;x<32;x++)data.set([255,255,255,255],(y*64+x)*4);const mask='data:image/png;base64,'+Buffer.from(encode({width:64,height:48,data,channels:4})).toString('base64');
+ const clipped=await renderer.render({id:'gradient-selection',graph:{source,operations:[{...gradient,selection:{source:mask}}]}});assert.deepEqual(pixel(clipped,50,24),[64,128,96,255]);
+ const filtered=await renderer.render({id:'gradient-filter-stack',graph:{source,operations:[{label:'Average'},gradient,{label:'Gaussian blur',tool:'gradient',settings:{radius:2}}]}});const record=await store.read('graphs',filtered.nativeProject.id);await engine.request('doc.open',{path:record.checkpoint});assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,filtered.base64);await engine.request('doc.close');
+}));

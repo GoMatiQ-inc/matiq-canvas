@@ -13,6 +13,7 @@ async function vectorJourney(page){
  await page.waitForFunction(()=>window.canvasDesktop.photo.editor.activeImage().vectorLayers?.length===2);
  await page.getByRole('textbox',{name:'Vector text',exact:true}).fill('Canvas café');await page.getByRole('textbox',{name:'Vector text',exact:true}).press('Tab');
  await page.getByRole('spinbutton',{name:'Vector font size',exact:true}).fill('16');await page.getByRole('spinbutton',{name:'Vector font size',exact:true}).press('Tab');
+ await choose('Gradient');await page.mouse.move(box.x+8,box.y+8);await page.mouse.down();await page.mouse.move(box.x+80,box.y+48,{steps:4});await page.mouse.up();await page.waitForFunction(()=>window.canvasDesktop.photo.editor.activeImage().operations?.some(o=>o.tool==='gradient'));
  return before.id;
 }
 module.exports={vectorJourney};
