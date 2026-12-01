@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "purpose": "Exact-source license supplements omitted by published crate archives",
+  "sources": [
+    {
+      "packages": [
+        "alloc-stdlib@0.2.4"
+      ],
+      "revision": "ae42d22078b98549e987d2f03d12df7b984fde47",
+      "files": [
+        {
+          "file": "licenses/native-supplements/ae42d22078b98549e987d2f03d12df7b984fde47/LICENSE",
+          "source": "https://raw.githubusercontent.com/dropbox/rust-alloc-no-stdlib/ae42d22078b98549e987d2f03d12df7b984fde47/LICENSE",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+        }
+      ]
+    },
+    {
+      "packages": [
+        "wasmi@2.0.4",
+        "wasmi_collections@2.0.4",
+        "wasmi_core@2.0.4",
+        "wasmi_ir@2.0.4"
+      ],
+      "revision": "54af418101da4183aef27a1c6b5b12d8a92338be",
+      "files": [
+        {
+          "file": "licenses/native-supplements/54af418101da4183aef27a1c6b5b12d8a92338be/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/wasmi-labs/wasmi/54af418101da4183aef27a1c6b5b12d8a92338be/LICENSE-MIT",
+          "sha256": "172bc1497507c1c363496bc23b0f16de8fa8e94befa85db6c8d9fa790e0a8657"
+        },
+        {
+          "file": "licenses/native-supplements/54af418101da4183aef27a1c6b5b12d8a92338be/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/wasmi-labs/wasmi/54af418101da4183aef27a1c6b5b12d8a92338be/LICENSE-APACHE",
+          "sha256": "f031c1608e4a19e8cbcc3394cdba838067e79189610227459e8ffcd669e6f52d"
+        }
+      ]
+    },
+    {
+      "packages": [
+        "wasmparser@0.228.0"
+      ],
+      "revision": "e66235859a6ec0502bf6f9dcc358953eda4cafcc",
+      "files": [
+        {
+          "file": "licenses/native-supplements/e66235859a6ec0502bf6f9dcc358953eda4cafcc/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/bytecodealliance/wasm-tools/e66235859a6ec0502bf6f9dcc358953eda4cafcc/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "file": "licenses/native-supplements/e66235859a6ec0502bf6f9dcc358953eda4cafcc/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/bytecodealliance/wasm-tools/e66235859a6ec0502bf6f9dcc358953eda4cafcc/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "file": "licenses/native-supplements/e66235859a6ec0502bf6f9dcc358953eda4cafcc/LICENSE-Apache-2.0_WITH_LLVM-exception",
+          "source": "https://raw.githubusercontent.com/bytecodealliance/wasm-tools/e66235859a6ec0502bf6f9dcc358953eda4cafcc/LICENSE-Apache-2.0_WITH_LLVM-exception",
+          "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5"
+        }
+      ]
+    },
+    {
+      "packages": [
+        "zune-core@0.4.12"
+      ],
+      "revision": "f8fbb123d5ed04441e8324a555bfcda0cb1bd28f",
+      "files": [
+        {
+          "file": "licenses/native-supplements/f8fbb123d5ed04441e8324a555bfcda0cb1bd28f/LICENSE-ZLIB",
+          "source": "https://raw.githubusercontent.com/etemesi254/zune-image/f8fbb123d5ed04441e8324a555bfcda0cb1bd28f/LICENSE-ZLIB",
+          "sha256": "7fa429541e55b1509909e058f2d21a37467e4958ec713b357f6e0cf9dc4ee352"
+        }
+      ]
+    },
+    {
+      "packages": [
+        "zune-inflate@0.2.54"
+      ],
+      "revision": "69502ce83fdfecdd0beefd677e2abb3781b29d98",
+      "files": [
+        {
+          "file": "licenses/native-supplements/69502ce83fdfecdd0beefd677e2abb3781b29d98/LICENSE-ZLIB",
+          "source": "https://raw.githubusercontent.com/etemesi254/zune-image/69502ce83fdfecdd0beefd677e2abb3781b29d98/LICENSE-ZLIB",
+          "sha256": "7fa429541e55b1509909e058f2d21a37467e4958ec713b357f6e0cf9dc4ee352"
+        }
+      ]
+    },
+    {
+      "packages": [
+        "zune-jpeg@0.4.21"
+      ],
+      "revision": "fa2c767a01d7d9373911d0bf63e0588553d67e0e",
+      "files": [
+        {
+          "file": "licenses/native-supplements/fa2c767a01d7d9373911d0bf63e0588553d67e0e/LICENSE-ZLIB",
+          "source": "https://raw.githubusercontent.com/etemesi254/zune-image/fa2c767a01d7d9373911d0bf63e0588553d67e0e/LICENSE-ZLIB",
+          "sha256": "7fa429541e55b1509909e058f2d21a37467e4958ec713b357f6e0cf9dc4ee352"
+        }
+      ]
+    }
+  ]
+}
