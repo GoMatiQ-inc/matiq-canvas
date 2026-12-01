@@ -25,7 +25,7 @@
     "test:depth": "node --test test/depth.test.mjs",
     "build:native": "node scripts/build-native.mjs",
     "test:native": "node --test test/native/*.test.cjs",
-    "test:local-model": "node --test test/models/sam2.test.cjs",
+    "test:local-model": "node --test test/models/*.test.cjs",
     "test:desktop": "node test/desktop/journey.cjs"
   },
   "dependencies": {
@@ -63,7 +63,8 @@
     "webm-muxer": "^5.1.4",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.33",
-    "zustand": "^5.0.0"
+    "zustand": "^5.0.0",
+    "fast-png": "6.4.0"
   },
   "devDependencies": {
     "@matiq-solutions/sdk": "https://github.com/GoMatiQ-inc/matiq-solutions/releases/download/sdk-v0.1.7/matiq-solutions-sdk-0.1.7.tgz",
@@ -73,7 +74,6 @@
     "@vitejs/plugin-react": "^5.1.0",
     "electron": "45.2.3",
     "electron-builder": "26.18.0",
-    "fast-png": "6.4.0",
     "playwright": "1.64.1",
     "typescript": "~5.9.3",
     "vite": "^8.3.4"

@@ -1,0 +1,10 @@
+// Synthetic uncompressed 16-bit CFA DNG. No camera sample or user data is included.
+function dng(width=32,height=24){
+ const short=values=>{const b=Buffer.alloc(values.length*2);values.forEach((v,i)=>b.writeUInt16LE(v,i*2));return b;},long=value=>{const b=Buffer.alloc(4);b.writeUInt32LE(value);return b;},rational=values=>{const b=Buffer.alloc(values.length*8);values.forEach((v,i)=>{b.writeInt32LE(v,i*8);b.writeInt32LE(1,i*8+4);});return b;};
+ const pixels=Buffer.alloc(width*height*2);for(let y=0;y<height;y++)for(let x=0;x<width;x++)pixels.writeUInt16LE(2000+Math.round(x/(width-1)*50000),(y*width+x)*2);
+ const entries=[[256,4,long(width)],[257,4,long(height)],[258,3,short([16])],[259,3,short([1])],[262,3,short([32803])],[271,2,Buffer.from('Canvas\0')],[272,2,Buffer.from('Synthetic CFA\0')],[273,4,long(0)],[277,3,short([1])],[278,4,long(height)],[279,4,long(pixels.length)],[284,3,short([1])],[33421,3,short([2,2])],[33422,1,Buffer.from([0,1,1,2])],[50706,1,Buffer.from([1,4,0,0])],[50708,2,Buffer.from('Canvas Synthetic CFA\0')],[50714,4,long(0)],[50717,4,long(65535)],[50721,10,rational([1,0,0,0,1,0,0,0,1])],[50728,5,rational([1,1,1])],[50778,3,short([23])]].sort((a,b)=>a[0]-b[0]);
+ const sizes={1:1,2:1,3:2,4:4,5:8,10:8},base=8+2+entries.length*12+4;let offset=base;const blocks=[];const header=Buffer.alloc(base);header.write('II');header.writeUInt16LE(42,2);header.writeUInt32LE(8,4);header.writeUInt16LE(entries.length,8);
+ for(const [i,[tag,type,bytes]]of entries.entries()){const at=10+i*12;header.writeUInt16LE(tag,at);header.writeUInt16LE(type,at+2);header.writeUInt32LE(bytes.length/sizes[type],at+4);if(tag===273){header.writeUInt32LE(base+entries.filter(e=>e[2].length>4).reduce((n,e)=>n+e[2].length,0),at+8);}else if(bytes.length<=4)bytes.copy(header,at+8);else{header.writeUInt32LE(offset,at+8);blocks.push(bytes);offset+=bytes.length;}}
+ return Buffer.concat([header,...blocks,pixels]);
+}
+module.exports={dng};

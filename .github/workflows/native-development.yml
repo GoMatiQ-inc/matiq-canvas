@@ -99,8 +99,13 @@ jobs:
         with:
           path: native/bin/linux-x64
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Acquire the explicitly authorized pinned SAM qualification candidate
+        run: |
+          timeout 240 node test/qualification/acquire-sam2.cjs --explicit-qualification-consent .ci/sam2-candidate
+          CANVAS_SAM2_ROOT="$PWD/.ci/sam2-candidate" timeout 150 npm run test:local-model
       - name: Exercise both actual SDK desktop shells
         env:
+          CANVAS_SAM2_ROOT: ${{ github.workspace }}/.ci/sam2-candidate
           CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
           CANVAS_PDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/pdf-proof/bin/python
         run: timeout 300 xvfb-run -a npm run test:desktop

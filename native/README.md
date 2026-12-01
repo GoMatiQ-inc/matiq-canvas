@@ -64,11 +64,52 @@ alongside the editable native checkpoint.
 The editing viewport remains an approximate renderer preview; Apply produces the
 native pixels. White balance, RAW development, shadows/highlights and the blur,
 sharpen and local-contrast adjustment choices are not yet connected by this
-stack adapter. Other paint/vector/smart-operation graphs remain explicitly
-unsupported during native Apply until their integrations are qualified.
+stack adapter. Vector overlays and unconnected smart operations remain retained and fail visibly during native Apply. The painting and smart-filter integrations below are now connected.
 
 Native tests cover every connected family, real changed pixels, saved/reopened
 editable checkpoints, per-channel curves, custom gradient/filter settings,
 independent float complements, channel mixing, opacity, ordering and masks.
 The desktop journey also exercises real folder/component/brand persistence,
 then exposure/levels/red-channel curves, print exports and reopening together.
+
+## Native painting, files and optional local models
+
+Photo Apply connects brush, pencil, pixel-layer erasing, mixer, clone/heal, spot healing,
+remove, dodge/burn/sponge, blur/sharpen/smudge and color replacement. Pixel-layer
+visibility/opacity, masks and selection-clipped strokes are retained. Round/square
+brushes, supported dynamics, pressure/tilt/rotation data and deterministic seeds use
+the pinned native commands. Textured/dual-tip presets and advanced retouch dynamics
+remain unqualified and fail visibly. Color replacement requires an explicit 8- or
+16-bit processing choice; the original source remains retained.
+
+Twenty filter choices map to editable native smart filters. Ordered parameters,
+opacity and separate selection masks survive native checkpoint reopening; masks do
+not leak to later filters. Other filter choices remain visible retained requests,
+with an explicit error if their adapter is not connected. The RAW develop operation
+uses relative native temperature/tint controls, distinct from sensor decoding.
+
+The native import chooser opens supported PSD/PSB, RAW/DNG and raster projects,
+retaining original bytes plus an editable checkpoint. Import warnings require an
+explicit acknowledgement. Imported pixel-layer targets and visibility/opacity/lock
+changes are retained. The current linked workflow limits originals to 4096 pixels
+per side and files to 128 MiB. Synthetic CFA DNG decoding and layered/smart-filter
+PSD round-trips are tested; this does not establish every camera or PSD feature.
+Native import references remain local to this tool's data store; portable archive
+attachment/migration qualification is still required. PSD/native project export
+preserves qualified layers; PNG uses the profiled native preview path.
+
+The model manager explicitly imports the pinned SAM 2.1 Tiny folder, verifies all
+file sizes and hashes, records progress, supports cancellation/retry/removal and
+keeps weights outside the app. Inference uses a bundled worker thread with a finite
+timeout; cancellation terminates and awaits that owned worker. No account or
+separately installed runtime is required. The model remains a qualification
+candidate: conversion/license provenance and real-photo quality are still release
+gates. Production model download is not enabled. Other model families remain
+unqualified. Source and runtime license notices remain unchanged and retained.
+
+Use the real-model installation/inference tests only with an explicitly acquired
+CANVAS_SAM2_ROOT. The Linux native-UI preflight exercises actual renderer/adapter
+behavior without qualifying Electron. The final desktop journey uses both actual
+SDK shells and an installed signed development fixture. Its chooser presentation
+is stubbed to owned fixture paths; native OS chooser presentation remains a
+separate target check.

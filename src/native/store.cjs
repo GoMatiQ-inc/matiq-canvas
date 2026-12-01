@@ -4,7 +4,7 @@ const {writeAtomicFile,syncDirectory} = require('./atomic-file.cjs');
 
 function createStore(root, {fs = filesystem} = {}) {
   let tail = Promise.resolve();
-  const collections = ['designs', 'assets', 'state', 'photos', 'graphs'];
+  const collections = ['designs', 'assets', 'state', 'photos', 'graphs', 'imports'];
   function directory(kind) {
     if (!collections.includes(kind)) throw Error('Choose a listed Canvas record collection.');
     return path.join(root, kind);

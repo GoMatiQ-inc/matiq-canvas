@@ -1,44 +1,81 @@
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
 const {writeAtomicFile}=require('./atomic-file.cjs');
 const {nativeAdjustment}=require('./adjustments.cjs');
+const {nativeStroke,number}=require('./paint.cjs');
+const {nativeFilter}=require('./smart.cjs');
+const {nativeLayers}=require('./files.cjs');
+function workingDepth(graph){const settings=(graph.operations||[]).filter(o=>o.enabled!==false&&o.label==='Image color and depth').at(-1)?.settings;if(!settings)return 32;if(settings.model!=='RGB'||settings.profile!=='sRGB'||settings.proof)throw Error('This native workflow supports RGB with sRGB and no soft proof. Preserve the other requested color settings for later qualification.');const depth={'8-bit':8,'16-bit':16,'32-bit float':32}[settings.depth];if(!depth)throw Error('Choose an explicit native image bit depth.');return depth;}
 function validateGraph(graph){
  if(!graph||typeof graph.source!=='string'||!/^data:image\/(png|jpeg|webp);base64,/.test(graph.source))throw Error('Choose an embedded PNG, JPEG or WebP image for the current native workflow.');
  if(graph.source.length>56*1024*1024)throw Error('Use an original image under 40 MiB for this native design workflow.');
  if(graph.cutout)throw Error('A simulated cutout cannot be used as a native mask. Run a qualified local selection model or paint an image mask.');
- if(graph.strokes?.length||graph.pixelLayers?.length||graph.vectorLayers?.length||graph.operations?.length)throw Error('Native Apply currently supports qualified adjustment layers, painted masks and nondestructive crop. Keep the other edit layers retained until their native integration is qualified.');
+ if(graph.vectorLayers?.length)throw Error('Native vector-layer Apply still needs integration; keep those layers retained.');
+ if((graph.pixelLayers?.length||0)>128)throw Error('Use at most 128 native pixel layers per linked image.');
+ for(const stroke of graph.strokes||[])nativeStroke(stroke);
+ for(const layer of graph.pixelLayers||[]){number(layer.opacity,100,0,100,'pixel layer opacity');for(const stroke of layer.strokes||[])nativeStroke(stroke);}
+ const depth=workingDepth(graph);
+ for(const stroke of [...(graph.strokes||[]),...(graph.pixelLayers||[]).flatMap(l=>l.strokes||[])])if((stroke.variant||stroke.tool)==='colorReplacement'&&depth===32)throw Error('Color replacement requires 8-bit or 16-bit processing. Choose it explicitly in Image → Image color and depth; the float source is retained.');
+ for(const operation of graph.operations||[])if(operation.enabled!==false&&operation.label!=='Image color and depth')nativeFilter(operation);
  if((graph.opacity??100)!==100||graph.blend&&graph.blend!=='normal')throw Error('Keep image-stack opacity at 100% and Normal for this native slice; the design object retains its own opacity and blend setting.');
  for(const adjustment of graph.adjustments||[]){
   if(adjustment.enabled===false)continue;
   nativeAdjustment(adjustment);
  }
  if(graph.crop&&['x','y','w','h'].some(key=>!Number.isFinite(graph.crop[key])||graph.crop[key]<(['w','h'].includes(key)?1:0)))throw Error('Use a crop with finite positive dimensions inside the source image.');
- const strokes=[...(graph.mask||[]),...(graph.adjustments||[]).flatMap(a=>a.mask||[])];
- for(const stroke of strokes){if(stroke.selectionSource)throw Error('Selection-clipped native mask strokes require the next integration slice. Keep this graph and use an unclipped mask for now.');if(!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw Error('Keep the image open and replace the invalid mask stroke.');}
+ const strokes=[...(graph.strokes||[]),...(graph.pixelLayers||[]).flatMap(l=>l.strokes||[]),...(graph.mask||[]),...(graph.adjustments||[]).flatMap(a=>a.mask||[])];
+ for(const stroke of strokes){if(stroke.selectionSource&&(!/^data:image\/png;base64,/.test(stroke.selectionSource)||stroke.selectionSource.length>24*1024*1024))throw Error('Use an embedded PNG selection mask below 18 MiB.');if(!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw Error('Keep the image open and replace the invalid mask stroke.');}
 }
 class GraphRenderer{
  constructor({engine,root,store}){this.engine=engine;this.root=root;this.store=store;}
  async render({id,graph}){
   if(typeof id!=='string'||!id)throw Error('Use a stable image-session identity before applying Photo.');validateGraph(graph);
-  const key=createHash('sha256').update(id).digest('hex'),comma=graph.source.indexOf(','),bytes=Buffer.from(graph.source.slice(comma+1),'base64'),sourceHash=createHash('sha256').update(bytes).digest('hex'),extension=graph.source.slice(11,comma).split(';')[0],source=path.join(this.root,'originals',sourceHash+'.'+extension);
-  await writeAtomicFile(source,bytes);
+  const imported=graph.nativeSource?await this.store.read('imports',graph.nativeSource.id):null;if(graph.nativeSource&&(!imported||imported.sourceHash!==graph.nativeSource.sourceHash||!imported.acceptedWarnings))throw Error('Review and accept the retained native import before applying it.');
+  const key=createHash('sha256').update(id).digest('hex'),comma=graph.source.indexOf(','),bytes=Buffer.from(graph.source.slice(comma+1),'base64'),sourceHash=imported?.sourceHash||createHash('sha256').update(bytes).digest('hex'),extension=graph.source.slice(11,comma).split(';')[0],source=path.join(this.root,'originals',sourceHash+'.'+extension);
+  if(!imported)await writeAtomicFile(source,bytes);
   // Persist the exact requested graph before touching the engine; failed work stays recoverable.
   await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'pending'});
   let document,primaryError;
   try{
-   const opened=await this.engine.request('doc.open',{path:source});document=opened.index;if(opened.warnings?.length)throw Error('Review native import warnings before applying Photo: '+opened.warnings.join('; '));if(Math.max(opened.width,opened.height)>4096)throw Error('This native integration currently supports originals up to 4096 pixels per side. The original is retained; larger-image tiling still requires qualification.');
+   const opened=await this.engine.request('doc.open',{path:imported?.checkpoint||source});document=opened.index;if(opened.warnings?.length)throw Error('Review native import warnings before applying Photo: '+opened.warnings.join('; '));if(Math.max(opened.width,opened.height)>4096)throw Error('This native integration currently supports originals up to 4096 pixels per side. The original is retained; larger-image tiling still requires qualification.');
    const execute=(command,params={})=>this.engine.request('engine.execute',{command,params});
-   await execute('edit.convertToProfile',{profile:'srgb',intent:'relative',bpc:true});
-   await execute('image.mode.bits32');
-   const original=await this.engine.request('doc.inspect'),baseLayer=original.activeLayer;
-   const paint=async(layer,strokes)=>{if(!strokes?.length)return;await execute('layer.select',{layer});await execute('layer.layerMask.revealAll',{layer});for(const stroke of strokes){const settings=stroke.settings||{};await execute('paint.stroke',{target:'mask',points:stroke.points.map(p=>settings.pressure?[p.x,p.y,p.pressure??1,p.tiltX||0,p.tiltY||0]:[p.x,p.y]),size:stroke.size||24,hardness:(settings.hardness??100)/100,opacity:(stroke.opacity??100)/100,flow:(settings.flow??100)/100,spacing:(settings.spacing??20)/100,color:'#000000',seed:0});}};
-   if(graph.maskEnabled!==false)await paint(baseLayer,graph.mask);
-   for(const adjustment of graph.adjustments||[]){if(adjustment.enabled===false)continue;const operation=nativeAdjustment(adjustment),layer=await execute(operation.command,operation.params);await paint(layer.layer,adjustment.mask);}
+   await execute('image.mode.bits32');const color=(graph.operations||[]).filter(o=>o.enabled!==false&&o.label==='Image color and depth').at(-1)?.settings||{},intent={'perceptual':'perceptual','relative colorimetric':'relative','saturation':'saturation','absolute colorimetric':'absolute'}[color.intent||'relative colorimetric'];if(!intent)throw Error('Choose a supported rendering intent.');await execute('edit.convertToProfile',{profile:'srgb',intent,bpc:color.bpc??true});
+   const depth=workingDepth(graph);if(depth!==32)await execute('image.mode.bits'+depth);
+   if(imported||graph.maskCoverage||graph.mask?.length||graph.operations?.some(o=>o.enabled!==false&&o.label!=='Image color and depth'))await execute('layer.new.layerFromBackground',{ifPresent:true,select:false});
+   const original=await this.engine.request('doc.inspect'),baseLayer=graph.nativeTarget??original.activeLayer;if(!nativeLayers(original.layers).some(layer=>layer.id===baseLayer))throw Error('Choose a retained native layer before painting.');await execute('layer.select',{layer:baseLayer});
+   for(const change of graph.nativeLayerChanges||[]){if(!imported||!nativeLayers(imported.layers).some(layer=>layer.id===change.id))throw Error('Choose an imported native layer before changing it.');await execute('layer.setProps',{layer:change.id,visible:change.visible,opacity:change.opacity,locked:change.locked});}
+   let selectionActive=original.hasSelection;
+   const clearSelection=async()=>{if(selectionActive){if((await this.engine.request('doc.inspect')).hasSelection)await execute('select.deselect');selectionActive=false;}};
+   const selection=async(source,layer)=>{
+    await clearSelection();if(!source)return;
+    if(!/^data:image\/png;base64,/.test(source)||source.length>24*1024*1024)throw Error('Use an embedded PNG selection mask below 18 MiB.');
+    const bytes=Buffer.from(source.split(',')[1],'base64'),file=path.join(this.root,'selections',createHash('sha256').update(bytes).digest('hex')+'.png');await writeAtomicFile(file,bytes);
+    const placed=await this.engine.request('doc.place',{path:file});
+    if(placed.scale!==100||placed.bounds[0]!==0||placed.bounds[1]!==0||placed.bounds[2]!==opened.width||placed.bounds[3]!==opened.height)throw Error('The saved selection mask must match the original image dimensions exactly.');
+    await execute('select.loadSelection',{channel:'transparency',layer:placed.layer});selectionActive=true;await execute('layer.delete',{layer:placed.layer});await execute('layer.select',{layer});
+   };
+   const paintMask=async(layer,strokes)=>{if(!strokes?.length)return;await execute('layer.select',{layer});if(!(await this.engine.request('doc.inspect')).layers.flatMap(l=>nativeLayers([l])).find(l=>l.id===layer)?.hasMask)await execute('layer.layerMask.revealAll',{layer});for(const stroke of strokes){await selection(stroke.selectionSource,layer);const settings=stroke.settings||{};await execute('paint.stroke',{target:'mask',points:stroke.points.map(p=>settings.pressure?[p.x,p.y,p.pressure??1,p.tiltX||0,p.tiltY||0]:[p.x,p.y]),size:stroke.size||24,hardness:(settings.hardness??100)/100,opacity:(stroke.opacity??100)/100,flow:(settings.flow??100)/100,spacing:(settings.spacing??20)/100,color:'#000000',seed:0});}await clearSelection();};
+   const paintPixels=async(layer,strokes)=>{await execute('layer.select',{layer});for(const stroke of strokes||[]){const target=stroke.nativeLayer??layer;if(stroke.nativeLayer!==undefined&&(!imported||!nativeLayers(imported.layers).some(l=>l.id===target)))throw Error('Choose a retained imported layer for this stroke.');await execute('layer.select',{layer:target});await selection(stroke.selectionSource,target);const operation=nativeStroke(stroke);await execute('tools.setColors',{foreground:stroke.color||'#243d2d'});await execute(operation.command,operation.params);}await clearSelection();};
+   await paintPixels(baseLayer,graph.strokes);
+   if(graph.maskEnabled!==false)await paintMask(baseLayer,graph.mask);
+   if(graph.pixelLayers?.length)await execute('layer.select',{layer:original.layers[0].id});
+   for(const pixel of graph.pixelLayers||[]){const layer=await execute('layer.new.layer',{name:pixel.name||'Paint layer',opacity:(pixel.opacity??100)/100});await paintPixels(layer.layer,pixel.strokes);await execute('layer.setProps',{layer:layer.layer,visible:pixel.visible!==false,locked:!!pixel.locked});}
+   for(const adjustment of graph.adjustments||[]){if(adjustment.enabled===false)continue;const operation=nativeAdjustment(adjustment),layer=await execute(operation.command,operation.params);await paintMask(layer.layer,adjustment.mask);}
+   let smartLayer,smartLayerMasked=false;
+   for(const operation of graph.operations||[]){
+    if(operation.enabled===false||operation.label==='Image color and depth')continue;const filter=nativeFilter(operation);
+    if(!smartLayer){await execute('select.allLayers');await execute('layer.groupLayers',{name:'Editable filter source'});smartLayer=(await execute('layer.smartObjects.convertToSmartObject')).layer;}
+    else if(operation.settings?.useSelection||smartLayerMasked){await execute('layer.groupLayers',{layer:smartLayer,name:'Editable masked filter source'});smartLayer=(await execute('layer.smartObjects.convertToSmartObject')).layer;}
+    await selection(operation.settings?.useSelection?operation.selection?.source:null,smartLayer);
+    if(operation.settings?.useSelection&&!operation.selection?.source)throw Error('Save a selection before applying a selection-masked smart filter.');
+    await execute(filter.command,filter.params);smartLayerMasked=!!operation.settings?.useSelection;await execute('layer.smartFilter.blendingOptions',{layer:smartLayer,opacity:filter.opacity});await clearSelection();
+   }
+   if(graph.maskCoverage&&graph.maskEnabled!==false){await execute('select.allLayers');await execute('layer.groupLayers',{name:'Editable subject mask source'});const merged=await execute('layer.smartObjects.convertToSmartObject');await selection(graph.maskCoverage,merged.layer);await execute('layer.layerMask.revealSelection',{layer:merged.layer});await clearSelection();}
    if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}
    const revision=randomUUID(),checkpoint=path.join(this.root,'projects',key,revision+'.pcraft');await fs.mkdir(path.dirname(checkpoint),{recursive:true,mode:0o700});
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'});if(saved.warnings?.length)throw Error('The native checkpoint reported warnings: '+saved.warnings.join('; '));
    const preview=await this.engine.request('canvas.render',{maxSide:4096});
-   await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'saved',revision,checkpoint,profile:'sRGB',depth:32});
-   return {...preview,nativeProject:{id:key,revision,depth:32,profile:'sRGB',sourceHash}};
+   await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'saved',revision,checkpoint,profile:'sRGB',depth});
+   return {...preview,nativeProject:{id:key,revision,depth,profile:'sRGB',sourceHash}};
   }catch(error){primaryError=error;throw error;}finally{if(document!==undefined)try{await this.engine.request('doc.close',{index:document});}catch(error){if(primaryError)throw new AggregateError([primaryError,error],'Photo processing failed and its native document could not close. Preserve the saved graph and reopen Canvas: '+primaryError.message+'; '+error.message);throw error;}}
  }
 }

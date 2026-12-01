@@ -1,0 +1,29 @@
+const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
+const {writeAtomicFile}=require('./atomic-file.cjs');
+function nativeLayers(layers,parent=null,depth=0){return layers.flatMap(layer=>[{...layer,parent,depth},...nativeLayers(layer.children||[],layer.id,depth+1)]);}
+class NativeFiles{
+ constructor({engine,root,store}){this.engine=engine;this.root=root;this.store=store;}
+ async import(source){
+  const stat=await fs.stat(source);if(!stat.isFile()||stat.size>128*1024*1024)throw Error('Choose a regular native image/project below 128 MiB for this workflow.');
+  const bytes=await fs.readFile(source),sourceHash=createHash('sha256').update(bytes).digest('hex'),id=randomUUID(),directory=path.join(this.root,'imports',id),original=path.join(directory,'original'+path.extname(source).toLowerCase()),checkpoint=path.join(directory,'original.pcraft');await writeAtomicFile(original,bytes);
+  let opened;
+  try{
+   opened=await this.engine.request('doc.open',{path:original});if(Math.max(opened.width,opened.height)>4096)throw Error('This linked native workflow currently supports originals up to 4096 pixels per side. Your imported original remains retained.');
+   const info=await this.engine.request('doc.inspect');
+   const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'}),warnings=[...(opened.warnings||[]),...(saved.warnings||[])];
+   await this.engine.request('engine.execute',{command:'image.mode.bits32'});await this.engine.request('engine.execute',{command:'edit.convertToProfile',params:{profile:'srgb',intent:'relative',bpc:true}});
+   const preview=await this.engine.request('canvas.render',{maxSide:4096});
+   const record={id,original,checkpoint,sourceHash,name:path.basename(source),width:opened.width,height:opened.height,depth:info.depth,layers:info.layers,warnings,acceptedWarnings:!warnings.length};await this.store.write('imports',id,record);
+   return {nativeSource:{id,sourceHash},name:record.name,width:record.width,height:record.height,depth:record.depth,layers:nativeLayers(record.layers).map(layer=>({depth:layer.depth,parent:layer.parent,id:layer.id,name:layer.name,kind:layer.kind,visible:layer.visible,locked:layer.locked,opacity:layer.opacity})),warnings,preview};
+  }finally{if(opened)await this.engine.request('doc.close',{index:opened.index});}
+ }
+ async accept(id){const record=await this.store.read('imports',id);if(!record)throw Error('Reopen the retained native import before accepting its warnings.');record.acceptedWarnings=true;await this.store.write('imports',id,record);return {accepted:true};}
+ async export(project,format){
+  if(!['pcraft','psd','png','tiff','ora','exr'].includes(format))throw Error('Choose a connected native photo format.');
+  const record=await this.store.read('graphs',project?.id);if(!record||record.status!=='saved'||record.revision!==project?.revision)throw Error('Apply the current Photo graph to save a native checkpoint before exporting.');
+  const directory=path.join(this.root,'exports',randomUUID()),file=path.join(directory,'photo.'+format);await fs.mkdir(directory,{recursive:true,mode:0o700});let opened;
+  try{opened=await this.engine.request('doc.open',{path:record.checkpoint});if(format==='png'){const preview=await this.engine.request('canvas.render',{maxSide:4096});return {bytes:Buffer.from(preview.base64,'base64'),name:'Photo.png'};}const saved=await this.engine.request('doc.save',{path:file,format});if(saved.warnings?.length)throw Error('Native export requires review: '+saved.warnings.join('; '));return {bytes:await fs.readFile(file),name:'Photo.'+format};}
+  finally{try{if(opened)await this.engine.request('doc.close',{index:opened.index});}finally{await fs.rm(directory,{recursive:true,force:true});}}
+ }
+}
+module.exports={NativeFiles,nativeLayers};

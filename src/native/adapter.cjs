@@ -4,6 +4,8 @@ const {createStore}=require('./store.cjs');
 const {PhotoEngine}=require('./photo.cjs');
 const {GraphRenderer}=require('./graph.cjs');
 const {PrintService}=require('./print.cjs');
+const {NativeFiles}=require('./files.cjs');
+const {LocalModels}=require('./models.cjs');
 const {writeAtomicFile}=require('./atomic-file.cjs');
 const exists=require('node:fs').existsSync;
 const definitions=require('../setup-steps.json');
@@ -19,6 +21,8 @@ function enginePath(host,worker='canvas-engine'){const target=process.platform+'
 async function activate(host,options={}){
  const root=path.join(host.dataDir,'canvas'),store=createStore(root),photoRoot=path.join(root,'photo-engine');
  const photo=new PhotoEngine({binary:options.engineBinary||enginePath(host),root:photoRoot});
+ const models=new LocalModels(path.join(root,'models'));
+ const nativeFiles=new NativeFiles({engine:photo,root:photoRoot,store});
  const graphRenderer=new GraphRenderer({engine:photo,root:photoRoot,store});
  const print=new PrintService({binary:options.printBinary||enginePath(host,'canvas-print-engine'),root:path.join(root,'print-jobs')});
  let writes=0,dirty=false,nativeDirty=false,graphDirty=false,photoTail=Promise.resolve();
@@ -38,6 +42,9 @@ async function activate(host,options={}){
  function serializePhoto(operation){const result=photoTail.then(operation);photoTail=result.then(()=>{},()=>{});return result;}
  async function photoAction(value){return serializePhoto(async()=>{
   switch(value.action){
+   case 'import-file':{if(nativeDirty)throw Error('Save the open native session before importing another image.');const chosen=await dialogs().showOpenDialog(host.window,{title:'Import PSD or RAW — '+hostName,properties:['openFile'],filters:[{name:'Local images and projects',extensions:['psd','psb','pcraft','ora','dng','cr2','cr3','nef','arw','raf','orf','rw2','tif','tiff','png','jpg','jpeg','webp']}]});if(chosen.canceled)return {canceled:true};return nativeFiles.import(chosen.filePaths[0]);}
+   case 'accept-import':return nativeFiles.accept(value.id);
+   case 'export-graph':{if(nativeDirty)throw Error('Save the open native session before exporting this graph.');const result=await graphRenderer.render({id:value.id,graph:value.graph}),file=await nativeFiles.export(result.nativeProject,value.format),chosen=await dialogs().showSaveDialog(host.window,{title:'Export editable photo — '+hostName,defaultPath:file.name});if(chosen.canceled)return {canceled:true};await writeAtomicFile(chosen.filePath,file.bytes);return {saved:true,nativeProject:result.nativeProject};}
    case 'render-graph':if(nativeDirty)throw Error('Save the open native photo session before applying another image graph.');return graphRenderer.render(value);
    case 'commands':return photo.request('engine.commands',{filter:value.filter});
    case 'new':if(nativeDirty)throw Error('Save the current photo before opening another.');{const result=await photo.request('doc.new',value.params);nativeDirty=true;return result;}
@@ -73,9 +80,10 @@ async function activate(host,options={}){
    switch(value.command){case 'state':return {...await setup.read(),steps:setupSteps};case 'review':return setup.review(value.id,value.value);case 'check':return setup.check(value.id,prerequisites);case 'progress':return setup.progress(value.step);case 'complete':return setup.complete();case 'reopen':return setup.reopen();default:throw Error('Choose a listed setup action.');}
   }
   if(name==='print-cancel')return print.cancel(value.id);
+  if(name==='model-cancel')return models.cancel();
   await setup.assertReady();
   if(name==='navigation-changed'){navigationPending=true;refreshNavigation();return {notified:true};}
-  if(name==='load')return {library:await store.read('state','library'),draft:await store.read('state','draft'),saved:await store.read('state','saved'),modelInstalled:false};
+  if(name==='load')return {library:await store.read('state','library'),draft:await store.read('state','draft'),saved:await store.read('state','saved'),modelInstalled:(await models.state()).installed};
   if(name==='library')return write(()=>store.write('state','library',value));
   if(name==='store'){
    if(!['designs','assets'].includes(value.kind))throw Error('Choose designs or assets.');
@@ -86,6 +94,10 @@ async function activate(host,options={}){
   if(name==='photo-draft'||name==='photo-save'){if(!value||typeof value.id!=='string'||!Array.isArray(value.pages)||!value.pages.length||value.pages.some(page=>!Number.isFinite(page.width)||!Number.isFinite(page.height)||page.width<1||page.height<1||page.width>12000||page.height>12000||!Array.isArray(page.objects)))throw Error('Keep the current Photo document open: the proposed save has invalid pages or dimensions. Recover its last valid graph before retrying.');if(Buffer.byteLength(JSON.stringify(value))>80*1024*1024)throw Error('The Photo graph exceeds 80 MiB. Preserve the original and reduce embedded sources before saving.');graphDirty=true;return write(async()=>{await store.write('photos',value.id,value);await store.write('state','active-photo',{id:value.id});if(name==='photo-save'){await store.write('state','saved-photo',{id:value.id});graphDirty=false;}return {saved:name==='photo-save'};});}
   if(name==='photo-load'){const active=await store.read('state','active-photo'),saved=await store.read('state','saved-photo');return {draft:active?await store.read('photos',active.id):null,saved:saved?await store.read('photos',saved.id):null,drafts:await store.list('photos')};}
   if(name==='recoveries')return store.recoveries();
+  if(name==='model-state')return models.state();
+  if(name==='install-model'){if(value.consent!==true||value.licenseAccepted!==true)throw Error('Explicitly choose and acknowledge the pinned model before importing it.');const chosen=await dialogs().showOpenDialog(host.window,{title:'Import verified SAM 2.1 model folder — '+hostName,properties:['openDirectory']});if(chosen.canceled)return {canceled:true};return write(()=>models.install(chosen.filePaths[0],value));}
+  if(name==='remove-model')return write(()=>models.remove());
+  if(name==='model-select')return write(()=>models.select(value));
   if(name==='photo')return write(()=>photoAction(value));
   if(name==='print'){const settings=await setup.read();if(value.input?.standard==='pdfx4'&&settings.values.color!=='fogra39')throw Error('Choose Coated FOGRA39 in Canvas Settings → Color and print before PDF/X-4 export. Ordinary PDF remains available in sRGB.');return write(()=>print.render(value.id,{...value.input,profile:settings.values.color}));}
   if(name==='export-file'){
@@ -98,6 +110,6 @@ async function activate(host,options={}){
  const startup=await Promise.allSettled([host.view.webContents.loadFile(path.join(host.resourceDir,'src','index.html')),ready]);
  const startupErrors=startup.filter(result=>result.status==='rejected').map(result=>result.reason);
  if(startupErrors.length){try{await photo.dispose();}catch(error){startupErrors.push(error);}throw new AggregateError(startupErrors,'Canvas could not start: '+startupErrors.map(error=>error.message).join('; '));}
- return {onVisibility(value){visible=value;if(visible)refreshNavigation();},async status(){return {busy:!!writes||dirty||graphDirty||nativeDirty||photo.busy||print.busy,reason:(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||dirty||graphDirty||nativeDirty||photo.busy||print.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await photo.dispose();}};
+ return {onVisibility(value){visible=value;if(visible)refreshNavigation();},async status(){return {busy:!!writes||dirty||graphDirty||nativeDirty||photo.busy||print.busy||models.busy,reason:(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||dirty||graphDirty||nativeDirty||photo.busy||print.busy||models.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await photo.dispose();}};
 }
 module.exports={activate,steps,enginePath};
