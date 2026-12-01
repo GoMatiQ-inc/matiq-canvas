@@ -33,8 +33,10 @@ export function toolFields(id){
  const t=photoTool(id),fields=[];
  if(id!=='redEye'&&['stroke','nativeStroke'].includes(t.gesture))fields.push(number('size','Brush size',24,1,2000),number('hardness','Hardness',80,0,100),number('flow','Flow',100,1,100),number('spacing','Spacing',20,1,1000),number('opacity','Tool opacity',100,1,100),number('smoothing','Smoothing',0,0,100),flag('pressure','Pen pressure'),choice('tip','Brush tip','round',['round','square','textured']));
  if(['select','polygon'].includes(t.gesture)||id==='magicWand')fields.push(choice('selectionMode','Selection operation','replace',['replace','add','subtract','intersect']),number('feather','Feather',0,0,250),flag('antiAlias','Anti-alias',true));
- if(['quickSelection','objectSelection','magicWand','magicEraser','paintBucket','colorReplacement'].includes(id))fields.push(number('tolerance','Tolerance',32,0,255),flag('contiguous','Contiguous',true),flag('sampleAll','Sample all layers'));
- if(['polygonLasso','magneticLasso'].includes(id))fields.push(number('frequency','Anchor frequency',50,1,100),number('edgeContrast','Edge contrast',10,1,100));
+ if(['magicWand','magicEraser','paintBucket','colorReplacement'].includes(id))fields.push(number('tolerance','Tolerance',32,0,255),flag('contiguous','Contiguous',true),flag('sampleAll','Sample all layers'));
+ if(id==='magneticLasso')fields.push(number('width','Detection width',10,1,256),number('edgeContrast','Edge contrast',10,1,100));
+ if(id==='quickSelection')fields.push(number('size','Selection brush size',24,1,2000),flag('sampleAll','Sample all layers'),flag('enhanceEdge','Enhance edge'));
+ if(id==='objectSelection')fields.push(flag('sampleAll','Sample all layers'));
  if(id==='redEye')fields.push(number('pupilSize','Pupil size',50,1,100),number('darken','Darken amount',50,0,100));
  if(['clone','heal','spotHeal','remove'].includes(id))fields.push(choice('sample','Sample','current and below',['current layer','current and below','all layers']),flag('aligned','Aligned',true));
  if(['spotHeal','remove'].includes(id))fields.push(choice('method','Retouch method','content aware',['content aware','proximity','texture']),number('structure','Structure',4,1,7),number('color','Color adaptation',0,0,10));

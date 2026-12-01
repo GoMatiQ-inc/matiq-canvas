@@ -9,6 +9,7 @@ const {nativeColor}=require('./color.cjs');
 const {NativeFonts}=require('./fonts.cjs');
 const {nativeGradient}=require('./fills.cjs');
 const {nativeStyle}=require('./styles.cjs');
+const {smartSelection}=require('./selections.cjs');
 const {nativeLayers}=require('./files.cjs');
 const {transformParams}=require('../photo-transform.mjs');
 const {photoLayers}=require('../photo-layer-order.mjs');
@@ -77,7 +78,8 @@ class GraphRenderer{
   if(!target||!['base','native','pixel'].includes(target.kind))throw Error('Choose a retained pixel target before preparing retouch.');
   return this.render({id,graph,samplingCapture:{target,sample}});
  }
- async render({id,graph,preview:ephemeral=false,fillSample,historyCapture,samplingCapture,selectionStroke}){
+ async render({id,graph,preview:ephemeral=false,fillSample,historyCapture,samplingCapture,selectionStroke,selectionSample}){
+  const smart=selectionSample?smartSelection(selectionSample):null;if(smart&&(!ephemeral||fillSample||historyCapture||samplingCapture||selectionStroke))throw Error('Prepare smart selections through their read-only request.');
   if(selectionStroke!==undefined&&(!ephemeral||typeof selectionStroke!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(selectionStroke)))throw Error('Request the resulting selection through a named region preview.');
   if((historyCapture||samplingCapture)&&(ephemeral||fillSample))throw Error('Capture a history source through its explicit save operation.');
   if(fillSample&&!ephemeral)throw Error('Prepare a bucket region through the read-only sampling operation.');
@@ -87,7 +89,7 @@ class GraphRenderer{
   if(!imported)await writeAtomicFile(source,bytes);
   // Persist the exact requested graph before touching the engine; failed work stays recoverable.
   if(!ephemeral&&!historyCapture&&!samplingCapture)await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'pending'});
-  let document,primaryError,regionSelection;
+  const previousSelectionSession=smart?await this.engine.request('session.list'):null;let document,primaryError,regionSelection;
   try{
    const opened=await this.engine.request('doc.open',{path:imported?.checkpoint||source});document=opened.index;if(opened.warnings?.length)throw Error('Review native import warnings before applying Photo: '+opened.warnings.join('; '));if(Math.max(opened.width,opened.height)>4096)throw Error('This native integration currently supports originals up to 4096 pixels per side. The original is retained; larger-image tiling still requires qualification.');
    const execute=(command,params={})=>this.engine.request('engine.execute',{command,params});
@@ -161,6 +163,29 @@ class GraphRenderer{
    for(const operation of graph.operations||[]){if(operation.enabled===false||operation.label!=='Layer styles')continue;const target=operation.target||{kind:'base'},layer=layerIds.get(target.kind==='base'?'base':target.kind+':'+target.id);if(layer===undefined)throw Error('Restore or enable the selected style target layer before applying its effects.');if(unstyleable.has(layer))throw Error('Choose a drawable pixel, text, shape or group layer before applying a style; adjustment layers have no drawable pixels.');const style=nativeStyle(operation,{depth});if(style.command==='layer.layerStyle.patternOverlay')style.params.pattern=(await this.engine.request('canvas.pattern',{name:'Checkerboard',depth})).pattern;await execute(style.command,{...style.params,layer});}
    if(samplingCapture&&samplingCapture.sample!=='all layers')return await saveSource('retouch','Retouch source',{scope:samplingCapture.sample,targetKey:samplingKey,crop:samplingCrop});
    const nativeBounds=await this.engine.request('canvas.layerStates'),layerBounds=Object.fromEntries([...layerIds].map(([key,id])=>[key,nativeBounds.find(state=>state.id===resolveLayer(id))?.bounds]));
+   const prepareSmart=async()=>{
+    if(opened.width*opened.height>16_000_000)throw Error('Use smart selection coverage up to 16 megapixels. The original remains retained.');
+    const crop=graph.crop?{x:Math.round(graph.crop.x),y:Math.round(graph.crop.y),w:Math.round(graph.crop.w),h:Math.round(graph.crop.h)}:{x:0,y:0,w:opened.width,h:opened.height};
+    if(crop.x+crop.w>opened.width||crop.y+crop.h>opened.height)throw Error('Keep the smart selection crop inside the retained original bounds.');
+    await clearSelection();let prior;if(smart.existingSource){prior=await placeMask(smart.existingSource);await execute('layer.setProps',{layer:prior,visible:false});}
+    const t=smart.target||{},key=t.kind==='base'?'base':['pixel','native','vector'].includes(t.kind)?t.kind+':'+t.id:null,target=resolveLayer(layerIds.get(key));
+    if(!smart.sampleAll){const layer=nativeLayers((await this.engine.request('doc.inspect')).layers).find(layer=>layer.id===target);if(!layer||!['Pixel','Background'].includes(layer.kind))throw Error('Select a retained pixel layer, or enable Sample all layers before smart selection.');await execute('layer.select',{layer:target});}
+    if(graph.crop)await execute('image.crop',{x:crop.x,y:crop.y,width:crop.w,height:crop.h,deleteCroppedPixels:false});
+    const points=smart.points.map(([x,y])=>[x-crop.x,y-crop.y]),params={...smart.params,mode:'replace',sampleAllLayers:smart.sampleAll};
+    if(smart.kind==='object'){if(points.length===1)params.point=points[0];else{const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);params.rect=[Math.min(...xs),Math.min(...ys),Math.max(1,Math.max(...xs)-Math.min(...xs)),Math.max(1,Math.max(...ys)-Math.min(...ys))];}}
+    else params.points=points;
+    const result=await execute(smart.command,params),found=result?.changed!==false&&(await this.engine.request('doc.inspect')).hasSelection;
+    if(found&&smart.feather)await execute('select.modify.feather',{radius:smart.feather});
+    if(!found){if(prior)await execute('select.loadSelection',{channel:'transparency',layer:prior});}
+    else if(smart.mode!=='replace'){
+     if(prior){if(smart.mode==='subtract'){const region=await execute('layer.new.layer',{name:'New smart region'});await execute('edit.fill',{layer:region.layer,contents:'white',opacity:100,mode:'normal'});await execute('select.loadSelection',{channel:'transparency',layer:prior});await execute('select.loadSelection',{channel:'transparency',layer:region.layer,operation:'subtract'});}else await execute('select.loadSelection',{channel:'transparency',layer:prior,operation:smart.mode==='add'?'add':'intersect'});}
+     else if(smart.mode!=='add')await execute('select.deselect');
+    }
+    const selected=(await this.engine.request('doc.inspect')).hasSelection,data=new Uint8Array(opened.width*opened.height*4);
+    if(selected){const layer=await execute('layer.new.layer',{name:'Smart selection coverage'});await placeOnTop(layer.layer);for(const item of (await this.engine.request('doc.inspect')).layers)if(item.id!==layer.layer)await execute('layer.setProps',{layer:item.id,visible:false});await execute('edit.fill',{layer:layer.layer,contents:'white',opacity:100,mode:'normal'});const rendered=await this.engine.request('canvas.render',{maxSide:4096}),png=decode(Buffer.from(rendered.base64,'base64'));if(png.width!==crop.w||png.height!==crop.h||png.channels!==4||png.depth!==8)throw Error('Keep the image open: native smart selection dimensions do not match.');for(let row=0;row<png.height;row++)data.set(png.data.subarray(row*png.width*4,(row+1)*png.width*4),((crop.y+row)*opened.width+crop.x)*4);}
+    return {width:opened.width,height:opened.height,mime:'image/png',base64:Buffer.from(encode({width:opened.width,height:opened.height,data,channels:4})).toString('base64'),empty:!selected,matched:!!found};
+   };
+   if(smart&&!smart.sampleAll)return await prepareSmart();
    let fillOptions,fillTarget;
    const prepareBucket=async()=>{
     const crop=graph.crop?{x:Math.round(graph.crop.x),y:Math.round(graph.crop.y),w:Math.round(graph.crop.w),h:Math.round(graph.crop.h)}:{x:0,y:0,w:opened.width,h:opened.height};
@@ -197,6 +222,7 @@ class GraphRenderer{
    if(graph.maskCoverage&&graph.maskEnabled!==false){await execute('select.allLayers');await execute('layer.groupLayers',{name:'Editable subject mask source'});const merged=await execute('layer.smartObjects.convertToSmartObject');const selected=await selection(graph.maskCoverage,merged.layer);await execute(selected?'layer.layerMask.revealSelection':'layer.layerMask.hideAll',{layer:merged.layer});await clearSelection();}
    if(samplingCapture)return await saveSource('retouch','Retouch source',{scope:samplingCapture.sample,targetKey:samplingKey,crop:samplingCrop});
    if(fillSample)return await prepareBucket();
+   if(smart)return await prepareSmart();
    if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}
    if(ephemeral){if(selectionStroke&&!regionSelection?.base64)throw Error('Select a nonempty region before applying this drag.');return {...await this.engine.request('canvas.render',{maxSide:4096}),layerBounds,...(regionSelection?{regionSelection}:{})};}
    const revision=randomUUID(),checkpoint=path.join(this.root,'projects',key,revision+'.pcraft');await fs.mkdir(path.dirname(checkpoint),{recursive:true,mode:0o700});
@@ -204,7 +230,7 @@ class GraphRenderer{
    const preview=await this.engine.request('canvas.render',{maxSide:4096});
    await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'saved',revision,checkpoint,profile:'sRGB',depth});
    return {...preview,layerBounds,nativeProject:{id:key,revision,depth,profile:'sRGB',sourceHash}};
-  }catch(error){primaryError=error;throw error;}finally{if(document!==undefined)try{await this.engine.request('doc.close',{index:document});}catch(error){if(primaryError)throw new AggregateError([primaryError,error],'Photo processing failed and its native document could not close. Preserve the saved graph and reopen Canvas: '+primaryError.message+'; '+error.message);throw error;}}
+  }catch(error){primaryError=error;throw error;}finally{if(document!==undefined)try{await this.engine.request('doc.close',{index:document});if(previousSelectionSession?.active!==null&&previousSelectionSession?.active!==undefined)await this.engine.request('engine.execute',{command:'document.activate',params:{document:previousSelectionSession.active}});}catch(error){if(primaryError)throw new AggregateError([primaryError,error],'Photo processing failed and its native document could not close. Preserve the saved graph and reopen Canvas: '+primaryError.message+'; '+error.message);throw error;}}
  }
 }
 module.exports={GraphRenderer,validateGraph};

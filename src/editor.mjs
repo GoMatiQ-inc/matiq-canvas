@@ -42,18 +42,24 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
   const before=clone(state.doc),previous=clone(state.imageSelection||null);state.imageSelection=next;await commit(label,before,previous);
  }
  function cancelSelection(){state.selectionAbort?.abort();render();message('Selection cancellation requested. Local preparation will finish safely.');}
- async function selectImage(shape,settings={},expectedSelection=state.imageSelection||null){
+ function captureSelection(){
+  const img=activeImage(),native=importedTarget(img);if(!state.scopeImage||!img)throw Error('Open a photo before selecting pixels.');
+  return {image:img,graph:clone(img),identity:JSON.stringify([state.scopeImage,state.selectedPixel,state.selectedVector,state.selectedAdjustment,img.nativeTarget]),target:state.selectedPixel?{kind:'pixel',id:state.selectedPixel}:state.selectedVector?{kind:'vector',id:state.selectedVector}:native?{kind:'native',id:native.id}:state.selectedAdjustment?{kind:'adjustment',id:state.selectedAdjustment}:{kind:'base'}};
+ }
+ async function selectImage(shape,settings={},expectedSelection=state.imageSelection||null,captured){
   const img=activeImage();if(!state.scopeImage||!img)throw Error('Open the image stack before selecting pixels.');if(state.preparingSelection)throw Error('Wait for the current selection to finish.');
   if((state.imageSelection||null)!==expectedSelection)throw Error('The selection changed during this gesture. Draw again on the current selection.');
+  const smart=['quick','object','magnetic'].includes(shape.kind),snapshot=smart?(captured||captureSelection()):null,current=()=>JSON.stringify([state.scopeImage,state.selectedPixel,state.selectedVector,state.selectedAdjustment,activeImage()?.nativeTarget]);if(snapshot&&(snapshot.image!==img||JSON.stringify(img)!==JSON.stringify(snapshot.graph)||current()!==snapshot.identity))throw Error('The photo or selected layer changed during selection. Start again on the current image.');
   const width=Math.round(img.nativeWidth),height=Math.round(img.nativeHeight),previous=expectedSelection?.imageId===img.id?expectedSelection:null,stamp=()=>JSON.stringify([img.source,img.nativeSource?.id,img.nativeWidth,img.nativeHeight,img.crop]),original=stamp(),chosen=clone(shape),options=clone(settings),controller=new AbortController();
-  state.preparingSelection=true;state.selectionAbort=controller;render();
-  try{
-   let source;
+  state.preparingSelection=true;state.selectionAbort=controller;
+  try{render();
+   let source,matched;
    if(context.simulated){const coverage=selectionMask(width,height,[{...chosen,mode:'replace'}]),canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');let old;if(previous&&chosen.mode!=='replace'){const image=new Image();image.src=previous.source;await image.decode();ctx.drawImage(image,0,0);old=ctx.getImageData(0,0,width,height).data;}const data=ctx.createImageData(width,height);for(let i=0;i<coverage.length;i++){data.data[i*4]=data.data[i*4+1]=data.data[i*4+2]=255;data.data[i*4+3]=combineCoverage(old?.[i*4+3]||0,coverage[i],chosen.mode||'replace');}ctx.putImageData(data,0,0);source=canvas.toDataURL();}
-   else{const result=await request({action:'prepare-selection',width,height,shape:chosen,settings:options,existingSource:previous?.source});if(result.width!==width||result.height!==height||result.mime!=='image/png'||typeof result.base64!=='string')throw Error('The native selection did not match this image. Preserve the photo and retry.');source='data:'+result.mime+';base64,'+result.base64;}
+   else{const result=await request(smart?{action:'prepare-smart-selection',id:'selection:'+state.doc.id+':'+img.id,graph:snapshot.graph,selection:{kind:chosen.kind,points:chosen.points,mode:chosen.mode,settings:options,target:snapshot.target,existingSource:previous?.source}}:{action:'prepare-selection',width,height,shape:chosen,settings:options,existingSource:previous?.source});if(result.width!==width||result.height!==height||result.mime!=='image/png'||typeof result.base64!=='string')throw Error('The native selection did not match this image. Preserve the photo and retry.');source='data:'+result.mime+';base64,'+result.base64;matched=result.matched;}
    if(controller.signal.aborted){message('Selection canceled. The previous selection is unchanged.');return;}
-   if(activeImage()!==img||state.scopeImage!==img.id||stamp()!==original||(state.imageSelection||null)!==expectedSelection)throw Error('The photo or selection changed while preparing coverage. Draw again on the current photo.');
-   const shapes=chosen.mode==='replace'?[chosen]:[...(previous?.shapes||[]),chosen];if(state.selectionAbort===controller)state.selectionAbort=null;await changeImageSelection({imageId:img.id,source,width,height,shapes,nativeSelection:!context.simulated},'Select image '+chosen.kind);message('Image selection ready. Paint is clipped to the selected pixels.');
+   if(activeImage()!==img||state.scopeImage!==img.id||stamp()!==original||(snapshot&&(JSON.stringify(img)!==JSON.stringify(snapshot.graph)||current()!==snapshot.identity))||(state.imageSelection||null)!==expectedSelection)throw Error('The photo or selection changed while preparing coverage. Draw again on the current photo.');
+   if(matched===false){message('No matching region found. The previous selection is unchanged.');return;}
+   const shapes=smart?[]:chosen.mode==='replace'?[chosen]:[...(previous?.shapes||[]),chosen];if(state.selectionAbort===controller)state.selectionAbort=null;await changeImageSelection({imageId:img.id,source,width,height,shapes,nativeSelection:!context.simulated},'Select image '+chosen.kind);message('Image selection ready. Paint is clipped to the selected pixels.');
   }finally{state.preparingSelection=false;if(state.selectionAbort===controller)state.selectionAbort=null;render();}
  }
  async function prepareRetouch(settings){
@@ -361,7 +367,7 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
  async function paste(){if(!clipboard?.length)throw Error('Copy objects in Canvas before pasting.');await edit('Paste objects',()=>{const source={objects:clone(clipboard)},ids=source.objects.filter(n=>!n.parent||!source.objects.some(p=>p.id===n.parent)).map(n=>n.id),copies=duplicateObjects(source,ids);page().objects.push(...source.objects.filter(n=>!clipboard.some(c=>c.id===n.id)));state.selection=copies;});}
  $('#viewport').oncontextmenu=e=>{e.preventDefault();const target=selectedAt(point(e));if(target&&!state.selection.includes(target.id))select([target.id]);const root=openDialog('Object actions');for(const [name,fn] of [['Copy',copy],['Paste',paste],['Duplicate',duplicate],['Bring forward',()=>reorder(1)],['Send backward',()=>reorder(-1)],['Delete',remove],['Arrange',arrangeDialog]])root.append(button(name,()=>{closeDialog();return fn();}));actions(root,button('Close',closeDialog));};
  new ResizeObserver(()=>{if(!$('#'+workspaceId).hidden&&state.doc)renderScene();}).observe($('#viewport'));
- depth=mountPhotoDepth({state,page,activeImage,edit,render,renderScene,setTool,point,appendImageStroke,context,onLocalSelection,legacyTools:tools,applyCrop,finishPath,showAdjustments,onResize,onComponent,insertVector,transformLayer,previewTransform,fillPoint,captureHistory,prepareRetouch,applyRegion,selectImage,changeImageSelection,cancelSelection});
+ depth=mountPhotoDepth({state,page,activeImage,edit,render,renderScene,setTool,point,appendImageStroke,context,onLocalSelection,legacyTools:tools,applyCrop,finishPath,showAdjustments,onResize,onComponent,insertVector,transformLayer,previewTransform,fillPoint,captureHistory,prepareRetouch,applyRegion,selectImage,captureSelection,changeImageSelection,cancelSelection});
  return {render,renderScene,panel,select,setTool,activeImage,page,addText,showAdjustments,depth,changeImageSelection,
  async previewImage(node=activeImage()){
   if(!node)throw Error('Select an image before applying its Photo preview.');
