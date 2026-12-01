@@ -11,6 +11,9 @@ ipcMain.handle=(channel,listener)=>handle(channel,async(event,...args)=>{
  if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayFill&&args[0]==='photo'&&args[1]?.action==='prepare-fill'){
   globalThis.canvasDelayFill=false;await new Promise(resolve=>{globalThis.canvasFillRelease=resolve;});
  }
+ if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayHistory&&args[0]==='photo'&&args[1]?.action==='capture-history'){
+  globalThis.canvasDelayHistory=false;await new Promise(resolve=>{globalThis.canvasHistoryRelease=resolve;});
+ }
  return listener(event,...args);
 });
 

@@ -41,7 +41,9 @@ export function toolFields(id){
  if(id==='sponge')fields.push(choice('mode','Sponge mode','desaturate',['desaturate','saturate']),flag('vibrance','Vibrance',true));
  if(id==='smudge')fields.push(number('strength','Strength',50,1,100),flag('fingerPainting','Finger painting'));
  if(id==='mixerBrush')fields.push(number('wet','Wet',50,0,100),number('load','Load',50,0,100),number('mix','Mix',50,0,100),flag('clean','Clean after stroke',true));
- if(['historyBrush','artHistoryBrush'].includes(id))fields.push(choice('source','History source','saved original',['saved original','latest snapshot']),choice('style','History style','tight short',['tight short','loose medium','dab']));
+ if(['historyBrush','artHistoryBrush'].includes(id))fields.push(choice('source','History source','saved original',['saved original','latest snapshot']));
+ if(id==='historyBrush')fields.push(choice('mode','History blend mode','normal',blendModes));
+ if(id==='artHistoryBrush')fields.push(choice('style','History style','tight short',['tight short','tight medium','tight long','loose medium','loose long','dab','tight curl','loose curl']),number('area','History area',50,0,100),number('tolerance','History tolerance',0,0,100));
  if(id==='patternStamp'||id==='paintBucket')fields.push(choice('pattern','Pattern','checker',['checker','stripes','dots']));
  if(id==='patternStamp')fields.push(number('scale','Pattern scale (%)',100,1,1000),number('angle','Pattern angle',0,-180,180),choice('mode','Stamp mode','normal',[...blendModes,'behind']),flag('aligned','Aligned',true),flag('impressionist','Impressionist'));
  if(id==='paintBucket')fields.push(choice('contents','Fill with','foreground',['foreground','pattern']),number('opacity','Tool opacity',100,1,100),choice('mode','Fill mode','normal',[...blendModes,'clear']),number('feather','Feather',0,0,250),flag('antiAlias','Anti-alias',true),number('scale','Pattern scale (%)',100,1,1000),number('angle','Pattern angle',0,-180,180));

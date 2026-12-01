@@ -23,6 +23,19 @@ function nativeStroke(stroke,{depth=32}={}){
  if(tool==='mixerBrush')return {command:'paint.mixerBrush',params:{points,size,brush,color,wet:n('wet',50,0,100),load:n('load',50,0,100),mix:n('mix',50,0,100),flow:n('flow',100,0,100),cleanAfterStroke:s.clean??true,seed:0}};
  if(tool==='colorReplacement'&&s.sampleAll)throw Error('Color replacement currently targets only the selected native pixel layer. Turn off Sample all layers.');
  if(tool==='colorReplacement')return {command:'paint.colorReplacement',params:{points,size,brush,color,tolerance:Math.max(1,n('tolerance',32,0,255)/255*100),limits:s.contiguous===false?'discontiguous':'contiguous',seed:0}};
+ if(['historyBrush','artHistoryBrush'].includes(tool)){
+  const ref=stroke.historySource;if(!ref||!['original','snapshot'].includes(ref.kind)||ref.kind==='snapshot'&&(typeof ref.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(ref.id)))throw Error('Choose a retained original or snapshot history source before painting.');
+  const layer=ref.layer??(ref.kind==='original'?'base':null);if(typeof layer!=='string'||!/^(base|native:[0-9]+|pixel:[-a-zA-Z0-9_]{1,100})$/.test(layer))throw Error('Choose a pixel layer retained by this history source.');
+  if(opacity===0)throw Error('History strokes require opacity above zero; disable the stroke instead.');
+  if(b.tilt||b.rotation||b['Color dynamics'])throw Error('History painting does not support pen tilt/rotation or foreground color dynamics. Use pressure, shape, scatter and transfer dynamics.');
+  const params={points,size,hardness:n('hardness',80,0,100),opacity:opacity*100,flow:n('flow',100,1,100),spacing:n('spacing',20,1,1000),smoothing:n('smoothing',0,0,100),target:'pixels',brush,mode:s.mode??'normal'};
+  if(!blendModes.includes(params.mode))throw Error('Choose a listed history blend mode.');
+  if(tool==='historyBrush')return {command:'paint.historyBrush',historySource:{...ref,layer},params};
+  if(depth!==8)throw Error('Art History requires an explicit 8-bit working depth. Choose Image → Image color and depth; the original remains retained.');
+  if(tip!=='round'||s.pressure||s.smoothing||Object.entries(b).some(([k,v])=>v===true||typeof v==='number'&&v!==(k==='count'?1:0)||k==='pressure'&&v!=='linear'))throw Error('Art History uses its style, size, hardness, flow and opacity instead of Brush studio dynamics. Restore those brush settings.');
+  const style={'tight short':'tightShort','tight medium':'tightMedium','tight long':'tightLong','loose medium':'looseMedium','loose long':'looseLong',dab:'dab','tight curl':'tightCurl','loose curl':'looseCurl'}[s.style??'tight short'];if(typeof style!=='string'||params.mode!=='normal')throw Error('Choose a listed Art History style and Normal mode.');
+  return {command:'paint.artHistoryBrush',historySource:{...ref,layer},params:{points,size,hardness:params.hardness,opacity:params.opacity,flow:params.flow,target:'pixels',mode:'normal',style,area:n('area',50,0,100),tolerance:n('tolerance',0,0,100)}};
+ }
  if(tool==='backgroundEraser'){
   const sampling={'continuous':'continuous',once:'once','background swatch':'backgroundSwatch'}[s.sampling??'continuous'],limits={contiguous:'contiguous',discontiguous:'discontiguous','find edges':'findEdges'}[s.limits??'contiguous'];if(typeof sampling!=='string'||typeof limits!=='string')throw Error('Choose a listed background eraser sampling and limits option.');
   if(s.sampleAll)throw Error('Background eraser targets the selected pixel layer; choose Magic eraser to sample all layers.');
