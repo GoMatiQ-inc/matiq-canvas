@@ -52,6 +52,7 @@ export function mountPhoto(_root,{request,context,onApply,onBack,onComponent,onI
   await save();
   const node=image({source:'data:image/png;base64,'+result.preview.base64,name:result.name,sourceName:result.name,nativeWidth:result.width,nativeHeight:result.height,x:0,y:0,w:result.width,h:result.height});
   Object.assign(node,{nativeSource:result.nativeSource,importedLayers:result.layers,nativeTarget:result.layers.find(layer=>layer.kind==='Pixel'&&!layer.locked)?.id});
+  if(result.depth!==32)node.operations=[{id:uid('operation'),label:'Image color and depth',settings:{model:'RGB',profile:'sRGB',depth:result.depth+'-bit'},enabled:true,opacity:100}];
   await onNewDocument(node,result.preview);
  }
 
