@@ -29,7 +29,7 @@ async function activate(host,options={}){
   const methods=await photo.request('methods');if(!methods)throw Error('The native engine returned no capability information. Reinstall the verified desktop package.');
  }
  const setupSteps=steps.map(step=>({...step})),setup=createSetup({file:path.join(root,'setup.json'),steps:setupSteps,validate:prerequisites});
- if((await setup.read()).completed){try{await prerequisites();}catch(error){await setup.invalidate(['storage']);setupSteps.find(step=>step.id==='storage').help='The saved prerequisite check expired: '+error.message+' Restore the native engine or storage access, then verify again. Your other choices are retained.';}}
+ const ready=(async()=>{if((await setup.read()).completed){try{await prerequisites();}catch(error){await setup.invalidate(['storage']);setupSteps.find(step=>step.id==='storage').help='The saved prerequisite check expired: '+error.message+' Restore the native engine or storage access, then verify again. Your other choices are retained.';}}})();
  const write=async operation=>{writes++;try{return await operation();}finally{writes--;}};
  const dialogs=()=>options.dialog||require('electron').dialog;
  function serializePhoto(operation){const result=photoTail.then(operation);photoTail=result.then(()=>{},()=>{});return result;}
@@ -65,6 +65,7 @@ async function activate(host,options={}){
  });}
  host.handle('com.matiq.canvas:request',async(name,value={})=>{
   if(name==='context')return {hostName,mode:hostName==='Canvas'?'standalone':'hosted',simulated:false};
+  await ready;
   if(name==='setup'){
    switch(value.command){case 'state':return {...await setup.read(),steps:setupSteps};case 'review':return setup.review(value.id,value.value);case 'check':return setup.check(value.id,prerequisites);case 'progress':return setup.progress(value.step);case 'complete':return setup.complete();case 'reopen':return setup.reopen();default:throw Error('Choose a listed setup action.');}
   }
@@ -89,7 +90,9 @@ async function activate(host,options={}){
   }
   throw Error('This native Canvas operation is not available: '+name+'. Keep the project open; no simulated success was returned.');
  });
- await host.view.webContents.loadFile(path.join(host.resourceDir,'src','index.html'));
+ const startup=await Promise.allSettled([host.view.webContents.loadFile(path.join(host.resourceDir,'src','index.html')),ready]);
+ const startupErrors=startup.filter(result=>result.status==='rejected').map(result=>result.reason);
+ if(startupErrors.length){try{await photo.dispose();}catch(error){startupErrors.push(error);}throw new AggregateError(startupErrors,'Canvas could not start: '+startupErrors.map(error=>error.message).join('; '));}
  return {onVisibility(value){visible=value;if(visible)refreshNavigation();},async status(){return {busy:!!writes||dirty||graphDirty||nativeDirty||photo.busy,reason:(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||dirty||graphDirty||nativeDirty||photo.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await photo.dispose();}};
 }
 module.exports={activate,steps,enginePath};
