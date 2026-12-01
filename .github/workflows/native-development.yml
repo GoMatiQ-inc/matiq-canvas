@@ -52,7 +52,7 @@ jobs:
         with:
           path: native/bin/linux-x64
           key: canvas-native-debug-ubuntu24-rust1.95-${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'native/print-engine/Cargo.*', 'native/print-engine/src/**', 'scripts/build-native.mjs', 'vendor/designcraft/**') }}
-          restore-keys: canvas-native-debug-ubuntu24-rust1.95-35cf3fcded9ba1bff88129e9990bac63f6665a7644eda7100599b8cc21685137
+          restore-keys: canvas-native-debug-ubuntu24-rust1.95-8c1d53872c790442dc08cbc4a63caba1a6ddaabd2b5658496ab7a1ea7db14251
       - name: Use the pinned Rust toolchain
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: |
@@ -73,7 +73,7 @@ jobs:
         run: |
           node - <<'JS'
           const fs=require('node:fs'),crypto=require('node:crypto'),assert=require('node:assert/strict'),{execFileSync}=require('node:child_process');
-          const sourceHash='35cf3fcded9ba1bff88129e9990bac63f6665a7644eda7100599b8cc21685137',qualified='589899382a1364569026f850680cc2adb9202e7e';
+          const sourceHash='8c1d53872c790442dc08cbc4a63caba1a6ddaabd2b5658496ab7a1ea7db14251',qualified='43ae6b02615016dcd699b0052493fa7e12f8494c';
           if(process.env.MATCHED_NATIVE_CACHE){
             assert.equal(process.env.MATCHED_NATIVE_CACHE,'canvas-native-debug-ubuntu24-rust1.95-'+sourceHash,'Only reuse the exact independently qualified cache.');
             const receipt=JSON.parse(fs.readFileSync('native/bin/linux-x64/build-receipt.json','utf8'));assert.equal(receipt.sourceHash,sourceHash);assert.equal(receipt.target,'linux-x64');assert.equal(receipt.mode,'development');

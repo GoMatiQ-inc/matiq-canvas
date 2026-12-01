@@ -226,4 +226,4 @@ async function importedMaskJourney(page){
 
 
 }
-module.exports={vectorJourney,importedMaskJourney,regionJourney,selectionJourney,smartSelectionJourney,selectionWorkspaceJourney,alphaChannelJourney,layerMaskJourney,verifyMaskExport};
+module.exports={withoutGraphSerialization,vectorJourney,importedMaskJourney,regionJourney,selectionJourney,smartSelectionJourney,selectionWorkspaceJourney,alphaChannelJourney,layerMaskJourney,verifyMaskExport};

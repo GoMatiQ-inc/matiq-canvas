@@ -81,6 +81,10 @@ function pixelStroke(stroke,{depth=32}={}){
  if(tool==='smudge')retouch.fingerPainting=s.fingerPainting??false;
  return {command:'paint.'+command,params:retouch};
 }
+function nativeAlphaStroke(stroke,{depth=32,channel}={}){
+ if(!Number.isSafeInteger(channel)||channel<0||stroke.component!==undefined||stroke.target!==undefined&&stroke.target!=='pixels'||!['brush','pencil','erase'].includes(stroke.variant||stroke.tool||'brush'))throw Error('Paint a saved alpha channel with Brush, Pencil or Eraser on its own channel target.');
+ const operation=nativeStroke(stroke,{depth});operation.params.target={channel};return operation;
+}
 function nativeMaskStroke(stroke){
  if(stroke?.component!==undefined)throw Error('Paint layer masks with their mask target; color components apply to pixels.');
  if(!stroke||!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.length>10000||stroke.points.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw Error('Retain between one and ten thousand finite mask stroke points.');
@@ -91,4 +95,4 @@ function nativeMaskStroke(stroke){
  }
  const settings=stroke.settings||{};return {command:'paint.stroke',params:{target:'mask',points:stroke.points.map(p=>settings.pressure?[p.x,p.y,number(p.pressure,1,0,1,'mask pressure'),number(p.tiltX,0,-90,90,'mask tilt'),number(p.tiltY,0,-90,90,'mask tilt')]:[p.x,p.y]),size:number(stroke.size,24,.5,2000,'mask brush size'),hardness:number(settings.hardness,100,0,100,'mask hardness')/100,opacity:number(stroke.opacity,100,0,100,'mask opacity')/100,flow:number(settings.flow,100,0,100,'mask flow')/100,spacing:number(settings.spacing,20,1,1000,'mask spacing')/100,color:'#000000',seed:0}};
 }
-module.exports={nativeStroke,nativeMaskStroke,number,bucketSettings};
+module.exports={nativeStroke,nativeMaskStroke,nativeAlphaStroke,number,bucketSettings};

@@ -45,7 +45,7 @@ not reopen Channels or replace a newer dialog when persistence completes.
 Soft coverage, explicitly empty channels, crop, 8/16/float working depths,
 filtered/masked scenes and preservation of imported channels are tested.
 Imported channels with conflicting names are preserved and additions fail visibly.
-Imported-channel controls and alpha-channel brush editing remain unfinished.
+Imported-channel controls and complete alpha-tool coverage remain unfinished.
 Component viewing/painting and Select and Mask output targets are connected below.
 
 Explicit layer-mask editing now connects Brush/Pencil/Eraser for original,
@@ -112,5 +112,15 @@ Grayscale component views are display-only and do not replace native saved or
 exported RGB pixels. The selected view persists with the local Photo document.
 Component stroke metadata survives native checkpoints, undo/reload, Photo Apply,
 PSD export and portable project restoration. This does not qualify full component
-tool coverage, alpha-channel editing, imported channel management or wider HDR and
+tool coverage, complete alpha-tool coverage, imported channel management or wider HDR and
 color interoperability.
+
+Saved alpha-channel editing now retains the original coverage plus Brush, Pencil
+and Eraser strokes. These replay into explicit native alpha targets independently
+of selected image layers. A read-only bounded scalar preview supplies grayscale
+viewing and edited selection loading without image color conversion. RGB image
+pixels remain unchanged; native checkpoints and PSD retain the painted channel.
+View state survives reopening. Preparation uses the same cancel and changed-target
+guards as component strokes. Other alpha tools and imported-channel controls remain
+unfinished. Display/selection coverage uses 8-bit PNGs; this does not qualify full
+high-precision mask UI, HDR matting or a final release.
