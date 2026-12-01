@@ -5,6 +5,7 @@ on:
   pull_request:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: canvas-native-${{ github.ref }}
   cancel-in-progress: false
@@ -40,19 +41,58 @@ jobs:
         run: |
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - uses: actions/cache/restore@v4
+        id: native-cache
+        with:
+          path: native/bin/linux-x64
+          key: canvas-native-debug-ubuntu24-rust1.95-${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'scripts/build-native.mjs') }}
       - name: Use the pinned Rust toolchain
+        if: steps.native-cache.outputs.cache-hit != 'true'
         run: |
           rustup toolchain install 1.95.0 --profile minimal
           rustup override set 1.95.0
-      - name: Build the current renderer and native development worker
+      - name: Build the current renderer
+        run: npm run build:renderer
+      - name: Build the native development worker on a source-cache miss
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        run: npm run build:native -- --debug
+      - name: Verify native component provenance and bytes
+        env:
+          NATIVE_SOURCE_HASH: ${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'scripts/build-native.mjs') }}
+          NATIVE_CACHE_HIT: ${{ steps.native-cache.outputs.cache-hit }}
         run: |
-          npm run build:renderer
-          npm run build:native -- --debug
+          node - <<'JS'
+          const fs=require('node:fs'),crypto=require('node:crypto'),assert=require('node:assert/strict'),{execFileSync}=require('node:child_process');
+          const root='native/bin/linux-x64/',file=root+'build-receipt.json',sha256=crypto.createHash('sha256').update(fs.readFileSync(root+'canvas-engine')).digest('hex');
+          if(process.env.NATIVE_CACHE_HIT==='true'){
+            const receipt=JSON.parse(fs.readFileSync(file,'utf8'));assert.equal(receipt.sourceHash,process.env.NATIVE_SOURCE_HASH);assert.equal(receipt.binarySha256,sha256);assert.equal(receipt.target,'linux-x64');assert.equal(receipt.mode,'development');
+          }else fs.writeFileSync(file,JSON.stringify({schema:1,target:'linux-x64',mode:'development',sourceHash:process.env.NATIVE_SOURCE_HASH,binarySha256:sha256,producerCommit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()},null,2)+'\n');
+          console.log('Native component source and byte receipt verified.');
+          JS
       - name: Check actual native processing and local persistence
         run: |
           CANVAS_NATIVE_ENGINE="$PWD/native/bin/linux-x64/canvas-engine" npm run test:native
           npm run test:model
           npm run test:depth
+      - name: Check included cache capacity before saving the qualified component
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        id: cache-budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json,os,subprocess
+          result=subprocess.run(['gh','api','repos/GoMatiQ-inc/matiq-canvas/actions/cache/usage'],capture_output=True,text=True)
+          size=json.loads(result.stdout).get('active_caches_size_in_bytes') if result.returncode==0 else None
+          enabled=isinstance(size,int) and 0<=size<1024**3
+          print('Save bounded native cache.' if enabled else 'Native cache save disabled: included capacity could not be verified; tests still run.')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:output.write('enabled='+str(enabled).lower()+'\n')
+          PY
+      - uses: actions/cache/save@v4
+        if: steps.native-cache.outputs.cache-hit != 'true' && steps.cache-budget.outputs.enabled == 'true'
+        with:
+          path: native/bin/linux-x64
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Exercise both actual SDK desktop shells
         env:
           CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions

@@ -28,7 +28,8 @@ async function activate(host,options={}){
   try{handle=await fs.open(probe,'wx',0o600);await handle.writeFile('Canvas prerequisite check');await handle.sync();}finally{if(handle)await handle.close();await fs.rm(probe,{force:true});}
   const methods=await photo.request('methods');if(!methods)throw Error('The native engine returned no capability information. Reinstall the verified desktop package.');
  }
- const setup=createSetup({file:path.join(root,'setup.json'),steps,validate:prerequisites});
+ const setupSteps=steps.map(step=>({...step})),setup=createSetup({file:path.join(root,'setup.json'),steps:setupSteps,validate:prerequisites});
+ if((await setup.read()).completed){try{await prerequisites();}catch(error){await setup.invalidate(['storage']);setupSteps.find(step=>step.id==='storage').help='The saved prerequisite check expired: '+error.message+' Restore the native engine or storage access, then verify again. Your other choices are retained.';}}
  const write=async operation=>{writes++;try{return await operation();}finally{writes--;}};
  const dialogs=()=>options.dialog||require('electron').dialog;
  function serializePhoto(operation){const result=photoTail.then(operation);photoTail=result.then(()=>{},()=>{});return result;}
@@ -65,7 +66,7 @@ async function activate(host,options={}){
  host.handle('com.matiq.canvas:request',async(name,value={})=>{
   if(name==='context')return {hostName,mode:hostName==='Canvas'?'standalone':'hosted',simulated:false};
   if(name==='setup'){
-   switch(value.command){case 'state':return {...await setup.read(),steps};case 'review':return setup.review(value.id,value.value);case 'check':return setup.check(value.id,prerequisites);case 'progress':return setup.progress(value.step);case 'complete':return setup.complete();case 'reopen':return setup.reopen();default:throw Error('Choose a listed setup action.');}
+   switch(value.command){case 'state':return {...await setup.read(),steps:setupSteps};case 'review':return setup.review(value.id,value.value);case 'check':return setup.check(value.id,prerequisites);case 'progress':return setup.progress(value.step);case 'complete':return setup.complete();case 'reopen':return setup.reopen();default:throw Error('Choose a listed setup action.');}
   }
   await setup.assertReady();
   if(name==='navigation-changed'){navigationPending=true;refreshNavigation();return {notified:true};}
