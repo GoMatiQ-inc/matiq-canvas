@@ -182,3 +182,13 @@ bounds. The design editing display and other raster export paths still use
 Fabric. This PNG slice does not complete the unified design compositor, native
 view/GPU/per-node cache/mipmaps, all format paths, large-file performance or the
 remaining release requirements. These remain requirements of the approved brief.
+
+
+Imported local font files now reach native PDF export without fetching their
+embedded data through connect-src. The PNG and PDF paths share bounded local
+base64 decoding; remote-font restrictions and CSP remain intact. A real
+renderer regression imports WOFF2 through the existing font dialog, applies it\nthrough Use font (including the editor CSS family stack), exports
+native PNG and selectable PDF text, and repeats PDF export after reopening.
+Desktop journeys also repeat that PDF export after an actual application restart.
+This does not qualify all font styles, rich/bidirectional shaping or portable
+custom-font project archives.

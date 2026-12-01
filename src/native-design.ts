@@ -1,3 +1,5 @@
+import {primaryFamily} from '@/editor/engine/text/fontStack';
+import {embeddedDataBlob} from './local-bytes.mjs';
 import {Color,util} from 'fabric';
 import {deserializeObjects} from '@/editor/engine/serialization';
 import {pageSize} from '@/editor/engine/docOps';
@@ -15,7 +17,7 @@ async function localBytes(url:string,signal:AbortSignal,font=false){
  if(!['data:','blob:'].includes(target.protocol)&&!target.href.startsWith(bundled))throw Error('Reimport this '+(font?'font':'image')+' from a local file before export.');
  let blob:Blob;
  if(target.protocol==='data:'){
-  const comma=url.indexOf(','),header=url.slice(5,comma);if(comma<0||!header.endsWith(';base64'))unsupported('non-base64 embedded data');const raw=atob(url.slice(comma+1));blob=new Blob([Uint8Array.from(raw,c=>c.charCodeAt(0))],{type:header.split(';')[0]});
+  blob=embeddedDataBlob(url,(font?8:40)*1024*1024,font?'font':'image');
  }else{const response=await fetch(target,{signal});if(!response.ok)throw Error('Restore this missing local '+(font?'font':'image')+' before exporting.');blob=await response.blob();}
  if(blob.size>(font?8:40)*1024*1024)throw Error('Keep each native design '+(font?'font below eight':'image below forty')+' MiB.');return blob;
 }
@@ -43,10 +45,10 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
  const objects=await deserializeObjects(stillObjects(structuredClone(page.objects)),ctx.engine.loadContext);
  let embedded=0;
  const fontFor=async(o:any)=>{
-  const weight=fontWeight(o.fontWeight),style=o.fontStyle==='italic'?'italic':'normal',id=o.fontFamily+':'+weight+':'+style;if(fontRows.has(id))return id;
-  const family=allFonts.find(f=>f.family===o.fontFamily);if(!family)unsupported('missing exact font '+o.fontFamily);
+  const name=primaryFamily(o.fontFamily),weight=fontWeight(o.fontWeight),style=o.fontStyle==='italic'?'italic':'normal',id=name+':'+weight+':'+style;if(fontRows.has(id))return id;
+  const family=allFonts.find(f=>f.family===name);if(!family)unsupported('missing exact font '+o.fontFamily);
   const variant=family.variants.find((v:any)=>v.style===style&&(v.weight===weight||family.is_variable));if(!variant)unsupported('synthetic font weight or style for '+o.fontFamily);
-  const bytes=await localBytes(variant.url,ctx.signal,true),entry={id,family:o.fontFamily,base64:await base64(bytes)};embedded+=entry.base64.length;fontRows.set(id,entry);return id;
+  const bytes=await localBytes(variant.url,ctx.signal,true),entry={id,family:name,base64:await base64(bytes)};embedded+=entry.base64.length;fontRows.set(id,entry);return id;
  };
  const visit=async(o:any,groupDepth=0)=>{
   ctx.signal.throwIfAborted();if(o.visible===false||o.opacity===0||o.scaleX===0||o.scaleY===0)return;

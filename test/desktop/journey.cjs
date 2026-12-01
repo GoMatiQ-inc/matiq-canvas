@@ -1,3 +1,4 @@
+const {localFontsJourney,verifyLocalFontsReopened}=require('../fixtures/local-fonts.cjs');
 const {designRasterJourney,verifyDesignRasterReopened}=require('../fixtures/design-raster.cjs');
 const {importedChannelsJourney,verifyImportedChannelsReopened}=require('../fixtures/imported-channels.cjs');
 const {paintOptionsJourney}=require('../fixtures/paint-options.cjs');
@@ -114,6 +115,9 @@ async function complete(page){const next=()=>page.getByRole('button',{name:'Cont
    await verifyImportedChannelsReopened(page,importedChannels);assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': retained imported alpha coverage survives actual app restart.');
    await designRasterJourney(page,{folder:config.exports,navigation:shell,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': float design PNG, exact WOFF2 text, transparent/scaled output, explicit precision fallback and renderer reopen passed.');await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyDesignRasterReopened(page,config.exports);assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': native design PNG retains float Photo data after actual app restart.');
+   await localFontsJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
+   shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyLocalFontsReopened(page,{folder:config.exports});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': explicitly imported local font, native PNG and selectable PDF survive actual app restart.');
+
    await stop();console.log(mode+': real SDK setup, folders/components/brand persistence, native Photo, print, undo/redo and reopen passed.');
   }
   assert.equal(expired,false);
