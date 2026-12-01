@@ -1,0 +1,38 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
+const {encode,decode}=require('fast-png'),{PhotoEngine}=require('../../src/native/photo.cjs'),{GraphRenderer,validateGraph}=require('../../src/native/graph.cjs'),{NativeFiles}=require('../../src/native/files.cjs'),{createStore}=require('../../src/native/store.cjs');
+const binary=process.env.CANVAS_NATIVE_ENGINE;if(!binary)throw Error('Set CANVAS_NATIVE_ENGINE to test saved alpha channels with the actual native worker.');
+const width=64,height=48,png=data=>'data:image/png;base64,'+Buffer.from(encode({width,height,data,channels:4})).toString('base64'),source=png(Uint8Array.from({length:width*height*4},(_,i)=>[64,128,96,255][i%4]));
+async function fixture(run){const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-channels-')),engine=new PhotoEngine({binary,root}),store=createStore(path.join(root,'records')),renderer=new GraphRenderer({engine,root,store}),files=new NativeFiles({engine,root,store});try{await run({root,engine,store,renderer,files});}finally{const pid=engine.child?.pid;await engine.dispose();if(pid)assert.throws(()=>process.kill(pid,0),e=>e.code==='ESRCH');await fs.rm(root,{recursive:true,force:true});}}
+async function coverage(engine,index){
+ const execute=(command,params={})=>engine.request('engine.execute',{command,params}),info=await engine.request('doc.inspect');
+ for(const layer of info.layers)await execute('layer.setProps',{layer:layer.id,visible:false});
+ const created=await execute('layer.new.layer',{name:'Inspect retained channel'}),loaded=await execute('select.loadSelection',{channel:index});
+ if(loaded.selected)await execute('edit.fill',{layer:created.layer,contents:'white',opacity:100,mode:'normal'});
+ const result=decode(Buffer.from((await engine.request('canvas.render',{maxSide:4096})).base64,'base64'));
+ return (x,y)=>result.data[(y*result.width+x)*4+3];
+}
+test('Saved soft and empty alpha channels survive native checkpoint and PSD export at every working depth',{timeout:30000},()=>fixture(async({root,engine,renderer,files})=>{
+ const soft=await renderer.prepareSelection({width,height,shape:{kind:'rect',rect:{x:8,y:8,w:16,h:16}},settings:{feather:2}}),selection={source:'data:'+soft.mime+';base64,'+soft.base64,width,height},empty={source:png(new Uint8Array(width*height*4)),width,height};
+ for(const depth of ['8-bit','16-bit','32-bit float'])for(const crop of [null,{x:4,y:4,w:40,h:32}]){
+  const input={source,crop,channels:[{id:'soft',name:'Soft edge',selection},{id:'empty',name:'Empty region',selection:empty}],operations:[{label:'Image color and depth',settings:{model:'RGB',profile:'sRGB',depth}}]},before=structuredClone(input),result=await renderer.render({id:'alpha-'+depth+'-'+!!crop,graph:input}),baseline=await renderer.render({id:'baseline-'+depth+'-'+!!crop,graph:{...input,channels:[]}});assert.deepEqual(input,before);assert.equal(result.base64,baseline.base64,'Saving channels must not change composite pixels.');
+  for(const format of ['pcraft','psd'])for(const index of [0,1]){
+   const output=await files.export(result.nativeProject,format),file=path.join(root,'alpha-'+format+'-'+index+'.'+format);await fs.writeFile(file,output.bytes);const opened=await engine.request('doc.open',{path:file}),info=await engine.request('doc.inspect');assert.deepEqual(opened.warnings||[],[]);assert.equal(info.depth,{'8-bit':8,'16-bit':16,'32-bit float':32}[depth]);assert.deepEqual(info.channels.alpha.map(c=>c.name),['Soft edge','Empty region']);assert.deepEqual(info.channels.target,{kind:'composite'});assert.equal(info.width,crop?.w||width);assert.equal(info.height,crop?.h||height);
+   const alpha=await coverage(engine,index),offset=crop?4:0;assert.equal(alpha(8-offset,8-offset),index?0:92);assert.equal(alpha(7-offset,8-offset),index?0:61);assert.equal(alpha(30-offset,24-offset),0);await engine.request('doc.close',{index:opened.index});
+  }
+ }
+ assert.deepEqual((await engine.request('session.list')).documents,[]);
+}));
+test('Imported alpha channels remain intact and conflicting additions fail visibly',{timeout:15000},()=>fixture(async({root,engine,renderer,files})=>{
+ const data=new Uint8Array(width*height*4);for(let y=8;y<24;y++)for(let x=8;x<24;x++)data.set([255,255,255,128],(y*width+x)*4);const channels=[{id:'saved',name:'Retained alpha',selection:{source:png(data),width,height}}],first=await renderer.render({id:'alpha-import-source',graph:{source,channels}}),exported=await files.export(first.nativeProject,'pcraft'),file=path.join(root,'source.pcraft');await fs.writeFile(file,exported.bytes);
+ const imported=await files.import(file),graph={source,nativeSource:imported.nativeSource,channels};await assert.rejects(renderer.render({id:'alpha-conflict',graph}),/preserve the imported channel/);assert.deepEqual((await engine.request('session.list')).documents,[]);assert.deepEqual(await fs.readFile(file),exported.bytes);
+ const result=await renderer.render({id:'alpha-import-kept',graph:{...graph,channels:[]}}),output=await files.export(result.nativeProject,'psd'),psd=path.join(root,'kept.psd');await fs.writeFile(psd,output.bytes);const opened=await engine.request('doc.open',{path:psd});assert.deepEqual((await engine.request('doc.inspect')).channels.alpha.map(c=>c.name),['Retained alpha']);const alpha=await coverage(engine,0);assert.equal(alpha(12,12),128);await engine.request('doc.close',{index:opened.index});
+}));
+test('History snapshots and filtered masked scenes retain alpha channels independently of visible output',{timeout:15000},()=>fixture(async({root,engine,store,renderer,files})=>{
+ const selected=await renderer.prepareSelection({width,height,shape:{kind:'rect',rect:{x:8,y:8,w:16,h:16}},settings:{feather:2}}),selection={source:'data:'+selected.mime+';base64,'+selected.base64,width,height},graph={source,channels:[{id:'soft',name:'Independent coverage',selection}],operations:[{label:'Gaussian blur',settings:{radius:2}}],maskCoverage:selection.source};
+ const captured=await renderer.capture({id:'alpha-history',graph,name:'Channel checkpoint'}),record=await store.read('history',captured.id),opened=await engine.request('doc.open',{path:record.checkpoint});assert.deepEqual((await engine.request('doc.inspect')).channels.alpha.map(c=>c.name),['Independent coverage']);const at=await coverage(engine,0);assert.equal(at(8,8),92);await engine.request('doc.close',{index:opened.index});
+ const result=await renderer.render({id:'alpha-filtered',graph}),baseline=await renderer.render({id:'alpha-filtered-baseline',graph:{...graph,channels:[]}});assert.equal(result.base64,baseline.base64);const exported=await files.export(result.nativeProject,'psd'),file=path.join(root,'filtered.psd');await fs.writeFile(file,exported.bytes);const psd=await engine.request('doc.open',{path:file});assert.deepEqual((await engine.request('doc.inspect')).channels.alpha.map(c=>c.name),['Independent coverage']);const alpha=await coverage(engine,0);assert.equal(alpha(8,8),92);assert.equal(alpha(7,8),61);await engine.request('doc.close',{index:psd.index});
+}));
+test('Malformed or duplicate alpha channel data is rejected before native processing',()=>{
+ const selection={source:png(new Uint8Array(width*height*4)),width,height},channel={id:'saved',name:'Alpha 1',selection};
+ for(const channels of [{},Array(33).fill(channel),[channel,channel],[channel,{...channel,id:'other',name:'alpha 1'}],[{...channel,name:' '}],[{...channel,selection:{...selection,width:1}}],[{...channel,selection:{source:'data:image/png;base64,broken',width,height}}]])assert.throws(()=>validateGraph({source,channels}),/alpha channel|selection dimensions/);
+});

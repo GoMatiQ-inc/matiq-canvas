@@ -243,3 +243,31 @@ fixture checks the reopened frame and drains preview work before normal close.
 The native UI fixture uses an immutable bridge like the desktop preload; delayed
 preview/Apply tests control the owned fixture transport. Desktop delays run in
 the fixture main-process IPC handler, never by replacing the protected renderer API.
+
+## Saved alpha channels
+
+Photo → Channels saves the current selection as a named native alpha channel.
+Load restores the retained mask through selection undo/redo. Rename, replace
+and delete use the same document history as other Photo edits; reopening keeps
+their exact retained coverage. Saving channels leaves the visible composite
+unchanged. Native checkpoints, history snapshots and layered PSD exports include
+the channels, including soft and explicitly empty coverage. Crop applies to the
+native channel alongside its image; the editable graph keeps original coordinates.
+
+The native regression checks exact edge coverage, empty masks, all three working
+depths, crop, filtered/masked scenes, checkpoint/PSD reopening and imported-channel
+preservation. Conflicting imported channel names fail visibly instead of replacing
+retained data. Imported-channel controls, RGB component viewing/painting, alpha
+brush editing and Select and Mask outputs still need integration. Component
+buttons in production fail visibly rather than redirecting painting to pixels.
+
+Run the native channel checks with the bundled worker:
+
+```sh
+CANVAS_NATIVE_ENGINE=/path/to/canvas-engine node --test test/native/channels.test.cjs
+```
+
+The shared renderer journey exercises save/load, selection undo, rename
+validation, replacement, deletion and reopening in both desktop shells. The
+focused native UI preflight also accepts `CANVAS_UI_CHANNELS_ONLY=1`; it remains
+a renderer/adapter check, not desktop-shell or release qualification.
