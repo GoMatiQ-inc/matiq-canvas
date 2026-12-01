@@ -195,7 +195,13 @@ fn export_pdf_with_report_inner(doc: &Document, cache: &Cache, opts: &PdfOptions
     } else {
         (krilla::SerializeSettings::default(), None)
     };
-    let settings = krilla::SerializeSettings { compress_content_streams: opts.compress, configuration, ..base };
+    let mut settings = krilla::SerializeSettings { compress_content_streams: opts.compress, configuration, no_device_cs: base.no_device_cs || opts.managed_svg_rgb, ..base };
+    if opts.managed_svg_rgb {
+        // SVG colors blend in managed sRGB. The CMYK print intent stays in the
+        // catalog; it must not also become an identical ICCBased resource.
+        settings.group_color_space = krilla::GroupColorSpace::Rgb;
+        settings.cmyk_profile = None;
+    }
     let title = opts.title.clone().unwrap_or_else(|| doc.title.clone());
     let created = opts.created.or_else(export_time);
     let metadata = Metadata { created: created.map(date_time), ..file_info_metadata(doc, opts.title.as_deref(), opts.author.as_deref()) };

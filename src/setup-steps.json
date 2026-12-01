@@ -34,6 +34,10 @@
       [
         "later",
         "Work in sRGB; configure print profiles later"
+      ],
+      [
+        "fogra39",
+        "Coated FOGRA39 CMYK for print"
       ]
     ]
   },

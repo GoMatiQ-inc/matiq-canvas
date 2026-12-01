@@ -323,7 +323,7 @@ impl Exporter<'_> {
             .svgs
             .entry(g.asset)
             .or_insert_with(|| {
-                craft_pdf::write::svg::Document::parse(&bytes, craft_pdf::write::svg::Limits::default(), crate::svg_options::svg_options_for_pdf())
+                craft_pdf::write::svg::Document::parse(&bytes, craft_pdf::write::svg::Limits::default(), crate::svg_options::svg_options_for_pdf(&self.opts.svg_fonts, &self.opts.svg_font_names))
                     .ok()
                     .map(Arc::new)
             })

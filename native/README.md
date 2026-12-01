@@ -2,9 +2,9 @@
 
 Canvas reuses PhotoCraft's automation, compositor, codecs and color engine at the exact commit in `engine/Cargo.toml` and `Cargo.lock`. The root MatiQ No-Sale License governs Canvas-owned code; upstream code keeps its original license and attribution in `licenses/` and `NOTICE`. This is publicly available, source-available software.
 
-Build with Rust 1.95 and a compatible C/C++ toolchain: `npm run build:native`. `CARGO_TARGET_DIR` reuses a compatible existing Cargo target. `-- --debug` stages a development engine. Run these commands under the development host's storage guard. The script stages one native executable under ignored `native/bin/<platform>-<arch>/`; the standalone app and suite package use that same resource through the SDK's package-from-app workflow.
+Build with Rust 1.95 and a compatible C/C++ toolchain: `npm run build:native`. `CARGO_TARGET_DIR` reuses a compatible existing Cargo target. `-- --debug` stages a development engine. Run these commands under the development host's storage guard. The script stages the Photo and print executables under ignored `native/bin/<platform>-<arch>/`; the standalone app and suite package use that same resource through the SDK's package-from-app workflow.
 
-Set `CANVAS_NATIVE_ENGINE` to the built executable and run `npm run test:native`. These tests require the real worker. They cover float compositing against an independent sRGB reference, native painted masks, editable checkpoint reopen, crop, SDK setup enforcement, dirty-state protection, atomic storage recovery and process-transport failure handling. Adapter tests use a host fixture and do not qualify an installed desktop shell.
+Set CANVAS_NATIVE_ENGINE to the Photo executable and CANVAS_PDF_PROOF_PYTHON to the pinned development PDF proof environment, then run npm run test:native. These tests require the real worker. They cover float compositing against an independent sRGB reference, native painted masks, editable checkpoint reopen, crop, SDK setup enforcement, dirty-state protection, atomic storage recovery and process-transport failure handling. Adapter tests use a host fixture and do not qualify an installed desktop shell.
 
 The first connected native Photo path handles exposure adjustments, painted masks and nondestructive crop in sRGB float documents. Originals above 4096 pixels per side and other retained edit types fail visibly during Apply until their native integration is qualified. The renderer's other Photo controls remain prototype behavior. The approved prototype is preserved by the `canvas-prototype-approved-20261130` tag and its existing review artifacts.
 
@@ -17,3 +17,36 @@ No standalone installer, suite package, native OS integration or PDF/X-4 output 
 `licenses/native/components.json` records the currently collected target, Cargo lock hash, component versions, source and notice-text hashes. `LICENSE-TEXTS.txt` retains the original texts, including vendored notices. Exact-commit supplements in `licenses/native-supplements/` cover license files omitted by published crate archives; their sources and hashes are in `licenses/native-license-sources.json`. Other target closures still require collection and review before redistribution.
 
 Generate target-filtered Cargo metadata with `cargo metadata --manifest-path native/engine/Cargo.toml --locked --filter-platform <target> --format-version 1`, save it outside tracked source, then run `python3 scripts/native-notices.py --metadata <file> --target <target>`. This reads installed sources and pinned supplements; it downloads nothing and fails on missing texts or changed supplements. The model conversion provenance remains a separate gate.
+
+## Connected native print
+
+The existing Download workflow now uses the bundled print worker for ordinary
+PDF and PDF/X-4. Selected pages retain vector paths, selectable text, embedded
+images, clipping, transparency, mixed sizes, bleed and crop marks. Ordinary PDF
+also retains safe web/email links. Folded sheets reuse the editor's signature,
+binding and front/back planning, with isolated SVG resource IDs.
+
+First-run setup verifies both bundled workers. Users may continue ordinary work
+in sRGB or explicitly select Coated FOGRA39 in Color and print; the backend
+requires the latter for PDF/X-4. Font bytes come from bundled assets or explicitly
+imported local fonts. Font embedding restrictions, absent glyphs, mismatched
+font identity and unsupported SVG content fail visibly. User-created font aliases
+retain their explicitly imported font program. PDF/X-4 interactive links require
+ordinary PDF instead. No external resources are fetched.
+
+A separate owned print process can be canceled without touching an open Photo
+session. Temporary job data is removed after confirmed worker exit. Failed cleanup
+retains ownership and retryable data. The print and Photo workers have separate
+lockfiles because their pinned upstream dependency revisions are incompatible;
+both are components of the same Canvas app/package, never separately installed apps.
+
+The print path currently accepts 1–100 pages, 20,000-pixel page sides, 64 font
+files, 64 MiB of expanded font data and a 64 MiB job; PDF replies are bounded to
+40 MiB. Every expanded font is limited to 16 MiB. Unsupported SVG constructs and
+font coverage are checked before writing a deliverable.
+
+Development proof uses pypdf 6.4.0, PDFium through pypdfium2 5.0.0 and Pillow 11.3.0.
+These tools and Kura are not shipped, linked or required at runtime. See
+test/qualification/pdf-proof.py and test/native/print.test.cjs. Separate print
+dependency notices and exact lock identity are in licenses/native-print.
+Generate them with the same notice collector and --engine print.

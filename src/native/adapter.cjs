@@ -3,6 +3,7 @@ const {createSetup}=require('@matiq-solutions/runtime/setup.cjs');
 const {createStore}=require('./store.cjs');
 const {PhotoEngine}=require('./photo.cjs');
 const {GraphRenderer}=require('./graph.cjs');
+const {PrintService}=require('./print.cjs');
 const {writeAtomicFile}=require('./atomic-file.cjs');
 const exists=require('node:fs').existsSync;
 const definitions=require('../setup-steps.json');
@@ -13,12 +14,13 @@ const nativeBodies={
  ready:'Your settings are saved locally. Complete the resource check and every section before using Canvas. No OS permission is granted by this dialog.',
 };
 const steps=definitions.map(step=>({...step,...(nativeBodies[step.id]?{body:nativeBodies[step.id]}:{}),...(step.id==='storage'?{help:'Restore local storage access or reinstall the verified native engine, then retry. Setup stays incomplete after a failed check.'}:{})}));
-function enginePath(host){const target=process.platform+'-'+process.arch,name=process.platform==='win32'?'canvas-engine.exe':'canvas-engine',root=host.resourceDir,resources=path.basename(root)==='app.asar'?path.dirname(root):root;const candidates=[path.join(resources,'canvas-native',target,name),path.join(root,'native','bin',target,name)];return candidates.find(exists)||candidates[0];}
+function enginePath(host,worker='canvas-engine'){const target=process.platform+'-'+process.arch,name=worker+(process.platform==='win32'?'.exe':''),root=host.resourceDir,resources=path.basename(root)==='app.asar'?path.dirname(root):root;const candidates=[path.join(resources,'canvas-native',target,name),path.join(root,'native','bin',target,name)];return candidates.find(exists)||candidates[0];}
 
 async function activate(host,options={}){
  const root=path.join(host.dataDir,'canvas'),store=createStore(root),photoRoot=path.join(root,'photo-engine');
  const photo=new PhotoEngine({binary:options.engineBinary||enginePath(host),root:photoRoot});
  const graphRenderer=new GraphRenderer({engine:photo,root:photoRoot,store});
+ const print=new PrintService({binary:options.printBinary||enginePath(host,'canvas-print-engine'),root:path.join(root,'print-jobs')});
  let writes=0,dirty=false,nativeDirty=false,graphDirty=false,photoTail=Promise.resolve();
  const hostName=host.window.webContents===host.view.webContents?'Canvas':'MatiQ Solutions';
  let visible=hostName==='Canvas',navigationPending=false;
@@ -26,6 +28,7 @@ async function activate(host,options={}){
  async function prerequisites(){
   await fs.mkdir(root,{recursive:true,mode:0o700});const probe=path.join(root,'.storage-check-'+randomUUID());let handle;
   try{handle=await fs.open(probe,'wx',0o600);await handle.writeFile('Canvas prerequisite check');await handle.sync();}finally{if(handle)await handle.close();await fs.rm(probe,{force:true});}
+  await print.verify();
   const methods=await photo.request('methods');if(!methods)throw Error('The native engine returned no capability information. Reinstall the verified desktop package.');
  }
  const setupSteps=steps.map(step=>({...step})),setup=createSetup({file:path.join(root,'setup.json'),steps:setupSteps,validate:prerequisites});
@@ -69,6 +72,7 @@ async function activate(host,options={}){
   if(name==='setup'){
    switch(value.command){case 'state':return {...await setup.read(),steps:setupSteps};case 'review':return setup.review(value.id,value.value);case 'check':return setup.check(value.id,prerequisites);case 'progress':return setup.progress(value.step);case 'complete':return setup.complete();case 'reopen':return setup.reopen();default:throw Error('Choose a listed setup action.');}
   }
+  if(name==='print-cancel')return print.cancel(value.id);
   await setup.assertReady();
   if(name==='navigation-changed'){navigationPending=true;refreshNavigation();return {notified:true};}
   if(name==='load')return {library:await store.read('state','library'),draft:await store.read('state','draft'),saved:await store.read('state','saved'),modelInstalled:false};
@@ -83,6 +87,7 @@ async function activate(host,options={}){
   if(name==='photo-load'){const active=await store.read('state','active-photo'),saved=await store.read('state','saved-photo');return {draft:active?await store.read('photos',active.id):null,saved:saved?await store.read('photos',saved.id):null,drafts:await store.list('photos')};}
   if(name==='recoveries')return store.recoveries();
   if(name==='photo')return write(()=>photoAction(value));
+  if(name==='print'){const settings=await setup.read();if(value.input?.standard==='pdfx4'&&settings.values.color!=='fogra39')throw Error('Choose Coated FOGRA39 in Canvas Settings → Color and print before PDF/X-4 export. Ordinary PDF remains available in sRGB.');return write(()=>print.render(value.id,{...value.input,profile:settings.values.color}));}
   if(name==='export-file'){
    if(typeof value.name!=='string'||path.basename(value.name)!==value.name||typeof value.base64!=='string'||value.base64.length>256*1024*1024)throw Error('Choose a valid export name and a file under 192 MiB.');
    const chosen=await dialogs().showSaveDialog(host.window,{title:'Save Canvas export — '+hostName,defaultPath:value.name});if(chosen.canceled)return {canceled:true};
@@ -93,6 +98,6 @@ async function activate(host,options={}){
  const startup=await Promise.allSettled([host.view.webContents.loadFile(path.join(host.resourceDir,'src','index.html')),ready]);
  const startupErrors=startup.filter(result=>result.status==='rejected').map(result=>result.reason);
  if(startupErrors.length){try{await photo.dispose();}catch(error){startupErrors.push(error);}throw new AggregateError(startupErrors,'Canvas could not start: '+startupErrors.map(error=>error.message).join('; '));}
- return {onVisibility(value){visible=value;if(visible)refreshNavigation();},async status(){return {busy:!!writes||dirty||graphDirty||nativeDirty||photo.busy,reason:(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||dirty||graphDirty||nativeDirty||photo.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await photo.dispose();}};
+ return {onVisibility(value){visible=value;if(visible)refreshNavigation();},async status(){return {busy:!!writes||dirty||graphDirty||nativeDirty||photo.busy||print.busy,reason:(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||dirty||graphDirty||nativeDirty||photo.busy||print.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await photo.dispose();}};
 }
 module.exports={activate,steps,enginePath};

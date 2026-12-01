@@ -79,6 +79,7 @@ async function svgFiles(ctx: ExportContext): Promise<ExportFile[]> {
  * the margin that carries the crop marks (the picture shows the bleed too); the marks are vector hairlines.
  */
 async function pdfFile(ctx: ExportContext): Promise<ExportFile[]> {
+  if(ctx.engine.adapter.exportPdf)return serverPdfFile(ctx);
   const { jsPDF } = await import('jspdf')
   const mm = (px: number): number => (px / PX_PER_INCH) * MM_PER_INCH
   const orientation = (w: number, h: number): 'p' | 'l' => (w > h ? 'l' : 'p')
@@ -143,7 +144,7 @@ function drawCropMarks(pdf: import('jspdf').jsPDF, g: PrintGeometry, mm: (px: nu
   for (const [x1, y1, x2, y2] of marks) pdf.line(mm(x1), mm(y1), mm(x2), mm(y2))
 }
 
-async function serverPdfFile(ctx: ExportContext): Promise<ExportFile[]> {
+export async function serverPdfFile(ctx: ExportContext, standard: 'pdf'|'pdfx4'='pdf'): Promise<ExportFile[]> {
   const exportPdf = ctx.engine.adapter.exportPdf
   if (!exportPdf) throw new Error('Print-quality PDF is not available.')
   const total = ctx.pages.length
@@ -162,9 +163,10 @@ async function serverPdfFile(ctx: ExportContext): Promise<ExportFile[]> {
   const size = sizes[0]
   const fonts = await ctx.engine.fonts.filesFor(ctx.pages.flatMap((p) => fontsInObjects(p.page.objects)))
   throwIfAborted(ctx.signal)
-  ctx.onProgress(0.5, 'uploading')
+  ctx.onProgress(0.5, 'printing')
   const blob = await exportPdf({
     svgPages,
+    standard,
     width: size.width,
     height: size.height,
     sizes,

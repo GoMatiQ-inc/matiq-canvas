@@ -123,6 +123,12 @@ impl Default for Marks {
 /// Export options.
 #[derive(Clone, Debug)]
 pub struct PdfOptions {
+    /// Explicit document font bytes supplied by the local host; never read from a network.
+    pub svg_fonts: Vec<Vec<u8>>,
+    /// Explicit local aliases paired with svg_fonts; original face names are retained.
+    pub svg_font_names: Vec<String>,
+    /// Embed source RGB profiles for an explicitly RGB-only SVG document.
+    pub managed_svg_rgb: bool,
     /// 0-based absolute page indices to export, in order; `None` = all pages.
     pub pages: Option<Vec<usize>>,
     /// One PDF page per spread (spreads containing any chosen page) instead of per page.
@@ -168,6 +174,9 @@ pub struct ShadowMask {
 impl Default for PdfOptions {
     fn default() -> Self {
         Self {
+            svg_fonts: Vec::new(),
+            svg_font_names: Vec::new(),
+            managed_svg_rgb: false,
             pages: None,
             spreads: false,
             bleed: false,

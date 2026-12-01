@@ -2,14 +2,14 @@
 """Collect exact dependency license text from filtered Cargo metadata and pinned supplements."""
 import argparse,hashlib,json,re
 from pathlib import Path
-parser=argparse.ArgumentParser();parser.add_argument('--metadata',type=Path,required=True);parser.add_argument('--target',required=True);args=parser.parse_args()
+parser=argparse.ArgumentParser();parser.add_argument('--metadata',type=Path,required=True);parser.add_argument('--target',required=True);parser.add_argument('--engine',choices=['photo','print'],default='photo');args=parser.parse_args()
 root=Path(__file__).resolve().parent.parent
 metadata=json.loads(args.metadata.read_text());selected={node['id'] for node in metadata['resolve']['nodes']}
 supplements=json.loads((root/'licenses/native-license-sources.json').read_text())['sources']
 license_name=re.compile(r'^(licen[cs]e|copying|notice|copyright)([._-]|$)',re.I)
 texts={};packages=[];missing=[]
 for package in sorted(metadata['packages'],key=lambda p:(p['name'],p['version'])):
- if package['id'] not in selected or package['name']=='canvas-engine':continue
+ if package['id'] not in selected or package['name'] in ['canvas-engine','canvas-print-engine']:continue
  folder=Path(package['manifest_path']).parent
  candidates=[file for file in folder.rglob('*') if file.is_file() and (license_name.match(file.name) or file.name.lower() in ['readme.ijg','patents','authors'])]
  if not candidates:
@@ -32,8 +32,8 @@ for package in sorted(metadata['packages'],key=lambda p:(p['name'],p['version'])
  if not entries:missing.append(package['name']+'@'+package['version'])
  packages.append({'name':package['name'],'version':package['version'],'source':package['source'],'license':package['license'],'texts':entries})
 if missing:raise RuntimeError('Retrieve exact-source license texts before redistributing: '+', '.join(missing))
-output=root/'licenses/native';output.mkdir(exist_ok=True)
-index={'schema':1,'target':args.target,'cargoLockSha256':hashlib.sha256((root/'native/engine/Cargo.lock').read_bytes()).hexdigest(),'scope':'Cargo dependency closure from the explicitly filtered metadata; target qualification is separate','components':packages}
+output=root/('licenses/native-print' if args.engine=='print' else 'licenses/native');output.mkdir(exist_ok=True)
+index={'schema':1,'target':args.target,'cargoLockSha256':hashlib.sha256((root/('native/print-engine/Cargo.lock' if args.engine=='print' else 'native/engine/Cargo.lock')).read_bytes()).hexdigest(),'scope':'Cargo dependency closure from the explicitly filtered metadata; target qualification is separate','components':packages}
 (output/'components.json').write_text(json.dumps(index,indent=2,ensure_ascii=False)+'\n')
 chunks=[b'Third-party native dependency license texts. These retain their original terms.\nSee components.json for exact package/source associations.\n']
 for digest,content in sorted(texts.items()):chunks.extend([('\n=== SHA-256 '+digest+' ===\n').encode(),content,b'\n'])

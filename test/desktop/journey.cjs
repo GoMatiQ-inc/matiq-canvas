@@ -5,8 +5,9 @@ const {expect}=require('playwright/test');
 const {pack}=require('@matiq-solutions/sdk');
 const {capture,captureTree,verifyStopped}=require('@matiq-solutions/sdk/fixture-lifecycle.cjs');
 const source=path.resolve(__dirname,'../..'),suite=process.env.CANVAS_SUITE_ROOT;
+if(!process.env.CANVAS_PDF_PROOF_PYTHON)throw Error('Set CANVAS_PDF_PROOF_PYTHON for independent desktop export proof.');
 if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used for native shell testing.');
-async function complete(page){const next=()=>page.getByRole('button',{name:'Continue',exact:true}).click();await page.getByRole('button',{name:'Verify local prerequisites',exact:true}).click();await next();for(const [label,value]of [['Rendering mode','cpu'],['Print profile','later']]){await page.getByRole('combobox',{name:label}).selectOption(value);await next();}await page.getByRole('checkbox',{name:'Review bundled fonts, artwork and font embedding rights.'}).check();await next();for(const [label,value]of [['Local model preference','skip'],['Canvas alignment','free'],['Package and model acquisition','offline']]){await page.getByRole('combobox',{name:label}).selectOption(value);await next();}await page.getByRole('button',{name:'Finish setup',exact:true}).click();}
+async function complete(page){const next=()=>page.getByRole('button',{name:'Continue',exact:true}).click();await page.getByRole('button',{name:'Verify local prerequisites',exact:true}).click();await next();for(const [label,value]of [['Rendering mode','cpu'],['Print profile','fogra39']]){await page.getByRole('combobox',{name:label}).selectOption(value);await next();}await page.getByRole('checkbox',{name:'Review bundled fonts, artwork and font embedding rights.'}).check();await next();for(const [label,value]of [['Local model preference','skip'],['Canvas alignment','free'],['Package and model acquisition','offline']]){await page.getByRole('combobox',{name:label}).selectOption(value);await next();}await page.getByRole('button',{name:'Finish setup',exact:true}).click();}
 (async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-desktop-')),keys=crypto.generateKeyPairSync('ed25519'),manifest=JSON.parse(await fs.readFile(path.join(source,'matiq-tool.json'),'utf8')),packageURL='https://fixture.invalid/canvas.mqt',packageFile=path.join(root,'canvas.mqt');let app,owned=[],expired=false;
  async function stop(){if(!app)return;const closing=app;owned=captureTree(capture(closing.process()));let timer;try{await Promise.race([closing.close(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Fixture app refused normal shutdown.')),8000);})]);}catch(error){console.error('Stopping the owned disposable fixture after failure:',error.message);closing.process().kill('SIGTERM');}finally{clearTimeout(timer);app=null;for(const process of owned)await verifyStopped(process);owned=[];}}
@@ -36,6 +37,30 @@ async function complete(page){const next=()=>page.getByRole('button',{name:'Cont
    const applied=await page.evaluate(id=>window.canvasDesign.getDocument().pages[0].objects.find(n=>n.id===id),original.id);assert.equal(applied.canvasPhoto.original.src,original.src);assert.equal(applied.canvasPhoto.graph.nativeProject.depth,32);assert.notEqual(applied.src,original.src);
    console.log(mode+': native Photo applied.');await page.evaluate(()=>window.canvasDesign.export('png'));const exports=await fs.readdir(config.exports);assert(exports.some(name=>name.endsWith('.png')));assert.match(await app.evaluate(()=>globalThis.canvasSaveTitle),new RegExp(mode==='standalone'?'Canvas':'MatiQ Solutions'));
    await page.evaluate(async()=>{window.canvasDesign.engine().undo();await window.canvasDesign.save();});assert.equal(await page.evaluate(id=>window.canvasDesign.getDocument().pages[0].objects.find(n=>n.id===id).src,original.id),original.src);await page.evaluate(async()=>{window.canvasDesign.engine().redo();await window.canvasDesign.save();});
+   await page.evaluate(async()=>{
+    const engine=window.canvasDesign.engine(),document=structuredClone(window.canvasDesign.getDocument());
+    document.pages[0].objects.push({id:crypto.randomUUID(),type:'textbox',left:20,top:20,width:600,height:50,scaleX:1,scaleY:1,fontFamily:'Anton',fontWeight:400,fontSize:32,fill:'#101010',text:'Canvas native print café'},{id:crypto.randomUUID(),type:'rect',left:20,top:150,width:60,height:40,fill:'#00ff00',scaleX:1,scaleY:1});
+    await engine.applyDocument(document,{label:'Native print proof'});await window.canvasDesign.save();
+   });
+   const proof=file=>JSON.parse(execFileSync(process.env.CANVAS_PDF_PROOF_PYTHON,[path.join(source,'test/qualification/pdf-proof.py'),file],{encoding:'utf8',timeout:30000}));
+   for(const format of ['pdf','pdfx4']){
+    const before=await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument()));
+    let files;
+    if(format==='pdf'){
+     await page.evaluate(()=>window.canvasDesign.engine().openDialog('download',{format:'pdf'}));
+     const dialog=page.getByRole('dialog',{name:'Download',exact:true});await expect(dialog).toBeVisible();await dialog.getByRole('button',{name:'Download',exact:true}).click();await expect(dialog).toHaveCount(0);
+     files=(await fs.readdir(config.exports)).filter(name=>name.endsWith('.pdf')).map(filename=>({filename}));assert.equal(files.length,1);
+    }else files=await page.evaluate(format=>window.canvasDesign.export(format,{bleedMm:3,cropMarks:true}),format);
+    const report=proof(path.join(config.exports,files[0].filename));assert.match(report.pages[0].text,/Canvas native print café/);assert(report.pages[0].images>=1);assert(Math.abs(report.pages[0].trim[2]-report.pages[0].trim[0]-600)<0.0001);assert.equal(report.outputIntents,format==='pdfx4'?1:0);assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument())),before);
+   }
+   await page.evaluate(async()=>{
+    const engine=window.canvasDesign.engine(),document=structuredClone(window.canvasDesign.getDocument()),base=document.pages[0];
+    document.pages=Array.from({length:4},(_,index)=>({...structuredClone(base),id:crypto.randomUUID(),objects:base.objects.map(object=>({...structuredClone(object),id:crypto.randomUUID(),...(object.type==='textbox'?{text:'Fold page '+(index+1)}:{})}))}));
+    await engine.applyDocument(document,{label:'Folded print proof'});await window.canvasDesign.save();
+   });
+   const folded=await page.evaluate(()=>window.canvasDesign.export('pdf',{imposition:{layout:'booklet',signaturePages:4,binding:'left',sides:'both'}}));
+   const sheets=proof(path.join(config.exports,folded[0].filename));assert.equal(sheets.pages.length,2);assert.equal(sheets.pages[0].width,1200);assert.match(sheets.pages[0].text,/Fold page 4[\s\S]*Fold page 1/);assert.match(sheets.pages[1].text,/Fold page 2[\s\S]*Fold page 3/);
+   console.log(mode+': native PDF/PDF-X text, vector/image content, trim and booklet ordering passed.');
    assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();await page.waitForFunction(()=>window.canvasDesign?.getDocument()?.pages?.[0]?.objects.some(n=>n.canvasPhoto?.graph?.nativeProject?.depth===32));await expect(page.getByRole('dialog',{name:'Canvas setup',exact:true})).toHaveCount(0);
    await stop();console.log(mode+': real SDK setup, native Photo, export, undo/redo and reopen passed.');

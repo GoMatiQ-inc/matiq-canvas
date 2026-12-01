@@ -294,6 +294,7 @@ export interface EditorAdapter {
   exportFilenames?: { style: 'simple' | 'structured'; timestamp: boolean }
   /** Server-side vector PDF (account only). Absent → editor falls back to client-side PDF. */
   exportPdf?: (input: {
+    standard?: "pdf" | "pdfx4"
     /** One SVG document per page. Raster images are embedded as `data:` URIs (the server strips every other `href`). */
     svgPages: string[]
     /** The size of the first page in px (what a server without `sizes` uses for every page). */

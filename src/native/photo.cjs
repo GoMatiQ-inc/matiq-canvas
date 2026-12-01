@@ -1,15 +1,15 @@
 const {spawn} = require('node:child_process');
 const fs = require('node:fs/promises');
 class PhotoEngine {
-  constructor({binary, root, timeout = 120000, args}) {
-    this.binary=binary; this.root=root; this.timeout=timeout; this.args=args||['--data-root',root];
+  constructor({binary, root, timeout = 120000, args, label = "photo"}) {
+    this.label=label; this.binary=binary; this.root=root; this.timeout=timeout; this.args=args||['--data-root',root];
     this.pending=new Map(); this.sequence=0; this.child=null; this.failure=null; this.diagnostics=''; this.starting=null;
   }
   async start() {
     if(this.failure)throw this.failure;
     if(this.starting)return this.starting;
     this.starting=(async()=>{
-      await fs.access(this.binary,1).catch(error=>{throw Error('The native photo engine is unavailable. Install the verified Canvas package for this target: '+error.message);});
+      await fs.access(this.binary,1).catch(error=>{throw Error('The native '+this.label+' engine is unavailable. Install the verified Canvas package for this target: '+error.message);});
       await fs.mkdir(this.root,{recursive:true,mode:0o700});
       const env={...process.env};delete env.PHOTOCRAFT_CONTROL_PORT;delete env.PHOTOCRAFT_CONTROL_TOKEN;
       const child=spawn(this.binary,this.args,{stdio:['pipe','pipe','pipe'],env,windowsHide:true});this.child=child;
@@ -25,7 +25,7 @@ class PhotoEngine {
       });
       child.stderr.on('data',bytes=>this.diagnostics=(this.diagnostics+bytes.toString()).slice(-8000));
       child.stdin.on('error',error=>this.fail(Error('Native engine input failed. Preserve the recovery project: '+error.message)));
-      child.on('error',error=>this.fail(Error('The native photo engine could not start: '+error.message)));
+      child.on('error',error=>this.fail(Error('The native '+this.label+' engine could not start: '+error.message)));
       child.once('exit',(code,signal)=>{this.closed=true;if(!this.stopping)this.fail(Error('The native engine exited ('+(signal||code)+'). Recover the last checkpoint before retrying an edit. '+this.diagnostics));});
     })();
     try{await this.starting;}catch(error){this.failure=error;throw error;}

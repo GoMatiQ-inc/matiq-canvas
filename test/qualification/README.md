@@ -1,8 +1,8 @@
 # Native print qualification
 
 These are synthetic development fixtures, not an alternative Canvas implementation.
-They use the selected vendored print libraries. Canvas exports are not connected
-to these libraries yet.
+They use the selected vendored print libraries. Canvas exports now use these libraries through the bundled print worker; the
+fixture remains an independent synthetic regression input.
 
 Run the retained writer regressions:
 
@@ -32,3 +32,5 @@ The independent checker always receives the unmodified export.
 
 Writer qualification: 144 library tests and eight checker cases pass against the
 recorded source. There is no production PDF/X release claim.
+
+Connected export proof requires pypdf 6.4.0, pypdfium2 5.0.0 and Pillow 11.3.0 in a development-only Python environment. Set CANVAS_PDF_PROOF_PYTHON to that interpreter and run npm run test:native with the actual bundled workers. These are never runtime dependencies.

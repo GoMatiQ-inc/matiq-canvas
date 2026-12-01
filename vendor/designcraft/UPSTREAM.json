@@ -15,7 +15,9 @@
     "Reduce workspace to required library/development dependencies",
     "Do not reuse the PDF/X output-intent profile as DefaultCMYK",
     "Omit optional CIDSet fields for PDF/X-4 while retaining font programs and Unicode maps",
-    "Update affected PDF/X assertions and add an output-intent-aware test-only soft proof; do not alter delivered files for screen-renderer compatibility"
+    "Update affected PDF/X assertions and add an output-intent-aware test-only soft proof; do not alter delivered files for screen-renderer compatibility",
+    "Accept explicitly supplied local font bytes and imported font aliases for SVG export",
+    "Use managed sRGB for SVG content without reusing the CMYK print intent as an ICCBased resource"
   ],
-  "qualification": "144 native print-library regressions and eight independent PDF/X checker smoke cases pass. The soft proof adapts Hayro test interpretation only; Canvas export integration, independent color/shaping validation and final release qualification remain pending."
+  "qualification": "Retained library regressions, independent PDF proof and connected workflow tests are documented in native/README.md. Full artifact and target qualification remains separate."
 }
