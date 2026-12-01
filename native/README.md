@@ -136,3 +136,20 @@ For float RGB, chosen sRGB paint/vector/type colors are converted to linear ligh
 before entering the engine. Integer RGB uses encoded values. Mid-tone pixel tests
 cover all three working depths; pure primary colors alone cannot detect this error.
 The viewport remains approximate; native Apply is the processing result.
+
+## Layer effects on selected layers
+
+The nine Layer styles choices connect to native effects on the selected original,
+pixel, vector/type or imported drawable layer. Color, opacity and the applicable
+size/angle/distance controls remain editable. A new operation updates the matching
+effect while retaining other effect types, including effects in imported native
+projects. Targets stay bound to stable renderer layer IDs through reordering and
+checkpoint regeneration. Per-layer effects render before global smart filters.
+
+Native pixel tests cover every effect, selected-layer isolation, imported effect
+updates, retained neighboring effects, checkpoint reopening and exact PSD preview
+round-trips. The integrated renderer checks choosing an effect color, updating its
+opacity without losing color/target, and selection changes between pixel/vector
+and adjustment layers. The current compositor does not render effects on
+adjustment-only layers; those requests fail visibly instead of saving invisible
+effects. Choose a drawable layer for styles.

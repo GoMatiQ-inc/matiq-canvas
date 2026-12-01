@@ -16,10 +16,14 @@ jobs:
     timeout-minutes: 30
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/.ci/native-target
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/checkout@v4
         with:
           repository: GoMatiQ-inc/matiq-solutions
@@ -55,6 +59,12 @@ jobs:
           rustup override set 1.95.0
       - name: Build the current renderer
         run: npm run build:renderer
+      - name: Verify the preserved design approval and current production receipt
+        run: |
+          node node_modules/@matiq-solutions/sdk/cli.cjs prototype register --suite "$CANVAS_SUITE_ROOT"
+          npm run production:check
+        env:
+          CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
       - name: Build the native development worker on a source-cache miss
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: npm run build:native -- --debug

@@ -1,0 +1,2 @@
+# Preserve source, approvals and original notice bytes across native checkouts.
+* -text
