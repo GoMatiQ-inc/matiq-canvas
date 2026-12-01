@@ -1,0 +1,68 @@
+const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
+const {projectNativeRefs,remapProjectNative}=require('../project-native-refs.mjs');
+const {writeAtomicFile}=require('./atomic-file.cjs');
+const {nativeLayers}=require('./files.cjs');
+const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const HASH=/^[a-f0-9]{64}$/,LIMIT=128*1024*1024;
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+const fields=['schema','kind','id','name','createdAt','width','height','depth','sourceHash','layers','layerStates','warnings','acceptedWarnings','scope','targetKey','crop'];
+function references(document){const refs=projectNativeRefs(document),unique=new Map();for(const {kind,ref}of refs){if(typeof ref.id!=='string'||!UUID.test(ref.id))throw Error('Restore a valid retained Photo source identity before backing up this project.');const key=kind+':'+ref.id;unique.set(key,{kind,id:ref.id});}if(unique.size>512)throw Error('Keep at most 512 native sources in one project backup.');return [...unique.values()];}
+class NativeProjectArchive{
+ constructor({engine,root,store}){this.engine=engine;this.root=root;this.store=store;this.pending=new Map();}
+ async export(document){
+  const records=[],entries={};let total=0;
+  for(const {kind,id}of references(document)){
+   const stored=await this.store.read(kind,id);if(!stored)throw Error('The project is missing a retained '+kind+' source. Preserve its original device data before exporting.');
+   const record=Object.fromEntries(fields.filter(key=>stored[key]!==undefined).map(key=>[key,stored[key]])),files={};
+   for(const role of kind==='imports'?['original','checkpoint']:['checkpoint']){
+    const source=stored[role],expected=kind==='imports'?path.join(this.root,'imports',id):path.join(this.root,'history');
+    if(typeof source!=='string'||!path.resolve(source).startsWith(path.resolve(expected)+path.sep))throw Error('The retained Photo file is outside its owned storage. Preserve the project and recover its source.');
+    const real=await fs.realpath(source),base=await fs.realpath(expected);if(!real.startsWith(base+path.sep))throw Error('The retained Photo source resolves outside its owned storage.');
+    const stat=await fs.stat(real);total+=stat.size;if(!stat.isFile()||total>LIMIT)throw Error('The retained Photo files exceed the current 128 MiB project backup limit. Keep the originals and export them separately.');
+    const bytes=await fs.readFile(real),extension=role==='original'?path.extname(real):'.pcraft',entry='native/'+kind+'/'+id+'/'+role+extension;
+    files[role]={path:entry,sha256:hash(bytes)};entries[entry]=bytes.toString('base64');
+   }
+   if(kind==='imports'&&files.original.sha256!==stored.sourceHash)throw Error('The retained original no longer matches its saved hash. Preserve the original and recover its backup.');
+   records.push({kind,id,record,files});
+  }
+  return {schema:1,records,entries};
+ }
+ async restore(document,bundle){
+  const refs=references(document);if(!bundle||bundle.schema!==1||!Array.isArray(bundle.records)||bundle.records.length!==refs.length||!bundle.entries||typeof bundle.entries!=='object')throw Error('This project backup is missing its retained native Photo files.');
+  if(this.pending.size>=8)throw Error('Finish the pending project imports before restoring another backup.');
+  const token=randomUUID(),stage=path.join(this.root,'archive-staging',token),created=[],replacements=new Map(),wanted=new Set(refs.map(r=>r.kind+':'+r.id)),entries=new Set();let total=0,previous;
+  const cleanup=async()=>{const results=await Promise.allSettled(created.map(async item=>{await this.store.remove(item.kind,item.id);if(item.kind==='imports')await fs.rm(item.directory,{recursive:true,force:true});else await fs.rm(item.checkpoint,{force:true});}));const errors=results.filter(r=>r.status==='rejected').map(r=>r.reason);if(errors.length)throw new AggregateError(errors,'Project restore cleanup failed. Preserve local data and retry cleanup before importing again.');};
+  try{
+   previous=await this.engine.request('session.list');
+   for(const item of bundle.records){
+    const {kind,id,record,files}=item||{},key=kind+':'+id;if(!wanted.delete(key)||!record||record.id!==id||!HASH.test(record.sourceHash)||![8,16,32].includes(record.depth)||!Number.isInteger(record.width)||!Number.isInteger(record.height)||record.width<1||record.height<1||record.width>4096||record.height>4096)throw Error('This project backup has invalid native source metadata.');
+    if(Object.keys(record).some(key=>!fields.includes(key)))throw Error('This project backup contains unsupported native source metadata.');
+    if(kind==='imports'&&(!Array.isArray(record.warnings)||typeof record.acceptedWarnings!=='boolean'||!Array.isArray(record.layers)))throw Error('Restore the native import warning review and layer metadata.');
+    if(kind==='history'&&(!['history','retouch'].includes(record.kind)||!record.layers||Object.values(record.layers).some(id=>!Number.isSafeInteger(id))))throw Error('Restore valid history layer identities.');
+    if(kind==='history'&&record.kind==='retouch'&&(!['current layer','current and below','all layers'].includes(record.scope)||!Number.isSafeInteger(record.layers[record.targetKey])||record.crop!==null&&(!Array.isArray(record.crop)||record.crop.length!==4||!record.crop.every(Number.isFinite))))throw Error('Restore the retained retouch scope, target and crop.');
+    const saved={};if(!files||Object.keys(files).sort().join(',')!==(kind==='imports'?'checkpoint,original':'checkpoint'))throw Error('Restore every original and native checkpoint declared by this project.');
+    for(const role of Object.keys(files)){
+     const file=files[role],prefix='native/'+kind+'/'+id+'/'+role,extension=role==='checkpoint'?'.pcraft':path.extname(file?.path||'');
+     if(!file||!HASH.test(file.sha256)||!/^\.[a-z0-9]{1,8}$/.test(extension)||file.path!==prefix+extension||entries.has(file.path))throw Error('This project backup has an invalid native file path or hash.');
+     const encoded=bundle.entries[file.path];if(typeof encoded!=='string'||encoded.length>Math.ceil(LIMIT/3)*4)throw Error('This project backup is missing a bounded native source file.');
+     const bytes=Buffer.from(encoded,'base64');total+=bytes.length;if(total>LIMIT||bytes.toString('base64')!==encoded||hash(bytes)!==file.sha256)throw Error('This project backup has incomplete or changed native source bytes.');
+     if(role==='original'&&file.sha256!==record.sourceHash)throw Error('The archived original does not match its retained source hash.');
+     const target=path.join(stage,id,role+extension);await writeAtomicFile(target,bytes);saved[role]=target;entries.add(file.path);
+    }
+    let opened;try{opened=await this.engine.request('doc.open',{path:saved.checkpoint});if(opened.warnings?.length)throw Error('Review native checkpoint warnings before restoring: '+opened.warnings.join('; '));const info=await this.engine.request('doc.inspect');if(info.depth!==record.depth||opened.width!==record.width||opened.height!==record.height)throw Error('The native checkpoint does not match its archived dimensions or depth.');
+     const ids=new Set(nativeLayers(info.layers).map(l=>l.id));if(kind==='history'&&Object.values(record.layers).some(id=>!ids.has(id))||kind==='imports'&&nativeLayers(record.layers).some(layer=>!ids.has(layer.id)))throw Error('The native checkpoint is missing a retained layer identity.');
+    }finally{if(opened)await this.engine.request('doc.close',{index:opened.index});}
+    const nextId=randomUUID(),directory=path.join(this.root,'imports',nextId),checkpoint=kind==='imports'?path.join(directory,'original.pcraft'):path.join(this.root,'history',nextId+'.pcraft'),next={...record,id:nextId,checkpoint};
+    created.push({kind,id:nextId,directory,checkpoint});await writeAtomicFile(checkpoint,await fs.readFile(saved.checkpoint));
+    if(saved.original){next.original=path.join(directory,'original'+path.extname(saved.original));await writeAtomicFile(next.original,await fs.readFile(saved.original));}
+    await this.store.write(kind,nextId,next);replacements.set(key,nextId);
+   }
+   if(Object.keys(bundle.entries).length!==entries.size)throw Error('This project backup contains undeclared native files.');
+   for(const {kind,ref}of projectNativeRefs(document))if(kind==='imports'){const item=bundle.records.find(item=>item.kind===kind&&item.id===ref.id);if(ref.sourceHash!==item.record.sourceHash)throw Error('The design and its retained original have different source hashes.');}
+   const restored=remapProjectNative(document,replacements);this.pending.set(token,cleanup);return {document:restored,token};
+  }catch(error){try{await cleanup();}catch(cleanupError){throw new AggregateError([error,cleanupError],'The project restore failed and retained files require cleanup.');}throw error;}
+  finally{try{if(previous?.active!==null&&previous?.active!==undefined)await this.engine.request('engine.execute',{command:'document.activate',params:{document:previous.active}});}finally{await fs.rm(stage,{recursive:true,force:true});}}
+ }
+ async finish(token,keep){const cleanup=this.pending.get(token);if(!cleanup)throw Error('Finish an active project restore receipt.');if(!keep)await cleanup();this.pending.delete(token);return {finished:true};}
+}
+module.exports={NativeProjectArchive};

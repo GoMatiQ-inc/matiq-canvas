@@ -5,6 +5,7 @@ const {PhotoEngine}=require('./photo.cjs');
 const {GraphRenderer}=require('./graph.cjs');
 const {PrintService}=require('./print.cjs');
 const {NativeFiles}=require('./files.cjs');
+const {NativeProjectArchive}=require('./project-archive.cjs');
 const {LocalModels}=require('./models.cjs');
 const {writeAtomicFile}=require('./atomic-file.cjs');
 const exists=require('node:fs').existsSync;
@@ -23,6 +24,7 @@ async function activate(host,options={}){
  const photo=new PhotoEngine({binary:options.engineBinary||enginePath(host),root:photoRoot});
  const models=new LocalModels(path.join(root,'models'));
  const nativeFiles=new NativeFiles({engine:photo,root:photoRoot,store});
+ const projectArchive=new NativeProjectArchive({engine:photo,root:photoRoot,store});
  const resourceBase=path.basename(host.resourceDir)==='app.asar'?path.dirname(host.resourceDir):host.resourceDir,fontRoot=[path.join(resourceBase,'canvas-fonts'),path.join(host.resourceDir,'vendor/designcraft/assets/fonts')].find(exists);
  const graphRenderer=new GraphRenderer({engine:photo,root:photoRoot,store,fontRoot});
  const print=new PrintService({binary:options.printBinary||enginePath(host,'canvas-print-engine'),root:path.join(root,'print-jobs')});
@@ -96,6 +98,7 @@ async function activate(host,options={}){
    if(!['designs','assets'].includes(value.kind))throw Error('Choose designs or assets.');
    switch(value.action){case 'list':return store.list(value.kind);case 'get':return store.read(value.kind,value.id);case 'put':if(!value.record||typeof value.record.id!=='string')throw Error('Save a record with a stable ID.');if(Buffer.byteLength(JSON.stringify(value.record))>80*1024*1024)throw Error('This design record exceeds 80 MiB. Use a native file import for large layered images.');return write(()=>store.write(value.kind,value.record.id,value.record));case 'delete':return write(()=>store.remove(value.kind,value.id));default:throw Error('Choose a supported local record operation.');}
   }
+  if(name==='project-native'){if(nativeDirty)throw Error('Save the open native photo before backing up or restoring a project.');return write(()=>serializePhoto(async()=>{switch(value.action){case 'export':return projectArchive.export(value.document);case 'restore':return projectArchive.restore(value.document,value.bundle);case 'finish':return projectArchive.finish(value.token,value.keep===true);default:throw Error('Choose a supported native project backup action.');}}));}
   if(name==='dirty'){dirty=!!value.value;return true;}
   if(name==='draft'||name==='save'){dirty=true;return write(async()=>{await store.write('state',name==='save'?'saved':'draft',value);if(name==='save')dirty=false;return {saved:name==='save'};});}
   if(name==='photo-draft'||name==='photo-save'){if(!value||typeof value.id!=='string'||!Array.isArray(value.pages)||!value.pages.length||value.pages.some(page=>!Number.isFinite(page.width)||!Number.isFinite(page.height)||page.width<1||page.height<1||page.width>12000||page.height>12000||!Array.isArray(page.objects)))throw Error('Keep the current Photo document open: the proposed save has invalid pages or dimensions. Recover its last valid graph before retrying.');if(Buffer.byteLength(JSON.stringify(value))>80*1024*1024)throw Error('The Photo graph exceeds 80 MiB. Preserve the original and reduce embedded sources before saving.');graphDirty=true;return write(async()=>{await store.write('photos',value.id,value);await store.write('state','active-photo',{id:value.id});if(name==='photo-save'){await store.write('state','saved-photo',{id:value.id});graphDirty=false;}return {saved:name==='photo-save'};});}

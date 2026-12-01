@@ -3,7 +3,7 @@ import type { DoryDocument } from '@/types/document'
 import { localRepository, type LocalRepository } from './repository'
 
 const FORMAT = 'doory-project'
-const FORMAT_VERSION = 1
+const FORMAT_VERSION = 2
 const MANIFEST = 'project.json'
 const THUMBNAIL = 'thumbnail'
 const MAX_PROJECT_BYTES = 512 * 1024 * 1024
@@ -26,12 +26,18 @@ interface ArchivedAsset {
 
 interface ProjectManifest {
   format: typeof FORMAT
-  version: typeof FORMAT_VERSION
+  version: 1 | typeof FORMAT_VERSION
   exportedAt: string
   title: string
   document: DoryDocument
   thumbnail?: { path: typeof THUMBNAIL; mime: string }
   assets: ArchivedAsset[]
+  sidecar?: unknown
+}
+
+export interface ProjectArchiveHooks {
+  pack(document: DoryDocument): Promise<{ manifest: unknown; entries: Record<string, Uint8Array> }>
+  restore(document: DoryDocument, manifest: unknown, entries: Record<string, Uint8Array>): Promise<{ document: DoryDocument; finish(keep: boolean): Promise<void> }>
 }
 
 export interface ProjectArchiveFile {
@@ -109,9 +115,10 @@ function parseAsset(value: unknown): ArchivedAsset {
 }
 
 function parseManifest(value: unknown): ProjectManifest {
-  if (!record(value) || value.format !== FORMAT || value.version !== FORMAT_VERSION) {
+  if (!record(value) || value.format !== FORMAT || ![1, FORMAT_VERSION].includes(value.version as number)) {
     throw new ProjectArchiveError('This is not a supported Doory project backup.')
   }
+  if (value.version === FORMAT_VERSION && !value.sidecar || value.version === 1 && value.sidecar) throw new ProjectArchiveError('This project backup has an invalid native format version.')
   if (typeof value.title !== 'string' || value.title.length > 500 || !record(value.document) || !Array.isArray(value.assets)) {
     throw new ProjectArchiveError('This project backup is not valid.')
   }
@@ -126,29 +133,32 @@ function parseManifest(value: unknown): ProjectManifest {
   }
   return {
     format: FORMAT,
-    version: FORMAT_VERSION,
+    version: value.version as 1 | typeof FORMAT_VERSION,
     exportedAt: typeof value.exportedAt === 'string' ? value.exportedAt : '',
     title: value.title,
     document: value.document as unknown as DoryDocument,
     ...(thumbnail ? { thumbnail } : {}),
     assets,
+    ...(value.sidecar !== undefined ? { sidecar: value.sidecar } : {}),
   }
 }
 
 /** Packs one guest design and every browser-owned file it references into a portable `.doory` backup. */
-export async function exportLocalProject(localId: string, repository: LocalRepository = localRepository): Promise<ProjectArchiveFile> {
+export async function exportLocalProject(localId: string, repository: LocalRepository = localRepository, hooks?: ProjectArchiveHooks): Promise<ProjectArchiveFile> {
   const design = await repository.getDesign(localId)
   if (!design) throw new ProjectArchiveError('This local design could not be found.')
   const ids = collectLocalAssetIds(design.document)
   const assets = await Promise.all(ids.map((id) => repository.getAsset(id)))
   if (assets.some((asset) => asset === null)) throw new ProjectArchiveError('One or more files used by this design are missing from browser storage.')
 
+  const sidecar = hooks ? await hooks.pack(design.document) : undefined
   const manifest: ProjectManifest = {
     format: FORMAT,
-    version: FORMAT_VERSION,
+    version: sidecar?.manifest ? FORMAT_VERSION : 1,
     exportedAt: new Date().toISOString(),
     title: design.title,
     document: design.document,
+    ...(sidecar?.manifest ? { sidecar: sidecar.manifest } : {}),
     ...(design.thumbnail ? { thumbnail: { path: THUMBNAIL, mime: design.thumbnail.type || 'application/octet-stream' } } : {}),
     assets: assets.map((asset, index) => {
       const stored = asset!
@@ -162,11 +172,15 @@ export async function exportLocalProject(localId: string, repository: LocalRepos
   }
   if (design.thumbnail) entries[THUMBNAIL] = [await readBytes(design.thumbnail), { level: 0 }]
   for (let index = 0; index < ids.length; index += 1) entries[`assets/${ids[index]}`] = [await readBytes(assets[index]!.blob), { level: 0 }]
+  if (sidecar) for (const [name, bytes] of Object.entries(sidecar.entries)) {
+    if (!name.startsWith('native/') || name.split('/').some(part => !part || part === '..' || part === '.') || entries[name]) throw new ProjectArchiveError('Use unique owned native paths in the project backup.')
+    entries[name] = [bytes, { level: 0 }]
+  }
   return { blob: blobFrom(zipSync(entries), 'application/vnd.doory.project+zip'), filename: projectFilename(design.title) }
 }
 
 /** Restores a `.doory` backup as a new guest project without overwriting any existing design or asset ids. */
-export async function importLocalProject(file: Blob, repository: LocalRepository = localRepository) {
+export async function importLocalProject(file: Blob, repository: LocalRepository = localRepository, hooks?: ProjectArchiveHooks) {
   if (file.size > MAX_PROJECT_BYTES) throw new ProjectArchiveError('This project backup is too large to open in the browser.')
   const bytes = await readBytes(file)
   const { strFromU8, unzipSync } = await import('fflate')
@@ -207,6 +221,9 @@ export async function importLocalProject(file: Blob, repository: LocalRepository
   const archived = new Map(manifest.assets.map((asset) => [asset.id, asset]))
   if (referenced.some((id) => !archived.has(id))) throw new ProjectArchiveError('This project backup is missing one or more files used by the design.')
 
+  if (manifest.sidecar !== undefined && !hooks) throw new ProjectArchiveError('Open this native project backup in Canvas desktop.')
+  let restored: Awaited<ReturnType<ProjectArchiveHooks['restore']>> | undefined
+  let createdDesign: string | undefined
   const replacements = new Map<string, { url: string }>()
   const createdAssets: string[] = []
   try {
@@ -221,14 +238,20 @@ export async function importLocalProject(file: Blob, repository: LocalRepository
     }
     const thumbnail = manifest.thumbnail ? entries[manifest.thumbnail.path] : undefined
     if (manifest.thumbnail && !thumbnail) throw new ProjectArchiveError('The project backup is missing its thumbnail.')
-    return await repository.createDesign({
+    if (hooks) { restored = await hooks.restore(document, manifest.sidecar, entries); document = restored.document }
+    const design = await repository.createDesign({
       title: manifest.title,
       document: rewriteLocalAssetSrcs(document, replacements),
       ...(thumbnail ? { thumbnail: blobFrom(thumbnail, manifest.thumbnail!.mime) } : {}),
     })
+    createdDesign = design.id
+    await restored?.finish(true)
+    return design
   } catch (error) {
-    await Promise.allSettled(createdAssets.map((id) => repository.deleteAsset(id)))
+    const cleanup = await Promise.allSettled([...(restored ? [restored.finish(false)] : []), ...(createdDesign ? [repository.deleteDesign(createdDesign, { keepAssets: true })] : []), ...createdAssets.map(id => repository.deleteAsset(id))])
+    const failures = cleanup.filter(result => result.status === 'rejected').map(result => (result as PromiseRejectedResult).reason)
+    if (failures.length) throw new AggregateError([error, ...failures], 'Project restore failed; preserve local data and retry cleanup.')
     if (error instanceof ProjectArchiveError) throw error
-    throw new ProjectArchiveError('Doory could not restore this project backup.', { cause: error })
+    throw new ProjectArchiveError('Canvas could not restore this project backup: ' + (error instanceof Error ? error.message : 'Preserve the backup and retry.'), { cause: error })
   }
 }

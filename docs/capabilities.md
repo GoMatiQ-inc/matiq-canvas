@@ -40,6 +40,8 @@ The first end-to-end workflow remains template → photo replacement → explici
 Saved alpha selections now become real native channels in history checkpoints,
 native projects and layered PSD exports. Load participates in selection undo;
 rename, replace and delete retain normal document history and reopening.
+Pending channel writes refresh only their own still-open dialog; closing it does
+not reopen Channels or replace a newer dialog when persistence completes.
 Soft coverage, explicitly empty channels, crop, 8/16/float working depths,
 filtered/masked scenes and preservation of imported channels are tested.
 Imported channels with conflicting names are preserved and additions fail visibly.
@@ -57,3 +59,18 @@ export refusal are exercised by the shared renderer/desktop journey. Its actual
 PSD export is reopened by an isolated native worker for pixel/mask comparison.
 Vector masks, other mask tools, channel viewing/painting, Select and Mask
 outputs and broader precision/interoperability gates remain unfinished.
+
+Native project backups now include the retained originals, native import checkpoints,
+history-brush snapshots and frozen retouch sampling sources referenced by linked
+Photo graphs, including nested component definitions. Each file carries a SHA-256
+digest. Native backups use archive version 2 so older readers reject them rather
+than discarding their native files; ordinary image-only backups remain version 1.
+Restore validates native checkpoint dimensions/depth/layer identities,
+remaps storage and snapshot references to fresh IDs, drops derived project-cache
+references and removes partially restored data on a reported failure. Existing
+projects and source files remain independent. Incomplete older backups with native
+references fail with directions to re-export on the source device; ordinary older
+image-only backups remain supported. This slice retains the current aggregate
+128 MiB native-sidecar limit, 4096-side native workflow limit and existing archive
+limits. It does not qualify custom-font portability, large projects, crash recovery
+or all cross-version/platform interoperability.

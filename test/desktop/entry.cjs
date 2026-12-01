@@ -23,6 +23,9 @@ ipcMain.handle=(channel,listener)=>handle(channel,async(event,...args)=>{
  if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayExport&&args[0]==='photo'&&args[1]?.action==='export-graph'){
   globalThis.canvasDelayExport=false;await new Promise(resolve=>{globalThis.canvasExportRelease=resolve;});
  }
+ if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayChannelSave&&args[0]==='photo-draft'){
+  globalThis.canvasDelayChannelSave=false;await new Promise(resolve=>{globalThis.canvasChannelSaveRelease=resolve;});
+ }
  return listener(event,...args);
 });
 
