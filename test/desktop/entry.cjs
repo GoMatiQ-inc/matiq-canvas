@@ -1,7 +1,16 @@
 const path=require('node:path'),fs=require('node:fs/promises');
-const {app,dialog}=require('electron');
+const {app,dialog,ipcMain}=require('electron');
 const config=JSON.parse(require('node:fs').readFileSync(process.env.CANVAS_DESKTOP_FIXTURE,'utf8'));
 app.setPath('appData',config.appData);
+// Delay one real preview in this owned fixture without changing the frozen preload API.
+const handle=ipcMain.handle.bind(ipcMain);
+ipcMain.handle=(channel,listener)=>handle(channel,async(event,...args)=>{
+ if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayPreview&&args[0]==='photo'&&args[1]?.action==='preview-graph'){
+  globalThis.canvasDelayPreview=false;await new Promise(resolve=>{globalThis.canvasPreviewRelease=resolve;});
+ }
+ return listener(event,...args);
+});
+
 globalThis.canvasFixtureErrors=[];
 globalThis.canvasFixtureEvents=[];
 app.on('web-contents-created',(_event,contents)=>{

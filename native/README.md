@@ -181,7 +181,7 @@ uses the same event ordering; native Apply remains the final pixel result.
 Tests cover interleaved paint/move/erase, clone sampling, empty layers, repeated
 moves, invalid event ordering, exact native/PSD reopening and the connected
 drag/nudge/lock/undo UI. Imported-layer translation now uses its ordered native history described below.
-Scale/rotation, perspective and warp controls still require integration.
+Free affine controls now include scale, rotation and flips. Perspective and warp controls still require integration.
 
 
 ## Imported movement and background native previews
@@ -209,5 +209,37 @@ singular matrices, duplicate/missing history references, exact checkpoint/PSD
 reopening and preview isolation. The renderer journey delays a real preview,
 undoes while it is pending and checks that only the current graph is displayed.
 It also exercises imported drag/nudge, locks, undo/redo and native refresh.
-General affine/perspective/warp controls, imported deletion/reordering and
-large-image preview latency remain unfinished qualification work.
+Perspective/warp controls, imported deletion/reordering and large-image preview
+latency remain unfinished qualification work.
+
+
+## Editable affine transforms
+
+Transform and warp → Free transform applies to the original image, created
+pixel layers, vector shapes/paths/type and imported drawable layers. Scale,
+rotation, horizontal/vertical movement, flips, origin and interpolation use one
+shared renderer/native validator. Perspective, distort and warp requests remain
+explicitly unconnected; Preserve original must remain enabled. Exact source bytes
+and editable layers remain retained.
+
+Painted-layer transforms record their stroke position; original-image/imported
+transforms use ordered image history. Later painting remains in document
+coordinates. Vector/type transforms stay editable instead of rasterizing text.
+Properties exposes recorded parameter transforms for editing and an explicit
+reset. Original legacy pixel movements retain integer offsets and nearest
+interpolation. Selecting a vector layer allows Move to drag it beyond its old
+untransformed hit box.
+
+Native tests cover rotation/scale, flips, paint-after-transform order, invalid
+parameters, editable type, and exact PSD/checkpoint reopening. The renderer
+journey exercises all target categories, edits parameters, verifies real preview
+pixels and resets a transformed path before anchor editing. Inverse-coordinate
+anchor editing is still unconnected: transformed paths fail visibly until reset,
+rather than silently changing the wrong anchors. General transformed selection/
+handle geometry still needs further qualification.
+
+Opening/restoring a Photo graph now queues its current native preview. The desktop
+fixture checks the reopened frame and drains preview work before normal close.
+The native UI fixture uses an immutable bridge like the desktop preload; delayed
+preview/Apply tests control the owned fixture transport. Desktop delays run in
+the fixture main-process IPC handler, never by replacing the protected renderer API.
