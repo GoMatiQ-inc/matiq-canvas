@@ -6,9 +6,9 @@ Build with Rust 1.95 and a compatible C/C++ toolchain: `npm run build:native`. `
 
 Set CANVAS_NATIVE_ENGINE to the Photo executable and CANVAS_PDF_PROOF_PYTHON to the pinned development PDF proof environment, then run npm run test:native. These tests require the real worker. They cover float compositing against an independent sRGB reference, native painted masks, editable checkpoint reopen, crop, SDK setup enforcement, dirty-state protection, atomic storage recovery and process-transport failure handling. Adapter tests use a host fixture and do not qualify an installed desktop shell.
 
-The connected native Photo path handles 18 adjustment families, painted masks and nondestructive crop in sRGB float documents: exposure, brightness, contrast, levels, curves, saturation, hue/saturation, vibrance, black and white, color balance, channel mixer, gradient map, photo filter, selective color, built-in color lookup, invert, posterize and threshold. Originals above 4096 pixels per side and other retained edit types fail visibly during Apply until their native integration is qualified. The renderer's other Photo controls remain prototype behavior. The approved prototype is preserved by the `canvas-prototype-approved-20261130` tag and its existing review artifacts.
+The connected native Photo path handles 18 adjustment families, painted masks and nondestructive crop in sRGB float documents: exposure, brightness, contrast, levels, curves, saturation, hue/saturation, vibrance, black and white, color balance, channel mixer, gradient map, photo filter, selective color, built-in color lookup, invert, posterize and threshold. Originals above 4096 pixels per side and other retained edit types fail visibly during Apply until their native integration is qualified. The connected painting, file, filter and vector/type paths are detailed below; remaining controls still require native integration. The approved prototype is preserved by the `canvas-prototype-approved-20261130` tag and its existing review artifacts.
 
-Optional SAM 2.1 files are never bundled or downloaded by tests. `models/sam2.1-tiny.json` pins a qualification candidate, not an approved production installer. After explicit acquisition, set `CANVAS_SAM2_ROOT` to its verified directory and run `npm run test:local-model`. The test evaluates a known foreground and must exceed 0.95 mask intersection-over-union. Real photograph quality, conversion licensing provenance and the production installation/selection UI still require qualification.
+Optional SAM 2.1 files are never bundled or downloaded by the app or ordinary tests. The explicit development acquisition script can obtain the pinned candidate only with its qualification-consent argument. `models/sam2.1-tiny.json` pins a qualification candidate, not an approved production installer. After explicit acquisition, set `CANVAS_SAM2_ROOT` to its verified directory and run `npm run test:local-model`. The test evaluates a known foreground and must exceed 0.95 mask intersection-over-union. Real photograph quality and conversion licensing provenance remain release gates. Explicit local-folder installation/selection is connected and tested as described below; automatic model acquisition is not enabled.
 
 No standalone installer, suite package, native OS integration or PDF/X-4 output is qualified by these development tests. Final shipping also requires the exact changed source to pass both native shells and the existing release/update checks.
 
@@ -113,3 +113,26 @@ behavior without qualifying Electron. The final desktop journey uses both actual
 SDK shells and an installed signed development fixture. Its chooser presentation
 is stubbed to owned fixture paths; native OS chooser presentation remains a
 separate target check.
+
+## Editable vector and type layers
+
+Native Apply retains rectangles, rounded rectangles, ellipses, polygons, stars,
+lines and paths as editable native shape layers. Quadratic viewport curves become
+native Bézier handles; rotation, visibility, opacity and locks remain retained.
+Checkpoint and PSD shape reopening are tested. Photo Move, arrow keys, duplicate
+and delete act on the selected vector layer and respect its lock.
+
+Editable type uses the existing attributed Source Serif 4, Source Sans 3, Inter
+and JetBrains Mono font resources. Both delivery forms bundle these same resources;
+the scoped worker registers retained local copies, rejecting paths outside its
+data directory and malformed font data. The app does not scan or download fonts
+for this workflow. Other families need explicit import/qualification instead of
+silent substitution. Native text stays editable in checkpoints and PSD, with
+pixel-to-point conversion based on document resolution. Latin text/color and
+round-trip coverage are development evidence; other scripts, typography fidelity,
+vertical text and type masks still need broader qualification.
+
+For float RGB, chosen sRGB paint/vector/type colors are converted to linear light
+before entering the engine. Integer RGB uses encoded values. Mid-tone pixel tests
+cover all three working depths; pure primary colors alone cannot detect this error.
+The viewport remains approximate; native Apply is the processing result.
