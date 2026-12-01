@@ -3,6 +3,12 @@ const {app,dialog}=require('electron');
 const config=JSON.parse(require('node:fs').readFileSync(process.env.CANVAS_DESKTOP_FIXTURE,'utf8'));
 app.setPath('appData',config.appData);
 globalThis.canvasFixtureErrors=[];
+globalThis.canvasFixtureEvents=[];
+app.on('web-contents-created',(_event,contents)=>{
+ for(const name of ['did-start-navigation','dom-ready','did-finish-load','did-fail-load','render-process-gone','destroyed']){
+  contents.on(name,()=>globalThis.canvasFixtureEvents.push({event:name,id:contents.id,url:contents.isDestroyed()?'destroyed':contents.getURL(),at:Date.now()}));
+ }
+});
 dialog.showErrorBox=(title,message)=>globalThis.canvasFixtureErrors.push({title,message});
 // OS chooser presentation is covered by native qualification; this fixture exercises real writes.
 dialog.showSaveDialog=async(_window,options)=>{globalThis.canvasSaveTitle=options.title;return {canceled:false,filePath:path.join(config.exports,path.basename(options.defaultPath))};};
