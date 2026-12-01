@@ -1,4 +1,6 @@
+use base64::Engine as _;
 use photocraft_automation::Headless;
+use photocraft_codecs::{ChannelLayout, Format, Image};
 use photocraft_doc::{DocId, Layer, LayerContent, LayerId, LayerMask, PixelFormat, Rect, Size};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -6,7 +8,7 @@ use std::path::Path;
 /// Sample an immutable native scene while painting the current destination's pixels.
 pub fn paint(engine: &mut Headless, root: &Path, params: &Value) -> Result<Value, String> {
     let command = params["command"].as_str().ok_or("Choose a retouch command.")?;
-    if !["paint.cloneStamp", "paint.healingBrush", "paint.spotHealing", "paint.remove"].contains(&command) {
+    if !["paint.cloneStamp", "paint.healingBrush", "paint.spotHealing", "paint.remove", "paint.patch", "paint.contentAwareMove"].contains(&command) {
         return Err("Choose a supported retained-source retouch command.".into());
     }
     let scope = params["scope"].as_str().ok_or("Choose the sampling layer scope.")?;
@@ -61,7 +63,32 @@ pub fn paint(engine: &mut Headless, root: &Path, params: &Value) -> Result<Value
         options.insert("layer".into(), json!(id.0));
         options.insert("sampleLayer".into(), json!("all"));
         options.insert("sampleAllLayers".into(), json!(true));
-        let result = engine.session.execute(command, Value::Object(options)).map_err(|e| e.to_string())?;
+        // The pinned content-aware Patch kernel fills its current selection from the offset.
+        // Destination mode translates that selection and samples back from the original source.
+        if command == "paint.patch" && options.get("contentAware").and_then(Value::as_bool) == Some(true) && options.get("mode").and_then(Value::as_str) == Some("destination") {
+            let offset = options.get("offset").and_then(Value::as_array).filter(|v| v.len() == 2).ok_or("Restore the Patch drag offset.")?;
+            let coordinate = |v: &Value| v.as_i64().filter(|v| (-200000..=200000).contains(v)).map(|v| v as i32).ok_or("Use a bounded whole-pixel Patch offset.");
+            let (dx, dy) = (coordinate(&offset[0])?, coordinate(&offset[1])?);
+            engine.session.edit("Patch destination selection", |doc, _| {
+                let selected = doc.selection.as_ref().ok_or_else(|| photocraft_engine::EngineError::Other("Select the source region before patching its destination.".into()))?;
+                if !destination.bounds().contains_rect(&selected.content_bounds().intersect(&destination.bounds()).translate(dx,dy)) { return Err(photocraft_engine::EngineError::Other("Keep the dragged Patch destination inside the retained image canvas.".into())); }
+                doc.selection = Some(selected.translated(dx, dy, selected.content_bounds()));
+                Ok(())
+            }).map_err(|e| e.to_string())?;
+            options.insert("mode".into(), json!("source")); options.insert("offset".into(), json!([-dx,-dy]));
+        }
+        let mut result = engine.session.execute(command, Value::Object(options)).map_err(|e| e.to_string())?;
+        if ["paint.patch", "paint.contentAwareMove"].contains(&command) && params["returnSelection"].as_bool() == Some(true) {
+            let active = engine.session.active().ok_or("Keep the corrected region open.")?;
+            let selected = active.doc.selection.as_ref().ok_or("The native region operation did not retain a selection.")?;
+            let (width,height) = (destination.size.width,destination.size.height);
+            let mut pixels = vec![255u8; width as usize * height as usize * 4];
+            for y in 0..height { for x in 0..width { pixels[((y*width+x)*4+3) as usize] = (selected.sample_channel(x as i32,y as i32,0).clamp(0.0,1.0)*255.0).round() as u8; } }
+            let image = Image::from_u8(width,height,ChannelLayout::Rgba,pixels).map_err(|e| e.to_string())?;
+            let encoded = photocraft_codecs::encode(&image,Format::Png,&Default::default()).map_err(|e| e.to_string())?;
+            result["selection"] = json!({"width":width,"height":height,"mime":"image/png","base64":base64::engine::general_purpose::STANDARD.encode(encoded)});
+        }
+        if command == "paint.patch" && params["options"]["mode"] == "destination" { result["offset"] = params["options"]["offset"].clone(); }
         let surface = engine.session.active().and_then(|s| s.doc.layer(id)).and_then(|l| l.surface()).cloned().ok_or("The native retouch result is unavailable.")?;
         Ok::<_, String>((surface, result))
     })();

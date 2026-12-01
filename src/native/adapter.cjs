@@ -49,7 +49,7 @@ async function activate(host,options={}){
    case 'prepare-retouch':if(nativeDirty)throw Error('Save the open native photo session before preparing retouch.');return graphRenderer.captureSampling({id:value.id,graph:value.graph,target:value.target,sample:value.sample});
    case 'capture-history':if(nativeDirty)throw Error('Save the open native photo session before capturing history.');return graphRenderer.capture({id:value.id,graph:value.graph,name:value.name});
    case 'prepare-fill':if(nativeDirty)throw Error('Save the open native photo session before preparing another fill.');if(!value.fillSample||typeof value.fillSample!=='object')throw Error('Choose a bucket point and pixel layer before preparing a fill.');return graphRenderer.render({id:value.id,graph:value.graph,fillSample:value.fillSample,preview:true});
-   case 'preview-graph':if(nativeDirty)throw Error('Save the open native photo session before previewing another image graph.');return graphRenderer.render({id:value.id,graph:value.graph,preview:true});
+   case 'preview-graph':if(nativeDirty)throw Error('Save the open native photo session before previewing another image graph.');return graphRenderer.render({id:value.id,graph:value.graph,preview:true,selectionStroke:value.selectionStroke});
    case 'render-graph':if(nativeDirty)throw Error('Save the open native photo session before applying another image graph.');return graphRenderer.render({id:value.id,graph:value.graph,preview:false});
    case 'commands':return photo.request('engine.commands',{filter:value.filter});
    case 'new':if(nativeDirty)throw Error('Save the current photo before opening another.');{const result=await photo.request('doc.new',value.params);nativeDirty=true;return result;}

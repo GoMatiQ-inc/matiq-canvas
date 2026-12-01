@@ -45,6 +45,17 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
   if(pixel?.locked||change?.locked||!pixel&&!native&&img.locked)throw Error('Unlock the selected pixel layer before retouching.');
   return request({action:'prepare-retouch',id:'retouch:'+state.doc.id+':'+img.id,graph:clone(img),target:pixel?{kind:'pixel',id:pixel.id}:native?{kind:'native',id:native.id}:{kind:'base'},sample:settings.sample||'current and below'});
  }
+ async function applyRegion(stroke,signal){
+  if(signal.aborted){message('Region canceled. Your edits are unchanged.');return;}
+  const img=activeImage(),beforeGraph=JSON.stringify(img),selectionBefore=clone(state.imageSelection||null),target=()=>JSON.stringify([state.scopeImage,state.selectedPixel,state.selectedVector,state.selectedAdjustment,activeImage()?.nativeTarget]),chosen=target(),graph=clone(img);
+  appendImageStroke(stroke,graph);message('Applying the selected region locally…');const result=await request({action:'preview-graph',id:'region:'+state.doc.id+':'+img.id,graph,selectionStroke:stroke.id});
+  if(signal.aborted){message('Region canceled. Your edits are unchanged.');return;}
+  if(activeImage()!==img||JSON.stringify(img)!==beforeGraph||target()!==chosen||state.imageSelection?.source!==selectionBefore?.source)throw Error('The photo, selected layer or selection changed while applying this region. Drag again on the current selection.');
+  const selected=result.regionSelection;if(selected?.stroke!==stroke.id||selected.mime!=='image/png'||selected.width!==img.nativeWidth||selected.height!==img.nativeHeight||typeof selected.base64!=='string')throw Error('The native region did not return matching selection coverage. Preserve the photo and retry.');
+  const before=clone(state.doc);appendImageStroke(stroke);state.imageSelection={imageId:img.id,source:'data:'+selected.mime+';base64,'+selected.base64,width:selected.width,height:selected.height,shapes:[],nativeRegion:stroke.id};
+  state.nativePreview={id:img.id,source:'data:'+result.mime+';base64,'+result.base64,width:result.width,height:result.height,layerBounds:result.layerBounds,graph:JSON.stringify(img)};state.previewError=null;
+  await commit(stroke.variant==='patch'?'Patch selected region':stroke.settings.mode==='extend'?'Extend selected content':'Move selected content',before,selectionBefore);message(stroke.variant==='patch'?'Selected region patched locally.':stroke.settings.mode==='extend'?'Selected content extended locally.':'Selected content moved locally.');
+ }
  async function fillPoint(point,settings,tool='paintBucket'){
   if(!['paintBucket','magicEraser'].includes(tool))throw Error('Choose a supported fill or erase operation.');const label=tool==='magicEraser'?'Magic eraser':'Paint bucket';
   const img=activeImage();if(!state.scopeImage||!img)throw Error('Open the image stack before editing pixels.');if(state.preparingFill)throw Error('Wait for the current native region to finish, then click again.');
@@ -56,8 +67,8 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
    await edit(label,()=>appendImageStroke({id:uid('stroke'),tool,points:[{x:point.x,y:point.y}],color,opacity:options.opacity??100,settings:{...options,regionPrepared:true},selectionSource:result.selectionSource,selectionWidth:result.width,selectionHeight:result.height}));
   }finally{state.preparingFill=false;}
  }
- function appendImageStroke(stroke){
-  const img=activeImage(),pixel=img.pixelLayers?.find(l=>l.id===state.selectedPixel);if(!context.simulated&&state.selectedVector)throw Error('Select a pixel layer before painting; text and shapes remain editable.');if(pixel?.locked)throw Error('Unlock the selected pixel layer before painting.');
+ function appendImageStroke(stroke,img=activeImage()){
+  const pixel=img.pixelLayers?.find(l=>l.id===state.selectedPixel);if(!context.simulated&&state.selectedVector)throw Error('Select a pixel layer before painting; text and shapes remain editable.');if(pixel?.locked)throw Error('Unlock the selected pixel layer before painting.');
   if(['historyBrush','artHistoryBrush'].includes(stroke.variant||stroke.tool)){
    if(state.selectedAdjustment||state.selectedPixel&&!pixel)throw Error('Select a retained pixel layer before painting from history.');const native=importedTarget(img);if(native&&!['Pixel','Background'].includes(native.kind))throw Error('Select a retained pixel layer before painting from history.');
    if(stroke.settings?.source==='latest snapshot'||stroke.settings?.source?.startsWith('snapshot:')){const snapshot=stroke.settings.source==='latest snapshot'?img.historySnapshots?.at(-1):img.historySnapshots?.find(s=>s.id===stroke.settings.source.slice(9));if(!snapshot)throw Error('Capture or select a history snapshot retained by this photo.');stroke.historySource={kind:'snapshot',id:snapshot.id,layer:pixel?'pixel:'+pixel.id:native?'native:'+native.id:'base'};}
@@ -242,7 +253,7 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
  function addText(p){return insertVector(object('text',{name:'Text',text:'Your text',x:p.x,y:p.y,w:500,h:150,font:'Source Serif 4',size:80,color:state.paintColor||'#243d2d'}));}
  function selectedAt(p){return [...page().objects].reverse().find(n=>visible(n)&&n.type!=='group'&&contains(n,p));}
  $('#viewport').onpointerdown=e=>{
-  if(e.button!==0||e.target.closest('input,select,textarea'))return;if(state.preparingRetouch){message('Wait for the current retouch stroke to finish.',true);return;}const p=point(e),hit=e.target.closest('[data-object-id]');let target=hit?page().objects.find(n=>n.id===hit.dataset.objectId):selectedAt(p);const group=selected().find(g=>g.type==='group'&&p.x>=g.x&&p.x<=g.x+g.w&&p.y>=g.y&&p.y<=g.y+g.h&&(!target||descendants(page(),[g.id]).has(target.id)));if(group)target=group;const handle=e.target.closest('[data-handle]');
+  if(e.button!==0||e.target.closest('input,select,textarea'))return;if(state.preparingRetouch||state.preparingFill){message('Wait for the current native fill or retouch operation to finish.',true);return;}const p=point(e),hit=e.target.closest('[data-object-id]');let target=hit?page().objects.find(n=>n.id===hit.dataset.objectId):selectedAt(p);const group=selected().find(g=>g.type==='group'&&p.x>=g.x&&p.x<=g.x+g.w&&p.y>=g.y&&p.y<=g.y+g.h&&(!target||descendants(page(),[g.id]).has(target.id)));if(group)target=group;const handle=e.target.closest('[data-handle]');
   if(state.tool==='hand'||state.spacePan){gesture={kind:'pan',x:e.clientX,y:e.clientY,left:$('#viewport').scrollLeft,top:$('#viewport').scrollTop};}
   else if(handle){const n=page().objects.find(n=>n.id===handle.dataset.nodeId);gesture={kind:handle.dataset.handle==='rotate'?'rotate':'resize',handle:handle.dataset.handle,node:n,start:p,original:clone(n),before:clone(state.doc)};}
   else if(state.tool==='zoom'){state.zoom=String(Math.max(.1,Math.min(3,scale*(e.altKey?.8:1.25))));renderScene();return;}
@@ -284,7 +295,7 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
  };
  function cancelGesture(){const current=gesture;if(!current)return;gesture=null;if(current.before&&current.kind!=='stroke')state.doc=current.before;if(current.sampleRequest)state.preparingRetouch=false;drawPoints=[];marquee=null;snapGuides=[];if(current.pointerId!==undefined&&$('#viewport').hasPointerCapture(current.pointerId))$('#viewport').releasePointerCapture(current.pointerId);render();}
  $('#viewport').onpointercancel=cancelGesture;$('#viewport').onlostpointercapture=cancelGesture;
- $('#viewport').onpointerup=e=>run(async()=>{if(!gesture)return;const g=gesture;gesture=null;if($('#viewport').hasPointerCapture(e.pointerId))$('#viewport').releasePointerCapture(e.pointerId);
+ $('#viewport').onpointerup=e=>{if(!gesture)return;return run(async()=>{const g=gesture;gesture=null;if($('#viewport').hasPointerCapture(e.pointerId))$('#viewport').releasePointerCapture(e.pointerId);
   if(g.kind==='pixelMove'&&!g.move.dx&&!g.move.dy||g.kind==='importedMove'&&!g.action.matrix[4]&&!g.action.matrix[5]){state.doc=g.before;render();return;}
   if(['move','vectorMove','pixelMove','importedMove','resize','rotate'].includes(g.kind)){snapGuides=[];await commit(g.kind==='importedMove'?'Move imported layer':g.kind==='pixelMove'?'Move pixel layer':g.kind==='vectorMove'?'Move vector layer':g.kind==='move'?'Move objects':g.kind==='resize'?'Resize object':'Rotate object',g.before);}
   if(g.kind==='rect'||g.kind==='ellipse'){if(marquee.width>5&&marquee.height>5){const n=object('shape',{shape:g.kind==='ellipse'?'ellipse':'rect',name:g.kind==='ellipse'?'Ellipse':'Rectangle',x:marquee.x,y:marquee.y,w:marquee.width,h:marquee.height,fill:state.paintColor||'#ba7652',strokeWidth:0});if(state.scopeImage){const img=activeImage();img.vectorLayers||=[];img.vectorLayers.push(n);state.selectedVector=n.id;state.selectedPixel=null;state.selectedAdjustment=null;}else{page().objects.push(n);state.selection=[n.id];}await commit('Draw '+n.name,g.before);}marquee=null;state.tool='move';}
@@ -311,7 +322,7 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
    }finally{if(g.sampleRequest)state.preparingRetouch=false;}
   }
   drawPoints=[];render();
- });
+ });};
  $('#viewport').ondblclick=e=>{const n=page().objects.find(n=>n.id===e.target.closest('[data-object-id]')?.dataset.objectId);if(state.tool==='pen'){run(finishPath);return;}if(!n||n.locked)return;if(n.type==='image'){state.scopeImage=n.id;state.selection=[n.id];state.panel='layers';render();message('Image editor: original pixels, adjustment layers, masks and retouch strokes.');}if(n.type==='text'){const target=e.target.closest('[data-object-id]');target.contentEditable='true';target.focus();target.onblur=()=>run(()=>edit('Edit text',()=>n.text=target.textContent));}};
  async function finishPath(){if(penPoints.length<2){message('Click at least two points on the canvas, then Finish path.',true);return;}if(state.scopeImage){await depth.savePath(penPoints);penPoints=[];state.tool='move';render();return;}return edit('Draw pen path',()=>{const b=bounds(penPoints.map(p=>({...p,w:1,h:1})));const n=object('path',{name:'Pen path',...b,w:Math.max(2,b.w),h:Math.max(2,b.h),points:penPoints.map(p=>({x:p.x-b.x,y:p.y-b.y})),stroke:state.paintColor||'#243d2d',strokeWidth:5});page().objects.push(n);state.selection=[n.id];penPoints=[];state.tool='move';});}
  function applyCrop(){const img=activeImage();if(!img||!marquee||marquee.width<5){message('Select an image, drag a crop rectangle, then Apply crop.',true);return;}return edit('Crop embedded image',()=>{const factorX=state.scopeImage?1:(img.nativeWidth||500)/img.w,factorY=state.scopeImage?1:(img.nativeHeight||650)/img.h;img.crop={x:Math.max(0,(marquee.x-(state.scopeImage?0:img.x))*factorX),y:Math.max(0,(marquee.y-(state.scopeImage?0:img.y))*factorY),w:marquee.width*factorX,h:marquee.height*factorY};marquee=null;state.tool='move';});}
@@ -334,7 +345,7 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
  async function paste(){if(!clipboard?.length)throw Error('Copy objects in Canvas before pasting.');await edit('Paste objects',()=>{const source={objects:clone(clipboard)},ids=source.objects.filter(n=>!n.parent||!source.objects.some(p=>p.id===n.parent)).map(n=>n.id),copies=duplicateObjects(source,ids);page().objects.push(...source.objects.filter(n=>!clipboard.some(c=>c.id===n.id)));state.selection=copies;});}
  $('#viewport').oncontextmenu=e=>{e.preventDefault();const target=selectedAt(point(e));if(target&&!state.selection.includes(target.id))select([target.id]);const root=openDialog('Object actions');for(const [name,fn] of [['Copy',copy],['Paste',paste],['Duplicate',duplicate],['Bring forward',()=>reorder(1)],['Send backward',()=>reorder(-1)],['Delete',remove],['Arrange',arrangeDialog]])root.append(button(name,()=>{closeDialog();return fn();}));actions(root,button('Close',closeDialog));};
  new ResizeObserver(()=>{if(!$('#'+workspaceId).hidden&&state.doc)renderScene();}).observe($('#viewport'));
- depth=mountPhotoDepth({state,page,activeImage,edit,render,renderScene,setTool,point,appendImageStroke,context,onLocalSelection,legacyTools:tools,applyCrop,finishPath,showAdjustments,onResize,onComponent,insertVector,transformLayer,previewTransform,fillPoint,captureHistory,prepareRetouch});
+ depth=mountPhotoDepth({state,page,activeImage,edit,render,renderScene,setTool,point,appendImageStroke,context,onLocalSelection,legacyTools:tools,applyCrop,finishPath,showAdjustments,onResize,onComponent,insertVector,transformLayer,previewTransform,fillPoint,captureHistory,prepareRetouch,applyRegion});
  return {render,renderScene,panel,select,setTool,activeImage,page,addText,showAdjustments,depth,
  async previewImage(node=activeImage()){
   if(!node)throw Error('Select an image before applying its Photo preview.');
