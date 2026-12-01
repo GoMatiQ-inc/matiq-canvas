@@ -59,7 +59,7 @@ export async function configureNativePrint(adapter:EditorAdapter){
    for(const font of input.fonts||[]){
     input.signal?.throwIfAborted();
     const url=new URL(font.url,location.href);
-    if(url.protocol!=='data:'&&!url.href.startsWith(new URL('./design-assets/',location.href).href))throw Error('Print fonts must be embedded or bundled locally. Restore the local font before exporting.');
+    if(url.protocol!=='data:'&&!url.href.startsWith(new URL('./design-dist/assets/',location.href).href))throw Error('Print fonts must be embedded or bundled locally. Restore the local font before exporting.');
     const response=await fetch(url,{signal:input.signal});
     if(!response.ok)throw Error('The exact print font is missing: '+font.family+'. Restore it before exporting.');
     const blob=await response.blob();if(blob.size>8*1024*1024)throw Error('Each print font must be below eight MiB.');
