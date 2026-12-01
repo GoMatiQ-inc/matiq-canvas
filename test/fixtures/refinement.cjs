@@ -1,7 +1,7 @@
 const {portableProjectJourney}=require('./portable-project.cjs');
 const assert=require('node:assert/strict');
 const {expect}=require('playwright/test');
-async function refinementJourney(page,control,folder){
+async function refinementJourney(page,control,folder,navigation=page){
  const ready=()=>page.waitForFunction(()=>{const p=window.canvasDesktop.photo;return !p.state.previewing&&!p.state.preparingRefinement&&p.state.nativePreview?.graph===JSON.stringify(p.editor.activeImage());});
  const select=()=>page.evaluate(async()=>{const p=window.canvasDesktop.photo,n=p.editor.activeImage(),c=document.createElement('canvas');c.width=n.nativeWidth;c.height=n.nativeHeight;const x=c.getContext('2d');x.fillStyle='white';x.fillRect(5,5,c.width-10,c.height-10);await p.editor.changeImageSelection({imageId:n.id,source:c.toDataURL(),width:c.width,height:c.height,shapes:[]});});
  const open=async output=>{await page.locator('.photo-depth-menu').getByRole('button',{name:'Select',exact:true}).click();await page.getByRole('button',{name:'Select and mask',exact:true}).click();await page.getByRole('combobox',{name:'Output',exact:true}).selectOption(output);};
@@ -25,7 +25,7 @@ async function refinementJourney(page,control,folder){
  const retained=await page.evaluate(()=>JSON.stringify(window.canvasDesktop.photo.editor.activeImage()));await page.evaluate(async()=>{await window.canvasDesktop.photo.save();await window.canvasDesktop.photo.load();});await ready();assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesktop.photo.editor.activeImage())),retained);
  await page.getByRole('button',{name:'Apply preview to design',exact:true}).click();await expect(page.locator('#page-editor')).toBeVisible();assert(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects.some(n=>n.canvasPhoto?.graph?.pixelLayers?.some(l=>l.nativeLayerSource))));
  if(folder)await portableProjectJourney(page,folder);
- await page.getByRole('button',{name:'Photo',exact:true}).click();await ready();
+ await navigation.getByRole('button',{name:'Photo',exact:true}).click();await ready();
  const previous=await page.evaluate(()=>window.canvasDesktop.photo.state.doc.link.projectId);await select();await open('new document with mask');await page.getByRole('button',{name:'Apply refined edges',exact:true}).click();await expect(page.locator('#action-dialog')).not.toBeVisible();await ready();assert.notEqual(await page.evaluate(()=>window.canvasDesktop.photo.state.doc.link.projectId),previous);assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.state.imageSelection),null);assert(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects.some(n=>n.canvasPhoto?.graph?.nativeSource&&n.canvasPhoto.graph.nativeProject)));assert(await page.evaluate(()=>!!window.canvasDesktop.photo.editor.activeImage().nativeSource));
  const masked=await page.evaluate(()=>window.canvasDesktop.photo.state.doc.link.projectId);await select();await open('new document');await page.getByRole('button',{name:'Apply refined edges',exact:true}).click();await expect(page.locator('#action-dialog')).not.toBeVisible();await ready();assert.notEqual(await page.evaluate(()=>window.canvasDesktop.photo.state.doc.link.projectId),masked);assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.editor.activeImage().importedLayers.some(l=>l.hasMask)),false);
 }

@@ -23,7 +23,7 @@ test(process.env.CANVAS_UI_REFINEMENT_ONLY==='1'?'Focused real renderer Select a
    await page.locator('.photo-depth-menu').getByRole('button',{name:'All tools',exact:true}).click();await page.locator('#dialog-content').getByRole('button',{name:'History brush',exact:true}).click();await page.getByRole('button',{name:'New history snapshot',exact:true}).click();await page.getByRole('textbox',{name:'Snapshot name',exact:true}).fill('Portable native history');await page.getByRole('button',{name:'Capture snapshot',exact:true}).click();await expect(page.locator('#action-dialog')).not.toBeVisible();await page.getByRole('button',{name:'Apply preview to design',exact:true}).click();await expect(page.locator('#page-editor')).toBeVisible();
    await portableProjectJourney(page,exports);assert.deepEqual(errors,[]);return;
   }
-  if(process.env.CANVAS_UI_REFINEMENT_ONLY==='1'){await refinementJourney(page,previewControl);assert.deepEqual(errors,[]);return;}
+  if(process.env.CANVAS_UI_REFINEMENT_ONLY==='1'){let navigationCalls=0;await refinementJourney(page,previewControl,undefined,{getByRole(...args){navigationCalls++;return page.getByRole(...args);}});assert.equal(navigationCalls,1,'Route workspace navigation through the actual host shell.');assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_MASKS_ONLY==='1'){await layerMaskJourney(page,previewControl);assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_CHANNELS_ONLY==='1'){await alphaChannelJourney(page,channelSaveControl);assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_WORKSPACE_ONLY==='1'){await selectionWorkspaceJourney(page,selectionControl);assert.deepEqual(errors,[]);return;}
