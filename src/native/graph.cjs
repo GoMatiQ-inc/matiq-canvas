@@ -175,7 +175,7 @@ class GraphRenderer{
     if(!smart.sampleAll){const layer=nativeLayers((await this.engine.request('doc.inspect')).layers).find(layer=>layer.id===target);if(!layer||!['Pixel','Background'].includes(layer.kind))throw Error('Select a retained pixel layer, or enable Sample all layers before smart selection.');await execute('layer.select',{layer:target});}
     if(graph.crop)await execute('image.crop',{x:crop.x,y:crop.y,width:crop.w,height:crop.h,deleteCroppedPixels:false});
     const points=smart.points.map(([x,y])=>[x-crop.x,y-crop.y]),params={...smart.params,mode:'replace',sampleAllLayers:smart.sampleAll};
-    if(smart.kind==='range'){params.color=nativeColor(smart.params.color,depth).slice(0,3);params.mode=smart.mode;}
+    if(smart.kind==='range'){if(smart.params.color)params.color=nativeColor(smart.params.color,depth).slice(0,3);if(points.length)params.points=points;params.mode=smart.mode;}
     if(smart.kind==='object'){if(points.length===1)params.point=points[0];else{const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);params.rect=[Math.min(...xs),Math.min(...ys),Math.max(1,Math.max(...xs)-Math.min(...xs)),Math.max(1,Math.max(...ys)-Math.min(...ys))];}}
     else if(smart.kind==='wand'){params.x=points[0][0];params.y=points[0][1];}else if(['quick','magnetic'].includes(smart.kind))params.points=points;
     const seeded=smart.seedSelection||smart.kind==='range'&&prior?await execute('select.loadSelection',{channel:'transparency',layer:prior}):null;

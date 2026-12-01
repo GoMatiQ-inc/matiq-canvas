@@ -66,3 +66,9 @@ test('Color Range refines an existing selection while Add may extend it',{timeou
  const added=await select({source},{kind:'range',points:[],mode:'add',existingSource,settings:{sample:'blues',sampleAll:true}});assert.equal(alpha(added,12,12),128);assert.equal(alpha(added,100,50),255);
  const empty=await select({source},{kind:'range',points:[],existingSource:image(()=>[255,255,255,0]),settings:{sample:'reds',sampleAll:true}});assert.equal(empty.empty,true,'An explicitly empty selection must not become an unrestricted Color Range.');
 }));
+test('Image-point Color Range samples the edited float scene at full precision',{timeout:15000},()=>fixture(async({select})=>{
+ const source=image(x=>x<60?[64,128,96,255]:[160,80,40,255]),graph={source,adjustments:[{id:'dim-red',kind:'Exposure',settings:{exposure:-0.7}}]},settings={sample:'sampled colors',pointSample:true,sampleX:10,sampleY:50,fuzziness:0,sampleAll:true};
+ const result=await select(graph,{kind:'range',points:[],settings});assert.equal(alpha(result,10,50),255);assert.equal(alpha(result,100,50),0);
+ const cropped=await select({...graph,crop:{x:8,y:8,w:104,h:80}},{kind:'range',points:[],settings});assert.equal(alpha(cropped,10,50),255);assert.equal(alpha(cropped,5,50),0);
+ await assert.rejects(select(graph,{kind:'range',points:[],settings:{...settings,sampleX:NaN}}),/sample X/);
+}));
