@@ -1,0 +1,10 @@
+--- a/crates/pdf/src/export/pipeline.rs
++++ b/crates/pdf/src/export/pipeline.rs
+@@ -298,6 +298,7 @@
+     }
+     bytes = crate::default_cmyk::attach(bytes, cmyk_icc.as_deref(), opts.standard, &mut warnings)?;
+     if opts.standard == Standard::PdfX4 {
++        bytes = crate::pdfx::without_optional_cidsets(&bytes)?;
+         for issue in crate::pdfx::check_pdfx4(&bytes) {
+             warnings.push(format!("PDF/X-4: {issue}"));
+         }

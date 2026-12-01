@@ -1,0 +1,21 @@
+{
+  "repository": "https://github.com/storytold/designcraft",
+  "revision": "f038b2c0c31f5f0e8532f8d70d6b4ad8ca3d0911",
+  "scope": "Native print, font shaping, document geometry and composition libraries; no upstream application, UI, updater or MCP server",
+  "crates": [
+    "designcraft-color",
+    "designcraft-compose",
+    "designcraft-doc",
+    "designcraft-fonts",
+    "designcraft-geom",
+    "designcraft-images",
+    "designcraft-pdf"
+  ],
+  "changes": [
+    "Reduce workspace to required library/development dependencies",
+    "Do not reuse the PDF/X output-intent profile as DefaultCMYK",
+    "Omit optional CIDSet fields for PDF/X-4 while retaining font programs and Unicode maps",
+    "Update affected PDF/X assertions and add an output-intent-aware test-only soft proof; do not alter delivered files for screen-renderer compatibility"
+  ],
+  "qualification": "144 native print-library regressions and eight independent PDF/X checker smoke cases pass. The soft proof adapts Hayro test interpretation only; Canvas export integration, independent color/shaping validation and final release qualification remain pending."
+}
