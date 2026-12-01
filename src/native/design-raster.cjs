@@ -1,0 +1,72 @@
+const fs=require('node:fs/promises'),path=require('node:path'),{createHash}=require('node:crypto');
+const {PhotoEngine}=require('./photo.cjs'),{writeAtomicFile}=require('./atomic-file.cjs'),{nativeColor}=require('./color.cjs'),{number}=require('./paint.cjs'),{validateGraph}=require('./graph.cjs');
+const kinds=['rect','ellipse','path','text','image'],blends=['normal','multiply','screen','overlay','darken','lighten','difference','exclusion'];
+function validateScene(scene){
+ if(!scene||!Number.isInteger(scene.width)||!Number.isInteger(scene.height)||scene.width<1||scene.height<1||Math.max(scene.width,scene.height)>4096||scene.width*scene.height>16_000_000)throw Error('Export native PNG pages up to 4096 pixels per side and 16 megapixels.');
+ if(scene.background!==null)nativeColor(scene.background,32);
+ if(!Array.isArray(scene.objects)||scene.objects.length>1000)throw Error('Export at most 1000 native design objects per page.');
+ if(!Array.isArray(scene.fonts)||scene.fonts.length>64)throw Error('Supply at most 64 exact local font faces per native page.');
+ const fonts=new Set();for(const font of scene.fonts){if(!font||typeof font.id!=='string'||font.id.length>200||fonts.has(font.id)||typeof font.family!=='string'||!font.family.trim()||font.family.length>120||typeof font.base64!=='string'||font.base64.length>12*1024*1024)throw Error('Supply unique exact local font faces below eight MiB.');fonts.add(font.id);}
+ for(const node of scene.objects){
+  if(!node||!kinds.includes(node.kind)||!Array.isArray(node.matrix)||node.matrix.length!==6||node.matrix.some(v=>!Number.isFinite(v)||Math.abs(v)>1e6)||Math.abs(node.matrix[0]*node.matrix[3]-node.matrix[1]*node.matrix[2])<1e-12)throw Error('Export finite native design geometry with an invertible transform.');
+  number(node.opacity,1,0,1,'object opacity');if(!blends.includes(node.blend||'normal'))throw Error('Choose a connected native design blend mode.');
+  if(node.kind==='image'){validateGraph(node.graph);continue;}
+  if(node.fill!==null)nativeColor(node.fill,32);
+  if(node.stroke){nativeColor(node.stroke.color,32);number(node.stroke.width,0,0,2000,'design stroke width');}
+  if(node.kind==='path'){
+   if(!Array.isArray(node.path?.subpaths)||!node.path.subpaths.length||node.path.subpaths.length>1000)throw Error('Restore bounded native path subpaths.');
+   let count=0;for(const sub of node.path.subpaths){if(typeof sub.closed!=='boolean'||!Array.isArray(sub.knots)||sub.knots.length<2)throw Error('Restore native path knots and closure.');count+=sub.knots.length;for(const knot of sub.knots)for(const key of ['anchor','in','out'])if(key==='anchor'||knot[key]!==undefined){if(!Array.isArray(knot[key])||knot[key].length!==2||knot[key].some(v=>!Number.isFinite(v)||Math.abs(v)>100000))throw Error('Restore finite native Bézier anchors and handles.');}}if(count>10000)throw Error('Export at most ten thousand native path knots.');
+  }else if(node.kind==='text'){
+   if(!fonts.has(node.font)||!Array.isArray(node.lines)||node.lines.length>1000||node.lines.some(l=>typeof l.text!=='string'||l.text.length>100000||![l.x,l.y].every(Number.isFinite)))throw Error('Supply exact local fonts and bounded positioned text lines.');
+   number(node.size,undefined,.1,1296,'native text size');number(node.weight,400,100,900,'native text weight');number(node.tracking,0,-1000,10000,'native text tracking');if(typeof node.italic!=='boolean')throw Error('Choose an explicit native text style.');
+  }else{number(node.width,undefined,.001,100000,'shape width');number(node.height,undefined,.001,100000,'shape height');number(node.radius,0,0,Math.min(node.width,node.height)/2,'corner radius');}
+ }
+}
+class DesignRaster{
+ constructor({binary,root,renderer,store}){this.binary=binary;this.root=root;this.renderer=renderer;this.photoRoot=renderer.root;this.photoEngine=renderer.engine;this.store=store;this.active=new Map();}
+ get busy(){return this.active.size>0;}
+ get recovering(){return [...this.active.values()].some(entry=>entry.settled);}
+ async cleanup(entry){await entry.engine.dispose();for(const record of entry.captured){await this.store.remove('history',record.id);await fs.rm(record.path,{force:true});}await fs.rm(entry.root,{recursive:true,force:true});this.active.delete(entry.id);}
+ async cancel(id){if(id===undefined){for(const entry of this.active.values())if(entry.settled)await this.cleanup(entry);return {canceled:false};}const entry=this.active.get(id);if(!entry)return {canceled:false};entry.canceled=true;if(entry.settled){await this.cleanup(entry);return {canceled:true};}if(entry.engine.child){entry.engine.fail(Error('Design PNG export canceled.'));entry.engine.child.kill('SIGTERM');}return {canceled:true};}
+ async render(id,scene){
+  if(typeof id!=='string'||!/^[0-9a-f-]{36}$/.test(id))throw Error('Start native design export with a new job ID.');if(this.busy)throw Error('Finish or cancel the current design PNG export.');
+  validateScene(scene);if(Buffer.byteLength(JSON.stringify(scene))>64*1024*1024)throw Error('Export a native design page below 64 MiB of embedded sources.');
+  const root=path.join(this.root,id),entry={id,root,captured:[],canceled:false,settled:false,engine:new PhotoEngine({binary:this.binary,root,label:'design'})};this.active.set(id,entry);
+  const captured=entry.captured,check=()=>{if(entry.canceled)throw Error('Design PNG export canceled. Your design remains open.');},execute=(command,params={})=>entry.engine.request('engine.execute',{command,params});
+  let result,failure;
+  try{
+   await fs.mkdir(root,{recursive:true,mode:0o700});
+   const sources=new Map(),previous=await this.photoEngine.request('session.list');
+   try{for(const [index,node]of scene.objects.entries())if(node.kind==='image'){
+    check();const capture=await this.renderer.captureScene({id:'design:'+id+':'+index,graph:node.graph}),owned={id:capture.id,path:path.join(this.photoRoot,'history',capture.id+'.pcraft')};captured.push(owned);const record=await this.store.read('history',capture.id);if(record?.checkpoint!==owned.path)throw Error('The Photo source checkpoint is missing; keep the design and retry.');
+    const stat=await fs.stat(record.checkpoint);if(stat.size>128*1024*1024)throw Error('This design source exceeds the current 128 MiB native checkpoint limit.');
+    const file=path.join(root,'source-'+index+'.pcraft');await fs.copyFile(record.checkpoint,file);check();
+    const opened=await entry.engine.request('doc.open',{path:file});try{if(opened.warnings?.length)throw Error('Review Photo source warnings before design export: '+opened.warnings.join('; '));await execute('image.mode.bits32');await execute('edit.convertToProfile',{profile:'srgb',intent:'relative',bpc:true});if(node.graph.crop){const c=node.graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}const saved=await entry.engine.request('doc.save',{path:file,format:'pcraft'});if(saved.warnings?.length)throw Error('The design source requires review: '+saved.warnings.join('; '));}finally{await entry.engine.request('doc.close',{index:opened.index});}
+    sources.set(index,file);
+   }}finally{if(previous.active!==null&&previous.active!==undefined)await this.photoEngine.request('engine.execute',{command:'document.activate',params:{document:previous.active}});}
+   const fonts=new Map();let fontBytes=0;for(const font of scene.fonts){check();const bytes=Buffer.from(font.base64,'base64');if(bytes.length>8*1024*1024)throw Error('Choose a native design font below eight MiB.');const file=path.join(root,createHash('sha256').update(bytes).digest('hex')+'.font');await writeAtomicFile(file,bytes);const alias='CanvasExport_'+createHash('sha256').update(font.id).update(bytes).digest('hex'),registered=await entry.engine.request('canvas.registerFont',{path:file,alias});if(!Number.isSafeInteger(registered.byteLength))throw Error('Restore the verified native font decoder before design export.');fontBytes+=registered.byteLength;if(fontBytes>64*1024*1024)throw Error('Export fewer font faces; expanded font data exceeds sixty-four MiB.');const family=registered.families.includes(alias)?alias:null;if(!family)throw Error('Restore the exact isolated font face before native export.');fonts.set(font.id,family);}
+   check();const page=await entry.engine.request('doc.new',{width:scene.width,height:scene.height,mode:'rgb',depth:32,background:'transparent'});
+   if(scene.background!==null)await execute('edit.fill',{contents:'color',color:nativeColor(scene.background,32),opacity:100,mode:'normal'});
+   for(const [index,node]of scene.objects.entries()){
+    check();const props={opacity:node.opacity??1,blend:node.blend||'normal'},matrix=node.matrix;
+    if(node.kind==='image'){
+     const source=await entry.engine.request('doc.open',{path:sources.get(index)});await entry.engine.request('doc.close',{index:source.index});
+     const placed=await entry.engine.request('doc.place',{path:sources.get(index),scale:100,fit:false,center:[source.width/2,source.height/2]});
+     const transform=[...matrix];transform[4]-=matrix[0]*source.width/2+matrix[2]*source.height/2;transform[5]-=matrix[1]*source.width/2+matrix[3]*source.height/2;
+     await execute('edit.transform',{layer:placed.layer,matrix:transform});await execute('layer.setProps',{layer:placed.layer,...props});continue;
+    }
+    if(node.kind==='text'){
+     for(const line of node.lines){check();if(!line.text)continue;const created=await execute('type.create',{text:line.text,font:fonts.get(node.font),size:node.size,weight:node.weight,italic:node.italic,tracking:node.tracking||0,color:nativeColor(node.fill,32),underline:!!node.underline,strikethrough:!!node.strikethrough,x:0,y:0}),transform=[...matrix];if(created.warnings?.length)throw Error('Review native design text warnings: '+created.warnings.join('; '));transform[4]+=matrix[0]*line.x+matrix[2]*line.y;transform[5]+=matrix[1]*line.x+matrix[3]*line.y;await execute('type.edit',{layer:created.layer,transform});await execute('layer.setProps',{layer:created.layer,...props});}continue;
+    }
+    const params={kind:node.kind==='rect'&&node.radius?'roundedRect':node.kind,fill:node.fill===null?null:nativeColor(node.fill,32)};
+    if(node.kind==='path')params.path=node.path;else{params.rect=[-node.width/2,-node.height/2,node.width,node.height];if(node.radius)params.radii=node.radius;}
+    if(node.stroke)params.stroke={width:node.stroke.width,color:nativeColor(node.stroke.color,32),cap:node.stroke.cap||'butt',join:node.stroke.join||'miter',miterLimit:node.stroke.miterLimit||4};
+    const created=await execute('shape.create',params);await execute('shape.edit',{layer:created.layer,transform:matrix});await execute('layer.setProps',{layer:created.layer,...props});
+   }
+   check();result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32'};check();if(result.width!==scene.width||result.height!==scene.height)throw Error('The native design export dimensions changed; keep the design and retry.');
+   await entry.engine.request('doc.close',{index:page.document});
+  }catch(error){failure=entry.canceled?Error('Design PNG export canceled. Your design remains open.'):error;}
+  entry.settled=true;try{await this.cleanup(entry);}catch(error){throw new AggregateError([failure,error].filter(Boolean),'Design export cleanup needs recovery. Keep Canvas open and retry PNG export: '+error.message);}if(failure)throw failure;return result;
+ }
+}
+module.exports={DesignRaster,validateScene};

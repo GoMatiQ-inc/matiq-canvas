@@ -4,6 +4,7 @@ const {createStore}=require('./store.cjs');
 const {PhotoEngine}=require('./photo.cjs');
 const {GraphRenderer}=require('./graph.cjs');
 const {PrintService}=require('./print.cjs');
+const {DesignRaster}=require('./design-raster.cjs');
 const {NativeFiles}=require('./files.cjs');
 const {NativeProjectArchive}=require('./project-archive.cjs');
 const {Refinement}=require('./refine.cjs');
@@ -28,6 +29,7 @@ async function activate(host,options={}){
  const projectArchive=new NativeProjectArchive({engine:photo,root:photoRoot,store});
  const resourceBase=path.basename(host.resourceDir)==='app.asar'?path.dirname(host.resourceDir):host.resourceDir,fontRoot=[path.join(resourceBase,'canvas-fonts'),path.join(host.resourceDir,'vendor/designcraft/assets/fonts')].find(exists);
  const graphRenderer=new GraphRenderer({engine:photo,root:photoRoot,store,fontRoot});
+ const designRaster=new DesignRaster({binary:options.engineBinary||enginePath(host),root:path.join(root,'design-raster'),renderer:graphRenderer,store});
  const refinement=new Refinement({engine:photo,root:photoRoot,store,renderer:graphRenderer,files:nativeFiles});
  const print=new PrintService({binary:options.printBinary||enginePath(host,'canvas-print-engine'),root:path.join(root,'print-jobs')});
  let writes=0,dirty=false,nativeDirty=false,graphDirty=false,photoTail=Promise.resolve();
@@ -92,6 +94,7 @@ async function activate(host,options={}){
    switch(value.command){case 'state':return {...await setup.read(),steps:setupSteps};case 'review':return setup.review(value.id,value.value);case 'check':return setup.check(value.id,prerequisites);case 'progress':return setup.progress(value.step);case 'complete':return setup.complete();case 'reopen':return setup.reopen();default:throw Error('Choose a listed setup action.');}
   }
   if(name==='refinement-finish')return write(()=>serializePhoto(()=>refinement.finish(value.token,value.keep===true)));
+  if(name==='design-cancel')return designRaster.cancel(value.id);
   if(name==='print-cancel')return print.cancel(value.id);
   if(name==='model-cancel')return models.cancel();
   await setup.assertReady();
@@ -113,6 +116,7 @@ async function activate(host,options={}){
   if(name==='remove-model')return write(()=>models.remove());
   if(name==='model-select')return write(()=>models.select(value));
   if(name==='photo')return write(()=>photoAction(value));
+  if(name==='design-raster'){if(nativeDirty)throw Error('Save the open native Photo session before exporting a design.');return write(()=>serializePhoto(()=>designRaster.render(value.id,value.scene)));}
   if(name==='print'){const settings=await setup.read();if(value.input?.standard==='pdfx4'&&settings.values.color!=='fogra39')throw Error('Choose Coated FOGRA39 in Canvas Settings → Color and print before PDF/X-4 export. Ordinary PDF remains available in sRGB.');return write(()=>print.render(value.id,{...value.input,profile:settings.values.color}));}
   if(name==='export-file'){
    if(typeof value.name!=='string'||path.basename(value.name)!==value.name||typeof value.base64!=='string'||value.base64.length>256*1024*1024)throw Error('Choose a valid export name and a file under 192 MiB.');
@@ -124,6 +128,6 @@ async function activate(host,options={}){
  const startup=await Promise.allSettled([host.view.webContents.loadFile(path.join(host.resourceDir,'src','index.html')),ready]);
  const startupErrors=startup.filter(result=>result.status==='rejected').map(result=>result.reason);
  if(startupErrors.length){try{await photo.dispose();}catch(error){startupErrors.push(error);}throw new AggregateError(startupErrors,'Canvas could not start: '+startupErrors.map(error=>error.message).join('; '));}
- return {onVisibility(value){visible=value;if(visible)refreshNavigation();},async status(){return {busy:!!writes||!!projectArchive.pending.size||!!refinement.pending.size||dirty||graphDirty||nativeDirty||photo.busy||print.busy||models.busy,reason:projectArchive.pending.size?'Finish restoring this project before closing Canvas.':refinement.pending.size?'Apply or cancel Select and Mask before closing Canvas.':(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||projectArchive.pending.size||refinement.pending.size||dirty||graphDirty||nativeDirty||photo.busy||print.busy||models.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await photo.dispose();}};
+ return {onVisibility(value){visible=value;if(visible)refreshNavigation();},async status(){return {busy:!!writes||!!projectArchive.pending.size||!!refinement.pending.size||dirty||graphDirty||nativeDirty||photo.busy||print.busy||designRaster.busy||models.busy,reason:designRaster.busy?(designRaster.recovering?'Retry PNG export to finish resource cleanup before closing Canvas.':'Finish or cancel the design PNG export before closing Canvas.'):projectArchive.pending.size?'Finish restoring this project before closing Canvas.':refinement.pending.size?'Apply or cancel Select and Mask before closing Canvas.':(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||projectArchive.pending.size||refinement.pending.size||dirty||graphDirty||nativeDirty||photo.busy||print.busy||designRaster.busy||models.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await photo.dispose();}};
 }
 module.exports={activate,steps,enginePath};

@@ -1,0 +1,22 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript'),{webcrypto}=require('node:crypto');
+// Execute the actual export registry adapter with isolated IPC/renderer fixtures.
+// Native pixels and desktop behavior have separate real-worker journeys.
+async function fixture(failNative=false,cleanupFailure=false){
+ let format,legacyCalls=0,controller;const calls=[],bridge={async request(name,value){calls.push({name,value});if(name==='context')return{simulated:false};if(name==='design-cancel'){if(cleanupFailure&&value?.id)throw Error('Synthetic cleanup remains pending');return{canceled:false};}if(name==='design-raster'){if(cleanupFailure)controller.abort();if(failNative||cleanupFailure)throw Error('Synthetic native processing failed');throw Error('This control-flow fixture must not claim native pixel success.');}throw Error('Unexpected fixture IPC '+name);}};
+ const registry={get(){return{id:'png',async run(ctx){legacyCalls++;ctx.onProgress(1);return[{blob:new Blob(['owned-preview']),filename:ctx.title+'.png'}];}};},register(value){format=value;}};
+ const source=fs.readFileSync(path.resolve(__dirname,'../../src/native-design.ts'),'utf8'),script=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,exports={};
+ const modules={'fabric':{Color:class{toHexa(){return '000000FF';}},util:{}},'@/editor/engine/serialization':{deserializeObjects:async()=>[]},'@/editor/engine/docOps':{pageSize:()=>({width:64,height:48})},'@/editor/engine/render':{stillObjects:x=>x},'@/editor/engine/export/formats':{pageMultiplier:()=>1},'@/editor/engine/export/registry':{exportFormats:registry,exportFilename:(_ctx,name)=>name,pageFilename:(title,ext,index,total)=>title+(total>1?'-'+index:'')+'.'+ext},'./local-adapter':{bridge,userFonts:async()=>[]}};
+ vm.runInNewContext(script,{exports,require(name){assert(name in modules,'Add an explicit control-flow fixture for '+name);return modules[name];},Blob,AbortController,Error,DOMException,structuredClone,crypto:webcrypto});
+ await exports.configureNativeDesign();
+ const run=async(backgrounds,onNote=()=>{})=>{controller=new AbortController();const pages=backgrounds.map((type,index)=>({page:{id:'p'+index,background:{type,color:'#000000'},objects:[]},index})),progress=[];const ctx={pages,document:{pages:pages.map(p=>p.page)},title:'Deck',options:{transparent:false},engine:{adapter:{services:{fonts:{list:async()=>({results:[]})}}}},signal:controller.signal,onNote,onProgress:value=>progress.push(value)};return{files:await format.run(ctx),progress};};
+ return{run,calls,legacyCalls:()=>legacyCalls};
+}
+test('Preview fallbacks keep unique batch filenames and batch progress',async()=>{
+ const f=await fixture(),{files,progress}=await f.run(['gradient','gradient','gradient']);assert.deepEqual(Array.from(files,f=>f.filename),['Deck-1.png','Deck-2.png','Deck-3.png']);assert.deepEqual(progress,[1/3,2/3,1]);assert.equal(f.legacyCalls(),3);
+});
+test('Native export failures never fall back to the preview renderer',async()=>{
+ const f=await fixture(true);await assert.rejects(f.run(['solid']),/Synthetic native processing failed/);assert.equal(f.legacyCalls(),0);
+});
+test('Cleanup failure stays visible after cancellation so PNG export can retry it',async()=>{
+ const f=await fixture(false,true);await assert.rejects(f.run(['solid']),/cleanup needs recovery.*retry PNG export/);assert.equal(f.legacyCalls(),0);assert(f.calls.some(call=>call.name==='design-cancel'&&call.value===undefined));
+});

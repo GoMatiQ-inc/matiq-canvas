@@ -12,6 +12,7 @@ import {repository,bridge,createAdapter,templates,resolveSrc,removeAsset} from '
 import {runExport,downloadFiles,downloadBrowserFiles,setFileDelivery} from '@/editor/engine/export/exporter';
 import {deliverNativeFiles} from './native-export.mjs';
 import {configureNativePrint} from './native-print';
+import {configureNativeDesign} from './native-design';
 import {DEFAULT_EXPORT_OPTIONS} from '@/editor/engine/export/registry';
 import {importCanvasProject,exportCanvasProject} from './project-archive';
 import type {DoryDocument} from '@/types/document';
@@ -70,7 +71,7 @@ const status=(state:any)=>window.postMessage({type:'canvas-save-state',state},lo
 function App(){const [doc,setDoc]=useState<DoryDocument|null>(null),[meta,setMeta]=useState<any>(null),[error,setError]=useState('');const ref=useRef<EditorHandle>(null);
  async function saveCurrent(){await ref.current?.saveNow();if(ref.current?.isDirty()||engine?.state.save.status==='error')throw Error(engine?.state.save.message||'Could not save this design. Keep it open, restore storage and retry.');}
 
- useEffect(()=>{let gone=false;(async()=>{const old=await bridge.request('load');await configureNativePrint(adapter);const rows=await repository.listDesigns();let found=rows[0]?await repository.getDesign(rows[0].id):null;if(!found){const all=await templates();const document=structuredClone(all.find(t=>t.slug==='modern-pitch-deck').document);found=await repository.createDesign({title:'Brand launch',document});}if(gone)return;currentId=found.id;setDoc(found.document);setMeta({id:found.id,title:found.title,mode:'account'});})().catch(e=>setError(e.message));return()=>{gone=true;};},[]);
+ useEffect(()=>{let gone=false;(async()=>{const old=await bridge.request('load');await configureNativePrint(adapter);await configureNativeDesign();const rows=await repository.listDesigns();let found=rows[0]?await repository.getDesign(rows[0].id):null;if(!found){const all=await templates();const document=structuredClone(all.find(t=>t.slug==='modern-pitch-deck').document);found=await repository.createDesign({title:'Brand launch',document});}if(gone)return;currentId=found.id;setDoc(found.document);setMeta({id:found.id,title:found.title,mode:'account'});})().catch(e=>setError(e.message));return()=>{gone=true;};},[]);
  useEffect(()=>{if(!doc)return;const api={
  async create(title:string,width=1080,height=1080,templateSlug?:string){if(ref.current?.isDirty())await saveCurrent();const document=templateSlug?structuredClone((await templates()).find(t=>t.slug===templateSlug)?.document):blank(width,height);if(!document)throw Error('Choose an installed template.');const next=await repository.createDesign({title,document});currentId=next.id;setDoc(next.document);setMeta({id:next.id,title:next.title,mode:'account'});},
  async open(id:string){if(ref.current?.isDirty())await saveCurrent();const next=await repository.getDesign(id);if(!next)throw Error('That project is missing from local storage.');currentId=id;setDoc(next.document);setMeta({id:next.id,title:next.title,mode:'account'});},

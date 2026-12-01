@@ -1,0 +1,107 @@
+import {Color,util} from 'fabric';
+import {deserializeObjects} from '@/editor/engine/serialization';
+import {pageSize} from '@/editor/engine/docOps';
+import {stillObjects} from '@/editor/engine/render';
+import {pageMultiplier} from '@/editor/engine/export/formats';
+import {exportFormats,exportFilename,pageFilename,type ExportContext} from '@/editor/engine/export/registry';
+import {bridge,userFonts,resolveSrc} from './local-adapter';
+const original=exportFormats.get('png')!;
+class UnsupportedDesign extends Error{}
+const unsupported=(message:string):never=>{throw new UnsupportedDesign(message);};
+const fontWeight=(value:any)=>value==='bold'?700:value==='normal'?400:Number(value)||400;
+const color=(value:any)=>{if(value===null||value===''||value==='none')return null;if(typeof value!=='string')return unsupported('gradient or pattern fills');const c=new Color(value);if(c.isUnrecognised)return unsupported('unrecognized color '+value);return '#'+c.toHexa();};
+async function localBytes(url:string,signal:AbortSignal,font=false){
+ const target=new URL(url,location.href),bundled=new URL(font?'./design-dist/assets/':'./catalog/',location.href).href;
+ if(!['data:','blob:'].includes(target.protocol)&&!target.href.startsWith(bundled))throw Error('Reimport this '+(font?'font':'image')+' from a local file before export.');
+ let blob:Blob;
+ if(target.protocol==='data:'){
+  const comma=url.indexOf(','),header=url.slice(5,comma);if(comma<0||!header.endsWith(';base64'))unsupported('non-base64 embedded data');const raw=atob(url.slice(comma+1));blob=new Blob([Uint8Array.from(raw,c=>c.charCodeAt(0))],{type:header.split(';')[0]});
+ }else{const response=await fetch(target,{signal});if(!response.ok)throw Error('Restore this missing local '+(font?'font':'image')+' before exporting.');blob=await response.blob();}
+ if(blob.size>(font?8:40)*1024*1024)throw Error('Keep each native design '+(font?'font below eight':'image below forty')+' MiB.');return blob;
+}
+async function base64(blob:Blob){const bytes=new Uint8Array(await blob.arrayBuffer());let s='';for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(s);}
+function pathData(o:any){
+ const subpaths:any[]=[],offset=o.pathOffset||{x:0,y:0},xy=(x:number,y:number)=>[x-offset.x,y-offset.y];let sub:any=null,last:number[]|null=null;
+ for(const segment of util.makePathSimpler(o.path)){
+  const [command,...v]=segment as any;
+  if(command==='M'){sub={closed:false,knots:[{anchor:xy(v[0],v[1])}]};subpaths.push(sub);last=sub.knots[0].anchor;}
+  else if(!sub)unsupported('a path without its starting point');
+  else if(command==='L'){last=xy(v[0],v[1]);sub.knots.push({anchor:last});}
+  else if(command==='C'){sub.knots.at(-1).out=xy(v[0],v[1]);last=xy(v[4],v[5]);sub.knots.push({anchor:last,in:xy(v[2],v[3])});}
+  else if(command==='Q'){const control=xy(v[0],v[1]),end=xy(v[2],v[3]);sub.knots.at(-1).out=last!.map((n,k)=>n+(control[k]-n)*2/3);sub.knots.push({anchor:end,in:end.map((n:number,k:number)=>n+(control[k]-n)*2/3)});last=end;}
+  else if(command==='Z')sub.closed=true;
+  else unsupported('path command '+command);
+ }
+ if(subpaths.some(s=>s.knots.length<2||!s.closed&&o.fill))unsupported('open filled paths');
+ return {subpaths};
+}
+async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
+ if(ctx.options.pngColors===256||ctx.options.optimize)unsupported('palette or optimized PNG output');
+ const width=Math.round(size.width*scale),height=Math.round(size.height*scale);if(width>4096||height>4096||width*height>16_000_000)unsupported('pages beyond the current native size limits');
+ if(!ctx.options.transparent&&page.background.type!=='solid')unsupported('gradient or image page backgrounds');
+ const scene:any={width,height,background:ctx.options.transparent?null:color(page.background.color),objects:[],fonts:[]},fontRows=new Map<string,any>(),allFonts=[...(await ctx.engine.adapter.services.fonts.list({page_size:100})).results,...await userFonts()];
+ const objects=await deserializeObjects(stillObjects(structuredClone(page.objects)),ctx.engine.loadContext);
+ let embedded=0;
+ const fontFor=async(o:any)=>{
+  const weight=fontWeight(o.fontWeight),style=o.fontStyle==='italic'?'italic':'normal',id=o.fontFamily+':'+weight+':'+style;if(fontRows.has(id))return id;
+  const family=allFonts.find(f=>f.family===o.fontFamily);if(!family)unsupported('missing exact font '+o.fontFamily);
+  const variant=family.variants.find((v:any)=>v.style===style&&(v.weight===weight||family.is_variable));if(!variant)unsupported('synthetic font weight or style for '+o.fontFamily);
+  const bytes=await localBytes(variant.url,ctx.signal,true),entry={id,family:o.fontFamily,base64:await base64(bytes)};embedded+=entry.base64.length;fontRows.set(id,entry);return id;
+ };
+ const visit=async(o:any,groupDepth=0)=>{
+  ctx.signal.throwIfAborted();if(o.visible===false||o.opacity===0||o.scaleX===0||o.scaleY===0)return;
+  const label=o.name||o.type;if(o.clipPath)unsupported('clipping on '+label);if(o.shadow)unsupported('shadow on '+label);if(o.backgroundColor)unsupported('object background on '+label);if(o.effects&&Object.values(o.effects).some(Boolean))unsupported('effects on '+label);if(o.stroke&&o.strokeWidth&&(o.strokeUniform||o.strokeDashArray?.length||o.paintFirst==='stroke'))unsupported('uniform or dashed stroke on '+label);if(o.type==='path'&&o.fill&&o.fillRule==='evenodd')unsupported('even-odd path fill on '+label);
+  const blend=({'source-over':'normal',multiply:'multiply',screen:'screen',overlay:'overlay',darken:'darken',lighten:'lighten',difference:'difference',exclusion:'exclusion'} as any)[o.globalCompositeOperation||'source-over'];if(!blend)unsupported('blend mode '+o.globalCompositeOperation);
+  if(o.getObjects){if(o.opacity!==1||blend!=='normal')unsupported('isolated group opacity or blending');for(const child of o.getObjects())await visit(child,groupDepth+1);return;}if(groupDepth&&blend!=='normal')unsupported('blend isolation inside groups');
+  const matrix=o.calcTransformMatrix().map((v:number)=>v*scale),node:any={matrix,opacity:o.opacity??1,blend};
+  if(o.type==='image'){
+   if(o.filters?.length)unsupported('image filters outside Photo');
+   const photo=o.canvasPhoto,original=photo?.original||o,src=original.src;const resolved=await resolveSrc(src),blob=await localBytes(resolved,ctx.signal);if(!['image/png','image/jpeg','image/webp'].includes(blob.type))unsupported('image format '+blob.type);
+   const source='data:'+blob.type+';base64,'+await base64(blob);node.kind='image';node.graph=photo?{...structuredClone(photo.graph),source}:{source};
+   if(photo&&(o.cropX||o.cropY||o.width!==(photo.graph.crop?.w||photo.graph.nativeWidth)||o.height!==(photo.graph.crop?.h||photo.graph.nativeHeight)))unsupported('additional cropping of a Photo preview');
+   if(!photo){const natural=o.getOriginalSize();if(o.cropX||o.cropY||o.width!==natural.width||o.height!==natural.height)node.graph.crop={x:o.cropX||0,y:o.cropY||0,w:o.width,h:o.height};}
+   embedded+=JSON.stringify(node.graph).length;
+  }else{
+   node.fill=color(o.fill);if(o.stroke&&o.strokeWidth)node.stroke={width:o.strokeWidth,color:color(o.stroke),cap:o.strokeLineCap||'butt',join:o.strokeLineJoin||'miter',miterLimit:o.strokeMiterLimit||4};
+   if(node.fill===null&&!node.stroke)return;
+   if(o.type==='rect'){if(o.rx!==o.ry)unsupported('elliptical rounded corners');Object.assign(node,{kind:'rect',width:o.width,height:o.height,radius:o.rx||0});}
+   else if(o.type==='ellipse')Object.assign(node,{kind:'ellipse',width:o.width,height:o.height});
+   else if(o.type==='path')Object.assign(node,{kind:'path',path:pathData(o)});
+   else if(['polygon','polyline','triangle','line'].includes(o.type)){
+    let points:any[],closed=o.type!=='line'&&o.type!=='polyline';
+    if(o.type==='triangle')points=[[0,-o.height/2],[o.width/2,o.height/2],[-o.width/2,o.height/2]];
+    else if(o.type==='line'){const l=o.calcLinePoints();points=[[l.x1,l.y1],[l.x2,l.y2]];}
+    else points=o.points.map((p:any)=>[p.x-o.pathOffset.x,p.y-o.pathOffset.y]);
+    if(o.type==='polyline'&&node.fill)unsupported('open filled polylines');if(o.type==='line')node.fill=null;Object.assign(node,{kind:'path',path:{subpaths:[{closed,knots:points.map(anchor=>({anchor}))}]}});
+   }else if(['text','i-text','textbox'].includes(o.type)){
+    if(o.path||o.overline||!['normal','italic'].includes(o.fontStyle||'normal')||o.direction==='rtl'||o.textAlign.startsWith('justify')||Object.keys(o.styles||{}).length||node.stroke||o.textBackgroundColor)unsupported('curved, rich, bidirectional, justified, outlined or highlighted text');
+    node.kind='text';node.font=await fontFor(o);node.size=o.fontSize;node.weight=fontWeight(o.fontWeight);node.italic=o.fontStyle==='italic';node.tracking=o.charSpacing||0;node.underline=!!o.underline;node.strikethrough=!!o.linethrough;
+    let top=-o.height/2;node.lines=o._textLines.map((line:string[],i:number)=>{const height=o.getHeightOfLine(i),entry={text:line.join(''),x:-o.width/2+o._getLineLeftOffset(i),y:top+height/o.lineHeight*(1-o._fontSizeFraction)};top+=height;return entry;});
+   }else unsupported('object type '+o.type);
+  }
+  if(embedded>60*1024*1024)throw Error('Export fewer embedded sources per PNG page; this page exceeds sixty MiB.');scene.objects.push(node);
+ };
+ try{for(const object of objects)await visit(object);scene.fonts=[...fontRows.values()];return scene;}finally{for(const object of objects)object.dispose();}
+}
+let configured=false;
+export async function configureNativeDesign(){
+ if(configured||(await bridge.request('context')).simulated)return;configured=true;
+ exportFormats.register({...original,description:'Local PNG export with linear float compositing for connected design content.',run:async ctx=>{
+  await bridge.request('design-cancel');
+  const files=[];
+  for(const {page,index}of ctx.pages){
+   const size=pageSize(ctx.document,page),scale=pageMultiplier(ctx.options,size);let scene;
+   try{scene=await prepare(ctx,page,size,scale);}catch(error){
+    if(!(error instanceof UnsupportedDesign))throw error;
+    const message='Full-precision PNG export is not yet connected for '+error.message+'.';
+    if(!ctx.onNote)throw Error(message+' Open Download to review this limitation before exporting.');
+    ctx.onNote(message+' This page uses the existing preview renderer.');const completed=files.length,fallback=await original.run({...ctx,pages:[{page,index}],onProgress:(fraction,stage)=>ctx.onProgress((completed+fraction)/ctx.pages.length,stage)});for(const file of fallback)files.push({...file,filename:exportFilename(ctx,pageFilename(ctx.title,'png',index+1,ctx.pages.length,ctx.document.pages.length),'png',size,index)});continue;
+   }
+   ctx.signal.throwIfAborted();const id=crypto.randomUUID();let cancellation=Promise.resolve(),cancelError:Error|undefined;const cancel=()=>{cancellation=bridge.request('design-cancel',{id}).catch((error:Error)=>{cancelError=error;});};ctx.signal.addEventListener('abort',cancel,{once:true});
+   try{
+    ctx.onProgress(files.length/ctx.pages.length,'rendering');const result=await bridge.request('design-raster',{id,scene});ctx.signal.throwIfAborted();const bytes=Uint8Array.from(atob(result.base64),(c:string)=>c.charCodeAt(0));files.push({blob:new Blob([bytes],{type:result.mime}),filename:exportFilename(ctx,pageFilename(ctx.title,'png',index+1,ctx.pages.length,ctx.document.pages.length),'png',size,index)});ctx.onProgress(files.length/ctx.pages.length);
+   }catch(error){if(ctx.signal.aborted)throw new DOMException('Design PNG export canceled. Your design remains open.','AbortError');throw error;}finally{ctx.signal.removeEventListener('abort',cancel);await cancellation;try{await bridge.request('design-cancel',{id});cancelError=undefined;}catch(error){cancelError=error as Error;}if(cancelError)throw Error('Design export cleanup needs recovery. Keep Canvas open and retry PNG export: '+cancelError.message);}
+  }
+  return files;
+ }});
+}

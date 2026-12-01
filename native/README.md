@@ -311,3 +311,19 @@ CANVAS_NATIVE_ENGINE=/path/to/canvas-engine node --test test/native/masks.test.c
 The focused renderer/adapter preflight accepts `CANVAS_UI_MASKS_ONLY=1`.
 Channel viewing/painting, vector masks, additional mask tool variants and
 Select and Mask output/decontamination workflows still require integration.
+
+Design PNG uses DesignRaster through the existing scoped desktop adapter.
+It captures retained Photo sources, stages only export-owned checkpoints and
+fonts, composes a bounded float page in its own bundled worker, and returns a
+profiled PNG to the existing file-delivery workflow. Temporary history records,
+worker processes and job files are removed after completion; a cleanup failure
+keeps the job tracked for a retry. Source captures restore the main worker's
+previous active document. The same implementation serves standalone and installed
+Solutions. See docs/capabilities.md for connected content, explicit precision
+fallbacks and the unfinished unified-compositor requirements.
+
+The Photo font registrar accepts bounded TTF/OTF and WOFF/WOFF2 data. Its WOFF
+decoder is the same pinned wuff version used by print. Expanded byte counts and
+private export aliases let design export enforce aggregate font capacity and
+exact face selection without altering global Photo fonts. Root licensing is
+unchanged; licenses/native includes the updated dependency notices.

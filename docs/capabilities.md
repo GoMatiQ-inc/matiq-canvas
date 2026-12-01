@@ -150,3 +150,35 @@ UI, arbitrary channel counts, broad third-party PSD interoperability or final re
 Brush-option persistence compares image changes before awaiting the local save, so a delayed settings write does not resume a full-image comparison during a later stroke. A controlled renderer regression releases that saved-setting request during an alpha gesture and checks that no complete-image serialization occurs.
 
 New saved/imported alpha strokes retain explicit scalar color semantics: a mid-gray swatch paints mid-gray coverage at 8/16/float working depth without RGB gamma conversion. Older strokes without that marker keep their previous replay interpretation. Native/PSD regressions cover both paths; this does not change image-color painting.
+
+Native design PNG now connects the design export registry to a linear-float CPU
+scene in an isolated instance of the bundled Photo worker. Retained Photo graphs
+replay from their native sources, including masks and HDR samples, before their
+checkpoint is placed into the design; the displayed PNG is not the processing
+source. Solid backgrounds, connected vector geometry, ordinary positioned text
+and the connected blend modes share that scene. Matrix placement, transparent
+output, export scaling and saved-design reopening have renderer regressions.
+The normal/multiply/screen/overlay/darken/lighten/difference/exclusion source-over
+cases are compared with independent float64 formulas. This is scoped evidence,
+not full blend/color/typography or compositor qualification.
+
+Design text registers the exact selected local font bytes under private per-face
+aliases. The existing qualified WOFF decoder used by print is now also in the
+Photo worker. Input and expanded-font limits are enforced; fonts remain internal
+to the export worker and cannot shadow active Photo faces. Source preparation
+restores other native documents and active selection. Cancellation stops only the
+export worker; failed cleanup keeps its job busy and retains its owned files
+until Cancel or retrying PNG export finishes cleanup. Setup remains enforced in
+both forms, while cleanup remains available after reopening setup.
+
+Unsupported native page content keeps its existing design functionality during
+this migration: Download reports a precision limitation and uses the existing
+preview renderer for that page. Calls without a place to show that warning fail
+visibly. Native processing or file failures never trigger that fallback. Current
+limits include gradient/pattern/image backgrounds, clipping/effects, isolated
+group opacity/blending, rich/bidirectional/curved text and other unconnected
+properties, palette/optimizer options, and pages above the native size/source
+bounds. The design editing display and other raster export paths still use
+Fabric. This PNG slice does not complete the unified design compositor, native
+view/GPU/per-node cache/mipmaps, all format paths, large-file performance or the
+remaining release requirements. These remain requirements of the approved brief.

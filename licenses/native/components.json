@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "target": "x86_64-unknown-linux-gnu",
-  "cargoLockSha256": "45a97229398ac51f70f6437e578cc107fb1647d7879fd6b8f432d590d188f0f7",
+  "cargoLockSha256": "60775469f0dfb743939c6ce6c8d345e960ff143b8b4d8e22ba9818c5861a4896",
   "scope": "Cargo dependency closure from the explicitly filtered metadata; target qualification is separate",
   "components": [
     {
@@ -27,6 +27,18 @@
     {
       "name": "alloc-no-stdlib",
       "version": "2.0.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "license": "BSD-3-Clause",
+      "texts": [
+        {
+          "name": "LICENSE",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+        }
+      ]
+    },
+    {
+      "name": "alloc-no-stdlib",
+      "version": "3.0.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "license": "BSD-3-Clause",
       "texts": [
@@ -332,6 +344,18 @@
     {
       "name": "brotli-decompressor",
       "version": "5.0.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "license": "BSD-3-Clause/MIT",
+      "texts": [
+        {
+          "name": "LICENSE",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+        }
+      ]
+    },
+    {
+      "name": "brotli-decompressor",
+      "version": "6.4.1",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "license": "BSD-3-Clause/MIT",
       "texts": [
@@ -5273,6 +5297,19 @@
         {
           "name": "LICENSE",
           "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      ]
+    },
+    {
+      "name": "wuff",
+      "version": "0.2.10",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "license": "MIT",
+      "texts": [
+        {
+          "name": "LICENSE",
+          "sha256": "4b373ba4395e35d44ba1f41202c179b57ca3c5ba5e4a1aaafa1547aede7e1eb7",
+          "source": "https://raw.githubusercontent.com/nicoburns/wuff/0bb77cb3448100b8f560abf796014c8b85d75e23/LICENSE"
         }
       ]
     },

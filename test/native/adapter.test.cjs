@@ -21,6 +21,9 @@ for(const mode of ['standalone','hosted']){
   assert.equal((await instance.status()).busy,false);assert.deepEqual(await fs.readdir(path.join(root,'canvas','photo','history')).catch(error=>{if(error.code==='ENOENT')return [];throw error;}),[]);await complete(request);
  }));
 
+ test(mode+': native design PNG remains gated after setup is dismissed or reopened',{timeout:30000},()=>fixture(mode,async({instance,request})=>{
+  const input={id:require('node:crypto').randomUUID(),scene:{width:16,height:16,background:'#000000',objects:[],fonts:[]}};await assert.rejects(request('design-raster',input),/Complete setup/);assert.deepEqual(await request('design-cancel'),{canceled:false});await complete(request);const result=await request('design-raster',input);assert.equal(result.compositor,'linear-f32');assert.equal((await instance.status()).busy,false);await request('setup',{command:'reopen'});await assert.rejects(request('design-raster',input),/Complete setup/);assert.deepEqual(await request('design-cancel'),{canceled:false});
+ }));
  test(mode+': PDF/X requires an explicit print-profile choice',{timeout:30000},()=>fixture(mode,async({request})=>{await complete(request);await assert.rejects(request('print',{id:'not-started',input:{standard:'pdfx4'}}),/Choose Coated FOGRA39/);}));
 
  test(mode+': renderer startup failure stops the prerequisite worker',{timeout:30000},()=>fixture(mode,async({request,host,restart})=>{await complete(request);host.view.webContents.loadFile=async()=>{throw Error('Synthetic renderer load failure');};await assert.rejects(restart(binary),/Synthetic renderer load failure/);}));
