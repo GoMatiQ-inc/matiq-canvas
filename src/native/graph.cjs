@@ -3,13 +3,16 @@ const {writeAtomicFile}=require('./atomic-file.cjs');
 const {nativeAdjustment}=require('./adjustments.cjs');
 const {nativeStroke,number}=require('./paint.cjs');
 const {nativeFilter}=require('./smart.cjs');
+const {nativeVector}=require('./vectors.cjs');
+const {nativeColor}=require('./color.cjs');
 const {nativeLayers}=require('./files.cjs');
 function workingDepth(graph){const settings=(graph.operations||[]).filter(o=>o.enabled!==false&&o.label==='Image color and depth').at(-1)?.settings;if(!settings)return 32;if(settings.model!=='RGB'||settings.profile!=='sRGB'||settings.proof)throw Error('This native workflow supports RGB with sRGB and no soft proof. Preserve the other requested color settings for later qualification.');const depth={'8-bit':8,'16-bit':16,'32-bit float':32}[settings.depth];if(!depth)throw Error('Choose an explicit native image bit depth.');return depth;}
 function validateGraph(graph){
  if(!graph||typeof graph.source!=='string'||!/^data:image\/(png|jpeg|webp);base64,/.test(graph.source))throw Error('Choose an embedded PNG, JPEG or WebP image for the current native workflow.');
  if(graph.source.length>56*1024*1024)throw Error('Use an original image under 40 MiB for this native design workflow.');
  if(graph.cutout)throw Error('A simulated cutout cannot be used as a native mask. Run a qualified local selection model or paint an image mask.');
- if(graph.vectorLayers?.length)throw Error('Native vector-layer Apply still needs integration; keep those layers retained.');
+ if((graph.vectorLayers?.length||0)>128)throw Error('Use at most 128 vector layers per linked image.');
+ for(const layer of graph.vectorLayers||[])nativeVector(layer);
  if((graph.pixelLayers?.length||0)>128)throw Error('Use at most 128 native pixel layers per linked image.');
  for(const stroke of graph.strokes||[])nativeStroke(stroke);
  for(const layer of graph.pixelLayers||[]){number(layer.opacity,100,0,100,'pixel layer opacity');for(const stroke of layer.strokes||[])nativeStroke(stroke);}
@@ -54,12 +57,13 @@ class GraphRenderer{
     await execute('select.loadSelection',{channel:'transparency',layer:placed.layer});selectionActive=true;await execute('layer.delete',{layer:placed.layer});await execute('layer.select',{layer});
    };
    const paintMask=async(layer,strokes)=>{if(!strokes?.length)return;await execute('layer.select',{layer});if(!(await this.engine.request('doc.inspect')).layers.flatMap(l=>nativeLayers([l])).find(l=>l.id===layer)?.hasMask)await execute('layer.layerMask.revealAll',{layer});for(const stroke of strokes){await selection(stroke.selectionSource,layer);const settings=stroke.settings||{};await execute('paint.stroke',{target:'mask',points:stroke.points.map(p=>settings.pressure?[p.x,p.y,p.pressure??1,p.tiltX||0,p.tiltY||0]:[p.x,p.y]),size:stroke.size||24,hardness:(settings.hardness??100)/100,opacity:(stroke.opacity??100)/100,flow:(settings.flow??100)/100,spacing:(settings.spacing??20)/100,color:'#000000',seed:0});}await clearSelection();};
-   const paintPixels=async(layer,strokes)=>{await execute('layer.select',{layer});for(const stroke of strokes||[]){const target=stroke.nativeLayer??layer;if(stroke.nativeLayer!==undefined&&(!imported||!nativeLayers(imported.layers).some(l=>l.id===target)))throw Error('Choose a retained imported layer for this stroke.');await execute('layer.select',{layer:target});await selection(stroke.selectionSource,target);const operation=nativeStroke(stroke);await execute('tools.setColors',{foreground:stroke.color||'#243d2d'});await execute(operation.command,operation.params);}await clearSelection();};
+   const paintPixels=async(layer,strokes)=>{await execute('layer.select',{layer});for(const stroke of strokes||[]){const target=stroke.nativeLayer??layer;if(stroke.nativeLayer!==undefined&&(!imported||!nativeLayers(imported.layers).some(l=>l.id===target)))throw Error('Choose a retained imported layer for this stroke.');await execute('layer.select',{layer:target});await selection(stroke.selectionSource,target);const operation=nativeStroke(stroke,{depth});await execute('tools.setColors',{foreground:nativeColor(stroke.color||'#243d2d',depth)});await execute(operation.command,operation.params);}await clearSelection();};
    await paintPixels(baseLayer,graph.strokes);
    if(graph.maskEnabled!==false)await paintMask(baseLayer,graph.mask);
    if(graph.pixelLayers?.length)await execute('layer.select',{layer:original.layers[0].id});
    for(const pixel of graph.pixelLayers||[]){const layer=await execute('layer.new.layer',{name:pixel.name||'Paint layer',opacity:(pixel.opacity??100)/100});await paintPixels(layer.layer,pixel.strokes);await execute('layer.setProps',{layer:layer.layer,visible:pixel.visible!==false,locked:!!pixel.locked});}
    for(const adjustment of graph.adjustments||[]){if(adjustment.enabled===false)continue;const operation=nativeAdjustment(adjustment),layer=await execute(operation.command,operation.params);await paintMask(layer.layer,adjustment.mask);}
+   for(const vector of graph.vectorLayers||[]){const operation=nativeVector(vector,{depth}),created=await execute('shape.create',operation.params);await execute('shape.edit',{layer:created.layer,transform:operation.transform});await execute('layer.setProps',{layer:created.layer,opacity:operation.opacity,visible:operation.visible,locked:operation.locked});}
    let smartLayer,smartLayerMasked=false;
    for(const operation of graph.operations||[]){
     if(operation.enabled===false||operation.label==='Image color and depth')continue;const filter=nativeFilter(operation);

@@ -1,11 +1,12 @@
+const {nativeColor}=require('./color.cjs');
 function number(value,fallback,min,max,label){const v=value??fallback;if(!Number.isFinite(v)||v<min||v>max)throw Error('Use '+label+' between '+min+' and '+max+'.');return v;}
-function nativeStroke(stroke){
+function nativeStroke(stroke,{depth=32}={}){
  const s=stroke.settings||{},b=stroke.brush||{},tool=stroke.variant||stroke.tool||'brush';
  const n=(key,fallback,min,max)=>number(s[key],fallback,min,max,key),pct=(key,fallback=0)=>n(key,fallback,0,100)/100;
  if(!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.length>10000)throw Error('Keep each native stroke between one and ten thousand points.');
  const curve={linear:[[0,0],[1,1]],soft:[[0,0],[.5,.75],[1,1]],firm:[[0,0],[.5,.25],[1,1]]}[b.pressure||'linear'];if(!curve)throw Error('Choose a supported brush pressure response.');
  const points=stroke.points.map(p=>[number(p.x,undefined,-100000,100000,'stroke X'),number(p.y,undefined,-100000,100000,'stroke Y'),s.pressure?number(p.pressure,1,0,1,'pen pressure'):1,number(p.tiltX,0,-90,90,'pen tilt'),number(p.tiltY,0,-90,90,'pen tilt'),number(p.rotation,0,0,360,'pen rotation'),number(p.timeMs,0,0,1e12,'stroke time')]);
- const size=number(stroke.size,s.size??24,.5,2000,'brush size'),opacity=number(stroke.opacity,s.opacity??100,0,100,'stroke opacity')/100,color=stroke.color||'#243d2d';if(!/^#[a-f0-9]{6}$/i.test(color))throw Error('Choose a six-digit native brush color.');
+ const size=number(stroke.size,s.size??24,.5,2000,'brush size'),opacity=number(stroke.opacity,s.opacity??100,0,100,'stroke opacity')/100,color=nativeColor(stroke.color||'#243d2d',depth);
  const jitter=key=>number(b[key],0,0,100,key)/100,dynamic=(key,control='off')=>({jitter:jitter(key),control,curve});
  if(b.Texture||b['Dual brush']||!['Soft round','Hard round','Pencil'].includes(b.preset||'Soft round'))throw Error('This textured/dual brush preset needs native tip qualification. Choose Soft round, Hard round or Pencil; the requested preset remains retained.');
  const tip=s.tip||'round';if(!['round','square'].includes(tip))throw Error('Import and qualify the textured brush tip before native Apply.');

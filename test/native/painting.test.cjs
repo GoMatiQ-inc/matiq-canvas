@@ -42,3 +42,24 @@ test('Model coverage survives native checkpointing and filter masks do not leak 
  const noise={label:'Add noise',settings:{amount:20,distribution:'uniform',monochromatic:true}};
  const result=await renderer.render({id:'masked-filter-stack',graph:{source,strokes:[stroke()],operations:[{label:'Average',settings:{useSelection:true},selection:{source:mask}},noise]}}),reference=await renderer.render({id:'filter-reference',graph:{source,strokes:[stroke()],operations:[noise]}});pixel(result,50,24).forEach((value,i)=>assert(Math.abs(value-pixel(reference,50,24)[i])<=1,'A previous filter mask must not mask the following global filter.'));
 }));
+
+test('Editable native vector shapes and paths retain geometry, pixels and exact checkpoints',{timeout:30000},()=>fixture(async({renderer,source,engine,store})=>{
+ const rectangle={type:'shape',shape:'rect',name:'Editable rectangle',x:8,y:8,w:24,h:16,fill:'#ff0000',opacity:100};
+ const graph={source,vectorLayers:[rectangle]},result=await renderer.render({id:'vector-rectangle',graph});assert.deepEqual(pixel(result,16,16),[255,0,0,255]);assert.deepEqual(pixel(result,2,2),[64,128,96,255]);
+ const saved=await store.read('graphs',result.nativeProject.id);await engine.request('doc.open',{path:saved.checkpoint});const doc=await engine.request('doc.inspect'),shape=doc.layers.find(l=>l.name===rectangle.name);assert.equal(shape.kind,'Shape');const info=await engine.request('engine.execute',{command:'shape.info',params:{layer:shape.id}});assert.deepEqual(info.bounds,[8,8,24,16]);assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,result.base64);const psd=path.join(path.dirname(saved.checkpoint),'editable-shape.psd');const exported=await engine.request('doc.save',{path:psd,format:'psd'});assert.deepEqual(exported.warnings||[],[]);await engine.request('doc.close');await engine.request('doc.open',{path:psd});assert((await engine.request('doc.inspect')).layers.some(l=>l.name===rectangle.name&&l.kind==='Shape'));await engine.request('doc.close');
+ const colored=await renderer.render({id:'vector-color',graph:{source,vectorLayers:[{...rectangle,fill:'#225588'}]}});assert.deepEqual(pixel(colored,16,16),[34,85,136,255]);
+ const hidden=await renderer.render({id:'hidden-vector',graph:{source,vectorLayers:[{...rectangle,visible:false}]}});assert.deepEqual(pixel(hidden,16,16),[64,128,96,255]);
+ const rotated=await renderer.render({id:'rotated-vector',graph:{source,vectorLayers:[{...rectangle,rotation:90}]}});assert.deepEqual(pixel(rotated,20,6),[255,0,0,255]);assert.deepEqual(pixel(rotated,9,9),[64,128,96,255]);
+ for(const shape of ['ellipse','triangle','polygon','star','customShape','line','roundedRect']){const out=await renderer.render({id:'vector-'+shape,graph:{source,vectorLayers:[{...rectangle,shape,radius:2}]}});assert.notEqual(out.base64,hidden.base64,shape+' must render native pixels.');}
+ const bezierPath={type:'path',name:'Editable curve',x:0,y:0,w:64,h:48,points:[{x:4,y:24},{x:20,y:4},{x:40,y:44},{x:60,y:24}],curved:true,stroke:'#ff0000',strokeWidth:4};
+ const curved=await renderer.render({id:'vector-curve',graph:{source,vectorLayers:[bezierPath]}});assert.notEqual(curved.base64,hidden.base64);assert.deepEqual(graph.vectorLayers,[rectangle]);
+ const filtered=await renderer.render({id:'filtered-vector',graph:{source,vectorLayers:[rectangle],operations:[{label:'Gaussian blur',settings:{radius:3}}]}});assert.notEqual(filtered.base64,result.base64);
+}));
+
+test('Native painting and vector colors match sRGB at every supported working depth',{timeout:30000},()=>fixture(async({renderer,source})=>{
+ for(const depth of [8,16,32]){const operations=[{label:'Image color and depth',settings:{model:'RGB',profile:'sRGB',depth:depth===32?'32-bit float':depth+'-bit'}}];
+  const paint=await renderer.render({id:'paint-color-'+depth,graph:{source,operations,strokes:[stroke('pencil',{color:'#225588'})]}});
+  const vector=await renderer.render({id:'shape-color-'+depth,graph:{source,operations,vectorLayers:[{type:'shape',shape:'rect',x:24,y:16,w:16,h:16,fill:'#225588'}]}});
+  for(const [kind,result] of [['paint',paint],['vector',vector]])pixel(result).forEach((v,i)=>assert(Math.abs(v-[34,85,136,255][i])<=1,kind+' '+depth+'-bit color channel '+i+' was '+v));
+ }
+}));
