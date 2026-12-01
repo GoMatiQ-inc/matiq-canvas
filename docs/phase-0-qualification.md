@@ -1,15 +1,15 @@
-> Milestone update: the owner clarified that the original prompt authorizes prototype delivery without a separate Phase 0 approval. That clarification supersedes the research-only stop and proposed approval controls below. The renderer prototype is now the review milestone; production still requires explicit approval of both working previews. Historical research and limitations remain for context.
+> Current milestone: the R9 prototype is explicitly approved and production work is authorized. Native development and both Linux desktop shells have passing scoped evidence. Exact release artifacts, complete independent oracles and target installation remain release gates. The original gate definitions below retain their qualification requirements.
 
 # Canvas — qualification and delivery gates
 
-Status: no Canvas implementation, prototype, engine benchmark, native installer, model inference or interoperability qualification has run. This document defines evidence needed to claim each milestone.
+Status: production implementation and qualification in progress. Scoped results do not establish feature completeness or qualify a release. This document defines the evidence required for those claims.
 
 ## Gate order
 
-1. Phase 0: owner reviews the evidence, architecture, proposed defaults and disclosed gaps. Stop before app code.
-2. Prototype: use the actual tool renderer and SDK 0.1.7 shared standalone/hosted shell with simulated native operations. Source and bridge stay here; register metadata in the existing Solutions prototype. Review mandatory setup in both forms, dismissal/resume, denied folder access, skipped optional models, safe restart, unified settings, nested image layers, resize and export states. Deliver working previews through the existing private review service. No production operation is implied by a simulated result.
+1. Phase 0 discovery: completed as historical research; superseded by explicit R9 prototype approval and production authorization.
+2. Prototype: use the actual tool renderer and qualified SDK 0.1.9 shared standalone/hosted shell with simulated native operations. Source and bridge stay here; register metadata in the existing Solutions prototype. Review mandatory setup in both forms, dismissal/resume, denied folder access, skipped optional models, safe restart, unified settings, nested image layers, resize and export states. Deliver working previews through the existing private review service. No production operation is implied by a simulated result.
 3. Explicit design approval: require the owner's instruction approving both previews. Comments, form defaults, Phase 0 acceptance and passing tests do not constitute design approval. SDK prototype approve/check records must match the exact reviewed sources and shell. Changes invalidate the applicable approval.
-4. One production vertical slice: template → replace local photo → explicitly installed local background-selection model → adjustment with painted mask → editable brand headline → auto-layout story variant → PNG and independently qualified print PDF/X-4. Include durable save/reopen, undo, setup enforcement, cancellation and safe quit. Do not start other editing workflows until this passes its oracles.
+4. One production vertical slice: template → replace local photo → explicitly installed local background-selection model → adjustment with painted mask → editable brand headline → auto-layout story variant → PNG and independently qualified print PDF/X-4. Include durable save/reopen, undo, setup enforcement, cancellation and safe quit. The owner authorized continued editing, native and print integration while remaining independent oracles are resolved; those unresolved oracles still block their release claims.
 5. Remaining v1 capabilities: prioritize with the research ledger, one complete capability at a time, each with its own importer/render/round-trip/performance gates.
 6. Release: qualify exact standalone and suite artifacts on each claimed target, then publish immutable artifacts and marketplace metadata. Install and verify on the owner-agreed target. No target selection or native installation has happened in Phase 0.
 

@@ -3,42 +3,46 @@ use photocraft_doc::{LayerContent, LayerId};
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
 
+pub fn load(engine: &mut Headless, root: &Path, name: &str, target_doc: &photocraft_doc::Document) -> Result<Arc<photocraft_doc::Document>, String> {
+    let current = engine.session.active_index().ok_or("Keep the destination image open.")?;
+    let file = Path::new(name).canonicalize().map_err(|e| e.to_string())?;
+    let allowed = root.canonicalize().map_err(|e| e.to_string())?;
+    if !file.starts_with(allowed) || file.extension().and_then(|e| e.to_str()) != Some("pcraft") {
+        return Err("Use a retained native history checkpoint inside the tool data directory.".into());
+    }
+    let opened = engine.open(&file).map_err(|e| e.to_string())?;
+    let index = engine.session.active_index().ok_or("The history checkpoint did not open.")?;
+    let result = if opened["warnings"].as_array().is_some_and(|w| !w.is_empty()) {
+        Err("The history checkpoint reported import warnings; preserve it and choose another source.".to_string())
+    } else { (|| {
+        let doc = &engine.session.active().ok_or("The history checkpoint is unavailable.")?.doc;
+        if doc.size != target_doc.size || doc.mode != target_doc.mode || doc.icc_profile != target_doc.icc_profile {
+            return Err("The history source has a different canvas size or color space; capture a new source.".to_string());
+        }
+        if doc.depth != target_doc.depth {
+            let command = match target_doc.depth {
+                photocraft_doc::SampleType::U8 => "image.mode.bits8",
+                photocraft_doc::SampleType::U16 => "image.mode.bits16",
+                photocraft_doc::SampleType::F32 => "image.mode.bits32",
+            };
+            engine.session.execute(command, json!({})).map_err(|e| e.to_string())?;
+        }
+        engine.session.active().map(|s| s.doc.clone()).ok_or("The converted history source is unavailable.".to_string())
+    })() };
+    engine.close(Some(index)).map_err(|e| e.to_string())?;
+    if !engine.session.set_active(current) { return Err("The target image changed while opening its history source.".into()); }
+    result
+}
+
 /// Bind retained native pixels to the replay's target ID without quantizing a history source.
 pub fn bind(engine: &mut Headless, root: &Path, params: &Value) -> Result<Value, String> {
     let target = LayerId(params["targetLayer"].as_u64().ok_or("Choose the current history-brush target.")?);
     let source_layer = LayerId(params["sourceLayer"].as_u64().ok_or("Choose a layer retained by this history source.")?);
-    let current = engine.session.active_index().ok_or("Open an image before choosing a history source.")?;
     let target_doc = engine.session.active().ok_or("Keep the target image open.")?.doc.clone();
     if target_doc.layer(target).and_then(|l| l.surface()).is_none() { return Err("Choose a pixel layer before painting from history.".into()); }
     let source_doc = match (params["path"].as_str(), params["snapshot"].as_u64()) {
         (Some(name), None) => {
-            let file = Path::new(name).canonicalize().map_err(|e| e.to_string())?;
-            let allowed = root.canonicalize().map_err(|e| e.to_string())?;
-            if !file.starts_with(allowed) || file.extension().and_then(|e| e.to_str()) != Some("pcraft") {
-                return Err("Use a retained native history checkpoint inside the tool data directory.".into());
-            }
-            let opened = engine.open(&file).map_err(|e| e.to_string())?;
-            let index = engine.session.active_index().ok_or("The history checkpoint did not open.")?;
-            let result = if opened["warnings"].as_array().is_some_and(|w| !w.is_empty()) {
-                Err("The history checkpoint reported import warnings; preserve it and choose another source.".to_string())
-            } else { (|| {
-                let doc = &engine.session.active().ok_or("The history checkpoint is unavailable.")?.doc;
-                if doc.size != target_doc.size || doc.mode != target_doc.mode || doc.icc_profile != target_doc.icc_profile {
-                    return Err("The history source has a different canvas size or color space; capture a new source.".to_string());
-                }
-                if doc.depth != target_doc.depth {
-                    let command = match target_doc.depth {
-                        photocraft_doc::SampleType::U8 => "image.mode.bits8",
-                        photocraft_doc::SampleType::U16 => "image.mode.bits16",
-                        photocraft_doc::SampleType::F32 => "image.mode.bits32",
-                    };
-                    engine.session.execute(command, json!({})).map_err(|e| e.to_string())?;
-                }
-                engine.session.active().map(|s| s.doc.clone()).ok_or("The converted history source is unavailable.".to_string())
-            })() };
-            engine.close(Some(index)).map_err(|e| e.to_string())?;
-            if !engine.session.set_active(current) { return Err("The target image changed while opening its history source.".into()); }
-            result?
+            load(engine, root, name, &target_doc)?
         },
         (None, Some(id)) => engine.session.active().and_then(|s| s.snapshots.iter().find(|h| h.id == id)).map(|s| s.doc.clone())
             .ok_or("The original history source is unavailable; reopen the image.")?,

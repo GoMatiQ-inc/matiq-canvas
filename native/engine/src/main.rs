@@ -4,6 +4,7 @@ mod preview;
 mod fonts;
 mod patterns;
 mod history;
+mod retouch;
 use photocraft_automation::{AuthorizedWorkspace, Headless, budgets, rpc, security};
 use serde_json::{Value, json};
 use std::{env, io::{self, Write}, path::Path, sync::Mutex};
@@ -29,10 +30,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             security::LineRead::Line => {},
         }
         let request: Option<Value> = serde_json::from_str(&line).ok();
-        let response = if request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.render") || request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.registerFont") || request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.layerStates") || request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.pattern") || request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.historySource") {
+        let response = if request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.render") || request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.registerFont") || request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.layerStates") || request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.pattern") || request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.historySource") || request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.retouchStroke") {
             let request = request.as_ref().ok_or("Missing native request.")?;
             let result = engine.lock().map_err(|_| "Native document lock failed; recover the checkpoint.")
-                .map_err(str::to_string).and_then(|mut engine| if request["method"] == "canvas.historySource" { history::bind(&mut engine, root, &request["params"]) } else if request["method"] == "canvas.pattern" { patterns::prepare(&mut engine, &request["params"]) } else if request["method"] == "canvas.registerFont" { fonts::register(root, &request["params"]) } else if request["method"] == "canvas.layerStates" { preview::layer_states(&engine) } else { preview::render(&engine, &request["params"]) });
+                .map_err(str::to_string).and_then(|mut engine| if request["method"] == "canvas.retouchStroke" { retouch::paint(&mut engine, root, &request["params"]) } else if request["method"] == "canvas.historySource" { history::bind(&mut engine, root, &request["params"]) } else if request["method"] == "canvas.pattern" { patterns::prepare(&mut engine, &request["params"]) } else if request["method"] == "canvas.registerFont" { fonts::register(root, &request["params"]) } else if request["method"] == "canvas.layerStates" { preview::layer_states(&engine) } else { preview::render(&engine, &request["params"]) });
             match result { Ok(result) => json!({"id":request["id"],"ok":true,"result":result}), Err(error) => json!({"id":request["id"],"ok":false,"error":error}) }
         } else { rpc::respond(&engine, &line) };
         budgets::write_reply(&mut output, &response)?; output.flush()?;
