@@ -33,7 +33,7 @@ Geometric Photo selections now use native rectangular/elliptical marquee and las
 
 Quick, Object and Magnetic selection now request native coverage from the replayed edited image without a required model. Quick uses brush points, size, edge enhancement and selected-pixel-layer or visible-composite sampling. Object uses a native point/rectangle heuristic; Magnetic uses fastening points, detection width, contrast, feather and edge antialiasing on the visible scene. Selection settings and source/target identity freeze at gesture start; missed heuristics preserve prior coverage. Cropped results return in original coordinates, combine against retained soft masks, and clip subsequent painting. Native smart selections retain raster coverage rather than pretending to expose an editable traced outline. Detection accuracy depends on image contrast and parameters; the retained colored synthetic Magnetic case misses its initial area criterion at default width, while a narrower width passes. Broader real-photo accuracy and interactive tracing remain unqualified. Optional SAM subject selection remains separate.
 
-Selection Inverse/Expand/Contract/Feather/Smooth/Border now modify retained native coverage, with operation-specific bounds, crop clipping, safe dialog cancellation and retryable validation. Magic Wand, Color Range, Grow/Similar and native Subject/Sky heuristics sample the edited native scene or explicit current pixel layer without a required model. Color Range refines the active mask, permits Add to extend it, and preserves a deliberately empty result; missed heuristics preserve the prior mask. Picker samples convert from sRGB into the active 8/16/float working representation before Lab comparison. Optional image-point sampling uses the edited native scene at full precision, including after curves and exposure, instead of matching an original or rounded preview color. Selection changes stay out of the image-filter stack, retain undo/reopening and clip subsequent native painting. Component-channel painting, editable vector/path masks and additional mask tools, live Magnetic tracing/frequency and broader quality/precision gates remain unfinished. Select and Mask outputs and raster layer masks on vector layers are connected below.
+Selection Inverse/Expand/Contract/Feather/Smooth/Border now modify retained native coverage, with operation-specific bounds, crop clipping, safe dialog cancellation and retryable validation. Magic Wand, Color Range, Grow/Similar and native Subject/Sky heuristics sample the edited native scene or explicit current pixel layer without a required model. Color Range refines the active mask, permits Add to extend it, and preserves a deliberately empty result; missed heuristics preserve the prior mask. Picker samples convert from sRGB into the active 8/16/float working representation before Lab comparison. Optional image-point sampling uses the edited native scene at full precision, including after curves and exposure, instead of matching an original or rounded preview color. Selection changes stay out of the image-filter stack, retain undo/reopening and clip subsequent native painting. Complete component-tool coverage, editable vector/path masks and additional mask tools, live Magnetic tracing/frequency and broader quality/precision gates remain unfinished. Select and Mask outputs and raster layer masks on vector layers are connected below.
 
 The first end-to-end workflow remains template → photo replacement → explicitly installed local background-removal model → masked adjustment → brand text → story reflow → PNG and independently validated print PDF/X-4. The owner authorized continued work through remaining functionality while unresolved oracles are addressed; that sequencing does not waive any release gate.
 
@@ -45,8 +45,8 @@ not reopen Channels or replace a newer dialog when persistence completes.
 Soft coverage, explicitly empty channels, crop, 8/16/float working depths,
 filtered/masked scenes and preservation of imported channels are tested.
 Imported channels with conflicting names are preserved and additions fail visibly.
-This does not yet connect imported-channel controls, channel viewing, component
-painting, alpha-channel brush editing or Select and Mask output targets.
+Imported-channel controls and alpha-channel brush editing remain unfinished.
+Component viewing/painting and Select and Mask output targets are connected below.
 
 Explicit layer-mask editing now connects Brush/Pencil/Eraser for original,
 created pixel, adjustment and imported layers. Pixel masks preserve their
@@ -98,3 +98,19 @@ New-document outputs create separate local design projects. Existing workflow si
 selection-precision, approximate gesture rendering, wider hierarchy and full
 interoperability/qualification limits still apply. This is connected functionality,
 not a claim of complete Photoshop parity or final release qualification.
+
+RGB component painting connects Red, Green and Blue to native Brush, Pencil and
+Eraser operations. A stroke retains its component, coverage, layer and brush options.
+Prepared native output is checked before the live graph commits; cancellation and
+changed targets preserve the earlier graph. Color-component edits keep the other
+components and image alpha unchanged. The component Eraser paints the retained
+white background swatch. Layer-mask painting keeps its separate mask target.
+Other component tools, transforms and color-sampling selections remain unfinished;
+select RGB composite for their existing whole-image workflows.
+
+Grayscale component views are display-only and do not replace native saved or
+exported RGB pixels. The selected view persists with the local Photo document.
+Component stroke metadata survives native checkpoints, undo/reload, Photo Apply,
+PSD export and portable project restoration. This does not qualify full component
+tool coverage, alpha-channel editing, imported channel management or wider HDR and
+color interoperability.

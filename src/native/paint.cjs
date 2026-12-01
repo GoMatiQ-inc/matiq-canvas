@@ -1,3 +1,4 @@
+const {componentIndex}=require('../photo-channels.mjs');
 const {blendModes}=require('../photo-tools.mjs');
 const {nativeColor}=require('./color.cjs');
 function number(value,fallback,min,max,label){const v=value??fallback;if(!Number.isFinite(v)||v<min||v>max)throw Error('Use '+label+' between '+min+' and '+max+'.');return v;}
@@ -6,7 +7,12 @@ function bucketSettings(s={}){
  const contents=s.contents??'foreground',mode=s.mode??'normal',pattern={checker:'Checkerboard',stripes:'Diagonal Lines',dots:'Dots'}[s.pattern??'checker'];if(!['foreground','pattern'].includes(contents)||typeof pattern!=='string')throw Error('Choose a listed foreground or pattern fill.');if(![...blendModes,'clear'].includes(mode))throw Error('Choose a listed bucket blend mode.');
  return {contents,pattern,mode,opacity:n('opacity',100,1,100),scale:n('scale',100,1,1000),angle:n('angle',0,-180,180),tolerance:n('tolerance',32,0,255),contiguous:flag('contiguous',true),antiAlias:flag('antiAlias',true),sampleAllLayers:flag('sampleAll',false),feather:n('feather',0,0,250)};
 }
-function nativeStroke(stroke,{depth=32}={}){
+function nativeStroke(stroke,options={}){
+ const component=componentIndex(stroke.component),tool=stroke.variant||stroke.tool||'brush';
+ if(component!==null&&!['brush','pencil','erase'].includes(tool))throw Error('Use Brush, Pencil or Eraser for component painting. Select RGB composite before using this tool.');
+ const operation=pixelStroke(stroke,options);if(component!==null)operation.params.target={color:component};return operation;
+}
+function pixelStroke(stroke,{depth=32}={}){
  if(stroke.target!==undefined&&stroke.target!=='pixels')throw Error('Restore this pixel stroke on its pixel target; put mask strokes in their layer mask history.');
  const s=stroke.settings||{},b=stroke.brush||{},tool=stroke.variant||stroke.tool||'brush';
  const n=(key,fallback,min,max)=>number(s[key],fallback,min,max,key),pct=(key,fallback=0)=>n(key,fallback,0,100)/100;
@@ -76,6 +82,7 @@ function nativeStroke(stroke,{depth=32}={}){
  return {command:'paint.'+command,params:retouch};
 }
 function nativeMaskStroke(stroke){
+ if(stroke?.component!==undefined)throw Error('Paint layer masks with their mask target; color components apply to pixels.');
  if(!stroke||!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.length>10000||stroke.points.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw Error('Retain between one and ten thousand finite mask stroke points.');
  if(stroke.target!==undefined&&stroke.target!=='mask')throw Error('Restore a mask stroke with its retained mask target.');
  if(stroke.target==='mask'){
