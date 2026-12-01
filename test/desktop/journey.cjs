@@ -64,7 +64,7 @@ async function complete(page){const next=()=>page.getByRole('button',{name:'Cont
     let files;
     if(format==='pdf'){
      await page.evaluate(()=>window.canvasDesign.engine().openDialog('download',{format:'pdf'}));
-     const dialog=page.getByRole('dialog',{name:'Download',exact:true});await expect(dialog).toBeVisible();await dialog.getByRole('button',{name:'Download',exact:true}).click();try{await expect(dialog).toHaveCount(0);}catch(error){throw Error('Native Download did not finish: '+await dialog.innerText(),{cause:error});}
+     const dialog=page.getByRole('dialog',{name:'Download',exact:true});await expect(dialog).toBeVisible();await expect(dialog.getByText('Made locally in Canvas: text stays selectable and graphics stay vector.',{exact:true})).toBeVisible();await expect(dialog.getByText(/Made in your browser:/)).toHaveCount(0);await dialog.getByRole('button',{name:'Download',exact:true}).click();try{await expect(dialog).toHaveCount(0);}catch(error){throw Error('Native Download did not finish: '+await dialog.innerText(),{cause:error});}
      files=(await fs.readdir(config.exports)).filter(name=>name.endsWith('.pdf')).map(filename=>({filename}));assert.equal(files.length,1);
     }else files=await page.evaluate(format=>window.canvasDesign.export(format,{bleedMm:3,cropMarks:true}),format);
     const report=proof(path.join(config.exports,files[0].filename));assert.match(report.pages[0].text,/Canvas native print café/);assert(report.pages[0].images>=1);assert(Math.abs(report.pages[0].trim[2]-report.pages[0].trim[0]-600)<0.0001);assert.equal(report.outputIntents,format==='pdfx4'?1:0);assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument())),before);

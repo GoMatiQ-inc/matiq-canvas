@@ -18,13 +18,15 @@ interface PrintSectionProps {
   unit: DocUnit
   /** Made by the print server (vector) or by the browser (300 dpi pictures); said honestly under the options. */
   server: boolean
+  local?: boolean
+  pdfx4?: boolean
   folded?: boolean
 }
 
 const PRESETS: readonly PrintPresetId[] = ['screen', 'standard', 'custom']
 
 /** Bleed, crop marks and a schematic of the result: the "Print" part of the Download dialog for PDF files. */
-export function PrintSection({ settings, onChange, sizes, unit, server, folded = false }: PrintSectionProps) {
+export function PrintSection({ settings, onChange, sizes, unit, server, local = false, pdfx4 = false, folded = false }: PrintSectionProps) {
   const inUnit = bleedInUnit(settings.bleedMm, unit)
   const bleedOn = settings.bleedMm > 0
   const bleedLabel = `${settings.bleedMm} mm`
@@ -78,9 +80,9 @@ export function PrintSection({ settings, onChange, sizes, unit, server, folded =
       </div>
       </>}
 
-      <p className={styles.note}>{server ? t.print.engineServer : t.print.engineClient}</p>
+      <p className={styles.note}>{local ? 'Made locally in Canvas: text stays selectable and graphics stay vector.' : server ? t.print.engineServer : t.print.engineClient}</p>
       <p className={styles.note} data-testid="print-colour-note">
-        {t.print.colour}
+        {local ? (pdfx4 ? 'PDF/X-4 retains managed RGB artwork and embeds the FOGRA39 CMYK output intent. Interactive links require ordinary PDF.' : 'Artwork uses managed sRGB. Choose PDF/X-4 for the configured print output intent.') : t.print.colour}
       </p>
     </fieldset>
   )

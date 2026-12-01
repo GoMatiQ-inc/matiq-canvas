@@ -53,3 +53,10 @@ test('Explicit imported font aliases retain the chosen embedded font',{timeout:3
  const request=await input();request.fonts[0].family='Brand heading';request.fonts[0].alias=true;request.svgPages=[page('#ffffff','Brand typography').replace('font-family="Anton"','font-family="Brand heading"')];request.sizes=[request.sizes[0]];
  const result=await service.render(randomUUID(),request),file=path.join(root,'alias.pdf');await fs.writeFile(file,Buffer.from(result.base64,'base64'));assert.match(proof(file).pages[0].text,/Brand typography/);
 }));
+
+test('SDK editorial brand fonts retain selectable text through their explicit aliases',{timeout:30000},()=>fixture(async(service,root)=>{
+ for(const [family,file] of [['Source Sans 3','source-sans'],['Source Serif 4','source-serif']]){
+  const request=await input(),bytes=await fs.readFile(path.resolve(__dirname,'../../node_modules/@matiq-solutions/shell/assets/'+file+'.woff2'));request.fonts=[{family,alias:true,base64:bytes.toString('base64')}];request.svgPages=[page('#ffffff','Editorial café').replace('font-family="Anton"','font-family="'+family+'"')];request.sizes=[request.sizes[0]];
+  const result=await service.render(randomUUID(),request),output=path.join(root,file+'.pdf');await fs.writeFile(output,Buffer.from(result.base64,'base64'));assert.match(proof(output).pages[0].text,/Editorial café/);
+ }
+}));

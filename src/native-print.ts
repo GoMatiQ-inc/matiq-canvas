@@ -1,3 +1,5 @@
+import sourceSans from '../node_modules/@matiq-solutions/shell/assets/source-sans.woff2?url';
+import sourceSerif from '../node_modules/@matiq-solutions/shell/assets/source-serif.woff2?url';
 import type {EditorAdapter} from '@/types/adapter';
 import {bridge,userFonts} from './local-adapter';
 import {exportFormats} from '@/editor/engine/export/registry';
@@ -63,7 +65,7 @@ export async function configureNativePrint(adapter:EditorAdapter){
     const response=await fetch(url,{signal:input.signal});
     if(!response.ok)throw Error('The exact print font is missing: '+font.family+'. Restore it before exporting.');
     const blob=await response.blob();if(blob.size>8*1024*1024)throw Error('Each print font must be below eight MiB.');
-    fonts.push({family:font.family,weight:font.weight,style:font.style,alias:ownedFonts.some(owned=>owned.family===font.family&&owned.variants.some(variant=>variant.url===font.url)),base64:await bytesBase64(blob)});
+    fonts.push({family:font.family,weight:font.weight,style:font.style,alias:([["Source Sans 3",sourceSans],["Source Serif 4",sourceSerif]].some(([family,file])=>font.family===family&&url.href===new URL(file,location.href).href))||ownedFonts.some(owned=>owned.family===font.family&&owned.variants.some(variant=>variant.url===font.url)),base64:await bytesBase64(blob)});
    }
    input.signal?.throwIfAborted();
    input.onUploadProgress?.(1);

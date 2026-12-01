@@ -421,7 +421,7 @@ export function DownloadDialog({ props }: { props?: Record<string, unknown> } = 
               {describeSizes(chosen, doc.unit)}
             </small>
             <FoldSection value={fold} onChange={setFold} pages={chosen.length} valid={foldValid} size={size} />
-            <PrintSection settings={print} onChange={changePrint} sizes={chosen} unit={doc.unit} server={format?.server === true} folded={folded} />
+            <PrintSection settings={print} onChange={changePrint} sizes={chosen} unit={doc.unit} server={format?.server === true} local={!!editor.adapter.exportPdf} pdfx4={format?.id === 'pdfx4'} folded={folded} />
           </>
         ) : null}
 
