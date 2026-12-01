@@ -21,6 +21,8 @@ async function activate(host,options={}){
  const graphRenderer=new GraphRenderer({engine:photo,root:photoRoot,store});
  let writes=0,dirty=false,nativeDirty=false,graphDirty=false,photoTail=Promise.resolve();
  const hostName=host.window.webContents===host.view.webContents?'Canvas':'MatiQ Solutions';
+ let visible=hostName==='Canvas',navigationPending=false;
+ function refreshNavigation(){if(visible&&navigationPending){navigationPending=false;host.show();}}
  async function prerequisites(){
   await fs.mkdir(root,{recursive:true,mode:0o700});const probe=path.join(root,'.storage-check-'+randomUUID());let handle;
   try{handle=await fs.open(probe,'wx',0o600);await handle.writeFile('Canvas prerequisite check');await handle.sync();}finally{if(handle)await handle.close();await fs.rm(probe,{force:true});}
@@ -66,6 +68,7 @@ async function activate(host,options={}){
    switch(value.command){case 'state':return {...await setup.read(),steps};case 'review':return setup.review(value.id,value.value);case 'check':return setup.check(value.id,prerequisites);case 'progress':return setup.progress(value.step);case 'complete':return setup.complete();case 'reopen':return setup.reopen();default:throw Error('Choose a listed setup action.');}
   }
   await setup.assertReady();
+  if(name==='navigation-changed'){navigationPending=true;refreshNavigation();return {notified:true};}
   if(name==='load')return {library:await store.read('state','library'),draft:await store.read('state','draft'),saved:await store.read('state','saved'),modelInstalled:false};
   if(name==='library')return write(()=>store.write('state','library',value));
   if(name==='store'){
@@ -86,6 +89,6 @@ async function activate(host,options={}){
   throw Error('This native Canvas operation is not available: '+name+'. Keep the project open; no simulated success was returned.');
  });
  await host.view.webContents.loadFile(path.join(host.resourceDir,'src','index.html'));
- return {async status(){return {busy:!!writes||dirty||graphDirty||nativeDirty||photo.busy,reason:(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||dirty||graphDirty||nativeDirty||photo.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await photo.dispose();}};
+ return {onVisibility(value){visible=value;if(visible)refreshNavigation();},async status(){return {busy:!!writes||dirty||graphDirty||nativeDirty||photo.busy,reason:(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||dirty||graphDirty||nativeDirty||photo.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await photo.dispose();}};
 }
 module.exports={activate,steps,enginePath};
