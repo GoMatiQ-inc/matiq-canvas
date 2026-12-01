@@ -1,0 +1,91 @@
+const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID}=require('node:crypto');
+const {createSetup}=require('@matiq-solutions/runtime/setup.cjs');
+const {createStore}=require('./store.cjs');
+const {PhotoEngine}=require('./photo.cjs');
+const {GraphRenderer}=require('./graph.cjs');
+const {writeAtomicFile}=require('./atomic-file.cjs');
+const exists=require('node:fs').existsSync;
+const definitions=require('../setup-steps.json');
+const nativeBodies={
+ storage:'Canvas keeps projects, assets and recovery snapshots on this device. Verify writable storage and the native CPU engine. {app} opens an OS file chooser only when you choose an import or export.',
+ rendering:'Prefer an available qualified GPU path, with CPU fallback. The native CPU engine is required and checked before setup completes.',
+ models:'Models are optional. No account or automatic model download is required. Installation requires a separate explicit choice and a verified model package.',
+ ready:'Your settings are saved locally. Complete the resource check and every section before using Canvas. No OS permission is granted by this dialog.',
+};
+const steps=definitions.map(step=>({...step,...(nativeBodies[step.id]?{body:nativeBodies[step.id]}:{}),...(step.id==='storage'?{help:'Restore local storage access or reinstall the verified native engine, then retry. Setup stays incomplete after a failed check.'}:{})}));
+function enginePath(host){const target=process.platform+'-'+process.arch,name=process.platform==='win32'?'canvas-engine.exe':'canvas-engine',root=host.resourceDir,resources=path.basename(root)==='app.asar'?path.dirname(root):root;const candidates=[path.join(resources,'canvas-native',target,name),path.join(root,'native','bin',target,name)];return candidates.find(exists)||candidates[0];}
+
+async function activate(host,options={}){
+ const root=path.join(host.dataDir,'canvas'),store=createStore(root),photoRoot=path.join(root,'photo-engine');
+ const photo=new PhotoEngine({binary:options.engineBinary||enginePath(host),root:photoRoot});
+ const graphRenderer=new GraphRenderer({engine:photo,root:photoRoot,store});
+ let writes=0,dirty=false,nativeDirty=false,graphDirty=false,photoTail=Promise.resolve();
+ const hostName=host.window.webContents===host.view.webContents?'Canvas':'MatiQ Solutions';
+ async function prerequisites(){
+  await fs.mkdir(root,{recursive:true,mode:0o700});const probe=path.join(root,'.storage-check-'+randomUUID());let handle;
+  try{handle=await fs.open(probe,'wx',0o600);await handle.writeFile('Canvas prerequisite check');await handle.sync();}finally{if(handle)await handle.close();await fs.rm(probe,{force:true});}
+  const methods=await photo.request('methods');if(!methods)throw Error('The native engine returned no capability information. Reinstall the verified desktop package.');
+ }
+ const setup=createSetup({file:path.join(root,'setup.json'),steps,validate:prerequisites});
+ const write=async operation=>{writes++;try{return await operation();}finally{writes--;}};
+ const dialogs=()=>options.dialog||require('electron').dialog;
+ function serializePhoto(operation){const result=photoTail.then(operation);photoTail=result.then(()=>{},()=>{});return result;}
+ async function photoAction(value){return serializePhoto(async()=>{
+  switch(value.action){
+   case 'render-graph':if(nativeDirty)throw Error('Save the open native photo session before applying another image graph.');return graphRenderer.render(value);
+   case 'commands':return photo.request('engine.commands',{filter:value.filter});
+   case 'new':if(nativeDirty)throw Error('Save the current photo before opening another.');{const result=await photo.request('doc.new',value.params);nativeDirty=true;return result;}
+   case 'inspect':return photo.request('doc.inspect');
+   case 'render':return photo.request('canvas.render',{maxSide:Math.min(2048,Math.max(64,Number(value.maxSide)||1200))});
+   case 'jobs':return photo.request('jobs.list');
+   case 'cancel':return photo.request('jobs.cancel',{job:value.job});
+   case 'command':{
+    if(typeof value.command!=='string'||!/^(image|layer|select|paint|filter|path|type|edit|history|document)\./.test(value.command))throw Error('Choose a supported local editing command. File access uses the native file chooser.');
+    // Dirty before dispatch: a failed reply can leave an unconfirmed edit in the native session.
+    nativeDirty=true;return photo.request('engine.execute',{command:value.command,params:value.params||{}});
+   }
+   case 'open':case 'place':{
+    if(value.action==='open'&&nativeDirty)throw Error('Save the current photo before opening another.');
+    const chosen=await dialogs().showOpenDialog(host.window,{title:'Import local image — '+hostName,properties:['openFile'],filters:[{name:'Images and layered projects',extensions:['png','jpg','jpeg','webp','tif','tiff','psd','psb','pcraft','ora','svg','exr','dng','cr2','nef','arw']}]});
+    if(chosen.canceled)return {canceled:true};const source=chosen.filePaths[0],stat=await fs.stat(source);if(!stat.isFile()||stat.size>1024**3)throw Error('Choose a regular local file up to one GiB. Larger-file memory handling requires qualification.');
+    const destination=path.join(photoRoot,'imports',randomUUID()+path.extname(source).toLowerCase());await fs.mkdir(path.dirname(destination),{recursive:true,mode:0o700});await fs.copyFile(source,destination);
+    nativeDirty=true;return photo.request(value.action==='open'?'doc.open':'doc.place',{path:destination});
+   }
+   case 'save':case 'export':{
+    const format=value.action==='save'?'pcraft':value.format;if(!['pcraft','psd','png','jpeg','webp','tiff','ora','exr'].includes(format))throw Error('Choose a supported native output format.');
+    const extension=format==='jpeg'?'jpg':format,target=path.join(photoRoot,'saved','current.'+extension);await fs.mkdir(path.dirname(target),{recursive:true,mode:0o700});const result=await photo.request('doc.save',{path:target,format});
+    if(result.warnings?.length)throw Error('Review the native save warnings before closing: '+result.warnings.join('; '));if(value.action==='save'){nativeDirty=false;return result;}
+    const chosen=await dialogs().showSaveDialog(host.window,{title:'Export photo — '+hostName,defaultPath:'Untitled.'+extension,filters:[{name:format.toUpperCase(),extensions:[extension]}]});if(chosen.canceled)return {canceled:true};await fs.copyFile(target,chosen.filePath);return {saved:true};
+   }
+   default:throw Error('Choose a supported native photo action.');
+  }
+ });}
+ host.handle('com.matiq.canvas:request',async(name,value={})=>{
+  if(name==='context')return {hostName,mode:hostName==='Canvas'?'standalone':'hosted',simulated:false};
+  if(name==='setup'){
+   switch(value.command){case 'state':return {...await setup.read(),steps};case 'review':return setup.review(value.id,value.value);case 'check':return setup.check(value.id,prerequisites);case 'progress':return setup.progress(value.step);case 'complete':return setup.complete();case 'reopen':return setup.reopen();default:throw Error('Choose a listed setup action.');}
+  }
+  await setup.assertReady();
+  if(name==='load')return {library:await store.read('state','library'),draft:await store.read('state','draft'),saved:await store.read('state','saved'),modelInstalled:false};
+  if(name==='library')return write(()=>store.write('state','library',value));
+  if(name==='store'){
+   if(!['designs','assets'].includes(value.kind))throw Error('Choose designs or assets.');
+   switch(value.action){case 'list':return store.list(value.kind);case 'get':return store.read(value.kind,value.id);case 'put':if(!value.record||typeof value.record.id!=='string')throw Error('Save a record with a stable ID.');if(Buffer.byteLength(JSON.stringify(value.record))>80*1024*1024)throw Error('This design record exceeds 80 MiB. Use a native file import for large layered images.');return write(()=>store.write(value.kind,value.record.id,value.record));case 'delete':return write(()=>store.remove(value.kind,value.id));default:throw Error('Choose a supported local record operation.');}
+  }
+  if(name==='dirty'){dirty=!!value.value;return true;}
+  if(name==='draft'||name==='save'){dirty=true;return write(async()=>{await store.write('state',name==='save'?'saved':'draft',value);if(name==='save')dirty=false;return {saved:name==='save'};});}
+  if(name==='photo-draft'||name==='photo-save'){if(!value||typeof value.id!=='string'||!Array.isArray(value.pages)||!value.pages.length||value.pages.some(page=>!Number.isFinite(page.width)||!Number.isFinite(page.height)||page.width<1||page.height<1||page.width>12000||page.height>12000||!Array.isArray(page.objects)))throw Error('Keep the current Photo document open: the proposed save has invalid pages or dimensions. Recover its last valid graph before retrying.');if(Buffer.byteLength(JSON.stringify(value))>80*1024*1024)throw Error('The Photo graph exceeds 80 MiB. Preserve the original and reduce embedded sources before saving.');graphDirty=true;return write(async()=>{await store.write('photos',value.id,value);await store.write('state','active-photo',{id:value.id});if(name==='photo-save'){await store.write('state','saved-photo',{id:value.id});graphDirty=false;}return {saved:name==='photo-save'};});}
+  if(name==='photo-load'){const active=await store.read('state','active-photo'),saved=await store.read('state','saved-photo');return {draft:active?await store.read('photos',active.id):null,saved:saved?await store.read('photos',saved.id):null,drafts:await store.list('photos')};}
+  if(name==='recoveries')return store.recoveries();
+  if(name==='photo')return write(()=>photoAction(value));
+  if(name==='export-file'){
+   if(typeof value.name!=='string'||path.basename(value.name)!==value.name||typeof value.base64!=='string'||value.base64.length>256*1024*1024)throw Error('Choose a valid export name and a file under 192 MiB.');
+   const chosen=await dialogs().showSaveDialog(host.window,{title:'Save Canvas export — '+hostName,defaultPath:value.name});if(chosen.canceled)return {canceled:true};
+   return write(async()=>{await writeAtomicFile(chosen.filePath,Buffer.from(value.base64,'base64'));return {saved:true};});
+  }
+  throw Error('This native Canvas operation is not available: '+name+'. Keep the project open; no simulated success was returned.');
+ });
+ await host.view.webContents.loadFile(path.join(host.resourceDir,'src','index.html'));
+ return {async status(){return {busy:!!writes||dirty||graphDirty||nativeDirty||photo.busy,reason:(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||dirty||graphDirty||nativeDirty||photo.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await photo.dispose();}};
+}
+module.exports={activate,steps,enginePath};

@@ -4,7 +4,8 @@ node_modules/
 dist/
 release/
 target/
-models/
+models/*
+!models/*.json
 .env
 .env.*
 *.mqt
@@ -20,3 +21,9 @@ src/catalog/
 
 __pycache__/
 *.py[cod]
+
+/native/engine/target/
+/native/bin/
+
+# Disposable CI SDK source
+.ci/

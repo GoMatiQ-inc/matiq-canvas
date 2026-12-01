@@ -210,6 +210,7 @@ export class LocalRepository {
   async estimateUsage(): Promise<StorageUsage> {
     const assets = await this.listAssets()
     const assetBytes = assets.reduce((sum, asset) => sum + asset.blob.size, 0)
+    if (this.mode === 'native') return {usage:null,quota:null,assetBytes}
     let usage: number | null = null
     let quota: number | null = null
     try {
@@ -225,7 +226,7 @@ export class LocalRepository {
 
   /** Politely asks the browser not to evict our data; asked once per browser profile. */
   async requestPersistence(): Promise<boolean> {
-    if (this.mode === 'memory' || safeGetItem(PERSIST_FLAG)) return false
+    if (this.mode === 'native' || this.mode === 'memory' || safeGetItem(PERSIST_FLAG)) return false
     try {
       if (!navigator.storage?.persist) return false
       safeSetItem(PERSIST_FLAG, '1')

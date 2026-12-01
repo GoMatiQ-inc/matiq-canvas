@@ -11,3 +11,5 @@ The tool-owned adapter, entry point, catalogue generator and desktop shell contr
 Preserve Canvas-owned canvasPhoto and canvasComponent object metadata in the existing serializer and object types. This keeps original images, editable Photo graphs and component provenance through saves, undo/redo and project archives; rendering stays in the single tool-owned integration.
 
 Preserve Canvas layout/constraint metadata alongside Photo/component metadata. The tool-owned resize entry reuses upstream magicResize rather than replacing its mapping, then applies explicit anchors and group flow. Tool-owned linked-instance refresh operates on serialized documents and retains local overrides.
+
+Production integration adds a `native` local-store mode so the existing repository crosses Canvas’s scoped bridge instead of IndexedDB. Persistence/quota helpers do not report browser storage for that mode. The exporter accepts a host file-delivery callback, and its existing download dialog awaits it so native cancellation or disk failure cannot report a successful export. File generation remains upstream code.

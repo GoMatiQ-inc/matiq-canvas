@@ -9,7 +9,8 @@ import {Group,Gradient} from 'fabric';
 import {serializeObject,deserializeObjects} from '@/editor/engine/serialization';
 import {cloneObjects} from '@/editor/engine/docOps';
 import {repository,bridge,createAdapter,templates,resolveSrc,removeAsset} from './local-adapter';
-import {runExport,downloadFiles} from '@/editor/engine/export/exporter';
+import {runExport,downloadFiles,downloadBrowserFiles,setFileDelivery} from '@/editor/engine/export/exporter';
+import {deliverNativeFiles} from './native-export.mjs';
 import {DEFAULT_EXPORT_OPTIONS} from '@/editor/engine/export/registry';
 import {importLocalProject,exportLocalProject} from '@/lib/local/projectArchive';
 import type {DoryDocument} from '@/types/document';
@@ -82,8 +83,8 @@ function App(){const [doc,setDoc]=useState<DoryDocument|null>(null),[meta,setMet
  async importProject(file:File){if(ref.current?.isDirty())await saveCurrent();const next=await importLocalProject(file,repository);currentId=next.id;setDoc(next.document);setMeta({id:next.id,title:next.title,mode:'account'});},
  getTitle:()=>engine?.state.title||meta?.title||'Untitled design',
  async save(){await saveCurrent();},getDocument:()=>ref.current?.getDocument(),isDirty:()=>!!ref.current?.isDirty(),
- async export(format='png'){if(!engine)throw Error('Wait for the editor to finish loading.');const files=await runExport(engine,{formatId:format,pages:{kind:'all'},options:DEFAULT_EXPORT_OPTIONS});downloadFiles(files);return files.map(f=>({filename:f.filename,size:f.blob.size,type:f.blob.type}));},
- async backup(){await saveCurrent();const file=await exportLocalProject(currentId,repository);downloadFiles([{...file,filename:file.filename.replace(/\.doory$/i,'.mqcanvas')}]);},
+ async export(format='png'){if(!engine)throw Error('Wait for the editor to finish loading.');const files=await runExport(engine,{formatId:format,pages:{kind:'all'},options:DEFAULT_EXPORT_OPTIONS});await downloadFiles(files);return files.map(f=>({filename:f.filename,size:f.blob.size,type:f.blob.type}));},
+ async backup(){await saveCurrent();const file=await exportLocalProject(currentId,repository);await downloadFiles([{...file,filename:file.filename.replace(/\.doory$/i,'.mqcanvas')}]);},
  async applyBrand(brand:any,typographyOnly=false){if(!engine)throw Error('Open the design first.');const next=structuredClone(engine.getDocument());const apply=(objects:any[])=>{for(const n of objects){if(['textbox','itext','i-text','curvedtext'].includes(n.type)){const name=(n.name||'').toLowerCase(),role=name.includes('head')?'heading':name.includes('caption')?'caption':'body',style=brand.typography[role];if(style?.font)n.fontFamily=style.font;if(Number.isFinite(style?.size)&&style.size>0)n.fontSize=style.size;if(!typographyOnly&&brand.colors[0])n.fill=brand.colors[0].value;}if(Array.isArray(n.objects))apply(n.objects);}};for(const p of next.pages){if(!typographyOnly&&brand.colors[1])p.background={type:'solid',color:brand.colors[1].value};apply(p.objects);}engine.applyDocument(next,{label:(typographyOnly?'Apply typography: ':'Apply brand: ')+brand.name});},
  async insertLogo(logo:any,brand:any){if(logo.source){const response=await fetch(logo.source);const blob=await response.blob();await engine.insert.imageFiles([new File([blob],logo.name,{type:blob.type})]);}else await engine.insert.objects([{type:'textbox',id:crypto.randomUUID(),name:logo.name,left:80,top:80,width:650,fontSize:52,fontFamily:'Inter',text:logo.text,fill:brand.colors[0]?.value||'#202630'}],'Insert logo');},
  async photoSelection(){await saveCurrent();const selected=engine.selectedObjects();if(selected.length!==1||selected[0].type!=='image')throw Error('Select one image in the design before opening Photo.');const node=serializeObject(selected[0]) as any,original=structuredClone(node.canvasPhoto?.original||node);delete original.canvasPhoto;original.id=node.id;const size=selected[0].getOriginalSize();const originalImage=(await deserializeObjects([original],engine.loadContext))[0] as any;return {link:{projectId:currentId,objectId:node.id,expectedSrc:node.src,session:crypto.randomUUID(),title:engine.state.title},original,source:originalImage.getSrc(true),width:node.canvasPhoto?.graph?.nativeWidth||size.width,height:node.canvasPhoto?.graph?.nativeHeight||size.height,graph:structuredClone(node.canvasPhoto?.graph||null)};},
@@ -122,4 +123,5 @@ function App(){const [doc,setDoc]=useState<DoryDocument|null>(null),[meta,setMet
  if(!doc||!meta)return <p>Opening local design workspace…</p>;
  return <><div className="canvas-credit"><span>Doory by Siam, creator and maintainer of Doory, <a href="https://github.com/shaongitbd/doory" target="_blank" rel="noreferrer">https://github.com/shaongitbd/doory</a></span><span>Files and processing stay on this device</span></div><div id="editor-mount"><EditorApp ref={ref} document={doc} meta={meta} adapter={adapter} onTitleChange={title=>setMeta((m:any)=>({...m,title}))} onSaveStateChange={status} topBarStart={<Probe/>} topBarEnd={<LinkedTools/>}/></div></>;
 }
+setFileDelivery(async files=>{const context=await bridge.request('context');if(context.simulated)return downloadBrowserFiles(files);await deliverNativeFiles(files,bridge);});
 createRoot(document.getElementById('root')!).render(<App/>);

@@ -1,0 +1,37 @@
+//! Canvas-owned stdio entry point over the attributed PhotoCraft headless engine.
+//! No GUI, TCP listener, MCP service or ambient filesystem authority is started.
+mod preview;
+use photocraft_automation::{AuthorizedWorkspace, Headless, budgets, rpc, security};
+use serde_json::{Value, json};
+use std::{env, io::{self, Write}, path::Path, sync::Mutex};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = env::args_os().skip(1);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new("--data-root")) {
+        return Err("Start the Canvas engine with its explicit --data-root directory.".into());
+    }
+    let root = args.next().ok_or("The Canvas engine needs a local data directory.")?;
+    if args.next().is_some() {
+        return Err("The Canvas engine accepts only --data-root; network listeners are unavailable.".into());
+    }
+    let root = Path::new(&root);
+    let workspace = AuthorizedWorkspace::new(Some(root), Some(root))?;
+    let engine = Mutex::new(Headless::with_workspace(workspace));
+    let mut input = io::stdin().lock(); let mut output = io::stdout().lock(); let mut line = String::new();
+    loop {
+        match security::read_bounded_line(&mut input, &mut line)? {
+            security::LineRead::Eof => return Ok(()),
+            security::LineRead::TooLong => return Err("A native command exceeded the bounded input limit.".into()),
+            security::LineRead::Line if line.trim().is_empty() => continue,
+            security::LineRead::Line => {},
+        }
+        let request: Option<Value> = serde_json::from_str(&line).ok();
+        let response = if request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.render") {
+            let request = request.as_ref().ok_or("Missing native request.")?;
+            let result = engine.lock().map_err(|_| "Native document lock failed; recover the checkpoint.")
+                .map_err(str::to_string).and_then(|engine| preview::render(&engine, &request["params"]));
+            match result { Ok(result) => json!({"id":request["id"],"ok":true,"result":result}), Err(error) => json!({"id":request["id"],"ok":false,"error":error}) }
+        } else { rpc::respond(&engine, &line) };
+        budgets::write_reply(&mut output, &response)?; output.flush()?;
+    }
+}

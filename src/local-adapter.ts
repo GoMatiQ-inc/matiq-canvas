@@ -1,3 +1,4 @@
+import {createNativeStore} from './native-repository';
 import type {EditorAdapter,SaveInput,AssetRef} from '@/types/adapter';
 import type {Asset,BrandKit,FontFamily,Page} from '@/types/api';
 import {LocalRepository} from '@/lib/local/repository';
@@ -7,7 +8,7 @@ import {collectLocalAssetIds} from '@/lib/document';
 import type {DoryDocument} from '@/types/document';
 export const bridge=(window as any).tool;
 if(!bridge)throw Error('Open this editor through Canvas so first-run setup is enforced.');
-export const repository=new LocalRepository(async()=>({store:createIndexedDbStore(await openDatabase()),mode:'indexeddb'}));
+export const repository=new LocalRepository(async()=>{const context=await bridge.request('context');return context.simulated?{store:createIndexedDbStore(await openDatabase()),mode:'indexeddb'}:{store:createNativeStore(bridge),mode:'native'};});
 const catalog=(path:string)=>new URL('./catalog/'+path,location.href).href;
 const loadJson=async(path:string)=>{const response=await fetch(catalog(path));if(!response.ok)throw Error('The bundled '+path+' catalogue is missing. Rebuild the renderer.');return response.json();};
 const dataUrl=(blob:Blob)=>new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(Error('The local file could not be read. Choose it again.'));reader.readAsDataURL(blob);});

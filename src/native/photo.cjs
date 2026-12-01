@@ -1,0 +1,49 @@
+const {spawn} = require('node:child_process');
+const fs = require('node:fs/promises');
+class PhotoEngine {
+  constructor({binary, root, timeout = 120000, args}) {
+    this.binary=binary; this.root=root; this.timeout=timeout; this.args=args||['--data-root',root];
+    this.pending=new Map(); this.sequence=0; this.child=null; this.failure=null; this.diagnostics=''; this.starting=null;
+  }
+  async start() {
+    if(this.failure)throw this.failure;
+    if(this.starting)return this.starting;
+    this.starting=(async()=>{
+      await fs.access(this.binary,1).catch(error=>{throw Error('The native photo engine is unavailable. Install the verified Canvas package for this target: '+error.message);});
+      await fs.mkdir(this.root,{recursive:true,mode:0o700});
+      const env={...process.env};delete env.PHOTOCRAFT_CONTROL_PORT;delete env.PHOTOCRAFT_CONTROL_TOKEN;
+      const child=spawn(this.binary,this.args,{stdio:['pipe','pipe','pipe'],env,windowsHide:true});this.child=child;
+      this.exited=new Promise(resolve=>child.once('close',resolve));
+      let buffer='';child.stdout.setEncoding('utf8');
+      child.stdout.on('data',chunk=>{
+        buffer+=chunk;
+        if(Buffer.byteLength(buffer)>64*1024*1024){this.fail(Error('The native preview exceeded its transport limit. Keep the project open and recover at a smaller preview size.'));child.kill();return;}
+        let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);
+          try{const reply=JSON.parse(line),pending=this.pending.get(reply.id);if(!pending||typeof reply.ok!=='boolean')throw Error('Unexpected native response ID or status.');clearTimeout(pending.timer);this.pending.delete(reply.id);if(reply.ok)pending.resolve(reply.result);else pending.reject(Error(typeof reply.error==='string'?reply.error:reply.error?.message||JSON.stringify(reply.error)));}
+          catch(error){this.fail(Error('The native engine returned an invalid response. Keep the recovery project: '+error.message));child.kill();return;}
+        }
+      });
+      child.stderr.on('data',bytes=>this.diagnostics=(this.diagnostics+bytes.toString()).slice(-8000));
+      child.stdin.on('error',error=>this.fail(Error('Native engine input failed. Preserve the recovery project: '+error.message)));
+      child.on('error',error=>this.fail(Error('The native photo engine could not start: '+error.message)));
+      child.once('exit',(code,signal)=>{this.closed=true;if(!this.stopping)this.fail(Error('The native engine exited ('+(signal||code)+'). Recover the last checkpoint before retrying an edit. '+this.diagnostics));});
+    })();
+    try{await this.starting;}catch(error){this.failure=error;throw error;}
+  }
+  fail(error){this.failure=error;for(const pending of this.pending.values()){clearTimeout(pending.timer);pending.reject(error);}this.pending.clear();}
+  async request(method,params={}) {
+    const id=++this.sequence,line=JSON.stringify({id,method,params})+'\n';
+    if(Buffer.byteLength(line)>1024*1024)throw Error('This native command exceeds one MiB. Split the stroke or use a local file import.');
+    await this.start();if(this.failure)throw this.failure;
+    return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.fail(Error('The native operation timed out. Recover the last checkpoint; do not repeat an unconfirmed edit.'));this.child.kill();},this.timeout);this.pending.set(id,{resolve,reject,timer});this.child.stdin.write(line,error=>{if(error)this.fail(Error('Native command delivery failed: '+error.message));});});
+  }
+  get busy(){return this.pending.size>0;}
+  async dispose(){
+    if(!this.child)return;if(this.busy)throw Error('Wait for native processing before closing Canvas.');
+    this.stopping=true;this.child.stdin.end();let timer;
+    try{await Promise.race([this.exited,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('The native engine has not stopped. Canvas must stay open; retry closing after recovery.')),5000);})]);}
+    finally{clearTimeout(timer);}
+    this.child=null;
+  }
+}
+module.exports={PhotoEngine};

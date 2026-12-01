@@ -1,0 +1,40 @@
+const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),assert=require('node:assert/strict');
+const {_electron}=require('playwright');
+const {expect}=require('playwright/test');
+const {pack}=require('@matiq-solutions/sdk');
+const {capture,captureTree,verifyStopped}=require('@matiq-solutions/sdk/fixture-lifecycle.cjs');
+const source=path.resolve(__dirname,'../..'),suite=process.env.CANVAS_SUITE_ROOT;
+if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used for native shell testing.');
+async function complete(page){const next=()=>page.getByRole('button',{name:'Continue',exact:true}).click();await page.getByRole('button',{name:'Verify local prerequisites',exact:true}).click();await next();for(const [label,value]of [['Rendering mode','cpu'],['Print profile','later']]){await page.getByRole('combobox',{name:label}).selectOption(value);await next();}await page.getByRole('checkbox',{name:'Review bundled fonts, artwork and font embedding rights.'}).check();await next();for(const [label,value]of [['Local model preference','skip'],['Canvas alignment','free'],['Package and model acquisition','offline']]){await page.getByRole('combobox',{name:label}).selectOption(value);await next();}await page.getByRole('button',{name:'Finish setup',exact:true}).click();}
+(async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-desktop-')),keys=crypto.generateKeyPairSync('ed25519'),manifest=JSON.parse(await fs.readFile(path.join(source,'matiq-tool.json'),'utf8')),packageURL='https://fixture.invalid/canvas.mqt',packageFile=path.join(root,'canvas.mqt');let app,owned=[],expired=false;
+ const watchdog=setTimeout(()=>{expired=true;app?.process().kill('SIGTERM');},240000);
+ try{
+  const meta=await pack({root:source,manifest,publisher:'fixture',privateKey:keys.privateKey,include:['src','node_modules','native/bin','models','licenses','LICENSE','NOTICE','package.json'],output:packageFile});
+  const catalog={schema:1,sequence:1,tools:[{...manifest,packages:{[process.platform+'-'+process.arch]:{url:packageURL,...meta}}}]};
+  for(const mode of ['standalone','hosted']){
+   const directory=path.join(root,mode);await fs.mkdir(path.join(directory,'exports'),{recursive:true});await fs.mkdir(path.join(directory,'appData'));
+   const config={mode,source,suite,appData:path.join(directory,'appData'),profile:path.join(directory,'profile'),exports:path.join(directory,'exports'),packageFile,packageURL,catalog,publishers:{fixture:keys.publicKey.export({type:'spki',format:'pem'})}},configFile=path.join(directory,'fixture.json');await fs.writeFile(configFile,JSON.stringify(config));
+   const launch=async()=>{app=await _electron.launch({executablePath:require('electron'),args:[path.join(__dirname,'entry.cjs')],env:{...process.env,CANVAS_DESKTOP_FIXTURE:configFile,NODE_PATH:path.join(source,'node_modules')},timeout:30000});owned=captureTree(capture(app.process()));const shell=await app.firstWindow();shell.setDefaultTimeout(15000);return shell;};
+   let shell=await launch();
+   if(mode==='hosted'){await shell.getByRole('button',{name:'Browse marketplace',exact:true}).click();await shell.getByRole('button',{name:'Canvas',exact:true}).click();await shell.getByRole('button',{name:'Install',exact:true}).click();await shell.getByRole('dialog').getByRole('button',{name:'Install',exact:true}).click();await shell.getByText('Canvas installed. Choose Open.',{exact:true}).waitFor();await shell.getByRole('button',{name:'Open',exact:true}).click();}
+   const workspace=async()=>{for(let attempt=0;attempt<100;attempt++){const page=app.context().pages().find(p=>/\/src\/index\.html/.test(p.url()));if(page)return page;await new Promise(resolve=>setTimeout(resolve,50));}throw Error('The native tool workspace did not open.');};
+   let page=mode==='standalone'?shell:await workspace();page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',error=>errors.push(error.message));
+   await expect(page.getByRole('dialog',{name:'Canvas setup',exact:true})).toBeVisible();assert.match(await page.evaluate(async()=>{try{await window.tool.request('load');return 'BYPASS';}catch(error){return error.message;}}),/Complete setup/);assert.equal(await page.evaluate(async()=>(await window.tool.request('context')).simulated),false);
+   await complete(page);await page.waitForFunction(()=>window.canvasDesign?.engine()?.activeView());
+   await page.evaluate(()=>window.canvasDesign.create('Native round trip',800,600));await page.waitForFunction(()=>window.canvasDesign?.getDocument()?.width===800&&window.canvasDesign?.engine()?.activeView());
+   await page.evaluate(async()=>{const c=document.createElement('canvas');c.width=120;c.height=80;const x=c.getContext('2d');x.fillStyle='#408060';x.fillRect(0,0,120,80);const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));await window.canvasDesign.insertFiles([new File([blob],'Native photo.png',{type:'image/png'})]);await window.canvasDesign.save();});
+   const original=await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects.find(n=>n.type==='image'));
+   await shell.getByRole('button',{name:'Editor',exact:true}).click();await page.locator('#root').getByRole('button',{name:'Edit in Photo',exact:true}).click();await expect(page.locator('#page-photo')).toBeVisible();
+   await page.locator('[data-panel=layers]').click();await page.getByRole('button',{name:'+ Adjustment',exact:true}).click();await page.getByRole('button',{name:'Exposure',exact:true}).click();await page.getByRole('spinbutton',{name:'Adjustment amount',exact:true}).fill('100');await page.getByRole('spinbutton',{name:'Adjustment amount',exact:true}).press('Tab');
+   await page.getByRole('button',{name:'Apply preview to design',exact:true}).click();await expect(page.locator('#page-editor')).toBeVisible();
+   const applied=await page.evaluate(id=>window.canvasDesign.getDocument().pages[0].objects.find(n=>n.id===id),original.id);assert.equal(applied.canvasPhoto.original.src,original.src);assert.equal(applied.canvasPhoto.graph.nativeProject.depth,32);assert.notEqual(applied.src,original.src);
+   await page.evaluate(()=>window.canvasDesign.export('png'));const exports=await fs.readdir(config.exports);assert(exports.some(name=>name.endsWith('.png')));assert.match(await app.evaluate(()=>globalThis.canvasSaveTitle),new RegExp(mode==='standalone'?'Canvas':'MatiQ Solutions'));
+   await page.evaluate(async()=>{window.canvasDesign.engine().undo();await window.canvasDesign.save();});assert.equal(await page.evaluate(id=>window.canvasDesign.getDocument().pages[0].objects.find(n=>n.id===id).src,original.id),original.src);await page.evaluate(async()=>{window.canvasDesign.engine().redo();await window.canvasDesign.save();});
+   assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);owned=captureTree(capture(app.process()));await app.close();app=null;for(const process of owned)await verifyStopped(process);owned=[];
+   shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();await page.waitForFunction(()=>window.canvasDesign?.getDocument()?.pages?.[0]?.objects.some(n=>n.canvasPhoto?.graph?.nativeProject?.depth===32));await expect(page.getByRole('dialog',{name:'Canvas setup',exact:true})).toHaveCount(0);
+   owned=captureTree(capture(app.process()));await app.close();app=null;for(const process of owned)await verifyStopped(process);owned=[];console.log(mode+': real SDK setup, native Photo, export, undo/redo and reopen passed.');
+  }
+  assert.equal(expired,false);
+ }finally{clearTimeout(watchdog);if(app){owned=captureTree(capture(app.process()));await app.close().catch(()=>app.process().kill('SIGTERM'));for(const process of owned)await verifyStopped(process);}await fs.rm(root,{recursive:true,force:true});}
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -2,7 +2,9 @@
 
 Local design documents with non-destructive image editing, planned as one implementation for a standalone desktop app and an installable MatiQ Solutions package.
 
-**Current milestone: interactive renderer prototype for standalone and hosted Solutions review. Production native behavior remains unimplemented and unapproved.**
+**Current milestone: R9 prototype explicitly approved on 2026-11-30; production integration is in progress. The first native Photo/storage slice has focused test evidence; no desktop release is qualified yet.**
+
+See [native development and exact limitations](native/README.md). The approved prototype is retained at tag `canvas-prototype-approved-20261130`.
 
 - [Evidence, ranking and source ledger](docs/phase-0-evidence.md)
 - [Architecture and project decisions](docs/phase-0-design.md)
@@ -10,7 +12,7 @@ Local design documents with non-destructive image editing, planned as one implem
 - [Video/repository inspection and actual reuse](docs/reuse.md)
 - [Complete capability contract and remaining work](docs/capabilities.md)
 
-The desktop integration targets the current [MatiQ Solutions SDK 0.1.7](https://github.com/GoMatiQ-inc/matiq-solutions/blob/main/packages/sdk/README.md). This is separate from the Go MatiQ platform feature SDK. The Electron shell remains the host; a Rust image engine is proposed behind its existing adapter.
+The desktop integration targets the current [MatiQ Solutions SDK 0.1.7](https://github.com/GoMatiQ-inc/matiq-solutions/blob/main/packages/sdk/README.md). This is separate from the Go MatiQ platform feature SDK. The Electron shell remains the host; the reused Rust image engine runs behind its existing adapter.
 
 ## License
 
@@ -28,13 +30,13 @@ Use Node >=22.12 and the released SDK 0.1.7 dependencies in package.json. Build 
 npm run prototype -- --suite /path/to/matiq-solutions
 ```
 
-Set `MATIQ_SOLUTIONS_PROTOTYPE` to reuse that checkout. Restore local mappings for every existing registered tool before building the full suite. Generated `.prototype/` output and local mappings are ignored. The SDK supplies both shared shells, assets and the production setup presentation helper. `src/` is the one reusable renderer; `prototype/bridge.js` supplies simulated native operations and separate standalone/hosted browser state. `src/tool.cjs` fails visibly because native behavior has not been authorized.
+Set `MATIQ_SOLUTIONS_PROTOTYPE` to reuse that checkout. Restore local mappings for every existing registered tool before building the full suite. Generated `.prototype/` output and local mappings are ignored. The SDK supplies both shared shells, assets and the production setup presentation helper. `src/` is the one reusable renderer; `prototype/bridge.js` supplies simulated native operations and separate standalone/hosted browser state. `src/tool.cjs` now opens the native production adapter; prototype exports continue to use the separate simulated bridge.
 
 Open the generated suite index, choose Canvas through Marketplace, explicitly install the demo, then Open. Standalone uses `tools/com.matiq.canvas/src/index.html?mode=standalone`. Every settings section must be reviewed on first Open. Preview scenarios include denied storage, restart/resume, failed save. This tool does not record.
 
 The design workspace embeds the full Doory renderer in the desktop shell. It provides its real Fabric canvas, text and object controls, layers, grouping, pages, image crop/filters, local fonts, seventeen editable templates and 572 generated CC0 graphics/shapes. The Canvas adapter supplies local prototype documents, assets and brand kits. Brands has dedicated identity, logo, palette, typography, asset, guideline and template sections. Doory retains its Attribution Assurance License and prominent startup credit; see [vendor patches](vendor/doory/PATCHES.md).
 
-Photo connects to selected design images through Edit in Photo and Apply preview to design. Its Photo workspace exposes 69 tool choices in 21 families, variant flyouts, keyboard cycling and contextual controls. It includes editable pixel/vector layers, adjustment layers, image/adjustment masks, alpha channels, saved paths and anchor editing, brush presets/dynamics, smart-operation settings and undo history. Applying preserves the image identity and placement, stores the editable graph and original, and supports design undo/redo. The returned PNG is a renderer approximation, capped at four million pixels; it is not a native compositor result. Its PhotoCraft capability browser is a source-derived reference for proposed native operations, explicitly marked as simulated. This does not execute PhotoCraft, qualify image processing or demonstrate feature parity with Photoshop.
+Photo connects to selected design images through Edit in Photo and Apply preview to design. Its Photo workspace exposes 69 tool choices in 21 families, variant flyouts, keyboard cycling and contextual controls. It includes editable pixel/vector layers, adjustment layers, image/adjustment masks, alpha channels, saved paths and anchor editing, brush presets/dynamics, smart-operation settings and undo history. Applying preserves the image identity and placement, stores the editable graph and original, and supports design undo/redo. The returned PNG is a renderer approximation, capped at four million pixels; it is not a native compositor result. In prototype exports, its PhotoCraft capability browser is a source-derived reference for proposed native operations, explicitly marked as simulated. The prototype does not execute PhotoCraft or demonstrate feature parity with Photoshop. Production Apply now uses the native engine for the documented exposure/mask/crop slice, retaining an editable native checkpoint; other edit types fail visibly during native Apply until integrated.
 
 Run the focused prototype checks against a current SDK export:
 

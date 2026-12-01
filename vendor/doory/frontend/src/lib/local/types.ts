@@ -41,7 +41,7 @@ export interface StorageUsage {
   assetBytes: number
 }
 
-export type StorageMode = 'indexeddb' | 'memory'
+export type StorageMode = 'indexeddb' | 'memory' | 'native'
 
 export class LocalStorageFullError extends Error {
   constructor(message = 'Your browser has no space left for Doory designs.') {

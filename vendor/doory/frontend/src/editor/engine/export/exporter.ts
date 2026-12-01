@@ -75,7 +75,14 @@ export async function runExport(engine: EditorEngine, input: RunExportInput): Pr
   }
 }
 
-export function downloadFiles(files: readonly ExportFile[]): void {
+let fileDelivery: ((files: readonly ExportFile[]) => Promise<void>) | null = null
+/** The desktop host owns OS file dialogs; file generation stays in this exporter. */
+export function setFileDelivery(delivery: (files: readonly ExportFile[]) => Promise<void>): void { fileDelivery = delivery }
+export async function downloadFiles(files: readonly ExportFile[]): Promise<void> {
+  if (fileDelivery) return fileDelivery(files)
+  downloadBrowserFiles(files)
+}
+export function downloadBrowserFiles(files: readonly ExportFile[]): void {
   files.forEach((file, i) => {
     setTimeout(() => {
       const url = URL.createObjectURL(file.blob)
