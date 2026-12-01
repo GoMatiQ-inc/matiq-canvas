@@ -12,7 +12,7 @@ See [native development and exact limitations](native/README.md). The approved p
 - [Video/repository inspection and actual reuse](docs/reuse.md)
 - [Complete capability contract and remaining work](docs/capabilities.md)
 
-The desktop integration targets the current [MatiQ Solutions SDK 0.1.7](https://github.com/GoMatiQ-inc/matiq-solutions/blob/main/packages/sdk/README.md). This is separate from the Go MatiQ platform feature SDK. The Electron shell remains the host; the reused Rust image engine runs behind its existing adapter.
+The desktop integration targets the current [MatiQ Solutions SDK 0.1.9](https://github.com/GoMatiQ-inc/matiq-solutions/blob/main/packages/sdk/README.md). This is separate from the Go MatiQ platform feature SDK. The Electron shell remains the host; the reused Rust image engine runs behind its existing adapter.
 
 ## License
 
@@ -22,9 +22,11 @@ Publicly available, source-available software under the MatiQ No-Sale License, w
 
 Review the repository-owned renderer prototype inside the exact SDK standalone and Solutions shells. The Phase 0 documents are supporting research; they are not an additional approval checkpoint. Explicit approval of both previews is required before production behavior. Feedback alone is not approval. Generated exports stay ignored; the suite holds repository metadata only.
 
+The original R9 design approval stays unchanged. Production packaging uses the SDK's separate implementation authorization receipt; it does not create another design approval or replace native/release qualification.
+
 ## Reuse the prototype
 
-Use Node >=22.12 and the released SDK 0.1.7 dependencies in package.json. Build against a registered Solutions checkout:
+Use Node >=22.12 and the released SDK 0.1.9 dependencies in package.json. Build against a registered Solutions checkout:
 
 ```sh
 npm run prototype -- --suite /path/to/matiq-solutions

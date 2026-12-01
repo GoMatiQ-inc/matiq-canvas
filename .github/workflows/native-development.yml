@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: GoMatiQ-inc/matiq-solutions
-          ref: 3e059e1365c8eb39f5e19c6713e94b40ce0ea42c
+          ref: 211963b5b0a446677a184b0b44697021194ae079
           path: .ci/solutions
           persist-credentials: false
       - uses: actions/setup-node@v4
