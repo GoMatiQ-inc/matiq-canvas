@@ -35,6 +35,7 @@ pub fn layer_states(engine: &Headless) -> Result<Value, String> {
     let active = engine.session.active().ok_or("Open an image before inspecting layer locks.")?;
     Ok(json!(active.doc.walk().into_iter().map(|(_, _, layer)| {
         let effective = active.doc.effective_locks(layer.id);
-        json!({"id":layer.id.0, "locked":layer.locks.all, "positionLocked":effective.all || effective.position, "pixelsLocked":effective.all || effective.pixels})
+        let bounds = photocraft_engine::transform_cmds::transform_bounds(&active.doc, layer);
+        json!({"id":layer.id.0, "bounds":[bounds.x0,bounds.y0,bounds.x1,bounds.y1], "locked":layer.locks.all, "positionLocked":effective.all || effective.position, "pixelsLocked":effective.all || effective.pixels})
     }).collect::<Vec<_>>()))
 }

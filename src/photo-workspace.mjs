@@ -15,7 +15,7 @@ export function mountPhoto(_root,{request,context,onApply,onBack,onComponent,onI
   if(previewTask)return previewTask;
   previewTask=(async()=>{state.previewing=true;try{while(pendingPreview){if(state.applying){pendingPreview=null;break;}const item=pendingPreview;pendingPreview=null;message('Rendering the local native preview…');
    try{const result=await request({action:'preview-graph',id:item.docId+':'+item.nodeId,graph:item.graph});
-    if(state.doc.id===item.docId&&editor.activeImage()?.id===item.nodeId&&JSON.stringify(editor.activeImage())===JSON.stringify(item.graph)){state.nativePreview={id:item.nodeId,source:'data:'+result.mime+';base64,'+result.base64,width:result.width,height:result.height,graph:JSON.stringify(item.graph)};state.previewError=null;editor.renderScene();message('Native preview ready. The saved design checkpoint is unchanged.');}
+    if(state.doc.id===item.docId&&editor.activeImage()?.id===item.nodeId&&JSON.stringify(editor.activeImage())===JSON.stringify(item.graph)){state.nativePreview={id:item.nodeId,source:'data:'+result.mime+';base64,'+result.base64,width:result.width,height:result.height,layerBounds:result.layerBounds,graph:JSON.stringify(item.graph)};state.previewError=null;editor.renderScene();message('Native preview ready. The saved design checkpoint is unchanged.');}
    }catch(error){state.previewError=error.message;message('Native preview failed: '+error.message,true);}
   }}finally{state.previewing=false;previewTask=null;}})();
   return previewTask;
