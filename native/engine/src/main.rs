@@ -27,10 +27,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             security::LineRead::Line => {},
         }
         let request: Option<Value> = serde_json::from_str(&line).ok();
-        let response = if request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.render") || request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.registerFont") {
+        let response = if request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.render") || request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.registerFont") || request.as_ref().and_then(|r| r["method"].as_str()) == Some("canvas.layerStates") {
             let request = request.as_ref().ok_or("Missing native request.")?;
             let result = engine.lock().map_err(|_| "Native document lock failed; recover the checkpoint.")
-                .map_err(str::to_string).and_then(|engine| if request["method"] == "canvas.registerFont" { fonts::register(root, &request["params"]) } else { preview::render(&engine, &request["params"]) });
+                .map_err(str::to_string).and_then(|engine| if request["method"] == "canvas.registerFont" { fonts::register(root, &request["params"]) } else if request["method"] == "canvas.layerStates" { preview::layer_states(&engine) } else { preview::render(&engine, &request["params"]) });
             match result { Ok(result) => json!({"id":request["id"],"ok":true,"result":result}), Err(error) => json!({"id":request["id"],"ok":false,"error":error}) }
         } else { rpc::respond(&engine, &line) };
         budgets::write_reply(&mut output, &response)?; output.flush()?;

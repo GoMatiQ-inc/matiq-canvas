@@ -19,6 +19,15 @@ function validateGraph(graph){
  if((graph.pixelLayers?.length||0)>128)throw Error('Use at most 128 native pixel layers per linked image.');
  for(const stroke of graph.strokes||[])nativeStroke(stroke);
  for(const layer of graph.pixelLayers||[]){number(layer.opacity,100,0,100,'pixel layer opacity');let after=0;if((layer.moves?.length||0)>4096)throw Error('Keep at most 4096 pixel layer moves.');for(const move of layer.moves||[]){if(!Number.isInteger(move.after)||move.after<after||move.after>(layer.strokes?.length||0)||![move.dx,move.dy].every(value=>Number.isInteger(value)&&Math.abs(value)<=100000))throw Error('Restore pixel layer moves with ordered stroke positions and finite integer offsets.');after=move.after;}for(const stroke of layer.strokes||[])nativeStroke(stroke);}
+ if(graph.nativeEdits){
+  if(!graph.nativeSource||!Array.isArray(graph.nativeEdits)||graph.nativeEdits.length>4096)throw Error('Keep an imported edit history of at most 4096 actions.');
+  const seen=new Set();for(const action of graph.nativeEdits){
+   if(['paint','mask'].includes(action.kind)){const key=action.kind+':'+action.id,stroke=(action.kind==='paint'?graph.strokes:graph.mask)?.find(stroke=>stroke.id===action.id);if(typeof action.id!=='string'||!stroke||seen.has(key)||!Number.isSafeInteger(stroke.nativeLayer))throw Error('Restore each imported edit stroke and its original layer exactly once.');seen.add(key);}
+   else if(action.kind==='transform'){const m=action.matrix;if(!Number.isSafeInteger(action.layer)||!Array.isArray(m)||m.length!==6||m.some((v,i)=>!Number.isFinite(v)||Math.abs(v)>(i<4?100:100000))||Math.abs(m[0]*m[3]-m[1]*m[2])<1e-8||!['nearest','bilinear','bicubic'].includes(action.interpolation||'bicubic'))throw Error('Use an invertible finite imported transform and supported interpolation.');}
+   else if(action.kind==='props'){const patch=action.patch;if(!Number.isSafeInteger(action.layer)||!patch||Object.entries(patch).some(([key,value])=>key==='opacity'?typeof value!=='number'||!Number.isFinite(value)||value<0||value>1:!['visible','locked'].includes(key)||typeof value!=='boolean'))throw Error('Use valid visibility, opacity or lock values for the imported edit.');}
+   else throw Error('Restore a supported imported edit action.');
+  }
+ }
  const depth=workingDepth(graph);
  for(const stroke of [...(graph.strokes||[]),...(graph.pixelLayers||[]).flatMap(l=>l.strokes||[])])if((stroke.variant||stroke.tool)==='colorReplacement'&&depth===32)throw Error('Color replacement requires 8-bit or 16-bit processing. Choose it explicitly in Image → Image color and depth; the float source is retained.');
  for(const operation of graph.operations||[])if(operation.enabled!==false&&operation.label!=='Image color and depth'){if(operation.label==='Layer styles')nativeStyle(operation);else if(operation.tool==='gradient'&&operation.label==='Gradient')nativeGradient(operation);else nativeFilter(operation);}
@@ -33,13 +42,13 @@ function validateGraph(graph){
 }
 class GraphRenderer{
  constructor({engine,root,store,fontRoot=path.resolve(__dirname,'../../vendor/designcraft/assets/fonts')}){this.engine=engine;this.root=root;this.store=store;this.fonts=new NativeFonts({engine,root,resources:fontRoot});}
- async render({id,graph}){
+ async render({id,graph,preview:ephemeral=false}){
   if(typeof id!=='string'||!id)throw Error('Use a stable image-session identity before applying Photo.');validateGraph(graph);
   const imported=graph.nativeSource?await this.store.read('imports',graph.nativeSource.id):null;if(graph.nativeSource&&(!imported||imported.sourceHash!==graph.nativeSource.sourceHash||!imported.acceptedWarnings))throw Error('Review and accept the retained native import before applying it.');
   const key=createHash('sha256').update(id).digest('hex'),comma=graph.source.indexOf(','),bytes=Buffer.from(graph.source.slice(comma+1),'base64'),sourceHash=imported?.sourceHash||createHash('sha256').update(bytes).digest('hex'),extension=graph.source.slice(11,comma).split(';')[0],source=path.join(this.root,'originals',sourceHash+'.'+extension);
   if(!imported)await writeAtomicFile(source,bytes);
   // Persist the exact requested graph before touching the engine; failed work stays recoverable.
-  await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'pending'});
+  if(!ephemeral)await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'pending'});
   let document,primaryError;
   try{
    const opened=await this.engine.request('doc.open',{path:imported?.checkpoint||source});document=opened.index;if(opened.warnings?.length)throw Error('Review native import warnings before applying Photo: '+opened.warnings.join('; '));if(Math.max(opened.width,opened.height)>4096)throw Error('This native integration currently supports originals up to 4096 pixels per side. The original is retained; larger-image tiling still requires qualification.');
@@ -47,8 +56,9 @@ class GraphRenderer{
    await execute('image.mode.bits32');const color=(graph.operations||[]).filter(o=>o.enabled!==false&&o.label==='Image color and depth').at(-1)?.settings||{},intent={'perceptual':'perceptual','relative colorimetric':'relative','saturation':'saturation','absolute colorimetric':'absolute'}[color.intent||'relative colorimetric'];if(!intent)throw Error('Choose a supported rendering intent.');await execute('edit.convertToProfile',{profile:'srgb',intent,bpc:color.bpc??true});
    const depth=workingDepth(graph);if(depth!==32)await execute('image.mode.bits'+depth);
    if(imported||graph.maskCoverage||graph.mask?.length||graph.operations?.some(o=>o.enabled!==false&&o.label!=='Image color and depth'))await execute('layer.new.layerFromBackground',{ifPresent:true,select:false});
+   for(const state of imported?.layerStates||[])if(state.locked)await execute('layer.setProps',{layer:state.id,locked:true});
    const original=await this.engine.request('doc.inspect'),baseLayer=graph.nativeTarget??original.activeLayer;if(!nativeLayers(original.layers).some(layer=>layer.id===baseLayer))throw Error('Choose a retained native layer before painting.');await execute('layer.select',{layer:baseLayer});
-   for(const change of graph.nativeLayerChanges||[]){if(!imported||!nativeLayers(imported.layers).some(layer=>layer.id===change.id))throw Error('Choose an imported native layer before changing it.');await execute('layer.setProps',{layer:change.id,visible:change.visible,opacity:change.opacity,locked:change.locked});}
+   for(const change of (graph.nativeEdits?graph.nativeBaselineChanges:graph.nativeLayerChanges)||[]){if(!imported||!nativeLayers(imported.layers).some(layer=>layer.id===change.id))throw Error('Choose an imported native layer before changing it.');await execute('layer.setProps',{layer:change.id,visible:change.visible,opacity:change.opacity,locked:change.locked});}
    let selectionActive=original.hasSelection;
    const clearSelection=async()=>{if(selectionActive){if((await this.engine.request('doc.inspect')).hasSelection)await execute('select.deselect');selectionActive=false;}};
    const selection=async(source,layer)=>{
@@ -62,8 +72,18 @@ class GraphRenderer{
    const paintMask=async(layer,strokes,importedTargets=false)=>{if(!strokes?.length)return;for(const stroke of strokes){const target=importedTargets?(stroke.nativeLayer??layer):layer;if(importedTargets&&stroke.nativeLayer!==undefined&&(!imported||!nativeLayers(imported.layers).some(l=>l.id===target)))throw Error('Choose a retained imported layer for this mask stroke.');await execute('layer.select',{layer:target});if(!nativeLayers((await this.engine.request('doc.inspect')).layers).find(l=>l.id===target)?.hasMask)await execute('layer.layerMask.revealAll',{layer:target});await selection(stroke.selectionSource,target);const settings=stroke.settings||{};await execute('paint.stroke',{target:'mask',points:stroke.points.map(p=>settings.pressure?[p.x,p.y,p.pressure??1,p.tiltX||0,p.tiltY||0]:[p.x,p.y]),size:stroke.size||24,hardness:(settings.hardness??100)/100,opacity:(stroke.opacity??100)/100,flow:(settings.flow??100)/100,spacing:(settings.spacing??20)/100,color:'#000000',seed:0});}await clearSelection();};
    const paintPixels=async(layer,strokes)=>{await execute('layer.select',{layer});for(const stroke of strokes||[]){const target=stroke.nativeLayer??layer;if(stroke.nativeLayer!==undefined&&(!imported||!nativeLayers(imported.layers).some(l=>l.id===target)))throw Error('Choose a retained imported layer for this stroke.');await execute('layer.select',{layer:target});await selection(stroke.selectionSource,target);const operation=nativeStroke(stroke,{depth});await execute('tools.setColors',{foreground:nativeColor(stroke.color||'#243d2d',depth)});await execute(operation.command,operation.params);}await clearSelection();};
    const unstyleable=new Set(nativeLayers(original.layers).filter(layer=>layer.kind==='Adjustment').map(layer=>layer.id)),layerIds=new Map([['base',baseLayer]]);if(imported)for(const layer of nativeLayers(original.layers))layerIds.set('native:'+layer.id,layer.id);
-   await paintPixels(baseLayer,graph.strokes);
-   if(graph.maskEnabled!==false)await paintMask(baseLayer,graph.mask,true);
+   const orderedPaint=new Set((graph.nativeEdits||[]).filter(e=>e.kind==='paint').map(e=>e.id)),orderedMask=new Set((graph.nativeEdits||[]).filter(e=>e.kind==='mask').map(e=>e.id));
+   await paintPixels(baseLayer,(graph.strokes||[]).filter(stroke=>!orderedPaint.has(stroke.id)));
+   if(graph.maskEnabled!==false)await paintMask(baseLayer,(graph.mask||[]).filter(stroke=>!orderedMask.has(stroke.id)),true);
+   for(const action of graph.nativeEdits||[]){
+    if(action.kind==='paint')await paintPixels(baseLayer,[graph.strokes.find(stroke=>stroke.id===action.id)]);
+    else if(action.kind==='mask'){if(graph.maskEnabled!==false)await paintMask(baseLayer,[graph.mask.find(stroke=>stroke.id===action.id)],true);}
+    else{if(!nativeLayers(imported.layers).some(layer=>layer.id===action.layer))throw Error('Restore the retained native layer for this imported edit.');
+     await clearSelection();await execute('layer.select',{layer:action.layer});
+     if(action.kind==='props')await execute('layer.setProps',{layer:action.layer,...action.patch});
+     else await execute('edit.transform',{layers:[action.layer],rect:[0,0,opened.width,opened.height],matrix:action.matrix,interpolation:action.interpolation||'bicubic'});
+    }
+   }
    if(graph.pixelLayers?.length)await execute('layer.select',{layer:original.layers[0].id});
    for(const pixel of graph.pixelLayers||[]){const layer=await execute('layer.new.layer',{name:pixel.name||'Paint layer',opacity:(pixel.opacity??100)/100});if(pixel.id)layerIds.set('pixel:'+pixel.id,layer.layer);let cursor=0;for(const move of pixel.moves||[]){await paintPixels(layer.layer,(pixel.strokes||[]).slice(cursor,move.after));if(move.after>0&&(move.dx||move.dy))await execute('edit.transform',{layer:layer.layer,rect:[0,0,opened.width,opened.height],matrix:[1,0,0,1,move.dx,move.dy],interpolation:'nearest'});cursor=move.after;}await paintPixels(layer.layer,(pixel.strokes||[]).slice(cursor));await execute('layer.setProps',{layer:layer.layer,visible:pixel.visible!==false,locked:!!pixel.locked});}
    for(const adjustment of graph.adjustments||[]){if(adjustment.enabled===false)continue;const operation=nativeAdjustment(adjustment),layer=await execute(operation.command,operation.params);unstyleable.add(layer.layer);await paintMask(layer.layer,adjustment.mask);}
@@ -80,6 +100,7 @@ class GraphRenderer{
    }
    if(graph.maskCoverage&&graph.maskEnabled!==false){await execute('select.allLayers');await execute('layer.groupLayers',{name:'Editable subject mask source'});const merged=await execute('layer.smartObjects.convertToSmartObject');await selection(graph.maskCoverage,merged.layer);await execute('layer.layerMask.revealSelection',{layer:merged.layer});await clearSelection();}
    if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}
+   if(ephemeral)return await this.engine.request('canvas.render',{maxSide:4096});
    const revision=randomUUID(),checkpoint=path.join(this.root,'projects',key,revision+'.pcraft');await fs.mkdir(path.dirname(checkpoint),{recursive:true,mode:0o700});
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'});if(saved.warnings?.length)throw Error('The native checkpoint reported warnings: '+saved.warnings.join('; '));
    const preview=await this.engine.request('canvas.render',{maxSide:4096});

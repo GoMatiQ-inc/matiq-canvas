@@ -1,6 +1,8 @@
 const assert=require('node:assert/strict');
 async function vectorJourney(page){
  const choose=async name=>{await page.locator('.photo-depth-menu').getByRole('button',{name:'All tools',exact:true}).click();await page.locator('#dialog-content').getByRole('button',{name,exact:true}).click();};
+ await choose('Move');await page.evaluate(()=>{const request=window.tool.request;window.tool.request=async(name,value)=>{if(name==='photo'&&value?.action==='preview-graph'){window.tool.request=request;await new Promise(resolve=>window.canvasPreviewRelease=resolve);}return request(name,value);};});
+ await page.keyboard.press('ArrowRight');await page.waitForFunction(()=>typeof window.canvasPreviewRelease==='function');assert.equal(await page.locator('#page-photo').evaluate(node=>node.inert),false);await page.keyboard.press('Control+z');await page.waitForFunction(()=>!window.canvasDesktop.photo.editor.activeImage().pixelLayers[0].moves?.length);await page.evaluate(()=>window.canvasPreviewRelease());await page.waitForFunction(()=>{const p=window.canvasDesktop.photo;return !p.state.previewing&&p.state.nativePreview?.graph===JSON.stringify(p.editor.activeImage());});
  const box=await page.locator('#artboard').boundingBox();await choose('Move');
  await page.mouse.move(box.x+40,box.y+40);await page.mouse.down();await page.mouse.move(box.x+48,box.y+44,{steps:4});await page.mouse.up();await page.waitForFunction(()=>window.canvasDesktop.photo.editor.activeImage().pixelLayers[0].moves?.[0]?.dx===8);
  await page.keyboard.press('ArrowRight');await page.waitForFunction(()=>window.canvasDesktop.photo.editor.activeImage().pixelLayers[0].moves?.length===2);
@@ -12,7 +14,7 @@ async function vectorJourney(page){
  await page.waitForFunction(()=>window.canvasDesktop.photo.editor.activeImage().vectorLayers?.length===1);
  const before=await page.evaluate(()=>structuredClone(window.canvasDesktop.photo.editor.activeImage().vectorLayers[0]));
  await choose('Move');await page.mouse.move(box.x+28,box.y+28);await page.mouse.down();await page.mouse.move(box.x+36,box.y+34,{steps:4});await page.mouse.up();
- await page.waitForFunction(x=>window.canvasDesktop.photo.editor.activeImage().vectorLayers[0].x>x,before.x);
+ try{await page.waitForFunction(x=>window.canvasDesktop.photo.editor.activeImage().vectorLayers[0].x>x,before.x);}catch(error){throw Error('Vector drag failed: '+JSON.stringify({box,currentBox:await page.locator('#artboard').boundingBox(),status:await page.locator('#status').innerText(),state:await page.evaluate(()=>{const p=window.canvasDesktop.photo;return {tool:p.state.tool,pixel:p.state.selectedPixel,vector:p.state.selectedVector,applying:p.state.applying,layers:p.editor.activeImage().vectorLayers};})}),{cause:error});}
  const moved=await page.evaluate(()=>structuredClone(window.canvasDesktop.photo.editor.activeImage().vectorLayers[0]));assert(moved.y>before.y);
  await page.keyboard.press('ArrowRight');await page.waitForFunction(x=>window.canvasDesktop.photo.editor.activeImage().vectorLayers[0].x>x,moved.x);
  await choose('Text');await page.mouse.click(box.x+12,box.y+54);
@@ -33,9 +35,17 @@ async function vectorJourney(page){
  return before.id;
 }
 async function importedMaskJourney(page){
+ const nativeReady=()=>page.waitForFunction(()=>{const p=window.canvasDesktop.photo;return !p.state.previewing&&p.state.nativePreview?.graph===JSON.stringify(p.editor.activeImage());});
  const layer=await page.evaluate(()=>window.canvasDesktop.photo.editor.activeImage().importedLayers.find(l=>l.kind==='Pixel'));assert(layer,'Retain the actual decoded pixel layer.');
  await page.locator('[data-panel=layers]').click();await page.locator('#layer-list [data-native-layer="'+layer.id+'"]').getByRole('button',{name:layer.name,exact:true}).click();
  await page.locator('.photo-depth-menu').getByRole('button',{name:'All tools',exact:true}).click();await page.locator('#dialog-content').getByRole('button',{name:'Eraser / mask',exact:true}).click();await page.getByRole('spinbutton',{name:'Brush size',exact:true}).fill('2');await page.getByRole('spinbutton',{name:'Brush size',exact:true}).press('Tab');
  const box=await page.locator('#artboard').boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+1,box.y+box.height/2);await page.mouse.up();await page.waitForFunction(id=>window.canvasDesktop.photo.editor.activeImage().mask.at(-1)?.nativeLayer===id,layer.id);
+ await nativeReady();const choose=async name=>{await page.locator('.photo-depth-menu').getByRole('button',{name:'All tools',exact:true}).click();await page.locator('#dialog-content').getByRole('button',{name,exact:true}).click();};await choose('Move');
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+4,box.y+box.height/2+2,{steps:3});await page.mouse.up();await page.waitForFunction(()=>{const p=window.canvasDesktop.photo;return !p.state.previewing&&p.editor.activeImage().nativeEdits?.some(e=>e.kind==='transform'&&e.matrix[4]===4&&e.matrix[5]===2);});
+ await page.keyboard.press('ArrowRight');await page.waitForFunction(()=>{const p=window.canvasDesktop.photo;return !p.state.previewing&&p.editor.activeImage().nativeEdits.filter(e=>e.kind==='transform').length===2;});await nativeReady();assert.equal(await page.locator('#scene svg[data-native-preview]').count(),1);
+ const row=page.locator('#layer-list [data-native-layer="'+layer.id+'"]');await row.getByRole('button',{name:'Lock',exact:true}).click();await nativeReady();const count=await page.evaluate(()=>window.canvasDesktop.photo.editor.activeImage().nativeEdits.length);await page.keyboard.press('ArrowRight');assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.editor.activeImage().nativeEdits.length),count);
+ await row.getByRole('button',{name:'Unlock',exact:true}).click();await nativeReady();await page.keyboard.press('Control+z');await page.waitForFunction(()=>{const p=window.canvasDesktop.photo;return !p.state.previewing&&p.editor.activeImage().nativeEdits.at(-1).patch?.locked===true;});await page.keyboard.press('Control+Shift+z');await page.waitForFunction(()=>{const p=window.canvasDesktop.photo;return !p.state.previewing&&p.editor.activeImage().nativeEdits.at(-1).patch?.locked===false;});
+ await page.getByRole('button',{name:'Preview native result',exact:true}).click();await nativeReady();assert.equal(await page.locator('#scene svg[data-native-preview]').count(),1);
+
 }
 module.exports={vectorJourney,importedMaskJourney};

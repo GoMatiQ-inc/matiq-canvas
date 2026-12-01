@@ -135,7 +135,7 @@ vertical text and type masks still need broader qualification.
 For float RGB, chosen sRGB paint/vector/type colors are converted to linear light
 before entering the engine. Integer RGB uses encoded values. Mid-tone pixel tests
 cover all three working depths; pure primary colors alone cannot detect this error.
-The viewport remains approximate; native Apply is the processing result.
+During a gesture the viewport can use renderer placement. Committed edits request a coalesced native preview; Apply saves the native checkpoint and updates the design.
 
 ## Layer effects on selected layers
 
@@ -180,5 +180,34 @@ uses the same event ordering; native Apply remains the final pixel result.
 
 Tests cover interleaved paint/move/erase, clone sampling, empty layers, repeated
 moves, invalid event ordering, exact native/PSD reopening and the connected
-drag/nudge/lock/undo UI. This does not yet expose movement for imported native
-layers or transform/warp controls.
+drag/nudge/lock/undo UI. Imported-layer translation now uses its ordered native history described below.
+Scale/rotation, perspective and warp controls still require integration.
+
+
+## Imported movement and background native previews
+
+Imported pixel, type, shape and group layers can be selected in Layers, dragged
+with Move and nudged with arrow keys. Their stable native IDs bind painting,
+masking, movement and property changes. An ordered imported history preserves
+paint → move → mask → lock semantics instead of moving all old stroke positions
+or applying the final lock before older edits. Legacy edits remain the baseline;
+new actions record their order. Clear-mask/retouch actions remove their matching
+history references. Lock state is read from the actual worker, including after
+PSD reopening, rather than guessed from missing metadata.
+
+Committed Photo edits and undo/redo queue a native preview without blocking input.
+Only one request runs at a time; pending work coalesces to the newest graph.
+A returned frame replaces the viewport only when it still matches the current
+document, image and graph. Native failures remain visible and preserve the graph.
+Preview requests never replace saved graph records or create project checkpoints;
+Apply and Export remain explicit checkpoint operations. A Preview native result
+button allows an explicit refresh. During imported dragging, the outline is a
+placement hint; the native frame refreshes after the gesture.
+
+Native tests cover interleaved imported paint/move/masks/locks, missing targets,
+singular matrices, duplicate/missing history references, exact checkpoint/PSD
+reopening and preview isolation. The renderer journey delays a real preview,
+undoes while it is pending and checks that only the current graph is displayed.
+It also exercises imported drag/nudge, locks, undo/redo and native refresh.
+General affine/perspective/warp controls, imported deletion/reordering and
+large-image preview latency remain unfinished qualification work.

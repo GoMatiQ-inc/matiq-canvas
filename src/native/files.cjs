@@ -9,12 +9,12 @@ class NativeFiles{
   let opened;
   try{
    opened=await this.engine.request('doc.open',{path:original});if(Math.max(opened.width,opened.height)>4096)throw Error('This linked native workflow currently supports originals up to 4096 pixels per side. Your imported original remains retained.');
-   const info=await this.engine.request('doc.inspect');
+   const info=await this.engine.request('doc.inspect'),layerStates=await this.engine.request('canvas.layerStates');
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'}),warnings=[...(opened.warnings||[]),...(saved.warnings||[])];
    await this.engine.request('engine.execute',{command:'image.mode.bits32'});await this.engine.request('engine.execute',{command:'edit.convertToProfile',params:{profile:'srgb',intent:'relative',bpc:true}});
    const preview=await this.engine.request('canvas.render',{maxSide:4096});
-   const record={id,original,checkpoint,sourceHash,name:path.basename(source),width:opened.width,height:opened.height,depth:info.depth,layers:info.layers,warnings,acceptedWarnings:!warnings.length};await this.store.write('imports',id,record);
-   return {nativeSource:{id,sourceHash},name:record.name,width:record.width,height:record.height,depth:record.depth,layers:nativeLayers(record.layers).map(layer=>({depth:layer.depth,parent:layer.parent,id:layer.id,name:layer.name,kind:layer.kind,visible:layer.visible,locked:layer.locked,opacity:layer.opacity})),warnings,preview};
+   const record={id,original,checkpoint,sourceHash,name:path.basename(source),width:opened.width,height:opened.height,depth:info.depth,layers:info.layers,layerStates,warnings,acceptedWarnings:!warnings.length};await this.store.write('imports',id,record);
+   return {nativeSource:{id,sourceHash},name:record.name,width:record.width,height:record.height,depth:record.depth,layers:nativeLayers(record.layers).map(layer=>({depth:layer.depth,parent:layer.parent,id:layer.id,name:layer.name,kind:layer.kind,visible:layer.visible,locked:layerStates.find(state=>state.id===layer.id)?.locked,opacity:layer.opacity,bounds:layer.bounds})),warnings,preview};
   }finally{if(opened)await this.engine.request('doc.close',{index:opened.index});}
  }
  async accept(id){const record=await this.store.read('imports',id);if(!record)throw Error('Reopen the retained native import before accepting its warnings.');record.acceptedWarnings=true;await this.store.write('imports',id,record);return {accepted:true};}

@@ -29,3 +29,12 @@ pub fn render(engine: &Headless, params: &Value) -> Result<Value, String> {
     let png = photocraft_codecs::encode(&encoded, Format::Png, &Default::default()).map_err(|error| error.to_string())?;
     Ok(json!({"mime":"image/png", "width":image.width,"height":image.height,"profile":"sRGB","base64":base64::engine::general_purpose::STANDARD.encode(png)}))
 }
+
+
+pub fn layer_states(engine: &Headless) -> Result<Value, String> {
+    let active = engine.session.active().ok_or("Open an image before inspecting layer locks.")?;
+    Ok(json!(active.doc.walk().into_iter().map(|(_, _, layer)| {
+        let effective = active.doc.effective_locks(layer.id);
+        json!({"id":layer.id.0, "locked":layer.locks.all, "positionLocked":effective.all || effective.position, "pixelsLocked":effective.all || effective.pixels})
+    }).collect::<Vec<_>>()))
+}
