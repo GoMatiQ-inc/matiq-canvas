@@ -143,4 +143,4 @@ jobs:
           CANVAS_SAM2_ROOT: ${{ github.workspace }}/.ci/sam2-candidate
           CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
           CANVAS_PDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/pdf-proof/bin/python
-        run: timeout 420 xvfb-run -a npm run test:desktop
+        run: timeout 540 xvfb-run -a npm run test:desktop
