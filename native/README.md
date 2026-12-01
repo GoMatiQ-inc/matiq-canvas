@@ -271,3 +271,43 @@ The shared renderer journey exercises save/load, selection undo, rename
 validation, replacement, deletion and reopening in both desktop shells. The
 focused native UI preflight also accepts `CANVAS_UI_CHANNELS_ONLY=1`; it remains
 a renderer/adapter check, not desktop-shell or release qualification.
+
+## Editable layer masks
+
+Add/select a layer mask from the layer controls or Properties, then paint with
+Brush, Pencil or Eraser. Black hides, white restores and gray keeps scalar
+coverage at every working depth. The native mask eraser restores coverage.
+New strokes default to pixels; selecting a mask or adjustment chooses mask editing. Choose Edit layer pixels to return to pixel content. Pixel,
+original-image, adjustment and imported-layer masks use the same renderer and
+native adapter in both desktop forms. Vector-layer masks and other mask tools
+remain visibly unconnected.
+
+Pixel masks keep an ordered stroke cursor alongside paint strokes at every
+layer move/transform. Later mask painting remains in document coordinates.
+Enable/disable retains the native mask rather than flattening or deleting it.
+Imported mask enabled/link state is inspected from the native document, including
+older saved imports whose renderer metadata omitted it. Original files remain
+unchanged. Existing erase records without an explicit target keep their earlier
+black-mask meaning; new explicit mask strokes use native mask semantics.
+
+Native checks cover black/white/gray/eraser coverage, selection clipping,
+disabled/empty masks, pixel move ordering, checkpoint/PSD reopening, adjustment
+masks, imported mask flags/source preservation/locking and invalid targets.
+The shared desktop journey exercises target/color retention, undo/reopening,
+lock and pixel/mask routing, and actual PSD export through the Photo dialog.
+An isolated worker reopens that exported PSD and compares its pixels and mask
+state with the real native preview.
+
+Export returns its already-rendered native frame. The renderer retains it only
+for the matching photo snapshot; a delayed export cannot attach a stale
+checkpoint to newer edits or clear their dirty state. The renderer approximation
+also supports pixel masks and their moves, including single-click mask strokes;
+it remains separate from native algorithm and release qualification.
+
+```sh
+CANVAS_NATIVE_ENGINE=/path/to/canvas-engine node --test test/native/masks.test.cjs
+```
+
+The focused renderer/adapter preflight accepts `CANVAS_UI_MASKS_ONLY=1`.
+Channel viewing/painting, vector masks, additional mask tool variants and
+Select and Mask output/decontamination workflows still require integration.

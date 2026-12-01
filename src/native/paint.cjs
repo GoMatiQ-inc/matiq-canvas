@@ -7,6 +7,7 @@ function bucketSettings(s={}){
  return {contents,pattern,mode,opacity:n('opacity',100,1,100),scale:n('scale',100,1,1000),angle:n('angle',0,-180,180),tolerance:n('tolerance',32,0,255),contiguous:flag('contiguous',true),antiAlias:flag('antiAlias',true),sampleAllLayers:flag('sampleAll',false),feather:n('feather',0,0,250)};
 }
 function nativeStroke(stroke,{depth=32}={}){
+ if(stroke.target!==undefined&&stroke.target!=='pixels')throw Error('Restore this pixel stroke on its pixel target; put mask strokes in their layer mask history.');
  const s=stroke.settings||{},b=stroke.brush||{},tool=stroke.variant||stroke.tool||'brush';
  const n=(key,fallback,min,max)=>number(s[key],fallback,min,max,key),pct=(key,fallback=0)=>n(key,fallback,0,100)/100;
  if(!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.length>10000)throw Error('Keep each native stroke between one and ten thousand points.');
@@ -74,4 +75,13 @@ function nativeStroke(stroke,{depth=32}={}){
  if(tool==='smudge')retouch.fingerPainting=s.fingerPainting??false;
  return {command:'paint.'+command,params:retouch};
 }
-module.exports={nativeStroke,number,bucketSettings};
+function nativeMaskStroke(stroke){
+ if(!stroke||!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.length>10000||stroke.points.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw Error('Retain between one and ten thousand finite mask stroke points.');
+ if(stroke.target!==undefined&&stroke.target!=='mask')throw Error('Restore a mask stroke with its retained mask target.');
+ if(stroke.target==='mask'){
+  if(!['brush','pencil','erase'].includes(stroke.variant||stroke.tool||'brush'))throw Error('Use Brush, Pencil or Eraser on this layer mask. Other mask tools still need native integration.');
+  const operation=nativeStroke({...stroke,target:undefined},{depth:8});operation.params.target='mask';return operation;
+ }
+ const settings=stroke.settings||{};return {command:'paint.stroke',params:{target:'mask',points:stroke.points.map(p=>settings.pressure?[p.x,p.y,number(p.pressure,1,0,1,'mask pressure'),number(p.tiltX,0,-90,90,'mask tilt'),number(p.tiltY,0,-90,90,'mask tilt')]:[p.x,p.y]),size:number(stroke.size,24,.5,2000,'mask brush size'),hardness:number(settings.hardness,100,0,100,'mask hardness')/100,opacity:number(stroke.opacity,100,0,100,'mask opacity')/100,flow:number(settings.flow,100,0,100,'mask flow')/100,spacing:number(settings.spacing,20,1,1000,'mask spacing')/100,color:'#000000',seed:0}};
+}
+module.exports={nativeStroke,nativeMaskStroke,number,bucketSettings};

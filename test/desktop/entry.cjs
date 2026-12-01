@@ -20,6 +20,9 @@ ipcMain.handle=(channel,listener)=>handle(channel,async(event,...args)=>{
  if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelaySelection&&args[0]==='photo'&&['prepare-selection','prepare-smart-selection'].includes(args[1]?.action)){
   globalThis.canvasDelaySelection=false;await new Promise(resolve=>{globalThis.canvasSelectionRelease=resolve;});
  }
+ if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayExport&&args[0]==='photo'&&args[1]?.action==='export-graph'){
+  globalThis.canvasDelayExport=false;await new Promise(resolve=>{globalThis.canvasExportRelease=resolve;});
+ }
  return listener(event,...args);
 });
 
