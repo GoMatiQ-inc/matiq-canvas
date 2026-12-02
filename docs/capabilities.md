@@ -230,10 +230,24 @@ keyboard movement, addition and deletion. Focused checks cover native pixels,
 native-project reopen, parameter replay, undo/redo and renderer save/reopen.
 Newly authored Puppet Warp filters are not yet writable by the pinned PSD
 writer: export fails visibly instead of omitting the filter. Puppet Warp on
-linked work paths, continued painting into a deformed Smart Object, and full
-platform/release qualification remain unfinished.
+linked work paths and full platform/release qualification remain unfinished.
 
 The owner directs implementation of the complete product before full
 qualification. Development runs focused checks; the full desktop workflow is
 manual or triggered when the draft PR becomes ready for review. These additions
 are development results, not release or two-shell qualification evidence.
+
+
+Post-deformation painting now uses a native paint container: its visible pixel
+surface holds the current deformed content, and a hidden Smart Object retains
+the editable source and filters. The outer layer keeps masks, opacity and
+appearance once. The float surface is rendered through the existing bounded
+compositor without a PNG round trip. Painting, pixel erasing, clone sampling in
+all three scopes, and snapshot history painting use the retained native pixels.
+Editing an earlier warp replays later strokes at their saved document
+coordinates; later moves and warps preserve the retained source. Native
+save/reopen, renderer undo/redo, painting after Apply, and source recovery have
+focused development checks. The current materialization budget is 16 megapixels,
+with no edge over 8192 pixels; larger output fails before mutating the document.
+Newly authored Puppet Warp PSD filter serialization and the remaining full
+interoperability, capability and release scope remain unfinished.

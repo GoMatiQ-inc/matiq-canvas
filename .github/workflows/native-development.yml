@@ -113,6 +113,7 @@ jobs:
         run: |
           timeout 180 cargo test --manifest-path native/engine/Cargo.toml --locked --bin canvas-engine gpu::tests -- --nocapture
           timeout 180 cargo test --manifest-path native/engine/Cargo.toml --locked --bin canvas-engine saved_paths::tests -- --nocapture
+          timeout 180 cargo test --manifest-path native/engine/Cargo.toml --locked --bin canvas-engine painting::tests -- --nocapture
           timeout 180 cargo test --manifest-path vendor/photocraft-gpu/Cargo.toml --locked --features native --lib
           timeout 180 cargo test --manifest-path vendor/photocraft-gpu/Cargo.toml --locked --features native --test it bounded_readback -- --nocapture
           timeout 180 cargo test --manifest-path vendor/photocraft-gpu/Cargo.toml --locked --features native --test it device_loss -- --nocapture

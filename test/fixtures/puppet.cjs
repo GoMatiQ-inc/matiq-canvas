@@ -13,8 +13,10 @@ async function puppetJourney(page){
  await page.getByRole('button',{name:'Add editable operation',exact:true}).click();await ready();const applied=await current();assert.notEqual(applied.frame,before.frame);assert.equal(applied.layer.moves.at(-1).settings.puppetPins[1].dst[1],80);
  await page.locator('#undo').click();await ready();assert.deepEqual((await current()).layer,before.layer);await page.locator('#redo').click();await ready();assert.deepEqual((await current()).layer,applied.layer);
  await page.locator('[data-panel=properties]').click();await page.getByRole('button',{name:'Edit transform 1',exact:true}).click();assert.equal(Number(await page.getByRole('spinbutton',{name:'Destination X (%)',exact:true}).inputValue()),25);await page.getByRole('combobox',{name:'Selected pin',exact:true}).selectOption('1');assert.equal(Number(await page.getByRole('spinbutton',{name:'Destination Y (%)',exact:true}).inputValue()),80);await page.getByRole('button',{name:'Cancel',exact:true}).click();assert.deepEqual((await current()).layer,applied.layer);
- await page.evaluate(()=>window.canvasDesktop.photo.save());await page.evaluate(()=>window.canvasDesktop.photo.load());await ready();const retained=await page.evaluate(id=>window.canvasDesktop.photo.editor.activeImage().pixelLayers.find(l=>l.id===id),applied.layer.id);assert.deepEqual(retained,applied.layer);
- console.log('Puppet Warp: pin add/remove, source/destination controls, keyboard movement, actual native preview/Apply, cancel, undo/redo and save/reopen passed.');
- return {layer:applied.layer};
+ await page.mouse.move(art.x+art.width*.5,art.y+art.height*.55);await page.mouse.down();await page.mouse.move(art.x+art.width*.6,art.y+art.height*.55,{steps:4});await page.mouse.up();await ready();const painted=await current();assert.equal(painted.layer.strokes.length,applied.layer.strokes.length+1);assert.notEqual(painted.frame,applied.frame);assert.deepEqual(painted.layer.moves,applied.layer.moves);
+ await page.locator('#undo').click();await ready();assert.deepEqual((await current()).layer,applied.layer);await page.locator('#redo').click();await ready();assert.deepEqual((await current()).layer,painted.layer);
+ await page.evaluate(()=>window.canvasDesktop.photo.save());await page.evaluate(()=>window.canvasDesktop.photo.load());await ready();const retained=await page.evaluate(id=>window.canvasDesktop.photo.editor.activeImage().pixelLayers.find(l=>l.id===id),painted.layer.id);assert.deepEqual(retained,painted.layer);
+ console.log('Puppet Warp: pin add/remove, source/destination controls, keyboard movement, actual native preview/Apply, cancel, undo/redo and post-warp painting and save/reopen passed.');
+ return {layer:painted.layer};
 }
 module.exports={puppetJourney};
