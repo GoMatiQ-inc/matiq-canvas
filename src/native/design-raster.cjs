@@ -1,3 +1,4 @@
+const {outputResample}=require('../photo-resample.mjs');
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash}=require('node:crypto');
 const {PhotoEngine}=require('./photo.cjs'),{writeAtomicFile}=require('./atomic-file.cjs'),{nativeColor}=require('./color.cjs'),{number}=require('./paint.cjs'),{validateGraph}=require('./graph.cjs');
 const kinds=['rect','ellipse','path','text','image'],blends=['normal','multiply','screen','overlay','darken','lighten','difference','exclusion'];
@@ -36,12 +37,12 @@ class DesignRaster{
   let result,failure;
   try{
    await fs.mkdir(root,{recursive:true,mode:0o700});
-   const sources=new Map(),previous=await this.photoEngine.request('session.list');
+   const sources=new Map(),sourceScales=new Map(),previous=await this.photoEngine.request('session.list');
    try{for(const [index,node]of scene.objects.entries())if(node.kind==='image'){
     check();const capture=await this.renderer.captureScene({id:'design:'+id+':'+index,graph:node.graph}),owned={id:capture.id,path:path.join(this.photoRoot,'history',capture.id+'.pcraft')};captured.push(owned);const record=await this.store.read('history',capture.id);if(record?.checkpoint!==owned.path)throw Error('The Photo source checkpoint is missing; keep the design and retry.');
     const stat=await fs.stat(record.checkpoint);if(stat.size>128*1024*1024)throw Error('This design source exceeds the current 128 MiB native checkpoint limit.');
     const file=path.join(root,'source-'+index+'.pcraft');await fs.copyFile(record.checkpoint,file);check();
-    const opened=await entry.engine.request('doc.open',{path:file});try{if(opened.warnings?.length)throw Error('Review Photo source warnings before design export: '+opened.warnings.join('; '));await execute('image.mode.bits32');await execute('edit.convertToProfile',{profile:'srgb',intent:'relative',bpc:true});if(node.graph.crop){const c=node.graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}const saved=await entry.engine.request('doc.save',{path:file,format:'pcraft'});if(saved.warnings?.length)throw Error('The design source requires review: '+saved.warnings.join('; '));}finally{await entry.engine.request('doc.close',{index:opened.index});}
+    const opened=await entry.engine.request('doc.open',{path:file});try{if(opened.warnings?.length)throw Error('Review Photo source warnings before design export: '+opened.warnings.join('; '));await execute('image.mode.bits32');await execute('edit.convertToProfile',{profile:'srgb',intent:'relative',bpc:true});if(node.graph.crop){const c=node.graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}const resize=outputResample(node.graph);if(resize){sourceScales.set(index,[(node.graph.crop?.w||opened.width)/resize.width,(node.graph.crop?.h||opened.height)/resize.height]);await execute('image.imageSize',resize);}const saved=await entry.engine.request('doc.save',{path:file,format:'pcraft'});if(saved.warnings?.length)throw Error('The design source requires review: '+saved.warnings.join('; '));}finally{await entry.engine.request('doc.close',{index:opened.index});}
     sources.set(index,file);
    }}finally{if(previous.active!==null&&previous.active!==undefined)await this.photoEngine.request('engine.execute',{command:'document.activate',params:{document:previous.active}});}
    const fonts=new Map();let fontBytes=0;for(const font of scene.fonts){check();const bytes=Buffer.from(font.base64,'base64');if(bytes.length>8*1024*1024)throw Error('Choose a native design font below eight MiB.');const file=path.join(root,createHash('sha256').update(bytes).digest('hex')+'.font');await writeAtomicFile(file,bytes);const alias='CanvasExport_'+createHash('sha256').update(font.id).update(bytes).digest('hex'),registered=await entry.engine.request('canvas.registerFont',{path:file,alias});if(!Number.isSafeInteger(registered.byteLength))throw Error('Restore the verified native font decoder before design export.');fontBytes+=registered.byteLength;if(fontBytes>64*1024*1024)throw Error('Export fewer font faces; expanded font data exceeds sixty-four MiB.');const family=registered.families.includes(alias)?alias:null;if(!family)throw Error('Restore the exact isolated font face before native export.');fonts.set(font.id,family);}
@@ -52,7 +53,7 @@ class DesignRaster{
     if(node.kind==='image'){
      const source=await entry.engine.request('doc.open',{path:sources.get(index)});await entry.engine.request('doc.close',{index:source.index});
      const placed=await entry.engine.request('doc.place',{path:sources.get(index),scale:100,fit:false,center:[source.width/2,source.height/2]});
-     const transform=[...matrix];transform[4]-=matrix[0]*source.width/2+matrix[2]*source.height/2;transform[5]-=matrix[1]*source.width/2+matrix[3]*source.height/2;
+     const scale=sourceScales.get(index)||[1,1],transform=[matrix[0]*scale[0],matrix[1]*scale[0],matrix[2]*scale[1],matrix[3]*scale[1],matrix[4],matrix[5]];transform[4]-=transform[0]*source.width/2+transform[2]*source.height/2;transform[5]-=transform[1]*source.width/2+transform[3]*source.height/2;
      await execute('edit.transform',{layer:placed.layer,matrix:transform});await execute('layer.setProps',{layer:placed.layer,...props});continue;
     }
     if(node.kind==='text'){

@@ -1,3 +1,4 @@
+const {outputResample}=require('../photo-resample.mjs');
 const {saveWorkPaths,restoreImportedClipping}=require('./saved-paths.cjs');
 const {outlinePath,validateNativePath}=require('./path-data.cjs');
 const {vectorMaskParams,validateVectorMaskActions}=require('./vector-masks.cjs');
@@ -20,7 +21,7 @@ const {photoLayers}=require('../photo-layer-order.mjs');
 function workingDepth(graph){const settings=(graph.operations||[]).filter(o=>o.enabled!==false&&o.label==='Image color and depth').at(-1)?.settings;if(!settings)return 32;if(settings.model!=='RGB'||settings.profile!=='sRGB'||settings.proof)throw Error('This native workflow supports RGB with sRGB and no soft proof. Preserve the other requested color settings for later qualification.');const depth={'8-bit':8,'16-bit':16,'32-bit float':32}[settings.depth];if(!depth)throw Error('Choose an explicit native image bit depth.');return depth;}
 function validateGraph(graph){
  if(!graph||typeof graph.source!=='string'||!/^data:image\/(png|jpeg|webp);base64,/.test(graph.source))throw Error('Choose an embedded PNG, JPEG or WebP image for the current native workflow.');
- photoLayers(graph);const depth=workingDepth(graph);
+ outputResample(graph); photoLayers(graph);const depth=workingDepth(graph);
  if(graph.paths!==undefined&&(!Array.isArray(graph.paths)||graph.paths.length>128))throw Error('Keep at most 128 retained work paths.');
  if(graph.nativePathsManaged!==undefined&&typeof graph.nativePathsManaged!=='boolean'||graph.nativePathsManaged&&!graph.nativeSource)throw Error('Manage imported saved paths only with their retained native source.');
  const pathIds=new Set();for(const p of graph.paths||[]){if(!p||typeof p.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(p.id)||pathIds.has(p.id)||typeof p.name!=='string'||!p.name.length||p.nativeIndex===undefined&&(!p.name.trim()||p.name.length>120)||p.nativeIndex!==undefined&&(p.name.length>10000||!Number.isSafeInteger(p.nativeIndex)||p.nativeIndex<0||typeof p.originalName!=='string'||!graph.nativePathsManaged))throw Error('Restore unique work path identities and names of 1–120 characters.');pathIds.add(p.id);outlinePath(p,{minimum:2,closed:p.closed??false});}
@@ -62,7 +63,7 @@ function validateGraph(graph){
   }
  }
  for(const stroke of [...(graph.strokes||[]),...(graph.pixelLayers||[]).flatMap(l=>l.strokes||[])])if((stroke.variant||stroke.tool)==='colorReplacement'&&depth===32)throw Error('Color replacement requires 8-bit or 16-bit processing. Choose it explicitly in Image → Image color and depth; the float source is retained.');
- for(const operation of graph.operations||[])if(operation.enabled!==false&&operation.label!=='Image color and depth'){if(operation.label==='Layer styles')nativeStyle(operation);else if(operation.tool==='gradient'&&operation.label==='Gradient')nativeGradient(operation);else nativeFilter(operation);}
+ for(const operation of graph.operations||[])if(operation.enabled!==false&&operation.label!=='Image color and depth'&&operation.label!=='Image size and resampling'){if(operation.label==='Layer styles')nativeStyle(operation);else if(operation.tool==='gradient'&&operation.label==='Gradient')nativeGradient(operation);else nativeFilter(operation);}
  if((graph.opacity??100)!==100||graph.blend&&graph.blend!=='normal')throw Error('Keep image-stack opacity at 100% and Normal for this native slice; the design object retains its own opacity and blend setting.');
  for(const adjustment of graph.adjustments||[]){
   if(adjustment.enabled===false)continue;
@@ -352,7 +353,7 @@ class GraphRenderer{
    };
    let smartLayer,smartLayerMasked=false;
    for(const operation of graph.operations||[]){
-    if(operation.enabled===false||operation.label==='Image color and depth'||operation.label==='Layer styles')continue;if(operation.tool==='gradient'&&operation.label==='Gradient'){const gradient=nativeGradient(operation,{depth}),layer=await execute('layer.new.layer',{name:operation.label||'Gradient',opacity:gradient.opacity});await placeOnTop(layer.layer);if(!await selection(operation.selection?.source,layer.layer))continue;await execute(gradient.command,gradient.params);await clearSelection();smartLayer=null;smartLayerMasked=false;continue;}const filter=nativeFilter(operation);
+    if(operation.enabled===false||operation.label==='Image color and depth'||operation.label==='Layer styles'||operation.label==='Image size and resampling')continue;if(operation.tool==='gradient'&&operation.label==='Gradient'){const gradient=nativeGradient(operation,{depth}),layer=await execute('layer.new.layer',{name:operation.label||'Gradient',opacity:gradient.opacity});await placeOnTop(layer.layer);if(!await selection(operation.selection?.source,layer.layer))continue;await execute(gradient.command,gradient.params);await clearSelection();smartLayer=null;smartLayerMasked=false;continue;}const filter=nativeFilter(operation);
     if(operation.target){
      const t=operation.target,key=t.kind==='base'?'base':t.kind+':'+t.id,location=filterTargets.get(key);if(!location)throw Error('Restore the filter target layer before applying its effects.');
      await insideFilterTarget(location,async({scope,origin})=>{
@@ -383,6 +384,7 @@ class GraphRenderer{
    const importedChannelInventory=originalChannels.filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),importedSpotInventory=originalChannels.filter(c=>c.spot).map(c=>({id:'imported-spot-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name,spot:{color:c.spot.color,solidity:c.spot.solidity*100}})),spotChannels=((await this.engine.request('doc.inspect')).channels?.alpha||[]).filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot}));
    const channelPreview=channelView===undefined?undefined:{...await this.engine.request('canvas.alphaPreview',{channel:channelIndices.get(channelView)}),id:channelView};
    if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}
+   const resize=outputResample(graph);if(resize)await execute('image.imageSize',resize);
    if(ephemeral){if(selectionStroke&&!regionSelection?.base64)throw Error('Select a nonempty region before applying this drag.');return {...await this.engine.request('canvas.render',{maxSide:4096}),layerBounds,layerMasks,vectorMasks,workPathTransforms,transformInputs,importedChannelInventory,importedSpotInventory,spotChannels,...(channelPreview?{channelPreview}:{}),...(regionSelection?{regionSelection}:{})};}
    const revision=randomUUID(),checkpoint=path.join(this.root,'projects',key,revision+'.pcraft');await fs.mkdir(path.dirname(checkpoint),{recursive:true,mode:0o700});
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'});if(saved.warnings?.length)throw Error('The native checkpoint reported warnings: '+saved.warnings.join('; '));

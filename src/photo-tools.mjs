@@ -74,6 +74,7 @@ export const filterFamilies={
  Texture:['Emboss','Find edges','Oil paint','Mosaic','Halftone'],
 };
 export const workflowFields={
+ 'Image size and resampling':[number('width','Output pixel width',500,1,120000),number('height','Output pixel height',650,1,120000),choice('method','Resampling','bicubic',['nearest','bilinear','bicubic','Lanczos','Real-ESRGAN'])],
  'Select and mask':[number('radius','Edge radius',2,0,100),number('smooth','Smooth',0,0,100),number('feather','Feather',0,0,100),number('contrast','Edge contrast',0,0,100),number('shift','Shift edge',0,-100,100),flag('decontaminate','Decontaminate colors'),choice('output','Output','layer mask',['selection','layer mask','new layer with mask'])],
  'Color range':[choice('sample','Sampled range','sampled colors',['sampled colors','reds','greens','blues','highlights','midtones','shadows']),number('fuzziness','Fuzziness',40,0,200),flag('invert','Invert selection')],
  'RAW develop':[number('exposure','Develop exposure',0,-5,5),number('temperature','Temperature',5500,2000,50000),number('tint','Tint',0,-150,150),number('highlights','Highlights',0,-100,100),number('shadows','Shadows',0,-100,100),number('whites','Whites',0,-100,100),number('blacks','Blacks',0,-100,100),choice('demosaic','Demosaic','RCD',['RCD','AMaZE','AHD']),choice('lens','Lens corrections','embedded profile',['embedded profile','manual','none']),number('denoise','Luminance denoise',0,0,100)],

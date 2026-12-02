@@ -334,3 +334,28 @@ Existing alpha-channel/painting regressions pass. No dependency or worker rebuil
 was added. The final standalone/Solutions journey includes the spot workflow but
 remains deferred. This does not qualify press color matching, spot PDF separations,
 full CMYK color management, independent Photoshop fidelity or release readiness.
+
+Image Size now connects nearest, bilinear, bicubic and Lanczos to the existing
+native resampler. Output dimensions are editable, reversible settings applied
+after crop, while source coordinates and design placement remain retained. The
+last enabled Image Size determines output dimensions. Disabled operations do not
+resample. Validation reads the visible controls and rejects fractional/invalid
+dimensions, unknown methods and unavailable model processing before mutation.
+The current output budget remains 4096 pixels per side and 16 megapixels.
+
+Native projects, PSD and PNG retain the requested pixel dimensions at all three
+working depths. The native design compositor resamples its retained Photo source
+and compensates the source-to-design matrix so increased resolution does not
+enlarge the placed image. Its bicubic placement kernel can change the edge
+footprint by one output pixel in the focused upscale cases; interior samples and
+physical placement are checked independently. Original input graphs stay intact.
+
+Focused native/design/depth checks and the actual renderer workflow cover the
+four methods, nearest source-sample duplication, crop, disabled/latest operations,
+native/PSD round trips, fixed design placement, input rejection, editing,
+cancel/undo/reopen, PNG export and Apply to design. Both eventual desktop journeys
+include the workflow. No dependency/model download or worker rebuild was added.
+Real-ESRGAN inference/installation and the other pending optional models remain
+unfinished; this connects their image-size prerequisite, not their inference.
+Full color, large-image/performance, independent interoperability and final
+desktop/release qualification remain required.
