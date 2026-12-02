@@ -1,3 +1,4 @@
+const {pathSelectionJourney,verifyPathSelectionReopened}=require('../fixtures/path-selection.cjs');
 const {filterTargetsJourney,verifyFilterTargetsReopened}=require('../fixtures/filter-targets.cjs');
 const {completeSetup:complete}=require('../fixtures/setup.cjs');
 const {gpuJourney,verifyGPUReopened}=require('../fixtures/gpu.cjs');
@@ -131,6 +132,8 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
 
    const filteredFrame=await filterTargetsJourney(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyFilterTargetsReopened(page,filteredFrame,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': selected-layer filters retain exact pixels and target after actual app restart.');
+   const pathSelection=await pathSelectionJourney(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
+   shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyPathSelectionReopened(page,pathSelection,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': curved-path coverage, paint and saved geometry survive actual app restart.');
    await stop();console.log(mode+': real SDK setup, folders/components/brand persistence, native Photo, print, undo/redo and reopen passed.');
   }
   assert.equal(expired,false);

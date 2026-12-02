@@ -44,3 +44,20 @@ test('Empty and invalid modifier masks fail safely or preserve explicit empty co
  const source=png(new Uint8Array(width*height*4)),empty=await select({shape:{kind:'modify',operation:'expand'},existingSource:source,settings:{amount:2}});assert.equal(empty.empty,true);assert.equal(alpha(empty,12,12),0);
  for(const input of [{shape:{kind:'modify',operation:'unknown'},existingSource:source},{shape:{kind:'modify',operation:'expand'}},{shape:{kind:'modify',operation:'border'},existingSource:source,settings:{amount:201}},{shape:{kind:'modify',operation:'feather'},existingSource:source,settings:{amount:0}},{shape:{kind:'modify',operation:'expand'},existingSource:source,settings:{applyAtCanvasBounds:'yes'}}])await assert.rejects(select(input));assert.deepEqual((await engine.request('session.list')).documents,[]);
 }));
+
+
+test('Curved work paths produce Bézier selection coverage rather than their control polygon',{timeout:15000},()=>fixture(async({select,renderer,engine})=>{
+ const points=[{x:8,y:24},{x:32,y:0},{x:56,y:24},{x:32,y:48}],shape={kind:'path',path:{points,curved:true},mode:'replace'},curve=await select({shape,settings:{antiAlias:true}}),polygon=await select({shape:{kind:'lasso',points,mode:'replace'},settings:{polygonal:true}});
+ assert.equal(alpha(curve,32,4),0,'The quadratic contour stays below its top control point.');assert.equal(alpha(polygon,32,4),255);assert.equal(alpha(curve,32,24),255);
+ const soft=await select({shape,settings:{feather:2}});assert.notEqual(soft.base64,curve.base64);
+ const hard=await select({shape,settings:{antiAlias:false}});assert(decode(Buffer.from(hard.base64,'base64')).data.every((v,i)=>i%4!==3||v===0||v===255));
+ for(const mode of ['add','subtract','intersect']){const out=await select({shape:{...shape,mode},existingSource:uri(curve)});assert.equal(alpha(out,32,24),mode==='subtract'?0:255);}
+ const source=png(Uint8Array.from({length:width*height*4},(_,i)=>[64,128,96,255][i%4])),painted=await renderer.render({id:'path-selection-paint',graph:{source,strokes:[{tool:'pencil',points:[{x:32,y:4},{x:32,y:24}],size:12,color:'#ff0000',settings:{hardness:100},selectionSource:uri(curve)}]}}),image=decode(Buffer.from(painted.base64,'base64'));assert.deepEqual([...image.data.slice((4*width+32)*4,(4*width+32)*4+4)],[64,128,96,255]);assert.deepEqual([...image.data.slice((24*width+32)*4,(24*width+32)*4+4)],[255,0,0,255]);assert.deepEqual((await engine.request('session.list')).documents,[]);
+}));
+
+test('Path selection rejects malformed anchors and retains explicit straight geometry and document focus',{timeout:15000},()=>fixture(async({select,engine})=>{
+ await engine.request('doc.new',{name:'Keep path source',width,height});const before=await engine.request('session.list'),points=[{x:8,y:24,smooth:true},{x:32,y:0},{x:56,y:24},{x:32,y:48}];
+ const straight=await select({shape:{kind:'path',path:{points,curved:false}}});assert.equal(alpha(straight,32,4),255,'An explicit straight path must override smooth-point hints.');assert.deepEqual(await engine.request('session.list'),before);
+ for(const path of [undefined,{points:[]},{points:points.slice(0,2)},{points:[null,...points]},{points:[{x:NaN,y:0},...points]},{points:Array(10001).fill({x:0,y:0})},{points,curved:'yes'}]){await assert.rejects(select({shape:{kind:'path',path}}),/finite anchors|curved-path state/);assert.deepEqual(await engine.request('session.list'),before);}
+ await engine.request('doc.close',{index:0});
+}));
