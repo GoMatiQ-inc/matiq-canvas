@@ -137,6 +137,30 @@ before entering the engine. Integer RGB uses encoded values. Mid-tone pixel test
 cover all three working depths; pure primary colors alone cannot detect this error.
 During a gesture the viewport can use renderer placement. Committed edits request a coalesced native preview; Apply saves the native checkpoint and updates the design.
 
+## Editable vector masks
+
+Paths can produce native Bézier selection coverage or a separate editable vector
+mask on the selected original, pixel, shape/type, adjustment or imported layer.
+Mask history retains its position among layer transforms. Linked/unlinked,
+enabled, density and feather controls, path replacement, removal, reset and undo
+remain editable. Shape masks use a containing group so the original shape path
+stays editable. Settings edits do not replace the retained path.
+
+Native project output retains exact tested pixels and mask settings. PSD stores
+density in an eight-bit field and coordinates as fixed-point fractions. The
+connected export dialog explains that rounding; the renderer export fixture
+checks exact encoded coordinates and flags, exact RGB and at most one alpha level
+of edge difference for its tested curve. This is scoped evidence, not complete
+PSD fidelity qualification. Native tests also cover cropped masks, locked
+imported parents, type and empty pixel layers, source preservation and unrelated
+document focus/selection. Path boolean operations and transformed-anchor editing
+remain separate unfinished workflows.
+
+Run the real worker cases in `test/native/vector-masks.test.cjs`; the shared
+renderer workflow supports `CANVAS_UI_VECTOR_MASKS_ONLY=1` and is included in both
+actual desktop journeys with a restart check. Local passes do not qualify a
+release or another operating system.
+
 ## Layer effects on selected layers
 
 The nine Layer styles choices connect to native effects on the selected original,
@@ -309,8 +333,9 @@ CANVAS_NATIVE_ENGINE=/path/to/canvas-engine node --test test/native/masks.test.c
 ```
 
 The focused renderer/adapter preflight accepts `CANVAS_UI_MASKS_ONLY=1`.
-Channel viewing/painting, vector masks, additional mask tool variants and
-Select and Mask output/decontamination workflows still require integration.
+That earlier mask slice did not include channel viewing/painting or Select and
+Mask outputs; their later integrations are documented below. Editable vector
+masks are connected above. Remaining mask/tool and full release gates still apply.
 
 Design PNG uses DesignRaster through the existing scoped desktop adapter.
 It captures retained Photo sources, stages only export-owned checkpoints and
