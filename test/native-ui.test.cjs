@@ -32,7 +32,7 @@ test(process.env.CANVAS_UI_FILTER_TARGETS_ONLY==='1'?'Focused real renderer laye
    await portableProjectJourney(page,exports);assert.deepEqual(errors,[]);return;
   }
   if(process.env.CANVAS_UI_FILTER_TARGETS_ONLY==='1'){const filtered=await filterTargetsJourney(page);await page.goto(page.url());await verifyFilterTargetsReopened(page,filtered);assert.deepEqual(errors,[]);return;}
-  if(process.env.CANVAS_UI_GPU_ONLY==='1'){await gpuJourney(page,{folder:exports});assert.deepEqual(errors,[]);return;}
+  if(process.env.CANVAS_UI_GPU_ONLY==='1'){await page.setViewportSize({width:1120,height:820});await gpuJourney(page,{folder:exports});assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_LOCAL_FONTS_ONLY==='1'){await localFontsJourney(page,{folder:exports});assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_DESIGN_RASTER_ONLY==='1'){await designRasterJourney(page,{folder:exports,chooseFile(file){choice=file;}});assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_CHANNEL_SEQUENCE_ONLY==='1'){const saved=await importedChannelsJourney(page,{folder:exports,chooseFile(file){choice=file;}});await componentJourney(page,previewControl,{folder:exports});await alphaPaintJourney(page,previewControl,{folder:exports});await verifyImportedChannelsReopened(page,saved);assert.deepEqual(errors,[]);return;}
