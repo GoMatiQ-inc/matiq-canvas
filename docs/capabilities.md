@@ -293,3 +293,23 @@ differences, delayed-review cancellation, warning consent, portable metadata and
 original retention. Remaining RAW formats, sensor/color reference comparisons,
 large-image/performance requirements and full desktop/release qualification remain
 unfinished.
+
+
+Local SAM selection now exposes the existing 64-point foreground/background
+contract in the shared native UI. Image clicks or explicit pixel coordinates add
+points; users can remove/reset points and rerun an actual mask preview. Changing
+points invalidates the previous preview. Apply explicitly accepts the current
+result; preview alone does not mutate the image. Saved model provenance retains
+the accepted points and is reused when refining a prior selection. Cancel and
+Escape stop owned inference and reject late/stale results. Undo and project
+save/reopen retain the accepted mask and prompts.
+
+Focused checks use the previously explicitly acquired SAM package, with no new
+download or dependency. The actual renderer covers two-point inference, keyboard
+coordinates, preview invalidation, explicit Apply, undo/reopen and a delayed
+completed-response cancellation. The native model test covers foreground and
+background output, installation consent, active worker cancellation, reopening
+and removal. The shared final desktop journey includes the point workflow in
+both shells; its full execution remains deferred. These development checks do
+not resolve the previously recorded runtime/model provenance qualification gap,
+general segmentation quality, matting, other optional models or release readiness.
