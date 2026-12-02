@@ -153,8 +153,8 @@ checks exact encoded coordinates and flags, exact RGB and at most one alpha leve
 of edge difference for its tested curve. This is scoped evidence, not complete
 PSD fidelity qualification. Native tests also cover cropped masks, locked
 imported parents, type and empty pixel layers, source preservation and unrelated
-document focus/selection. Transformed shape-anchor editing remains unfinished;
-retained work-path editing is described below.
+document focus/selection. Retained work-path and affine linked-path editing are
+described below. Perspective/warp inverse editing remains unfinished.
 
 Run the real worker cases in `test/native/vector-masks.test.cjs`; the shared
 renderer workflow supports `CANVAS_UI_VECTOR_MASKS_ONLY=1` and is included in both
@@ -173,6 +173,24 @@ coordinates, independent incoming/outgoing handles, segment splitting, corner
 and smooth conversion, anchor deletion and each later component's operation.
 Rename and delete operate on saved work paths. Empty coordinates fail visibly;
 canceled operations and results from changed photos or paths cannot commit.
+
+Linked vector paths also support document-coordinate anchor edits and direct
+anchor/whole-path dragging after affine rotation, scale, flips, shear and moves.
+The renderer receives the matrices from the native transform frames, including
+linked-mask groups. Editing freezes those existing affine matrices while
+retaining their settings and layer frame. Other anchors stay in place; undo
+restores the previous geometry and unfrozen transforms. Editing transform settings later
+recomputes their frame through the existing transform workflow. Perspective and
+nonlinear warp inverse editing remain unconnected and fail visibly.
+
+Saved linked paths now use the actual transformed native shape geometry. The
+native oracle compares the reported matrix to that geometry, with and without
+a linked mask, and checks native-project/PSD exports. The shared renderer journey
+checks coordinate edits, native pivots, anchor/path dragging, undo/redo and
+save/load; desktop journeys verify retained geometry after actual app restart.
+Pointer assertions allow 0.0001 document pixels for browser input quantization;
+numeric edits and native geometry keep separate, tighter tolerances.
+Use `CANVAS_UI_TRANSFORMED_PATH_ONLY=1` for the focused renderer workflow.
 
 Selections and vector masks consume the retained native path directly. Native
 projects and PSD exports include the saved paths with unique Canvas-prefixed
@@ -284,10 +302,10 @@ untransformed hit box.
 
 Native tests cover rotation/scale, flips, paint-after-transform order, invalid
 parameters, editable type, and exact PSD/checkpoint reopening. The renderer
-journey exercises all target categories, edits parameters, verifies real preview
-pixels and resets a transformed path before anchor editing. Inverse-coordinate
-anchor editing is still unconnected: transformed paths fail visibly until reset,
-rather than silently changing the wrong anchors. General transformed selection/
+journey exercises all target categories, edits parameters and verifies real
+preview pixels. Linked paths retain their affine transforms during inverse-coordinate
+anchor editing. Perspective and nonlinear warp inverses fail visibly while
+their integration remains unfinished. General transformed selection/
 handle geometry still needs further qualification.
 
 Opening/restoring a Photo graph now queues its current native preview. The desktop

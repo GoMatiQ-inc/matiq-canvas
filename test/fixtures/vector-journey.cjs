@@ -1,3 +1,4 @@
+const {transformedPathEditingJourney}=require('./transformed-paths.cjs');
 const assert=require('node:assert/strict');
 async function withoutGraphSerialization(page,action){
  await page.evaluate(()=>{const probe={original:JSON.stringify,calls:0,stacks:[]};window.canvasSerializationProbe=probe;JSON.stringify=function(value,...args){if(value===window.canvasDesktop.photo.editor.activeImage()){probe.calls++;probe.stacks.push(new Error('Graph serialization caller').stack);}return Reflect.apply(probe.original,this,[value,...args]);};});
@@ -204,9 +205,9 @@ async function vectorJourney(page,previewControl){
  await choose('Pen / path');await page.mouse.click(box.x+8,box.y+68);await page.mouse.click(box.x+48,box.y+60);await page.mouse.click(box.x+88,box.y+70);await page.getByRole('button',{name:'Finish path',exact:true}).click();
  await page.waitForFunction(()=>window.canvasDesktop.photo.editor.activeImage().vectorLayers.length===3);
  const pen=await page.evaluate(()=>{const p=window.canvasDesktop.photo,n=p.editor.activeImage(),v=n.vectorLayers.at(-1);return {type:v.type,path:n.paths.find(path=>path.id===v.sourcePath),selected:p.state.selectedVector,id:v.id,outer:p.state.doc.pages[0].objects.length};});assert.equal(pen.type,'path');assert.equal(pen.path.points.length,3);assert.equal(pen.selected,pen.id);assert.equal(pen.outer,outerCount,'Photo paths must stay in the image stack.');
- await transform({'Rotation':5});await page.locator('.photo-depth-menu').getByRole('button',{name:'Paths',exact:true}).click();await page.getByRole('button',{name:'Edit anchors',exact:true}).click();assert.match(await page.locator('#dialog-content [role=alert]').innerText(),/Reset this layer/);await page.getByRole('button',{name:'Close',exact:true}).click();await page.locator('[data-panel=properties]').click();await page.getByRole('button',{name:'Reset layer transforms',exact:true}).click();await nativeReady();await page.locator('.photo-depth-menu').getByRole('button',{name:'Paths',exact:true}).click();await page.getByRole('button',{name:'Edit anchors',exact:true}).click();await page.getByRole('spinbutton',{name:'Anchor 1 X',exact:true}).fill('9');await page.getByRole('spinbutton',{name:'Anchor 1 X',exact:true}).press('Tab');await page.getByRole('button',{name:'Done',exact:true}).click();await nativeReady();assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.editor.activeImage().paths[0].points[0].x),9);
+ const transformedPath=await transformedPathEditingJourney(page,pen.id);
  await page.locator('[data-panel=layers]').click();await page.locator('#layer-list [data-layer-id="'+focus.text+'"] .layer-main').click();await choose('Gradient');
- return before.id;
+ return transformedPath;
 }
 async function importedMaskJourney(page){
  assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.state.selectedVector),null,'Opening another image must clear the previous image vector selection.');

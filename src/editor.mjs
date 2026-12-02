@@ -170,7 +170,7 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
   if(activeImage()!==img||JSON.stringify(img)!==beforeGraph||target()!==chosen||state.imageSelection?.source!==selectionBefore?.source)throw Error('The photo, selected layer or selection changed while applying this region. Drag again on the current selection.');
   const selected=result.regionSelection;if(selected?.stroke!==stroke.id||selected.mime!=='image/png'||selected.width!==img.nativeWidth||selected.height!==img.nativeHeight||typeof selected.base64!=='string')throw Error('The native region did not return matching selection coverage. Preserve the photo and retry.');
   if(state.regionAbort?.signal===signal)state.regionAbort=null;const before=clone(state.doc);appendImageStroke(stroke);state.imageSelection={imageId:img.id,source:'data:'+selected.mime+';base64,'+selected.base64,width:selected.width,height:selected.height,shapes:[],nativeRegion:stroke.id};
-  state.nativePreview={id:img.id,source:'data:'+result.mime+';base64,'+result.base64,width:result.width,height:result.height,layerBounds:result.layerBounds,graph:JSON.stringify(img)};state.previewError=null;
+  state.nativePreview={id:img.id,source:'data:'+result.mime+';base64,'+result.base64,width:result.width,height:result.height,layerBounds:result.layerBounds,workPathTransforms:result.workPathTransforms,graph:JSON.stringify(img)};state.previewError=null;
   await commit(stroke.variant==='patch'?'Patch selected region':stroke.settings.mode==='extend'?'Extend selected content':'Move selected content',before,selectionBefore);message(stroke.variant==='patch'?'Selected region patched locally.':stroke.settings.mode==='extend'?'Selected content extended locally.':'Selected content moved locally.');
  }
  async function fillPoint(point,settings,tool='paintBucket'){
@@ -294,7 +294,7 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
   if(gesture?.kind==='importedMove')overlay.append(svgNode('rect',{x:gesture.action.matrix[4],y:gesture.action.matrix[5],width:dim.width,height:dim.height,fill:'none',stroke:'#2765bd','stroke-width':2,'stroke-dasharray':'6 4'}));
   if(penPoints.length)overlay.append(svgNode('path',{d:strokePath(penPoints),class:'draw-preview'}));
   if(clonePoint&&state.scopeImage)overlay.append(svgNode('circle',{cx:clonePoint.x,cy:clonePoint.y,r:12,fill:'none',stroke:'#2669c7','stroke-width':2}));
-  $('#viewport').classList.toggle('panning',state.tool==='hand');$('#viewport').classList.toggle('crosshair',!['move','hand'].includes(state.tool));
+  $('#viewport').classList.toggle('panning',state.tool==='hand');$('#viewport').classList.toggle('crosshair',!['move','hand'].includes(state.tool));depth?.renderPathOverlay();
  }
  function edit(label,fn){return mutate(label,fn);}
  function section(title){const s=el('div',undefined,'property-section');s.append(el('h3',title));$('#properties').append(s);return s;}

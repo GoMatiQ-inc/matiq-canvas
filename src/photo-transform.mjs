@@ -32,3 +32,13 @@ export function transformParams(action={},frame){
  const reference=({'top left':'topLeft','top right':'topRight','bottom left':'bottomLeft','bottom right':'bottomRight'}[settings.reference]||settings.reference||'center');if(!['center','topLeft','top','topRight','left','right','bottomLeft','bottom','bottomRight'].includes(reference))throw Error('Choose a supported transform origin.');
  return {dx:finite(settings.dx,0,-100000,100000,'horizontal movement'),dy:finite(settings.dy,0,-100000,100000,'vertical movement'),scaleX:finite(settings.scaleX,100,.1,1000,'horizontal scale')*(settings.flipX?-1:1),scaleY:finite(settings.scaleY,100,.1,1000,'vertical scale')*(settings.flipY?-1:1),rotate:finite(settings.angle,0,-180,180,'rotation'),reference,interpolation};
 }
+
+export const composeAffine=(a,b)=>[a[0]*b[0]+a[2]*b[1],a[1]*b[0]+a[3]*b[1],a[0]*b[2]+a[2]*b[3],a[1]*b[2]+a[3]*b[3],a[0]*b[4]+a[2]*b[5]+a[4],a[1]*b[4]+a[3]*b[5]+a[5]];
+export const pointAffine=(m,p)=>({x:m[0]*p.x+m[2]*p.y+m[4],y:m[1]*p.x+m[3]*p.y+m[5]});
+export function inverseAffine(m){const determinant=m[0]*m[3]-m[1]*m[2];if(!m.every(Number.isFinite)||Math.abs(determinant)<1e-8)throw Error('Restore an invertible path transform before editing anchors.');return [m[3]/determinant,-m[1]/determinant,-m[2]/determinant,m[0]/determinant,(m[2]*m[5]-m[3]*m[4])/determinant,(m[1]*m[4]-m[0]*m[5])/determinant];}
+export function relativeAffine(params,frame){
+ if(params.matrix)return [...params.matrix];
+ if(!Array.isArray(frame)||frame.length!==4||!frame.every(Number.isFinite)||frame[2]<=frame[0]||frame[3]<=frame[1])throw Error('Retain nonempty native transform bounds before editing this path.');
+ const origins={center:[.5,.5],topLeft:[0,0],top:[.5,0],topRight:[1,0],left:[0,.5],right:[1,.5],bottomLeft:[0,1],bottom:[.5,1],bottomRight:[1,1]},[u,v]=origins[params.reference||'center'],x=frame[0]+u*(frame[2]-frame[0]),y=frame[1]+v*(frame[3]-frame[1]),r=(params.rotate||0)*Math.PI/180,s=Math.sin(r),c=Math.cos(r),sx=(params.scaleX??100)/100,sy=(params.scaleY??100)/100,a=sx*c,b=sx*s,cc=-sy*s,d=sy*c;
+ return [a,b,cc,d,x+(params.dx||0)-a*x-cc*y,y+(params.dy||0)-b*x-d*y];
+}

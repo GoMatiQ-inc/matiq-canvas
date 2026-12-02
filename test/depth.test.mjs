@@ -34,3 +34,10 @@ test('Refinement graph outputs keep stacking, native placement and independent l
  const masked=refinementGraph(native,{kind:'native',id:3},{...result,output:'layerMask'},'m');assert.equal(masked.mask[0].nativeLayer,3);assert.deepEqual(masked.nativeEdits,[{kind:'mask',id:'m-mask'}]);
  assert.throws(()=>refinementGraph(graph,{kind:'pixel',id:'missing'},result,'new'),/Restore/);assert.throws(()=>refinementGraph(graph,{kind:'pixel',id:'p'},{...result,preview:{mime:'image/svg+xml',base64:'AA=='}},'new'),/PNG/);
 });
+
+import {relativeAffine,composeAffine,pointAffine,inverseAffine} from '../src/photo-transform.mjs';
+test('Affine path editing preserves the native reference point and applies inverse transforms in the right order',()=>{
+ const params=transformParams({settings:{angle:90,scaleX:200,scaleY:50,dx:3,dy:4,reference:'bottom right'}}),matrix=relativeAffine(params,[10,20,30,60]),origin=pointAffine(matrix,{x:30,y:60});assert(Math.abs(origin.x-33)<1e-12&&Math.abs(origin.y-64)<1e-12);
+ const combined=composeAffine([1,.2,.3,1,7,-3],matrix),inverse=inverseAffine(combined);for(const p of [{x:0,y:0},{x:10,y:20},{x:-17,y:64}]){const restored=pointAffine(inverse,pointAffine(combined,p));assert(Math.abs(restored.x-p.x)<1e-10&&Math.abs(restored.y-p.y)<1e-10);}
+ assert.throws(()=>inverseAffine([1,0,0,0,0,0]),/invertible/);assert.throws(()=>relativeAffine(params,[0,0,0,10]),/nonempty/);
+});
