@@ -1,3 +1,5 @@
+const {Upscale}=require('./upscale.cjs');
+const upscaleManifest=require('../../models/realesrgan-general-x4v3.json');
 const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID}=require('node:crypto');
 const {createSetup}=require('@matiq-solutions/runtime/setup.cjs');
 const {createStore}=require('./store.cjs');
@@ -24,11 +26,12 @@ function enginePath(host,worker='canvas-engine'){const target=process.platform+'
 async function activate(host,options={}){
  const root=path.join(host.dataDir,'canvas'),store=createStore(root),photoRoot=path.join(root,'photo-engine');
  const photo=new PhotoEngine({binary:options.engineBinary||enginePath(host),root:photoRoot});
- const models=new LocalModels(path.join(root,'models'));
+ const models=new LocalModels(path.join(root,'models')),upscaleModels=new LocalModels(path.join(root,'models-upscale'),{manifest:upscaleManifest}),upscaler=new Upscale(upscaleModels);
+ const modelFor=value=>{if(value.model===undefined||value.model==='sam2')return models;if(value.model==='realesrgan')return upscaleModels;throw Error('Choose SAM 2.1 or Real-ESRGAN from Local models.');};
  const nativeFiles=new NativeFiles({engine:photo,root:photoRoot,store});
  const projectArchive=new NativeProjectArchive({engine:photo,root:photoRoot,store});
  const resourceBase=path.basename(host.resourceDir)==='app.asar'?path.dirname(host.resourceDir):host.resourceDir,fontRoot=[path.join(resourceBase,'canvas-fonts'),path.join(host.resourceDir,'vendor/designcraft/assets/fonts')].find(exists);
- const graphRenderer=new GraphRenderer({engine:photo,root:photoRoot,store,fontRoot});
+ const graphRenderer=new GraphRenderer({engine:photo,root:photoRoot,store,fontRoot,upscaler});
  const designRaster=new DesignRaster({binary:options.engineBinary||enginePath(host),root:path.join(root,'design-raster'),renderer:graphRenderer,store});
  const refinement=new Refinement({engine:photo,root:photoRoot,store,renderer:graphRenderer,files:nativeFiles});
  const print=new PrintService({binary:options.printBinary||enginePath(host,'canvas-print-engine'),root:path.join(root,'print-jobs')});
@@ -98,7 +101,7 @@ async function activate(host,options={}){
   if(name==='refinement-finish')return write(()=>serializePhoto(()=>refinement.finish(value.token,value.keep===true)));
   if(name==='design-cancel')return designRaster.cancel(value.id);
   if(name==='print-cancel')return print.cancel(value.id);
-  if(name==='model-cancel')return models.cancel();
+  if(name==='model-cancel')return value.model==='realesrgan'?upscaler.cancel():modelFor(value).cancel();
   await setup.assertReady();
   const rendering=(await setup.read()).values.rendering;if(!['auto','cpu'].includes(rendering))throw Error('Review Rendering in Canvas Settings before using the native engine.');photo.renderMode=rendering;
   if(name==='rendering-state')return {mode:rendering,photo:photo.renderInfo,design:designRaster.renderInfo||null};
@@ -115,9 +118,9 @@ async function activate(host,options={}){
   if(name==='photo-draft'||name==='photo-save'){if(!value||typeof value.id!=='string'||!Array.isArray(value.pages)||!value.pages.length||value.pages.some(page=>!Number.isFinite(page.width)||!Number.isFinite(page.height)||page.width<1||page.height<1||page.width>12000||page.height>12000||!Array.isArray(page.objects)))throw Error('Keep the current Photo document open: the proposed save has invalid pages or dimensions. Recover its last valid graph before retrying.');if(Buffer.byteLength(JSON.stringify(value))>80*1024*1024)throw Error('The Photo graph exceeds 80 MiB. Preserve the original and reduce embedded sources before saving.');graphDirty=true;return write(async()=>{await store.write('photos',value.id,value);await store.write('state','active-photo',{id:value.id});if(name==='photo-save'){await store.write('state','saved-photo',{id:value.id});graphDirty=false;}return {saved:name==='photo-save'};});}
   if(name==='photo-load'){const active=await store.read('state','active-photo'),saved=await store.read('state','saved-photo');return {draft:active?await store.read('photos',active.id):null,saved:saved?await store.read('photos',saved.id):null,drafts:await store.list('photos')};}
   if(name==='recoveries')return store.recoveries();
-  if(name==='model-state')return models.state();
-  if(name==='install-model'){if(value.consent!==true||value.licenseAccepted!==true)throw Error('Explicitly choose and acknowledge the pinned model before importing it.');const chosen=await dialogs().showOpenDialog(host.window,{title:'Import verified SAM 2.1 model folder — '+hostName,properties:['openDirectory']});if(chosen.canceled)return {canceled:true};return write(()=>models.install(chosen.filePaths[0],value));}
-  if(name==='remove-model')return write(()=>models.remove());
+  if(name==='model-state'){const target=modelFor(value),state=await target.state();return {...state,busy:target===upscaleModels?upscaler.busy:target.busy};}
+  if(name==='install-model'){if(value.consent!==true||value.licenseAccepted!==true)throw Error('Explicitly choose and acknowledge the pinned model before importing it.');const target=modelFor(value);if(target===upscaleModels&&upscaler.busy)throw Error('Finish or cancel local upscaling before changing its model.');const chosen=await dialogs().showOpenDialog(host.window,{title:'Import verified '+target.manifest.name+' model folder — '+hostName,properties:['openDirectory']});if(chosen.canceled)return {canceled:true};return write(()=>target.install(chosen.filePaths[0],value));}
+  if(name==='remove-model'){const target=modelFor(value);if(target===upscaleModels&&upscaler.busy)throw Error('Cancel and finish local upscaling before removing its model.');return write(()=>target.remove());}
   if(name==='model-select')return write(()=>models.select(value));
   if(name==='photo')return write(()=>photoAction(value));
   if(name==='design-raster'){if(nativeDirty)throw Error('Save the open native Photo session before exporting a design.');return write(()=>serializePhoto(()=>designRaster.render(value.id,value.scene)));}
@@ -132,6 +135,6 @@ async function activate(host,options={}){
  const startup=await Promise.allSettled([host.view.webContents.loadFile(path.join(host.resourceDir,'src','index.html')),ready]);
  const startupErrors=startup.filter(result=>result.status==='rejected').map(result=>result.reason);
  if(startupErrors.length){try{await photo.dispose();}catch(error){startupErrors.push(error);}throw new AggregateError(startupErrors,'Canvas could not start: '+startupErrors.map(error=>error.message).join('; '));}
- return {onVisibility(value){visible=value;if(visible)refreshNavigation();},async status(){return {busy:!!writes||!!projectArchive.pending.size||!!refinement.pending.size||dirty||graphDirty||nativeDirty||photo.busy||print.busy||designRaster.busy||models.busy,reason:designRaster.busy?(designRaster.recovering?'Retry PNG export to finish resource cleanup before closing Canvas.':'Finish or cancel the design PNG export before closing Canvas.'):projectArchive.pending.size?'Finish restoring this project before closing Canvas.':refinement.pending.size?'Apply or cancel Select and Mask before closing Canvas.':(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||projectArchive.pending.size||refinement.pending.size||dirty||graphDirty||nativeDirty||photo.busy||print.busy||designRaster.busy||models.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await photo.dispose();}};
+ return {onVisibility(value){visible=value;if(visible)refreshNavigation();},async status(){return {busy:!!writes||!!projectArchive.pending.size||!!refinement.pending.size||dirty||graphDirty||nativeDirty||photo.busy||print.busy||designRaster.busy||models.busy||upscaler.busy,reason:upscaler.recovering?'Cancel the local model operation to finish temporary-file cleanup, then retry Photo.':designRaster.busy?(designRaster.recovering?'Retry PNG export to finish resource cleanup before closing Canvas.':'Finish or cancel the design PNG export before closing Canvas.'):projectArchive.pending.size?'Finish restoring this project before closing Canvas.':refinement.pending.size?'Apply or cancel Select and Mask before closing Canvas.':(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||projectArchive.pending.size||refinement.pending.size||dirty||graphDirty||nativeDirty||photo.busy||print.busy||designRaster.busy||models.busy||upscaler.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await photo.dispose();}};
 }
 module.exports={activate,steps,enginePath};

@@ -13,3 +13,5 @@ Native print libraries incorporate DesignCraft by the ArtCraft Team and contribu
 The bundled Canvas print worker uses the selected DesignCraft libraries and the MIT-licensed Wuff font decoder. Exact print dependency sources, lock identity and original notice texts are retained in licenses/native-print and the pinned supplements. Local font programs retain their own embedding rights. Python PDF proof tools and Kura are development-only and are not redistributed with Canvas.
 
 Local model mask encoding uses fast-png by Michaël Zasso and its original dependency licenses, retained in licenses/local-model-runtime. The bundled ONNX Runtime Web components retain Microsoft's MIT terms; complete runtime supplemental notice/source association remains part of release qualification. Optional SAM model files are not bundled or relicensed; the pinned conversion remains a qualification candidate.
+
+Real-ESRGAN SRVGGNetCompact export architecture: Copyright (c) 2021, Xintao Wang; BSD-3-Clause. Source and modification notice: vendor/realesrgan/NOTICE. License: licenses/real-esrgan-LICENSE. Model weights remain separate optional installations.

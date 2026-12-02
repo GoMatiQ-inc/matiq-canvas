@@ -1,3 +1,4 @@
+import {outputResample} from './photo-resample.mjs';
 import {primaryFamily} from '@/editor/engine/text/fontStack';
 import {embeddedDataBlob} from './local-bytes.mjs';
 import {Color,util} from 'fabric';
@@ -60,7 +61,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
    if(o.filters?.length)unsupported('image filters outside Photo');
    const photo=o.canvasPhoto,original=photo?.original||o,src=original.src;const resolved=await resolveSrc(src),blob=await localBytes(resolved,ctx.signal);if(!['image/png','image/jpeg','image/webp'].includes(blob.type))unsupported('image format '+blob.type);
    const source='data:'+blob.type+';base64,'+await base64(blob);node.kind='image';node.graph=photo?{...structuredClone(photo.graph),source}:{source};
-   if(photo&&(o.cropX||o.cropY||o.width!==(photo.graph.crop?.w||photo.graph.nativeWidth)||o.height!==(photo.graph.crop?.h||photo.graph.nativeHeight)))unsupported('additional cropping of a Photo preview');
+   if(photo){const frameWidth=Math.round(photo.graph.crop?.w||photo.graph.nativeWidth),frameHeight=Math.round(photo.graph.crop?.h||photo.graph.nativeHeight),resized=outputResample(photo.graph),pixelWidth=resized?.width||frameWidth,pixelHeight=resized?.height||frameHeight;if(o.cropX||o.cropY||o.width!==pixelWidth||o.height!==pixelHeight)unsupported('additional cropping of a Photo preview');matrix[0]*=pixelWidth/frameWidth;matrix[1]*=pixelWidth/frameWidth;matrix[2]*=pixelHeight/frameHeight;matrix[3]*=pixelHeight/frameHeight;}
    if(!photo){const natural=o.getOriginalSize();if(o.cropX||o.cropY||o.width!==natural.width||o.height!==natural.height)node.graph.crop={x:o.cropX||0,y:o.cropY||0,w:o.width,h:o.height};}
    embedded+=JSON.stringify(node.graph).length;
   }else{

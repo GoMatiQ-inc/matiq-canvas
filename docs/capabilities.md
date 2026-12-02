@@ -355,7 +355,51 @@ four methods, nearest source-sample duplication, crop, disabled/latest operation
 native/PSD round trips, fixed design placement, input rejection, editing,
 cancel/undo/reopen, PNG export and Apply to design. Both eventual desktop journeys
 include the workflow. No dependency/model download or worker rebuild was added.
-Real-ESRGAN inference/installation and the other pending optional models remain
-unfinished; this connects their image-size prerequisite, not their inference.
+This resampling slice established the image-size prerequisite. Real-ESRGAN
+integration follows below; LaMa and Depth Anything remain unfinished.
 Full color, large-image/performance, independent interoperability and final
 desktop/release qualification remain required.
+
+
+Real-ESRGAN General x4 now connects to the same explicit Local Models installer,
+with a pinned optional ONNX package, upstream source/license links, integrity
+checks, progress, cancellation and removal. The package includes its own LICENSE
+and NOTICE. An incomplete installed package remains visible for explicit removal
+and reinstall. The app and suite contain no model weights, Python, PyTorch or
+BasicSR runtime dependency. Offline export tooling and the BSD-licensed upstream
+architecture are retained separately with exact checkpoint/conversion hashes.
+The two recorded exports reproduce the same ONNX graph hash.
+
+Image Size can choose the installed model explicitly and retain its revision
+with the editable operation. Native replay feeds unquantized sRGB float samples
+to CPU inference, retaining scalar alpha separately. Tile padding covers all 34
+convolutions. The x4 result can be resized further with native Lanczos to the
+chosen output dimensions. A hidden embedded native Smart Object retains the
+pre-model source; native/PSD export and contents reopening retain it. Canceling a
+delayed model-state response or an owned inference worker cannot commit a stale
+operation. Failed owned-file cleanup remains busy and retryable.
+
+The working candidate accepts SDR inputs up to one megapixel and 1024 pixels per
+side. It refuses meaningful HDR/out-of-range samples; four float32 ulps at SDR
+boundaries accommodate numerical conversion noise without altering the retained
+source. Embedded pre-model sources are limited to 128 MiB. Current CPU and output
+size limits do not satisfy all large-image/performance requirements. Removing a
+model retains originals, graphs and saved native files; replay requires the
+matching model again or disabling the upscaling operation.
+
+Focused checks compare actual ONNX output against the pinned PyTorch reference,
+check tiled seams beyond the receptive field, exercise 8/16/32-bit native/PSD
+round trips, source retention, alpha, invalid/outside-workspace output, explicit
+install/repair/removal, pre-worker and live-worker cancellation, and retryable
+cleanup. The renderer covers install consent, actual inference, delayed-dialog
+cancellation, undo/reopen, PSD, Apply to design, native design PNG and removal
+recovery. Shared SAM and ordinary resampling regressions are included.
+
+Native design export now distinguishes a resampled Photo preview from an
+additional Fabric crop and normalizes its matrix to retained source coordinates.
+Photo Apply preserves both design frame axes when the output aspect ratio
+changes. Nonuniform resampling checks verify this behavior. Both final desktop
+journeys include Real-ESRGAN, but they remain deliberately unrun in this build
+phase. Independent model/runtime provenance, image quality, platform/resource and
+packaged desktop qualification remain required, as do the other original
+capability and release deliverables.

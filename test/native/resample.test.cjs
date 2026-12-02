@@ -14,6 +14,6 @@ test('Native output resampling retains source graph and working depth through pr
  const last=await renderer.render({id:'last-resize',graph:{source,operations:[operation(16,12),operation(4,3)]},preview:true});assert.equal(last.width,4);assert.equal(last.height,3);assert.deepEqual((await engine.request('session.list')).documents,[]);
 }));
 test('Resampling rejects invalid dimensions and unavailable model processing before mutation',()=>{
- for(const settings of [{width:0,height:1},{width:2.5,height:3},{width:4097,height:1},{width:4096,height:4096},{width:1,height:1,method:'invented'},{width:1,height:1,method:'__proto__'},{width:1,height:1,method:'Real-ESRGAN'}])assert.throws(()=>validateGraph({source,operations:[{label:'Image size and resampling',settings}]}),/dimensions|resampl|integrated/);
+ for(const settings of [{width:0,height:1},{width:2.5,height:3},{width:4097,height:1},{width:4096,height:4096},{width:1,height:1,method:'invented'},{width:1,height:1,method:'__proto__'},{width:1,height:1,method:'Real-ESRGAN'}])assert.throws(()=>validateGraph({source,operations:[{label:'Image size and resampling',settings}]}),/dimensions|resampl|installed/);
  assert.throws(()=>validateGraph(null),/embedded/);assert.equal(outputResample({operations:[{...operation(-1,2),enabled:false}]}),undefined);
 });

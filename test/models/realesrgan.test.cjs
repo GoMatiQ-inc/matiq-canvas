@@ -1,0 +1,10 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{RealEsrgan}=require('../../src/native/realesrgan.cjs');
+const root=process.env.CANVAS_REALESRGAN_ROOT;if(!root)throw Error('Set CANVAS_REALESRGAN_ROOT to the explicitly converted pinned package; this test downloads nothing.');
+test('Actual ONNX upscaling matches the independent pinned PyTorch reference and tiled seams',{timeout:90000},async()=>{
+ const model=new RealEsrgan(root);try{
+  const input=await fs.readFile(path.join(root,'reference-input.f32')),expected=await fs.readFile(path.join(root,'reference-output.f32')),rgb=new Float32Array(input.buffer.slice(input.byteOffset,input.byteOffset+input.byteLength)),reference=new Float32Array(expected.buffer.slice(expected.byteOffset,expected.byteOffset+expected.byteLength)),result=await model.upscale(rgb,17,13,{tile:256}),tiled=await model.upscale(rgb,17,13,{tile:7});
+  assert.equal(result.width,68);assert.equal(result.height,52);let max=0,seam=0;for(let i=0;i<reference.length;i++){max=Math.max(max,Math.abs(result.rgb[i]-Math.max(0,Math.min(1,reference[i]))));seam=Math.max(seam,Math.abs(tiled.rgb[i]-result.rgb[i]));}assert(max<3e-5,'Match independent PyTorch float output: '+max);assert(seam<3e-5,'Preserve the receptive field at tile seams: '+seam);console.log('Real-ESRGAN float differences:',{reference:max,seams:seam});
+  const large=Float32Array.from({length:3*77*73},(_,i)=>(Math.sin(i*.17)+1)/2),whole=await model.upscale(large,77,73,{tile:256}),pieces=await model.upscale(large,77,73,{tile:32});let realSeam=0;for(let i=0;i<whole.rgb.length;i++)realSeam=Math.max(realSeam,Math.abs(whole.rgb[i]-pieces.rgb[i]));assert(realSeam<3e-5,'Check seams beyond the 34-pixel receptive field: '+realSeam);console.log('Real receptive-field seam difference:',realSeam);
+  await assert.rejects(model.upscale(new Float32Array([2,0,0]),1,1),/HDR/);await assert.rejects(model.upscale(new Float32Array(3),1,1,{tile:0}),/tile/);
+ }finally{await model.close();assert.equal(model.session,null);}
+});

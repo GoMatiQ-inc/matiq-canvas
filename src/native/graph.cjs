@@ -76,7 +76,7 @@ function validateGraph(graph){
  for(const stroke of strokes){if(stroke.kind==='native-mask')continue;if(stroke.selectionSource&&(!/^data:image\/png;base64,/.test(stroke.selectionSource)||stroke.selectionSource.length>24*1024*1024))throw Error('Use an embedded PNG selection mask below 18 MiB.');if(!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw Error('Keep the image open and replace the invalid mask stroke.');}
 }
 class GraphRenderer{
- constructor({engine,root,store,fontRoot=path.resolve(__dirname,'../../vendor/designcraft/assets/fonts')}){this.engine=engine;this.root=root;this.store=store;this.fonts=new NativeFonts({engine,root,resources:fontRoot});}
+ constructor({engine,root,store,upscaler,fontRoot=path.resolve(__dirname,'../../vendor/designcraft/assets/fonts')}){this.engine=engine;this.root=root;this.store=store;this.upscaler=upscaler;this.fonts=new NativeFonts({engine,root,resources:fontRoot});}
  async preparePath({width,height,paths,operation,params={}}){
   for(const [key,value]of Object.entries({width,height}))if(!Number.isInteger(value)||value<1||value>4096)throw Error('Use a path '+key+' from 1 to 4096 pixels.');
   const combine=['combine','subtract','intersect','exclude'].includes(operation),edits={moveAnchors:['anchors','move','curvature'],moveHandle:['subpath','knot','handle','to','independent'],addAnchor:['subpath','knot','t'],deleteAnchor:['subpath','knot','segments'],convertPoint:['subpath','knot','out','curvature'],transform:['matrix'],setOperation:['subpaths','op']};
@@ -126,6 +126,7 @@ class GraphRenderer{
   if(!target||!['base','native','pixel'].includes(target.kind))throw Error('Choose a retained pixel target before preparing retouch.');
   return this.render({id,graph,samplingCapture:{target,sample}});
  }
+ async resample(engine,settings){if(settings.resample==='realesrgan'){if(!this.upscaler)throw Error('Open Canvas Local models and explicitly import the pinned Real-ESRGAN package before upscaling.');return this.upscaler.apply(engine,settings);}return engine.request('engine.execute',{command:'image.imageSize',params:settings});}
  async captureScene({id,graph}){return this.render({id,graph,sceneCapture:true});}
  async render({id,graph,preview:ephemeral=false,fillSample,historyCapture,samplingCapture,sceneCapture=false,selectionStroke,selectionSample,channelView}){
   if(channelView!==undefined&&(typeof channelView!=='string'||!graph?.channels?.some(c=>c.id===channelView&&!c.deleted)))throw Error('Choose an existing saved alpha channel for this view.');
@@ -384,7 +385,7 @@ class GraphRenderer{
    const importedChannelInventory=originalChannels.filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),importedSpotInventory=originalChannels.filter(c=>c.spot).map(c=>({id:'imported-spot-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name,spot:{color:c.spot.color,solidity:c.spot.solidity*100}})),spotChannels=((await this.engine.request('doc.inspect')).channels?.alpha||[]).filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot}));
    const channelPreview=channelView===undefined?undefined:{...await this.engine.request('canvas.alphaPreview',{channel:channelIndices.get(channelView)}),id:channelView};
    if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}
-   const resize=outputResample(graph);if(resize)await execute('image.imageSize',resize);
+   const resize=outputResample(graph);if(resize)await this.resample(this.engine,resize);
    if(ephemeral){if(selectionStroke&&!regionSelection?.base64)throw Error('Select a nonempty region before applying this drag.');return {...await this.engine.request('canvas.render',{maxSide:4096}),layerBounds,layerMasks,vectorMasks,workPathTransforms,transformInputs,importedChannelInventory,importedSpotInventory,spotChannels,...(channelPreview?{channelPreview}:{}),...(regionSelection?{regionSelection}:{})};}
    const revision=randomUUID(),checkpoint=path.join(this.root,'projects',key,revision+'.pcraft');await fs.mkdir(path.dirname(checkpoint),{recursive:true,mode:0o700});
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'});if(saved.warnings?.length)throw Error('The native checkpoint reported warnings: '+saved.warnings.join('; '));
