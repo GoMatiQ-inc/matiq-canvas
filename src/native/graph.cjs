@@ -1,3 +1,4 @@
+const {outlinePath,validateNativePath}=require('./path-data.cjs');
 const {vectorMaskParams,validateVectorMaskActions}=require('./vector-masks.cjs');
 const {encode,decode}=require('fast-png');
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
@@ -19,6 +20,9 @@ function workingDepth(graph){const settings=(graph.operations||[]).filter(o=>o.e
 function validateGraph(graph){
  if(!graph||typeof graph.source!=='string'||!/^data:image\/(png|jpeg|webp);base64,/.test(graph.source))throw Error('Choose an embedded PNG, JPEG or WebP image for the current native workflow.');
  photoLayers(graph);const depth=workingDepth(graph);
+ if(graph.paths!==undefined&&(!Array.isArray(graph.paths)||graph.paths.length>128))throw Error('Keep at most 128 retained work paths.');
+ const pathIds=new Set();for(const p of graph.paths||[]){if(!p||typeof p.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(p.id)||pathIds.has(p.id)||typeof p.name!=='string'||!p.name.trim()||p.name.length>120)throw Error('Restore unique work path identities and names of 1–120 characters.');pathIds.add(p.id);outlinePath(p,{minimum:2,closed:p.closed??false});}
+
  if(graph.source.length>56*1024*1024)throw Error('Use an original image under 40 MiB for this native design workflow.');
  if(graph.cutout)throw Error('A simulated cutout cannot be used as a native mask. Run a qualified local selection model or paint an image mask.');
  const channelIds=new Set(),channelNames=new Set(),nativeChannelIndices=new Set();if(graph.channels!==undefined&&(!Array.isArray(graph.channels)||graph.channels.length>32))throw Error('Keep at most 32 saved alpha channels per image.');
@@ -69,6 +73,19 @@ function validateGraph(graph){
 }
 class GraphRenderer{
  constructor({engine,root,store,fontRoot=path.resolve(__dirname,'../../vendor/designcraft/assets/fonts')}){this.engine=engine;this.root=root;this.store=store;this.fonts=new NativeFonts({engine,root,resources:fontRoot});}
+ async preparePath({width,height,paths,operation,params={}}){
+  for(const [key,value]of Object.entries({width,height}))if(!Number.isInteger(value)||value<1||value>4096)throw Error('Use a path '+key+' from 1 to 4096 pixels.');
+  const combine=['combine','subtract','intersect','exclude'].includes(operation),edits={moveAnchors:['anchors','move','curvature'],moveHandle:['subpath','knot','handle','to','independent'],addAnchor:['subpath','knot','t'],deleteAnchor:['subpath','knot','segments'],convertPoint:['subpath','knot','out','curvature'],transform:['matrix'],setOperation:['subpaths','op']};
+  if(!combine&&!Object.hasOwn(edits,operation))throw Error('Choose a listed native path operation.');
+  if(!Array.isArray(paths)||paths.length<(combine?2:1)||paths.length>(combine?32:1))throw Error(combine?'Choose 2–32 paths in component order.':'Choose one retained path to edit.');
+  const outlines=paths.map(input=>outlinePath(input,{minimum:2,closed:input.closed??false}));if(!params||typeof params!=='object'||Array.isArray(params)||Object.keys(params).some(key=>!(edits[operation]||[]).includes(key)))throw Error('Use only the listed parameters for this path edit.');
+  const previous=await this.engine.request('session.list'),execute=(command,params={})=>this.engine.request('engine.execute',{command,params});let document,primaryError;
+  try{document=(await this.engine.request('doc.new',{width,height,mode:'rgb',depth:32,background:'transparent'})).document;if(!Number.isInteger(document))throw Error('The native path document did not return its identity.');
+   await execute('path.set',{name:'canvas-work',path:outlines[0]});
+   if(combine)for(const path of outlines.slice(1))await execute('path.set',{name:'canvas-work',path,op:operation});else await execute('path.'+operation,{...params,name:'canvas-work'});
+   const result=await execute('path.info',{name:'canvas-work'});return {nativePath:validateNativePath(result.path)};
+  }catch(error){primaryError=error;throw error;}finally{if(document!==undefined)try{await this.engine.request('doc.close',{index:document});if(previous.active!==null&&previous.active!==undefined)await execute('document.activate',{document:previous.active});}catch(error){if(primaryError)throw new AggregateError([primaryError,error],'Path editing failed and cleanup could not finish. Preserve the photo and reopen Canvas.');throw error;}}
+ }
  async prepareSelection({width,height,shape,settings={},existingSource}){
   for(const [key,value]of Object.entries({width,height}))if(!Number.isInteger(value)||value<1||value>4096)throw Error('Use a selection '+key+' from 1 to 4096 pixels.');if(width*height>16_000_000)throw Error('Use selection coverage up to 16 megapixels. The original remains retained.');
   if(!shape||!['rect','ellipse','lasso','path','modify'].includes(shape.kind))throw Error('Choose a geometric selection or a listed mask modifier.');
@@ -77,8 +94,7 @@ class GraphRenderer{
   let command,workPath,params={mode,feather,antiAlias:settings.antiAlias??true};
   if(shape.kind==='modify'){const limits={expand:[1,500],contract:[1,500],feather:[0.1,1000],smooth:[1,500],border:[1,200]};if(shape.operation!=='inverse'&&!Object.hasOwn(limits,shape.operation))throw Error('Choose Inverse, Expand, Contract, Feather, Smooth or Border.');command=shape.operation==='inverse'?'select.inverse':'select.modify.'+shape.operation;params=shape.operation==='inverse'?{}:{radius:number(settings.amount,5,...limits[shape.operation],'selection radius'),applyAtCanvasBounds:settings.applyAtCanvasBounds??false};if(params.applyAtCanvasBounds!==undefined&&typeof params.applyAtCanvasBounds!=='boolean')throw Error('Choose an explicit canvas-boundary setting.');if(!existingSource)throw Error('Retain a selection before modifying its mask.');}
   else if(shape.kind==='path'){
-   const path=shape.path;if(!path||!Array.isArray(path.points)||path.points.length<3||path.points.length>10000||path.points.some(point=>!point||!Number.isFinite(point.x)||!Number.isFinite(point.y)))throw Error('Use a retained path with 3–10000 finite anchors before making a selection.');if(path.curved!==undefined&&typeof path.curved!=='boolean')throw Error('Choose an explicit curved-path state.');
-   workPath=nativeVector({type:'path',x:0,y:0,w:1,h:1,points:path.points,curved:path.curved??path.points.some(point=>point.smooth),closed:true,fill:'none'}).params.path;command='path.toSelection';params.name='work';
+   workPath=outlinePath(shape.path);command='path.toSelection';params.name='work';
   }
   else if(shape.kind==='lasso'){if(!Array.isArray(shape.points)||shape.points.length<3||shape.points.length>10000)throw Error('Keep a lasso between three and ten thousand points.');command='select.lasso';params={...params,points:shape.points.map(p=>[number(p.x,undefined,-100000,100000,'lasso X'),number(p.y,undefined,-100000,100000,'lasso Y')]),polygonal:settings.polygonal??false};if(typeof params.polygonal!=='boolean')throw Error('Choose an explicit polygonal-lasso setting.');}
   else{const rect=shape.rect||{};command='select.rect';params={...params,x:Math.round(number(rect.x,undefined,-100000,100000,'selection X')),y:Math.round(number(rect.y,undefined,-100000,100000,'selection Y')),width:Math.round(number(rect.w,undefined,0,100000,'selection width')),height:Math.round(number(rect.h,undefined,0,100000,'selection height')),ellipse:shape.kind==='ellipse'};if(settings.line!==undefined){if(!['row','column'].includes(settings.line))throw Error('Choose a single row or column selection.');params.line=settings.line;}}
@@ -355,6 +371,7 @@ class GraphRenderer{
    if(samplingCapture)return await saveSource('retouch','Retouch source',{scope:samplingCapture.sample,targetKey:samplingKey,crop:samplingCrop});
    if(fillSample)return await prepareBucket();
    if(smart)return await prepareSmart();
+   if(graph.paths?.length){const existing=new Set((await execute('path.list')).paths.map(p=>p.name));for(const p of graph.paths){const base='Canvas - '+p.name;let name=base,index=2;while(existing.has(name))name=base+' ('+(index++)+')';await execute('path.set',{name,path:outlinePath(p,{minimum:2,closed:p.closed??false})});existing.add(name);}}
    const importedChannelInventory=originalChannels.filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),spotChannels=originalChannels.filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot}));
    const channelPreview=channelView===undefined?undefined:{...await this.engine.request('canvas.alphaPreview',{channel:channelIndices.get(channelView)}),id:channelView};
    if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}

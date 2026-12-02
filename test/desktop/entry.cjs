@@ -17,6 +17,9 @@ ipcMain.handle=(channel,listener)=>handle(channel,async(event,...args)=>{
  if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayRetouch&&args[0]==='photo'&&args[1]?.action==='prepare-retouch'){
   globalThis.canvasDelayRetouch=false;await new Promise(resolve=>{globalThis.canvasRetouchRelease=resolve;});
  }
+ if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayWorkPath&&args[0]==='photo'&&args[1]?.action==='prepare-path'){
+  globalThis.canvasDelayWorkPath=false;await new Promise(resolve=>{globalThis.canvasWorkPathRelease=resolve;});
+ }
  if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelaySelection&&args[0]==='photo'&&['prepare-selection','prepare-smart-selection'].includes(args[1]?.action)){
   globalThis.canvasDelaySelection=false;await new Promise(resolve=>{globalThis.canvasSelectionRelease=resolve;});
  }

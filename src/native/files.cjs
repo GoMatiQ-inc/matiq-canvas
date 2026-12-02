@@ -21,6 +21,7 @@ class NativeFiles{
  async export(project,format){
   if(!['pcraft','psd','png','tiff','ora','exr'].includes(format))throw Error('Choose a connected native photo format.');
   const record=await this.store.read('graphs',project?.id);if(!record||record.status!=='saved'||record.revision!==project?.revision)throw Error('Apply the current Photo graph to save a native checkpoint before exporting.');
+  if(format==='psd'&&(record.graph.paths||[]).some(p=>/[^ -~]/.test(p.name)))throw Error('PSD saved-path name encoding is not qualified for these characters. Save an editable native project to retain the names, or rename these work paths before PSD export.');
   const directory=path.join(this.root,'exports',randomUUID()),file=path.join(directory,'photo.'+format);await fs.mkdir(directory,{recursive:true,mode:0o700});let opened;
   try{opened=await this.engine.request('doc.open',{path:record.checkpoint});if(format==='png'){const preview=await this.engine.request('canvas.render',{maxSide:4096});return {bytes:Buffer.from(preview.base64,'base64'),name:'Photo.png'};}const saved=await this.engine.request('doc.save',{path:file,format});if(saved.warnings?.length)throw Error('Native export requires review: '+saved.warnings.join('; '));return {bytes:await fs.readFile(file),name:'Photo.'+format};}
   finally{try{if(opened)await this.engine.request('doc.close',{index:opened.index});}finally{await fs.rm(directory,{recursive:true,force:true});}}

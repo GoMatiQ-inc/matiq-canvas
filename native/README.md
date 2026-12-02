@@ -153,13 +153,41 @@ checks exact encoded coordinates and flags, exact RGB and at most one alpha leve
 of edge difference for its tested curve. This is scoped evidence, not complete
 PSD fidelity qualification. Native tests also cover cropped masks, locked
 imported parents, type and empty pixel layers, source preservation and unrelated
-document focus/selection. Path boolean operations and transformed-anchor editing
-remain separate unfinished workflows.
+document focus/selection. Transformed shape-anchor editing remains unfinished;
+retained work-path editing is described below.
 
 Run the real worker cases in `test/native/vector-masks.test.cjs`; the shared
 renderer workflow supports `CANVAS_UI_VECTOR_MASKS_ONLY=1` and is included in both
 actual desktop journeys with a restart check. Local passes do not qualify a
 release or another operating system.
+
+## Editable work paths
+
+Paths connects Unite, Subtract, Intersect and Exclude to native ordered component
+operations. Choose a first path and included paths; the result retains the
+original Bézier components and leaves the input paths available. This is ordered
+component composition, not a new analytic whole-path CSG implementation.
+
+Load a result for direct-anchor or whole-path dragging. Edit anchors exposes
+coordinates, independent incoming/outgoing handles, segment splitting, corner
+and smooth conversion, anchor deletion and each later component's operation.
+Rename and delete operate on saved work paths. Empty coordinates fail visibly;
+canceled operations and results from changed photos or paths cannot commit.
+
+Selections and vector masks consume the retained native path directly. Native
+projects and PSD exports include the saved paths with unique Canvas-prefixed
+names. Unicode work-path names remain editable in native projects; PSD export
+currently rejects them because the pinned writer's legacy path-name encoding
+loses those characters. Rename the paths or retain a native project rather than
+silently losing the names. This restriction is not full PSD qualification.
+
+The worker tests check actual selection coverage, source preservation, exact
+Bézier geometry after splitting, document focus and both saved-path formats.
+Adaptive raster edge sampling can differ after splitting an unchanged curve.
+The shared renderer journey exercises controls, cancellation, stale results,
+save/load and Apply; both desktop journeys also check an actual app restart.
+Run `test/native/path-operations.test.cjs` with the real worker, or use
+`CANVAS_UI_PATH_OPERATIONS_ONLY=1` with the existing renderer preflight.
 
 ## Layer effects on selected layers
 
