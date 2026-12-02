@@ -321,6 +321,7 @@ name = "canvas-engine"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "photocraft-algo",
  "photocraft-automation",
  "photocraft-cms",
  "photocraft-codecs",
@@ -328,8 +329,11 @@ dependencies = [
  "photocraft-compose",
  "photocraft-doc",
  "photocraft-engine",
+ "photocraft-format",
  "photocraft-geom",
  "photocraft-gpu",
+ "photocraft-io",
+ "photocraft-psd",
  "photocraft-raster",
  "photocraft-text",
  "serde_json",

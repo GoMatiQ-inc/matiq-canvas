@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),{expect}=require('playwright/test');
-async function puppetJourney(page){
+async function puppetJourney(page,{folder}={}){
  const ready=()=>page.waitForFunction(()=>{const p=window.canvasDesktop.photo;return !p.state.previewing&&p.state.nativePreview?.graph===JSON.stringify(p.editor.activeImage());});
  await ready();await page.locator('[data-panel=layers]').click();await page.getByRole('button',{name:'+ Pixel layer',exact:true}).click();
  const art=await page.locator('#artboard').boundingBox();await page.mouse.move(art.x+art.width*.35,art.y+art.height*.5);await page.mouse.down();await page.mouse.move(art.x+art.width*.65,art.y+art.height*.5,{steps:5});await page.mouse.up();await ready();
@@ -16,7 +16,8 @@ async function puppetJourney(page){
  await page.mouse.move(art.x+art.width*.5,art.y+art.height*.55);await page.mouse.down();await page.mouse.move(art.x+art.width*.6,art.y+art.height*.55,{steps:4});await page.mouse.up();await ready();const painted=await current();assert.equal(painted.layer.strokes.length,applied.layer.strokes.length+1);assert.notEqual(painted.frame,applied.frame);assert.deepEqual(painted.layer.moves,applied.layer.moves);
  await page.locator('#undo').click();await ready();assert.deepEqual((await current()).layer,applied.layer);await page.locator('#redo').click();await ready();assert.deepEqual((await current()).layer,painted.layer);
  await page.evaluate(()=>window.canvasDesktop.photo.save());await page.evaluate(()=>window.canvasDesktop.photo.load());await ready();const retained=await page.evaluate(id=>window.canvasDesktop.photo.editor.activeImage().pixelLayers.find(l=>l.id===id),painted.layer.id);assert.deepEqual(retained,painted.layer);
- console.log('Puppet Warp: pin add/remove, source/destination controls, keyboard movement, actual native preview/Apply, cancel, undo/redo and post-warp painting and save/reopen passed.');
+ await page.getByRole('button',{name:'Export options',exact:true}).click();await page.getByRole('combobox',{name:'Native format',exact:true}).selectOption('psd');await page.getByRole('button',{name:'Export photo',exact:true}).click();await page.locator('#action-dialog').waitFor({state:'hidden'});if(folder){const fs=require('node:fs/promises'),path=require('node:path');assert.equal((await fs.readFile(path.join(folder,'Photo.psd'))).subarray(0,4).toString(),'8BPS');}
+ console.log('Puppet Warp: pin add/remove, source/destination controls, keyboard movement, actual native preview/Apply, cancel, undo/redo and post-warp painting, save/reopen and actual PSD export passed.');
  return {layer:painted.layer};
 }
 module.exports={puppetJourney};

@@ -228,9 +228,9 @@ solver. Preview is uncommitted; Apply retains parameters in the graph and
 preserves the source inside a native Smart Object. Pin controls support dragging,
 keyboard movement, addition and deletion. Focused checks cover native pixels,
 native-project reopen, parameter replay, undo/redo and renderer save/reopen.
-Newly authored Puppet Warp filters are not yet writable by the pinned PSD
-writer: export fails visibly instead of omitting the filter. Puppet Warp on
-linked work paths and full platform/release qualification remain unfinished.
+Puppet Warp PSD export now writes solved mesh descriptors and retains Canvas
+solver settings, including embedded source documents. Puppet Warp on linked
+work paths and full platform/release qualification remain unfinished.
 
 The owner directs implementation of the complete product before full
 qualification. Development runs focused checks; the full desktop workflow is
@@ -249,5 +249,25 @@ coordinates; later moves and warps preserve the retained source. Native
 save/reopen, renderer undo/redo, painting after Apply, and source recovery have
 focused development checks. The current materialization budget is 16 megapixels,
 with no edge over 8192 pixels; larger output fails before mutating the document.
-Newly authored Puppet Warp PSD filter serialization and the remaining full
+Full cross-application Puppet Warp PSD qualification and the remaining
 interoperability, capability and release scope remain unfinished.
+
+
+Editable Puppet Warp PSD export uses the pinned descriptor writer and native
+solver. Standard Puppet Warp mesh records contain the original/deformed vertices,
+triangle draw order and pins; a versioned Canvas descriptor field retains solver
+mode, density, expansion, pin rotation/depth and interpolation. Import restores
+those settings without changing the retained original bytes. Embedded native
+documents and PSD/PSB sources are prepared recursively, including hidden
+pre-paint sources and smart-filter wrappers. Only in-memory embedded sources are
+resolved; filesystem links receive no new access. Rewriting is atomic and bounded
+to eight embedded levels, 128 MiB per source and a shared 512 MiB decode allowance.
+Unknown Canvas metadata versions fail visibly; foreign templates remain retained.
+
+Focused checks cover 8/16/32-bit export/import, real pin editing and re-export,
+stacked warps, nested smart-filter source editing, post-paint hidden sources and
+the renderer's PSD export button. The adapter reuses four crates already present
+at the same locked upstream revision; no package versions or external tools were
+added. These checks establish connected development behavior. Independent PSD
+reader/application comparison and both actual desktop shells remain part of final
+qualification.
