@@ -1,0 +1,21 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{LocalModels}=require('../../src/native/models.cjs'),{DepthAnything,normalize}=require('../../src/native/depth-anything.cjs'),manifest=require('../../models/depth-anything-v2-small.json');
+const source=process.env.CANVAS_DEPTH_ROOT;if(!source)throw Error('Set CANVAS_DEPTH_ROOT to the explicitly acquired pinned optional depth package; these tests download nothing.');
+test('Depth preprocessing and range masks retain aspect, validate controls and feather scalar coverage',async()=>{
+ const {depthPreviewSize,depthCoverage}=await import('../../src/photo-depth-range.mjs');assert.deepEqual(depthPreviewSize(800,400),{width:518,height:266});assert.deepEqual(depthPreviewSize(1,10000),{width:14,height:518});
+ assert.throws(()=>depthPreviewSize(0,40),/valid pixel/);assert.throws(()=>normalize(new Uint8Array(16),2,2),/multiples/);
+ const data=new Uint8Array(14*14*4);data.fill(255);const n=normalize(data,14,14);assert(Math.abs(n[0]-(1-.485)/.229)<1e-6);assert(Math.abs(n[196]-(1-.456)/.224)<1e-6);
+ const samples=Float32Array.from([0,.25,.5,.75,1]);assert.deepEqual([...depthCoverage(samples,{from:50,to:100})],[0,0,255,255,255]);assert.deepEqual([...depthCoverage(samples,{from:50,to:100,invert:true})],[255,255,0,0,0]);assert.deepEqual([...depthCoverage(samples,{from:50,to:50,feather:50})],[0,128,255,128,0]);
+ assert.throws(()=>depthCoverage(samples,{from:75,to:25}),/ordered/);assert.throws(()=>depthCoverage(samples,{from:0,to:100,feather:NaN}),/ordered/);assert.throws(()=>depthCoverage(Float32Array.from([NaN]),{from:0,to:100}),/verified/);
+});
+test('Actual optional depth package supports consent, real relative inference, cancellation, repair and removal',{timeout:180000},async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-depth-model-')),models=new LocalModels(root,{manifest}),rgba=Buffer.alloc(84*56*4);
+ for(let y=0;y<56;y++)for(let x=0;x<84;x++)rgba.set([x*3,y*4,(x+y)%256,255],(y*84+x)*4);
+ try{
+  assert.equal((await models.state()).installed,false);await assert.rejects(models.depth({rgba:rgba.toString('base64'),width:84,height:56}),/ENOENT/);
+  await assert.rejects(models.install(source,{consent:true}),/acknowledge/);await models.install(source,{consent:true,licenseAccepted:true});assert.equal((await models.state()).installed,true);
+  const result=await models.depth({rgba:rgba.toString('base64'),width:84,height:56}),samples=Buffer.from(result.samples,'base64');assert.equal(result.model,manifest.id);assert.equal(result.revision,manifest.revision);assert.equal(samples.length,84*56*4);assert(result.max>result.min);let lo=1,hi=0;for(let i=0;i<84*56;i++){const v=samples.readFloatLE(i*4);assert(Number.isFinite(v)&&v>=0&&v<=1);lo=Math.min(lo,v);hi=Math.max(hi,v);}assert.equal(lo,0);assert.equal(hi,1);assert.equal(models.busy,false);
+  const pending=models.depth({rgba:rgba.toString('base64'),width:84,height:56}),rejection=assert.rejects(pending,/canceled/);for(let i=0;!models.worker&&i<200;i++)await new Promise(resolve=>setTimeout(resolve,10));assert(models.worker,'Wait for the actual owned model worker before cancellation.');await assert.rejects(models.remove(),/Cancel/);await models.cancel();await rejection;assert.equal(models.busy,false);assert.equal(models.worker,null);
+  await fs.rm(path.join(models.directory(),'LICENSE'));const broken=await models.state();assert.equal(broken.installed,false);assert.equal(broken.present,true);assert(broken.error);await assert.rejects(models.install(source,{consent:true,licenseAccepted:true}),/Remove the damaged/);await models.remove();await models.install(source,{consent:true,licenseAccepted:true});await models.remove();assert.equal((await models.state()).installed,false);assert.equal((await models.state()).present,false);
+  const direct=new DepthAnything(source);try{await assert.rejects(direct.estimate(rgba,84,55),/multiples/);}finally{await direct.close();assert.equal(direct.session,null);}
+ }finally{await models.cancel();assert.equal(models.busy,false);await fs.rm(root,{recursive:true,force:true});await assert.rejects(fs.access(root),{code:'ENOENT'});}
+});

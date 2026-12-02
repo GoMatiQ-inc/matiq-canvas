@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "id": "depth-anything-v2-small-onnx-fp32",
+  "name": "Depth Anything V2 Small",
+  "status": "qualification-candidate",
+  "source": "https://huggingface.co/onnx-community/depth-anything-v2-small/tree/4472b7362082ad9968fee890ca0f1e5aca36b93d",
+  "revision": "4472b7362082ad9968fee890ca0f1e5aca36b93d",
+  "upstreamLicense": "Apache-2.0",
+  "licenseSource": "https://github.com/DepthAnything/Depth-Anything-V2/blob/a561b849ebae10a6f5ef49e26c83cbbcd36c71bf/LICENSE",
+  "licenseQualification": "Upstream Small weights and ONNX card declare Apache-2.0. Pinned third-party conversion; independent conversion/weight provenance, relative-depth quality, resources and platform qualification remain required.",
+  "explicitInstallRequired": true,
+  "bundled": false,
+  "totalBytes": 99073228,
+  "input": "ImageNet-normalized RGB float32 NCHW; bounded aspect-preserving preview rounded to multiples of 14, longest side 518",
+  "output": "Per-image relative inverse depth; 0 far and 1 near, not metric distances",
+  "files": [
+    {
+      "path": "model.onnx",
+      "bytes": 99060839,
+      "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c"
+    },
+    {
+      "path": "preprocessor_config.json",
+      "bytes": 461,
+      "sha256": "03576db3c13dd0471fdf5f5e1428befcb95de063fe699879150b293dc9e0a2c6"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+      "path": "NOTICE",
+      "bytes": 571,
+      "sha256": "62e9ac70e64c0f67a80a3a1e3d6fee7e8d0bd0edb274f109e4ae752e0b4ae99c"
+    }
+  ]
+}

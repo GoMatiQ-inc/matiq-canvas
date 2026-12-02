@@ -36,3 +36,32 @@ the model's x4 result use a subsequent native Lanczos resize.
 Independent model/runtime provenance, image quality, hardware/resource behavior
 and both packaged desktop forms still require final qualification. Conversion
 and focused comparison results do not establish release readiness.
+
+# Optional relative-depth package
+
+Depth Anything V2 Small uses the same existing local ONNX runtime and explicit
+folder-install flow. The candidate is the FP32 ONNX conversion at revision
+4472b7362082ad9968fee890ca0f1e5aca36b93d of:
+https://huggingface.co/onnx-community/depth-anything-v2-small
+
+Prepare a separate optional folder with onnx/model.onnx renamed to model.onnx,
+the pinned preprocessor_config.json, and the exact LICENSE and NOTICE described
+in models/depth-anything-v2-small.json. Model hashes, sizes and source/license
+links are public metadata. No weights belong in the app or source repository.
+Set CANVAS_DEPTH_ROOT to that verified package for focused model/renderer tests.
+No download is performed by those tests or by Canvas. The package's upstream
+Apache-2.0 license remains separate from Canvas's MatiQ No-Sale License.
+
+The bounded preview preserves aspect to the nearest 14-pixel patch, with a
+longest side of 518. Canvas uses the pinned ImageNet channel normalization.
+This is a bounded preview policy rather than the conversion's default
+closest-scale resize. Output is relative inverse depth normalized within this
+image: zero is far and one is near. It is not metric distance. Range boundaries,
+depth feather and inversion produce a retained reusable image selection or
+editable image mask; the original
+source stays intact. Removing weights does not remove an accepted mask.
+
+Independent conversion/weight provenance, reference quality comparisons,
+hardware/resource behavior, optional-package delivery and packaged desktop
+qualification remain required. Focused inference/range checks do not qualify
+relative-depth accuracy or physical GPU performance.
