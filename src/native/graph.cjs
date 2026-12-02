@@ -269,6 +269,17 @@ class GraphRenderer{
    let smartLayer,smartLayerMasked=false;
    for(const operation of graph.operations||[]){
     if(operation.enabled===false||operation.label==='Image color and depth'||operation.label==='Layer styles')continue;if(operation.tool==='gradient'&&operation.label==='Gradient'){const gradient=nativeGradient(operation,{depth}),layer=await execute('layer.new.layer',{name:operation.label||'Gradient',opacity:gradient.opacity});await placeOnTop(layer.layer);if(!await selection(operation.selection?.source,layer.layer))continue;await execute(gradient.command,gradient.params);await clearSelection();smartLayer=null;smartLayerMasked=false;continue;}const filter=nativeFilter(operation);
+    if(operation.target){
+     const t=operation.target,key=t.kind==='base'?'base':t.kind+':'+t.id,layer=resolveLayer(layerIds.get(key)),current=nativeLayers((await this.engine.request('doc.inspect')).layers).find(item=>item.id===layer);
+     if(!current)throw Error('Restore the filter target layer, or move this layer filter before a whole-stack filter that contains it.');
+     if(current.kind==='Adjustment')throw Error('Choose a drawable target layer for this smart filter; adjustment layers modify the layers beneath them.');
+     if((await this.engine.request('canvas.layerStates')).find(state=>state.id===layer)?.pixelsLocked)throw Error('Unlock '+current.name+' before applying a layer filter.');
+     await clearSelection();await execute('layer.select',{layer});await execute('layer.groupLayers',{layer,name:current.name});
+     const filtered=(await execute('layer.smartObjects.convertToSmartObject')).layer;remapped.set(layer,filtered);
+     if(operation.settings?.useSelection&&!operation.selection?.source)throw Error('Save a selection before applying a selection-masked smart filter.');
+     if(await selection(operation.settings?.useSelection?operation.selection?.source:null,filtered)){await execute(filter.command,filter.params);await execute('layer.smartFilter.blendingOptions',{layer:filtered,opacity:filter.opacity});}
+     await clearSelection();smartLayer=null;smartLayerMasked=false;continue;
+    }
     if(!smartLayer){await execute('select.allLayers');await execute('layer.groupLayers',{name:'Editable filter source'});smartLayer=(await execute('layer.smartObjects.convertToSmartObject')).layer;}
     else if(operation.settings?.useSelection||smartLayerMasked){await execute('layer.groupLayers',{layer:smartLayer,name:'Editable masked filter source'});smartLayer=(await execute('layer.smartObjects.convertToSmartObject')).layer;}
     if(!await selection(operation.settings?.useSelection?operation.selection?.source:null,smartLayer))continue;

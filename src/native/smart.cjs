@@ -1,5 +1,6 @@
 const {number}=require('./paint.cjs');
 function nativeFilter(operation){
+ const target=operation.target;if(target!==undefined&&(!target||!['base','pixel','vector','native'].includes(target.kind)||target.kind==='native'&&!Number.isSafeInteger(target.id)||['pixel','vector'].includes(target.kind)&&typeof target.id!=='string'))throw Error('Choose a retained drawable target layer or All layers for this smart filter.');
  const s=operation.settings||{},n=(key,fallback,min,max)=>number(s[key],fallback,min,max,key),choice=(key,fallback,values)=>{const value=s[key]??fallback;if(!values.includes(value))throw Error('Choose a supported '+operation.label+' '+key+'.');return value;};
  let id,params={};
  switch(operation.label){

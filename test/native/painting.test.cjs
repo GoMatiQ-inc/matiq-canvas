@@ -308,3 +308,45 @@ test('Empty saved coverage preserves pixel and layer-mask strokes, gradients and
  ])assert.equal((await renderer.render({id:'zero-'+name,graph})).base64,original.base64,name+' must preserve pixels under zero coverage.');
  const hidden=await renderer.render({id:'zero-subject',graph:{source,maskCoverage:coverage}});assert.equal(pixel(hidden)[3],0,'An empty subject mask must hide the entire image.');
 }));
+
+
+test('Selected-layer smart filters leave unrelated layers unchanged and survive checkpoint reopening',{timeout:30000},()=>fixture(async({renderer,source,engine,store})=>{
+ const top={id:'top',type:'shape',shape:'rect',name:'Unaffected top',x:40,y:8,w:16,h:32,fill:'#00ff00'},paint={id:'paint',name:'Filtered paint',strokes:[stroke('pencil',{points:[{x:20,y:24}],size:20})]},operation={label:'Gaussian blur',target:{kind:'pixel',id:'paint'},settings:{radius:4}};
+ for(const depth of [8,16,32]){
+  const color={label:'Image color and depth',settings:{model:'RGB',profile:'sRGB',depth:depth===32?'32-bit float':depth+'-bit'}},graph={source,pixelLayers:[paint],vectorLayers:[top],operations:[color]},plain=await renderer.render({id:'target-plain-'+depth,graph}),out=await renderer.render({id:'target-filter-'+depth,graph:{...graph,operations:[color,operation,{...operation,settings:{radius:2}}]}});
+  assert.notDeepEqual(pixel(out,10,24),pixel(plain,10,24),'The selected paint edge must be filtered.');
+  assert.deepEqual(pixel(out,40,24),pixel(plain,40,24),'Filtering paint must preserve the unrelated top shape edge.');
+  assert.deepEqual(pixel(out,2,2),pixel(plain,2,2),'Filtering paint must preserve the original image.');
+  const record=await store.read('graphs',out.nativeProject.id);await engine.request('doc.open',{path:record.checkpoint});assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,out.base64);assert.equal((await engine.request('doc.inspect')).layers.length,3);await engine.request('doc.close');
+  const legacy=await renderer.render({id:'target-legacy-'+depth,graph:{...graph,operations:[color,{label:'Gaussian blur',settings:{radius:4}}]}});assert.notDeepEqual(pixel(legacy,40,24),pixel(plain,40,24),'Legacy whole-stack filters retain their saved meaning.');
+ }
+ await assert.rejects(renderer.render({id:'missing-filter-target',graph:{source,operations:[{...operation,target:{kind:'pixel',id:'gone'}}]}}),/target layer/);
+ assert.deepEqual((await engine.request('session.list')).documents,[]);
+}));
+
+
+test('Layer filter targets retain selection masks and exact PSD reopening',{timeout:30000},()=>fixture(async({root,renderer,source,engine,store})=>{
+ const pixels={id:'paint',name:'Paint',strokes:[stroke('pencil',{points:[{x:24,y:24}],size:24})]},shape={id:'shape',type:'shape',shape:'rect',name:'Independent shape',x:40,y:8,w:16,h:32,fill:'#00ff00'},base={source,pixelLayers:[pixels],vectorLayers:[shape]},plain=await renderer.render({id:'target-mask-plain',graph:base}),filter={label:'Gaussian blur',target:{kind:'vector',id:'shape'},settings:{radius:4}};
+ const vector=await renderer.render({id:'target-vector',graph:{...base,operations:[filter]}});assert.deepEqual(pixel(vector,24,24),pixel(plain,24,24));assert.notDeepEqual(pixel(vector,40,24),pixel(plain,40,24));
+ const mask=new Uint8Array(64*48*4);for(let y=0;y<48;y++)for(let x=0;x<24;x++)mask.set([255,255,255,255],(y*64+x)*4);const selection={source:'data:image/png;base64,'+Buffer.from(encode({width:64,height:48,data:mask,channels:4})).toString('base64')};
+ const clipped=await renderer.render({id:'target-mask',graph:{...base,operations:[{label:'Gaussian blur',target:{kind:'pixel',id:'paint'},selection,settings:{radius:4,useSelection:true}}]}});assert.notDeepEqual(pixel(clipped,12,24),pixel(plain,12,24));assert.deepEqual(pixel(clipped,35,24),pixel(plain,35,24));assert.deepEqual(pixel(clipped,40,24),pixel(plain,40,24));
+ const record=await store.read('graphs',clipped.nativeProject.id);await engine.request('doc.open',{path:record.checkpoint});const psd=path.join(root,'target-filter.psd'),saved=await engine.request('doc.save',{path:psd,format:'psd'});assert.deepEqual(saved.warnings||[],[]);await engine.request('doc.close');await engine.request('doc.open',{path:psd});assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,clipped.base64);await engine.request('doc.close');
+ for(const target of [{kind:'adjustment',id:'a'},{kind:'pixel'},{kind:'native',id:'bad'},null])await assert.rejects(renderer.render({id:'bad-filter-target',graph:{source,operations:[{...filter,target}]}}),/target layer/);
+ assert.equal(base.source,source);assert.deepEqual((await engine.request('session.list')).documents,[]);
+}));
+
+
+test('Imported group filters retain their target after selection changes and preserve source bytes',{timeout:15000},()=>fixture(async({root,renderer,source,engine,store})=>{
+ const {NativeFiles}=require('../../src/native/files.cjs'),files=new NativeFiles({engine,root,store}),first=await renderer.render({id:'filter-import-source',graph:{source,pixelLayers:[{id:'paint',name:'Imported paint',strokes:[stroke('pencil',{points:[{x:20,y:24}],size:20})]}],vectorLayers:[{id:'shape',type:'shape',shape:'rect',name:'Unrelated vector',x:40,y:8,w:16,h:32,fill:'#00ff00'}]}}),saved=await store.read('graphs',first.nativeProject.id);
+ await engine.request('doc.open',{path:saved.checkpoint});const paint=(await engine.request('doc.inspect')).layers.find(l=>l.name==='Imported paint');await engine.request('engine.execute',{command:'layer.groupLayers',params:{layer:paint.id,name:'Imported group'}});const file=path.join(root,'filter-group.pcraft');await engine.request('doc.save',{path:file,format:'pcraft'});await engine.request('doc.close');const bytes=await fs.readFile(file),imported=await files.import(file);await files.accept(imported.nativeSource.id);
+ const group=imported.layers.find(l=>l.name==='Imported group'),shape=imported.layers.find(l=>l.name==='Unrelated vector'),graph={source:'data:'+imported.preview.mime+';base64,'+imported.preview.base64,nativeSource:imported.nativeSource,nativeTarget:shape.id,operations:[{label:'Gaussian blur',target:{kind:'native',id:group.id},settings:{radius:4}}]},result=await renderer.render({id:'filter-import-result',graph});
+ assert.deepEqual(pixel(result,40,24),pixel(first,40,24));assert.notDeepEqual(pixel(result,10,24),pixel(first,10,24));const changed=await renderer.render({id:'filter-import-other-selection',graph:{...graph,nativeTarget:paint.id}});assert.equal(changed.base64,result.base64);assert.deepEqual(await fs.readFile(file),bytes);
+ await assert.rejects(renderer.render({id:'filter-after-whole',graph:{...graph,operations:[{label:'Gaussian blur',settings:{radius:1}},...graph.operations]}}),/before a whole-stack filter/);
+ assert.deepEqual((await engine.request('session.list')).documents,[]);
+}));
+
+
+test('Targeted filters require explicitly unlocked paint layers',{timeout:15000},()=>fixture(async({renderer,source})=>{
+ const layer={id:'locked',name:'Locked paint',locked:true,strokes:[stroke()]};
+ await assert.rejects(renderer.render({id:'locked-filter',graph:{source,pixelLayers:[layer],operations:[{label:'Gaussian blur',target:{kind:'pixel',id:layer.id},settings:{radius:2}}]}}),/Unlock/);
+}));
