@@ -1,3 +1,4 @@
+const {spotChannelsJourney}=require('../fixtures/spot-channels.cjs');
 const {modelPointsJourney}=require('../fixtures/model-points.cjs');
 const {rawDecodeJourney}=require('../fixtures/raw-decode.cjs');
 const {puppetJourney}=require('../fixtures/puppet.cjs');
@@ -150,6 +151,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyImportedPathsReopened(page,importedPaths,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': imported saved paths, clipping identity and native pixels survive actual app restart.');
    await puppetJourney(page,{folder:config.exports});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await rawDecodeJourney(page,{navigation:shell,folder:config.exports,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
+   await spotChannelsJourney(page,{folder:config.exports,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await stop();console.log(mode+': real SDK setup, folders/components/brand persistence, native Photo, print, undo/redo and reopen passed.');
   }
   assert.equal(expired,false);

@@ -34,6 +34,7 @@ function validateGraph(graph){
   if(imported&&(!graph.nativeSource||!Number.isSafeInteger(channel.nativeIndex)||channel.nativeIndex<0||nativeChannelIndices.has(channel.nativeIndex)||typeof channel.originalName!=='string'))throw Error('Restore a unique imported alpha channel identity.');if(imported)nativeChannelIndices.add(channel.nativeIndex);
   if(channel.deleted!==undefined&&(typeof channel.deleted!=='boolean'||!imported))throw Error('Retain imported alpha deletion as an explicit choice.');
   if(typeof channel.name!=='string'||!channel.name.trim()||channel.name!==channel.name.trim()||channel.name.length>120||!channel.deleted&&channelNames.has(channel.name.toLowerCase())&&(!imported||channel.name!==channel.originalName))throw Error('Use unique alpha channel names between 1 and 120 characters.');if(!channel.deleted)channelNames.add(channel.name.toLowerCase());
+  if(channel.spot!==undefined){const spot=channel.spot;if(!spot||typeof spot!=='object'||Array.isArray(spot)||Object.keys(spot).sort().join(',')!=='color,solidity'||!Number.isFinite(spot.solidity)||spot.solidity<0||spot.solidity>100||!(typeof spot.color==='string'&&/^#[a-fA-F0-9]{6}$/.test(spot.color)||Array.isArray(spot.color)&&spot.color.length===3&&spot.color.every(v=>Number.isFinite(v)&&v>=0&&v<=1)))throw Error('Choose a spot ink color and solidity between 0 and 100 percent.');}
   const selection=channel.selection;
   if(selection!==undefined||!imported){
    if(!selection||typeof selection.source!=='string'||!/^data:image\/png;base64,/.test(selection.source)||selection.source.length>24*1024*1024)throw Error('Restore an embedded PNG selection below 18 MiB for each alpha channel.');
@@ -230,7 +231,7 @@ class GraphRenderer{
    else if(entry.kind==='adjustment'){const adjustment=entry.layer;if(adjustment.enabled===false)continue;const operation=nativeAdjustment(adjustment),layer=await execute(operation.command,operation.params);await placeOnTop(layer.layer);await vectorMaskStage(layer.layer,adjustment.vectorMasks,0);unstyleable.add(layer.layer);if(adjustment.id)layerIds.set('adjustment:'+adjustment.id,layer.layer);if(adjustment.maskPresent)await ensureMask(layer.layer);await paintMask(layer.layer,adjustment.mask);if(adjustment.maskPresent||adjustment.mask?.length)await execute('layer.layerMask.enabled',{layer:layer.layer,enabled:adjustment.maskEnabled!==false});}
    }
    const channelIndices=new Map(),originalChannels=original.channels?.alpha||[],importedChannels=(graph.channels||[]).filter(c=>c.nativeIndex!==undefined);
-   for(const channel of importedChannels){const retained=originalChannels[channel.nativeIndex];if(!retained||retained.spot||retained.name!==channel.originalName)throw Error('Restore the original imported alpha channel identity before editing.');}
+   for(const channel of importedChannels){const retained=originalChannels[channel.nativeIndex];if(!retained||!!retained.spot!==!!channel.spot||retained.name!==channel.originalName)throw Error('Restore the original imported channel identity and its alpha or spot type before editing.');}
    const finalChannels=originalChannels.flatMap(c=>{const change=importedChannels.find(item=>item.nativeIndex===c.index);return change?.deleted?[]:[{index:c.index,name:change?.name??c.name}];});
    for(const c of importedChannels.filter(c=>!c.deleted&&c.name!==c.originalName))if(finalChannels.some(other=>other.index!==c.nativeIndex&&other.name.toLowerCase()===c.name.toLowerCase()))throw Error('Choose a unique imported alpha channel name; retain the other alpha and spot inks.');
    const removed=importedChannels.filter(c=>c.deleted).map(c=>c.nativeIndex).sort((a,b)=>b-a);
@@ -250,7 +251,7 @@ class GraphRenderer{
      const target=(await this.engine.request('doc.inspect')).activeLayer,selected=await selection(channel.selection.source,target);
      const created=selected?await execute('select.saveSelection',{name:channel.name,channel:'new',operation:'new'}):await execute('channel.new',{name:channel.name,fill:'black'});index=created.channel;
     }
-    if(!Number.isSafeInteger(index))throw Error('The native alpha channel did not return its retained index.');channelIndices.set(channel.id,index);
+    if(!Number.isSafeInteger(index))throw Error('The native alpha channel did not return its retained index.');channelIndices.set(channel.id,index);if(channel.spot&&(!importedChannel||JSON.stringify([channel.spot.color,channel.spot.solidity])!==JSON.stringify([originalChannels[channel.nativeIndex].spot.color,originalChannels[channel.nativeIndex].spot.solidity*100])))await execute('channel.options',{channel:index,indicates:'spot',color:channel.spot.color,solidity:channel.spot.solidity});
     await clearSelection();
     for(const stroke of channel.strokes||[]){const layer=(await this.engine.request('doc.inspect')).activeLayer;if(!await selection(stroke.selectionSource,layer))continue;const operation=nativeAlphaStroke(stroke,{depth,channel:index});await execute('tools.setColors',{foreground:nativeColor(stroke.color||'#243d2d',depth),background:nativeColor('#ffffff',depth)});await execute(operation.command,operation.params);await clearSelection();}
    }
@@ -379,15 +380,15 @@ class GraphRenderer{
    if(fillSample)return await prepareBucket();
    if(smart)return await prepareSmart();
    if(!ephemeral&&(graph.paths?.length||graph.nativePathsManaged))await saveWorkPaths(this.engine,execute,graph,imported,retainedPathGeometry);
-   const importedChannelInventory=originalChannels.filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),spotChannels=originalChannels.filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot}));
+   const importedChannelInventory=originalChannels.filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),importedSpotInventory=originalChannels.filter(c=>c.spot).map(c=>({id:'imported-spot-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name,spot:{color:c.spot.color,solidity:c.spot.solidity*100}})),spotChannels=((await this.engine.request('doc.inspect')).channels?.alpha||[]).filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot}));
    const channelPreview=channelView===undefined?undefined:{...await this.engine.request('canvas.alphaPreview',{channel:channelIndices.get(channelView)}),id:channelView};
    if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}
-   if(ephemeral){if(selectionStroke&&!regionSelection?.base64)throw Error('Select a nonempty region before applying this drag.');return {...await this.engine.request('canvas.render',{maxSide:4096}),layerBounds,layerMasks,vectorMasks,workPathTransforms,transformInputs,importedChannelInventory,spotChannels,...(channelPreview?{channelPreview}:{}),...(regionSelection?{regionSelection}:{})};}
+   if(ephemeral){if(selectionStroke&&!regionSelection?.base64)throw Error('Select a nonempty region before applying this drag.');return {...await this.engine.request('canvas.render',{maxSide:4096}),layerBounds,layerMasks,vectorMasks,workPathTransforms,transformInputs,importedChannelInventory,importedSpotInventory,spotChannels,...(channelPreview?{channelPreview}:{}),...(regionSelection?{regionSelection}:{})};}
    const revision=randomUUID(),checkpoint=path.join(this.root,'projects',key,revision+'.pcraft');await fs.mkdir(path.dirname(checkpoint),{recursive:true,mode:0o700});
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'});if(saved.warnings?.length)throw Error('The native checkpoint reported warnings: '+saved.warnings.join('; '));
    const preview=await this.engine.request('canvas.render',{maxSide:4096});
    await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'saved',revision,checkpoint,profile:'sRGB',depth});
-   return {...preview,layerBounds,layerMasks,vectorMasks,workPathTransforms,transformInputs,importedChannelInventory,spotChannels,...(channelPreview?{channelPreview}:{}),nativeProject:{id:key,revision,depth,profile:'sRGB',sourceHash}};
+   return {...preview,layerBounds,layerMasks,vectorMasks,workPathTransforms,transformInputs,importedChannelInventory,importedSpotInventory,spotChannels,...(channelPreview?{channelPreview}:{}),nativeProject:{id:key,revision,depth,profile:'sRGB',sourceHash}};
   }catch(error){primaryError=error;throw error;}finally{
    const errors=[];
    if(document!==undefined)try{await this.engine.request('doc.close',{index:document});if(previousSession?.active!==null&&previousSession?.active!==undefined)await this.engine.request('engine.execute',{command:'document.activate',params:{document:previousSession.active}});}catch(error){errors.push(error);}

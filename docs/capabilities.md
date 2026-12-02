@@ -313,3 +313,24 @@ and removal. The shared final desktop journey includes the point workflow in
 both shells; its full execution remains deferred. These development checks do
 not resolve the previously recorded runtime/model provenance qualification gap,
 general segmentation quality, matting, other optional models or release readiness.
+
+
+Spot channels now use the shared scalar-channel workflow. Selection coverage can
+be saved as a named spot ink with editable RGB alternate color and solidity.
+Imported spots expose indexed identities through Channels, including duplicate
+original names. Users can adopt, rename, change ink options, load/replace coverage,
+paint with Brush/Pencil/Eraser, delete, undo and reopen them. Unchanged adopted
+spots retain their native ink definition; changed settings use the native
+channel-options command. Channel deletion resolves surviving imported indices.
+Coverage stays separate from RGB artwork and is retained in native/PSD exports.
+The ink view/Load control describes positive ink coverage; native Load Selection
+has its own inverse spot convention.
+
+Focused native checks cover 8/16/32-bit planes, original retention, ink options,
+replacement/deletion, malformed metadata, unchanged imported ink definitions and
+native/PSD round trips. The shared renderer check covers actual controls,
+validation/cancel, scalar painting, undo/reopen and PSD re-import management.
+Existing alpha-channel/painting regressions pass. No dependency or worker rebuild
+was added. The final standalone/Solutions journey includes the spot workflow but
+remains deferred. This does not qualify press color matching, spot PDF separations,
+full CMYK color management, independent Photoshop fidelity or release readiness.
