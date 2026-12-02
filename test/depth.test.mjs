@@ -41,3 +41,10 @@ test('Affine path editing preserves the native reference point and applies inver
  const combined=composeAffine([1,.2,.3,1,7,-3],matrix),inverse=inverseAffine(combined);for(const p of [{x:0,y:0},{x:10,y:20},{x:-17,y:64}]){const restored=pointAffine(inverse,pointAffine(combined,p));assert(Math.abs(restored.x-p.x)<1e-10&&Math.abs(restored.y-p.y)<1e-10);}
  assert.throws(()=>inverseAffine([1,0,0,0,0,0]),/invertible/);assert.throws(()=>relativeAffine(params,[0,0,0,10]),/nonempty/);
 });
+
+test('Puppet Warp pins use native layer bounds and reject malformed or excessive input',()=>{
+ const settings={transform:'puppet warp',puppetMode:'rigid',puppetDensity:'fewer',puppetExpansion:3,puppetPins:[{src:[25,50],dst:[35,70],rotate:15,depth:2}]},params=transformParams({settings},[10,20,110,70]);
+ assert.equal(params.command,'edit.puppetWarp');assert.deepEqual(params.pins,[{src:[35,45],dst:[45,55],rotate:15,depth:2}]);assert.equal(params.mode,'rigid');assert.equal(params.expansion,3);
+ for(const puppetPins of [[],Array(65).fill(settings.puppetPins[0]),[{src:[0],dst:[0,0]}],[{src:[0,0],dst:[NaN,0]}],[{src:[0,0],dst:[null,0]}],[{src:[0,0],dst:[0,0],depth:.5}]])assert.throws(()=>transformParams({settings:{...settings,puppetPins}},[0,0,64,48]),/pins|source|coordinate|whole/);
+ assert.throws(()=>transformParams({settings:{...settings,puppetMode:'elastic'}},[0,0,64,48]),/listed/);
+});

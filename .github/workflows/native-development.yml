@@ -1,14 +1,16 @@
 name: Native development checks
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
   pull_request:
+    types: [ready_for_review]
 permissions:
   contents: read
   actions: read
 concurrency:
   group: canvas-native-${{ github.ref }}
   cancel-in-progress: false
+# Full qualification is deferred until implementation is ready for review.
+# Development uses focused checks instead of a complete desktop run per push.
 jobs:
   desktop:
     # Standard disposable public-repository runner. No paid/larger runner or shared host.
@@ -110,6 +112,7 @@ jobs:
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: |
           timeout 180 cargo test --manifest-path native/engine/Cargo.toml --locked --bin canvas-engine gpu::tests -- --nocapture
+          timeout 180 cargo test --manifest-path native/engine/Cargo.toml --locked --bin canvas-engine saved_paths::tests -- --nocapture
           timeout 180 cargo test --manifest-path vendor/photocraft-gpu/Cargo.toml --locked --features native --lib
           timeout 180 cargo test --manifest-path vendor/photocraft-gpu/Cargo.toml --locked --features native --test it bounded_readback -- --nocapture
           timeout 180 cargo test --manifest-path vendor/photocraft-gpu/Cargo.toml --locked --features native --test it device_loss -- --nocapture

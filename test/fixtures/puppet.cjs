@@ -1,0 +1,20 @@
+const assert=require('node:assert/strict'),{expect}=require('playwright/test');
+async function puppetJourney(page){
+ const ready=()=>page.waitForFunction(()=>{const p=window.canvasDesktop.photo;return !p.state.previewing&&p.state.nativePreview?.graph===JSON.stringify(p.editor.activeImage());});
+ await ready();await page.locator('[data-panel=layers]').click();await page.getByRole('button',{name:'+ Pixel layer',exact:true}).click();
+ const art=await page.locator('#artboard').boundingBox();await page.mouse.move(art.x+art.width*.35,art.y+art.height*.5);await page.mouse.down();await page.mouse.move(art.x+art.width*.65,art.y+art.height*.5,{steps:5});await page.mouse.up();await ready();
+ const current=()=>page.evaluate(()=>{const p=window.canvasDesktop.photo,n=p.editor.activeImage();return {layer:n.pixelLayers.find(l=>l.id===p.state.selectedPixel),frame:p.state.nativePreview.source};});
+ const before=await current();
+ const open=async()=>{await page.locator('.photo-depth-menu').getByRole('button',{name:'Layer',exact:true}).click();await page.getByRole('button',{name:'Transform and warp',exact:true}).click();await page.getByRole('combobox',{name:'Transform',exact:true}).selectOption('puppet warp');};
+ await open();await expect(page.getByRole('group',{name:'Puppet Warp pins',exact:true})).toBeVisible();await page.getByRole('button',{name:'Add pin',exact:true}).click();assert.equal(await page.getByRole('combobox',{name:'Selected pin',exact:true}).locator('option').count(),3);await page.getByRole('button',{name:'Remove pin',exact:true}).click();assert.equal(await page.getByRole('combobox',{name:'Selected pin',exact:true}).locator('option').count(),2);
+ await page.getByRole('combobox',{name:'Selected pin',exact:true}).selectOption('1');const moved=page.getByRole('spinbutton',{name:'Destination Y (%)',exact:true});await moved.fill('80');await moved.press('Tab');
+ await page.getByRole('button',{name:'Pin 2 destination',exact:true}).focus();await page.keyboard.press('ArrowRight');assert.equal(Number(await page.getByRole('spinbutton',{name:'Destination X (%)',exact:true}).inputValue()),76);
+ await page.getByRole('button',{name:'Preview transform',exact:true}).click();try{await expect(page.getByAltText('Transform preview',{exact:true})).toBeVisible();}catch(error){throw Error('Puppet preview failed: '+(await page.locator('body').innerText()).slice(-5000),{cause:error});}assert.deepEqual((await current()).layer,before.layer,'Preview must not commit pins.');
+ await page.getByRole('button',{name:'Add editable operation',exact:true}).click();await ready();const applied=await current();assert.notEqual(applied.frame,before.frame);assert.equal(applied.layer.moves.at(-1).settings.puppetPins[1].dst[1],80);
+ await page.locator('#undo').click();await ready();assert.deepEqual((await current()).layer,before.layer);await page.locator('#redo').click();await ready();assert.deepEqual((await current()).layer,applied.layer);
+ await page.locator('[data-panel=properties]').click();await page.getByRole('button',{name:'Edit transform 1',exact:true}).click();assert.equal(Number(await page.getByRole('spinbutton',{name:'Destination X (%)',exact:true}).inputValue()),25);await page.getByRole('combobox',{name:'Selected pin',exact:true}).selectOption('1');assert.equal(Number(await page.getByRole('spinbutton',{name:'Destination Y (%)',exact:true}).inputValue()),80);await page.getByRole('button',{name:'Cancel',exact:true}).click();assert.deepEqual((await current()).layer,applied.layer);
+ await page.evaluate(()=>window.canvasDesktop.photo.save());await page.evaluate(()=>window.canvasDesktop.photo.load());await ready();const retained=await page.evaluate(id=>window.canvasDesktop.photo.editor.activeImage().pixelLayers.find(l=>l.id===id),applied.layer.id);assert.deepEqual(retained,applied.layer);
+ console.log('Puppet Warp: pin add/remove, source/destination controls, keyboard movement, actual native preview/Apply, cancel, undo/redo and save/reopen passed.');
+ return {layer:applied.layer};
+}
+module.exports={puppetJourney};

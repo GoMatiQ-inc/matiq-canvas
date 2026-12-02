@@ -11,4 +11,12 @@ async function transformedPathEditingJourney(page,vectorId){
  const retained=await page.evaluate(id=>window.canvasDesktop.photo.editor.activeImage().vectorLayers.find(v=>v.id===id),vectorId);await page.evaluate(()=>window.canvasDesktop.photo.save());await page.evaluate(()=>window.canvasDesktop.photo.load());await ready();near(await world(),translated,1e-4);assert.deepEqual(await page.evaluate(id=>window.canvasDesktop.photo.editor.activeImage().vectorLayers.find(v=>v.id===id),vectorId),retained);
  console.log('Transformed path: native rotation/scale/flip, inverse coordinate editing, fixed pivots, anchor/path dragging, undo/redo and save/load passed.');return {vectorId,vector:retained,world:await world()};
 }
-module.exports={transformedPathEditingJourney};
+async function verifyTransformedPathReopened(page,expected,{navigation=page}={}){
+ const ids=await page.evaluate(id=>{const photo=window.canvasDesktop.photo,object=window.canvasDesign.getDocument().pages.flatMap(p=>p.objects).find(n=>n.canvasPhoto?.graph?.vectorLayers?.some(v=>v.id===id));if(!object)throw Error('Restore the saved transformed path before checking its geometry.');return {target:object.id,previous:photo.state.doc.link?.objectId};},expected.vectorId);
+ const open=async id=>{await navigation.getByRole('button',{name:'Editor',exact:true}).click();await page.evaluate(id=>window.canvasDesign.engine().arrange.selectLayer(id),id);await page.locator('#root').getByRole('button',{name:'Edit in Photo',exact:true}).click();await page.waitForFunction(()=>{const p=window.canvasDesktop.photo;return !p.state.previewing&&p.state.nativePreview?.graph===JSON.stringify(p.editor.activeImage());});};
+ await open(ids.target);const resumed=await page.evaluate(id=>{const p=window.canvasDesktop.photo,vector=p.editor.activeImage().vectorLayers.find(v=>v.id===id),m=p.state.nativePreview.workPathTransforms[id].matrix;return {vector,world:vector.points.map(q=>({x:m[0]*q.x+m[2]*q.y+m[4],y:m[1]*q.x+m[3]*q.y+m[5]}))};},expected.vectorId);
+ assert.deepEqual(resumed.vector,expected.vector);for(let i=0;i<resumed.world.length;i++)for(const axis of ['x','y'])assert(Math.abs(resumed.world[i][axis]-expected.world[i][axis])<1e-7);
+ if(ids.previous&&ids.previous!==ids.target)await open(ids.previous);
+ console.log('Transformed path: real Photo asset resolution and native geometry reopening passed.');
+}
+module.exports={transformedPathEditingJourney,verifyTransformedPathReopened};

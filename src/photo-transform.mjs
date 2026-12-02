@@ -19,6 +19,18 @@ export function transformParams(action={},frame){
    const turns=quad.map((p,i)=>{const q=quad[(i+1)%4],r=quad[(i+2)%4];return (q[0]-p[0])*(r[1]-q[1])-(q[1]-p[1])*(r[0]-q[0]);});if(turns.some(v=>v<=1e-6))throw Error('Keep transform corners clockwise and non-crossing with positive area.');
    return {command:'edit.transform',rect:[...box],quad:quad.map(point),interpolation};
   }
+  if(mode==='puppet warp'){
+   const pins=settings.puppetPins||[];
+   if(!Array.isArray(pins)||!pins.length||pins.length>64)throw Error('Place between 1 and 64 Puppet Warp pins.');
+   const mode=settings.puppetMode||'normal',density=settings.puppetDensity||'normal';
+   if(!['rigid','normal','distort'].includes(mode)||!['fewer','normal','more'].includes(density))throw Error('Choose a listed Puppet Warp mode and density.');
+   return {command:'edit.puppetWarp',pins:pins.map(pin=>{
+    if(!pin||!['src','dst'].every(key=>Array.isArray(pin[key])&&pin[key].length===2))throw Error('Give every Puppet Warp pin a source and destination.');
+    const coordinate=(values)=>point(values.map(v=>finite(v,NaN,-1000,1000,'pin coordinate')));
+    const depth=finite(pin.depth,0,-1000,1000,'pin depth');if(!Number.isInteger(depth))throw Error('Use whole numbers for Puppet Warp pin depth.');
+    return {src:coordinate(pin.src),dst:coordinate(pin.dst),rotate:finite(pin.rotate,0,-180,180,'pin rotation'),depth};
+   }),mode,density,expansion:finite(settings.puppetExpansion,2,-200,200,'mesh expansion'),interpolation};
+  }
   if(mode==='warp'){
    const style=styles[settings.warpStyle||'arc']||Object.values(styles).find(style=>style===settings.warpStyle);if(!style)throw Error('Choose a listed warp style.');
    if(style==='custom'){const points=settings.meshPoints||defaultWarpMesh();if(!Array.isArray(points)||points.length!==16||points.some(p=>!Array.isArray(p)||p.length!==2||p.some(v=>typeof v!=='number'||!Number.isFinite(v)||Math.abs(v)>1000)))throw Error('Keep sixteen finite warp control points within -1000 to 1000 percent.');return {command:'edit.transform.warp',rect:[...box],mesh:{us:[0,1],vs:[0,1],points:points.map(point)},interpolation};}
@@ -26,7 +38,7 @@ export function transformParams(action={},frame){
    if(settings.vertical!==undefined&&typeof settings.vertical!=='boolean')throw Error('Choose an explicit warp orientation.');
    return {command:'edit.transform.warp',rect:[...box],style,bend:finite(settings.bend,0,-100,100,'warp bend'),hDistort:finite(settings.hDistort,0,-100,100,'horizontal warp distortion'),vDistort:finite(settings.vDistort,0,-100,100,'vertical warp distortion'),vertical:settings.vertical??false,interpolation};
   }
-  throw Error('Choose a connected transform mode; puppet warp is still being integrated.');
+  throw Error('Choose a listed transform mode.');
  }
  for(const key of ['flipX','flipY'])if(settings[key]!==undefined&&typeof settings[key]!=='boolean')throw Error('Choose an explicit transform flip setting.');
  const reference=({'top left':'topLeft','top right':'topRight','bottom left':'bottomLeft','bottom right':'bottomRight'}[settings.reference]||settings.reference||'center');if(!['center','topLeft','top','topRight','left','right','bottomLeft','bottom','bottomRight'].includes(reference))throw Error('Choose a supported transform origin.');
