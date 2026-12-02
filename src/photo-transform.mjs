@@ -28,7 +28,7 @@ export function transformParams(action={},frame){
     if(!pin||!['src','dst'].every(key=>Array.isArray(pin[key])&&pin[key].length===2))throw Error('Give every Puppet Warp pin a source and destination.');
     const coordinate=(values)=>point(values.map(v=>finite(v,NaN,-1000,1000,'pin coordinate')));
     const depth=finite(pin.depth,0,-1000,1000,'pin depth');if(!Number.isInteger(depth))throw Error('Use whole numbers for Puppet Warp pin depth.');
-    return {src:coordinate(pin.src),dst:coordinate(pin.dst),rotate:finite(pin.rotate,0,-180,180,'pin rotation'),depth};
+    return {src:coordinate(pin.src),dst:coordinate(pin.dst),rotate:pin.rotate===null?null:finite(pin.rotate,0,-180,180,'pin rotation'),depth};
    }),mode,density,expansion:finite(settings.puppetExpansion,2,-200,200,'mesh expansion'),interpolation};
   }
   if(mode==='warp'){

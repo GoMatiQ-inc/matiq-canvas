@@ -48,3 +48,8 @@ test('Puppet Warp pins use native layer bounds and reject malformed or excessive
  for(const puppetPins of [[],Array(65).fill(settings.puppetPins[0]),[{src:[0],dst:[0,0]}],[{src:[0,0],dst:[NaN,0]}],[{src:[0,0],dst:[null,0]}],[{src:[0,0],dst:[0,0],depth:.5}]])assert.throws(()=>transformParams({settings:{...settings,puppetPins}},[0,0,64,48]),/pins|source|coordinate|whole/);
  assert.throws(()=>transformParams({settings:{...settings,puppetMode:'elastic'}},[0,0,64,48]),/listed/);
 });
+
+test('Automatic Puppet Warp rotation is explicit and legacy fixed pins keep their angle',()=>{
+ const params=transformParams({settings:{transform:'puppet warp',puppetPins:[{src:[25,50],dst:[30,60],rotate:null},{src:[75,50],dst:[80,60]}]}},[0,0,100,100]);
+ assert.equal(params.pins[0].rotate,null);assert.equal(params.pins[1].rotate,0);assert.equal(params.pins[0].depth,0);
+});

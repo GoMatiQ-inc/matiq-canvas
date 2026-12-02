@@ -1,3 +1,4 @@
+const {rawDecodeJourney}=require('../fixtures/raw-decode.cjs');
 const {puppetJourney}=require('../fixtures/puppet.cjs');
 const {importedPathsJourney,verifyImportedPathsReopened}=require('../fixtures/imported-paths.cjs');
 const {verifyTransformedPathReopened}=require('../fixtures/transformed-paths.cjs');
@@ -147,6 +148,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    const importedPaths=await importedPathsJourney(page,{navigation:shell,folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyImportedPathsReopened(page,importedPaths,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': imported saved paths, clipping identity and native pixels survive actual app restart.');
    await puppetJourney(page,{folder:config.exports});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
+   await rawDecodeJourney(page,{navigation:shell,folder:config.exports,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await stop();console.log(mode+': real SDK setup, folders/components/brand persistence, native Photo, print, undo/redo and reopen passed.');
   }
   assert.equal(expired,false);

@@ -2,10 +2,11 @@ const fs=require('node:fs/promises'),path=require('node:path'),{createHash,rando
 const {projectNativeRefs,remapProjectNative}=require('../project-native-refs.mjs');
 const {writeAtomicFile}=require('./atomic-file.cjs');
 const {nativeLayers}=require('./files.cjs');
+const {readSavedPaths,restoreImportedClipping}=require('./saved-paths.cjs');
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const HASH=/^[a-f0-9]{64}$/,LIMIT=128*1024*1024;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-const fields=['schema','kind','id','name','createdAt','width','height','depth','sourceHash','layers','layerStates','warnings','acceptedWarnings','scope','targetKey','crop'];
+const fields=['schema','kind','id','name','createdAt','width','height','depth','sourceHash','layers','layerStates','warnings','acceptedWarnings','scope','targetKey','crop','rawDecode'];
 function references(document){const refs=projectNativeRefs(document),unique=new Map();for(const {kind,ref}of refs){if(typeof ref.id!=='string'||!UUID.test(ref.id))throw Error('Restore a valid retained Photo source identity before backing up this project.');const key=kind+':'+ref.id;unique.set(key,{kind,id:ref.id});}if(unique.size>512)throw Error('Keep at most 512 native sources in one project backup.');return [...unique.values()];}
 class NativeProjectArchive{
  constructor({engine,root,store}){this.engine=engine;this.root=root;this.store=store;this.pending=new Map();}
@@ -38,6 +39,7 @@ class NativeProjectArchive{
     const {kind,id,record,files}=item||{},key=kind+':'+id;if(!wanted.delete(key)||!record||record.id!==id||!HASH.test(record.sourceHash)||![8,16,32].includes(record.depth)||!Number.isInteger(record.width)||!Number.isInteger(record.height)||record.width<1||record.height<1||record.width>4096||record.height>4096)throw Error('This project backup has invalid native source metadata.');
     if(Object.keys(record).some(key=>!fields.includes(key)))throw Error('This project backup contains unsupported native source metadata.');
     if(kind==='imports'&&(!Array.isArray(record.warnings)||typeof record.acceptedWarnings!=='boolean'||!Array.isArray(record.layers)))throw Error('Restore the native import warning review and layer metadata.');
+    if(record.rawDecode!==undefined&&(kind!=='imports'||!record.rawDecode||Object.keys(record.rawDecode).sort().join(',')!=='demosaic,stage'||!['ahd','mhc','bilinear'].includes(record.rawDecode.demosaic)||!['sensor','preview'].includes(record.rawDecode.stage)))throw Error('Restore a valid retained RAW decoder choice.');
     if(kind==='history'&&(!['history','retouch'].includes(record.kind)||!record.layers||Object.values(record.layers).some(id=>!Number.isSafeInteger(id))))throw Error('Restore valid history layer identities.');
     if(kind==='history'&&record.kind==='retouch'&&(!['current layer','current and below','all layers'].includes(record.scope)||!Number.isSafeInteger(record.layers[record.targetKey])||record.crop!==null&&(!Array.isArray(record.crop)||record.crop.length!==4||!record.crop.every(Number.isFinite))))throw Error('Restore the retained retouch scope, target and crop.');
     const saved={};if(!files||Object.keys(files).sort().join(',')!==(kind==='imports'?'checkpoint,original':'checkpoint'))throw Error('Restore every original and native checkpoint declared by this project.');
@@ -49,11 +51,11 @@ class NativeProjectArchive{
      if(role==='original'&&file.sha256!==record.sourceHash)throw Error('The archived original does not match its retained source hash.');
      const target=path.join(stage,id,role+extension);await writeAtomicFile(target,bytes);saved[role]=target;entries.add(file.path);
     }
-    let opened;try{opened=await this.engine.request('doc.open',{path:saved.checkpoint});if(opened.warnings?.length)throw Error('Review native checkpoint warnings before restoring: '+opened.warnings.join('; '));const info=await this.engine.request('doc.inspect');if(info.depth!==record.depth||opened.width!==record.width||opened.height!==record.height)throw Error('The native checkpoint does not match its archived dimensions or depth.');
+    let opened,restoredPaths;try{opened=await this.engine.request('doc.open',{path:saved.checkpoint});if(opened.warnings?.length)throw Error('Review native checkpoint warnings before restoring: '+opened.warnings.join('; '));if(kind==='imports'){const clipping=await restoreImportedClipping(this.engine,{original:saved.original});restoredPaths=(await readSavedPaths(this.engine,record.sourceHash)).map(({nativePath,...reference})=>reference);if(clipping?.restored){const repaired=await this.engine.request('doc.save',{path:saved.checkpoint,format:'pcraft'});if(repaired.warnings?.length)throw Error('Review repaired checkpoint warnings before restoring: '+repaired.warnings.join('; '));}}const info=await this.engine.request('doc.inspect');if(info.depth!==record.depth||opened.width!==record.width||opened.height!==record.height)throw Error('The native checkpoint does not match its archived dimensions or depth.');
      // All-layer retouch samples the retained scene; its pre-filter target IDs are not read.
      const ids=new Set(nativeLayers(info.layers).map(l=>l.id));if(kind==='history'&&!(record.kind==='retouch'&&record.scope==='all layers')&&Object.values(record.layers).some(id=>!ids.has(id))||kind==='imports'&&nativeLayers(record.layers).some(layer=>!ids.has(layer.id)))throw Error('The native checkpoint is missing a retained layer identity.');
     }finally{if(opened)await this.engine.request('doc.close',{index:opened.index});}
-    const nextId=randomUUID(),directory=path.join(this.root,'imports',nextId),checkpoint=kind==='imports'?path.join(directory,'original.pcraft'):path.join(this.root,'history',nextId+'.pcraft'),next={...record,id:nextId,checkpoint};
+    const nextId=randomUUID(),directory=path.join(this.root,'imports',nextId),checkpoint=kind==='imports'?path.join(directory,'checkpoint.pcraft'):path.join(this.root,'history',nextId+'.pcraft'),next={...record,id:nextId,checkpoint,...(kind==='imports'?{paths:restoredPaths,clippingRestored:true}:{})};
     created.push({kind,id:nextId,directory,checkpoint});await writeAtomicFile(checkpoint,await fs.readFile(saved.checkpoint));
     if(saved.original){next.original=path.join(directory,'original'+path.extname(saved.original));await writeAtomicFile(next.original,await fs.readFile(saved.original));}
     await this.store.write(kind,nextId,next);replacements.set(key,nextId);

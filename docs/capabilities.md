@@ -271,3 +271,25 @@ at the same locked upstream revision; no package versions or external tools were
 added. These checks establish connected development behavior. Independent PSD
 reader/application comparison and both actual desktop shells remain part of final
 qualification.
+
+
+RAW import review now offers the pinned decoder's AHD, MHC and bilinear methods,
+with actual sensor previews before opening. Re-decoding retains a distinct import
+record and original copy, leaving already-open images unchanged. Sensor decoding
+and embedded-preview fallback are recorded as separate stages; fallback remains
+visible and requires warning consent. History/sampling identity distinguishes
+decoder choices and preview-only sources while the original byte hash stays
+unchanged. Portable projects retain the decoder/stage metadata. Restore now uses
+separate original/checkpoint filenames and rebuilds saved-path metadata from the
+verified checkpoint, repairing legacy PSD clipping metadata in the owned staging
+copy when necessary. Original input files and archive payloads stay unchanged.
+
+Puppet Warp now supports explicit automatic or fixed rotation per pin. Legacy
+fixed angles remain intact. The pin editor displays image context using native
+transform input bounds, including reopened transforms and preview changes; handle
+dragging supports Escape cancellation. Automatic rotation survives PSD export and
+import. Focused native and renderer checks cover these controls, RAW method
+differences, delayed-review cancellation, warning consent, portable metadata and
+original retention. Remaining RAW formats, sensor/color reference comparisons,
+large-image/performance requirements and full desktop/release qualification remain
+unfinished.

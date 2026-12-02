@@ -7,7 +7,7 @@ async function restoreImportedClipping(engine,imported){
  if(!imported||imported.clippingRestored===true)return;
  if(!(await engine.request('canvas.savedPaths',{includeGeometry:false})).clippingPath)return;
  const file=await fs.open(imported.original,'r'),header=Buffer.alloc(4);try{await file.read(header,0,4,0);}finally{await file.close();}
- if(header.toString('ascii')==='8BPS')await engine.request('canvas.clippingMetadata',{action:'restore-psd'});
+ if(header.toString('ascii')==='8BPS')return engine.request('canvas.clippingMetadata',{action:'restore-psd'});
 }
 async function saveWorkPaths(engine,execute,graph,imported,geometry){
  const paths=graph.paths||[];

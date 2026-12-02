@@ -7,4 +7,11 @@ function dng(width=32,height=24){
  for(const [i,[tag,type,bytes]]of entries.entries()){const at=10+i*12;header.writeUInt16LE(tag,at);header.writeUInt16LE(type,at+2);header.writeUInt32LE(bytes.length/sizes[type],at+4);if(tag===273){header.writeUInt32LE(base+entries.filter(e=>e[2].length>4).reduce((n,e)=>n+e[2].length,0),at+8);}else if(bytes.length<=4)bytes.copy(header,at+8);else{header.writeUInt32LE(offset,at+8);blocks.push(bytes);offset+=bytes.length;}}
  return Buffer.concat([header,...blocks,pixels]);
 }
-module.exports={dng};
+function patternedDng(){const bytes=dng(32,24),start=bytes.length-32*24*2;for(let y=0;y<24;y++)for(let x=0;x<32;x++)bytes.writeUInt16LE(1000+((x*1973+y*3191+x*y*347)%52000),start+(y*32+x)*2);return bytes;}
+function previewDng(jpeg){
+ const original=dng(32,24),count=original.readUInt16LE(8),start=8+2+count*12+4,records=[],sizes={1:1,2:1,3:2,4:4,5:8,10:8};
+ for(let i=0;i<count;i++){const record=Buffer.from(original.subarray(10+i*12,22+i*12)),tag=record.readUInt16LE(0),type=record.readUInt16LE(2),n=record.readUInt32LE(4);if(n*sizes[type]>4||tag===273)record.writeUInt32LE(record.readUInt32LE(8)+24,8);if(tag===259)record.writeUInt16LE(65000,8);records.push(record);}
+ for(const [tag,value]of [[513,original.length+24],[514,jpeg.length]]){const record=Buffer.alloc(12);record.writeUInt16LE(tag);record.writeUInt16LE(4,2);record.writeUInt32LE(1,4);record.writeUInt32LE(value,8);records.push(record);}
+ records.sort((a,b)=>a.readUInt16LE(0)-b.readUInt16LE(0));const header=Buffer.alloc(start+24);original.copy(header,0,0,8);header.writeUInt16LE(records.length,8);records.forEach((record,i)=>record.copy(header,10+i*12));return Buffer.concat([header,original.subarray(start),jpeg]);
+}
+module.exports={dng,patternedDng,previewDng};

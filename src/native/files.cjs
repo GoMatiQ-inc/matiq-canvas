@@ -4,20 +4,26 @@ const {writeAtomicFile}=require('./atomic-file.cjs');
 function nativeLayers(layers,parent=null,depth=0){return layers.flatMap(layer=>[{...layer,parent,depth},...nativeLayers(layer.children||[],layer.id,depth+1)]);}
 class NativeFiles{
  constructor({engine,root,store}){this.engine=engine;this.root=root;this.store=store;}
- async import(source){
+ async import(source,{demosaic='ahd',displayName,expectedSourceHash}={}){
+  if(!['ahd','mhc','bilinear'].includes(demosaic))throw Error('Choose AHD, MHC or bilinear RAW decoding.');
   const stat=await fs.stat(source);if(!stat.isFile()||stat.size>128*1024*1024)throw Error('Choose a regular native image/project below 128 MiB for this workflow.');
-  const bytes=await fs.readFile(source),sourceHash=createHash('sha256').update(bytes).digest('hex'),id=randomUUID(),directory=path.join(this.root,'imports',id),original=path.join(directory,'original'+path.extname(source).toLowerCase()),checkpoint=path.join(directory,'checkpoint.pcraft');await writeAtomicFile(original,bytes);
+  const bytes=await fs.readFile(source),sourceHash=createHash('sha256').update(bytes).digest('hex');if(expectedSourceHash&&sourceHash!==expectedSourceHash)throw Error('The retained RAW original has changed. Preserve its backup before decoding again.');const id=randomUUID(),directory=path.join(this.root,'imports',id),original=path.join(directory,'original'+path.extname(source).toLowerCase()),checkpoint=path.join(directory,'checkpoint.pcraft');await writeAtomicFile(original,bytes);
   let opened;
   try{
-   opened=await this.engine.request('doc.open',{path:original});if(Math.max(opened.width,opened.height)>4096)throw Error('This linked native workflow currently supports originals up to 4096 pixels per side. Your imported original remains retained.');
+   opened=await this.engine.request('canvas.openImage',{path:original,demosaic});if(Math.max(opened.width,opened.height)>4096)throw Error('This linked native workflow currently supports originals up to 4096 pixels per side. Your imported original remains retained.');
    if(bytes.subarray(0,4).toString('ascii')==='8BPS')await this.engine.request('canvas.clippingMetadata',{action:'restore-psd'});
    await this.engine.request('canvas.restorePuppetPsd');const info=await this.engine.request('doc.inspect'),layerStates=await this.engine.request('canvas.layerStates'),paths=await readSavedPaths(this.engine,sourceHash);
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'}),warnings=[...(opened.warnings||[]),...(saved.warnings||[])];
    await this.engine.request('engine.execute',{command:'image.mode.bits32'});await this.engine.request('engine.execute',{command:'edit.convertToProfile',params:{profile:'srgb',intent:'relative',bpc:true}});
    const preview=await this.engine.request('canvas.render',{maxSide:4096});
-   const record={id,original,checkpoint,sourceHash,name:path.basename(source),width:opened.width,height:opened.height,depth:info.depth,layers:info.layers,layerStates,clippingRestored:true,paths:paths.map(({nativePath,...reference})=>reference),warnings,acceptedWarnings:!warnings.length};await this.store.write('imports',id,record);
-   return {paths,nativePathsManaged:true,channels:(info.channels?.alpha||[]).filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),spotChannels:(info.channels?.alpha||[]).filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot})),nativeSource:{id,sourceHash},name:record.name,width:record.width,height:record.height,depth:record.depth,layers:nativeLayers(record.layers).map(layer=>({depth:layer.depth,parent:layer.parent,id:layer.id,name:layer.name,kind:layer.kind,hasMask:layer.hasMask,...(layerStates.find(state=>state.id===layer.id)?.mask?{maskEnabled:layerStates.find(state=>state.id===layer.id).mask.enabled,maskLinked:layerStates.find(state=>state.id===layer.id).mask.linked}:{}),visible:layer.visible,locked:layerStates.find(state=>state.id===layer.id)?.locked,opacity:layer.opacity,bounds:layer.bounds})),warnings,preview};
+   const record={id,original,checkpoint,sourceHash,name:displayName||path.basename(source),...(opened.rawDecode?{rawDecode:opened.rawDecode}:{}),width:opened.width,height:opened.height,depth:info.depth,layers:info.layers,layerStates,clippingRestored:true,paths:paths.map(({nativePath,...reference})=>reference),warnings,acceptedWarnings:!warnings.length};await this.store.write('imports',id,record);
+   return {...(record.rawDecode?{rawDecode:record.rawDecode}:{}),paths,nativePathsManaged:true,channels:(info.channels?.alpha||[]).filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),spotChannels:(info.channels?.alpha||[]).filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot})),nativeSource:{id,sourceHash},name:record.name,width:record.width,height:record.height,depth:record.depth,layers:nativeLayers(record.layers).map(layer=>({depth:layer.depth,parent:layer.parent,id:layer.id,name:layer.name,kind:layer.kind,hasMask:layer.hasMask,...(layerStates.find(state=>state.id===layer.id)?.mask?{maskEnabled:layerStates.find(state=>state.id===layer.id).mask.enabled,maskLinked:layerStates.find(state=>state.id===layer.id).mask.linked}:{}),visible:layer.visible,locked:layerStates.find(state=>state.id===layer.id)?.locked,opacity:layer.opacity,bounds:layer.bounds})),warnings,preview};
   }finally{if(opened)await this.engine.request('doc.close',{index:opened.index});}
+ }
+ async redecode(id,demosaic){
+  if(!['ahd','mhc','bilinear'].includes(demosaic))throw Error('Choose AHD, MHC or bilinear RAW decoding.');
+  const record=await this.store.read('imports',id);if(!record?.rawDecode)throw Error('Reimport the original RAW file before choosing its sensor decoder.');
+  return this.import(record.original,{demosaic,displayName:record.name,expectedSourceHash:record.sourceHash});
  }
  async accept(id){const record=await this.store.read('imports',id);if(!record)throw Error('Reopen the retained native import before accepting its warnings.');record.acceptedWarnings=true;await this.store.write('imports',id,record);return {accepted:true};}
  async export(project,format){
