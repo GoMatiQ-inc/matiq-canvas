@@ -158,17 +158,18 @@ jobs:
         run: |
           timeout 240 node test/qualification/acquire-sam2.cjs --explicit-qualification-consent .ci/sam2-candidate
           CANVAS_SAM2_ROOT="$PWD/.ci/sam2-candidate" timeout 150 npm run test:local-model
-      - name: Check the GPU gesture in both actual shells before the combined journeys
+      - name: Exercise the actual standalone SDK desktop shell
         env:
           CANVAS_GPU_REQUIRED: '1'
-          CANVAS_DESKTOP_GPU_PREFLIGHT_ONLY: '1'
+          CANVAS_DESKTOP_MODE: standalone
           CANVAS_SAM2_ROOT: ${{ github.workspace }}/.ci/sam2-candidate
           CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
           CANVAS_PDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/pdf-proof/bin/python
-        run: timeout 150 xvfb-run -a npm run test:desktop
-      - name: Exercise both actual SDK desktop shells
+        run: timeout 660 xvfb-run -a npm run test:desktop
+      - name: Exercise the actual hosted SDK desktop shell
         env:
           CANVAS_GPU_REQUIRED: '1'
+          CANVAS_DESKTOP_MODE: hosted
           CANVAS_SAM2_ROOT: ${{ github.workspace }}/.ci/sam2-candidate
           CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
           CANVAS_PDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/pdf-proof/bin/python

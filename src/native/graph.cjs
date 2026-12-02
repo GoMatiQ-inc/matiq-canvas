@@ -127,14 +127,15 @@ class GraphRenderer{
    const deletedLayers=new Set(),remapped=new Map(),resolveLayer=id=>{while(remapped.has(id))id=remapped.get(id);return id;};
    let selectionActive=original.hasSelection;
    const clearSelection=async()=>{if(selectionActive){if((await this.engine.request('doc.inspect')).hasSelection)await execute('select.deselect');selectionActive=false;}};
-   const placeMask=async source=>{
+   const placeMask=async(source,origin=[0,0])=>{
     if(!/^data:image\/png;base64,/.test(source)||source.length>24*1024*1024)throw Error('Use an embedded PNG selection mask below 18 MiB.');
-    const bytes=Buffer.from(source.split(',')[1],'base64'),file=path.join(this.root,'selections',createHash('sha256').update(bytes).digest('hex')+'.png');await writeAtomicFile(file,bytes);
-    const placed=await this.engine.request('doc.place',{path:file});
-    if(placed.scale!==100||placed.bounds[0]!==0||placed.bounds[1]!==0||placed.bounds[2]!==opened.width||placed.bounds[3]!==opened.height)throw Error('The saved selection mask must match the original image dimensions exactly.');
+    const bytes=Buffer.from(source.split(',')[1],'base64');if(bytes.length<24||!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||bytes.readUInt32BE(16)!==opened.width||bytes.readUInt32BE(20)!==opened.height)throw Error('The saved selection mask must match the original image dimensions exactly.');
+    const file=path.join(this.root,'selections',createHash('sha256').update(bytes).digest('hex')+'.png');await writeAtomicFile(file,bytes);
+    const placed=await this.engine.request('doc.place',{path:file,fit:false,scale:100,center:[opened.width/2-origin[0],opened.height/2-origin[1]]});
+    if(placed.scale!==100||placed.bounds[0]!==-origin[0]||placed.bounds[1]!==-origin[1]||placed.bounds[2]!==opened.width-origin[0]||placed.bounds[3]!==opened.height-origin[1])throw Error('The saved selection mask must match the original image dimensions exactly.');
     return placed.layer;
    };
-   const selection=async(source,layer)=>{await clearSelection();if(!source)return true;const placed=await placeMask(source),loaded=await execute('select.loadSelection',{channel:'transparency',layer:placed});if(typeof loaded.selected!=='boolean')throw Error('The native selection did not report its coverage. Preserve the image and retry.');selectionActive=loaded.selected;await execute('layer.delete',{layer:placed});await execute('layer.select',{layer});return loaded.selected;};
+   const selection=async(source,layer,origin=[0,0])=>{await clearSelection();if(!source)return true;const placed=await placeMask(source,origin),loaded=await execute('select.loadSelection',{channel:'transparency',layer:placed});if(typeof loaded.selected!=='boolean')throw Error('The native selection did not report its coverage. Preserve the image and retry.');selectionActive=loaded.selected;await execute('layer.delete',{layer:placed});await execute('layer.select',{layer});return loaded.selected;};
    const maskLayers=new Set(),ensureMask=async layer=>{layer=resolveLayer(layer);await execute('layer.select',{layer});if(!nativeLayers((await this.engine.request('doc.inspect')).layers).find(l=>l.id===layer)?.hasMask)await execute('layer.layerMask.revealAll',{layer});maskLayers.add(layer);};
    const paintMask=async(layer,strokes,importedTargets=false)=>{if(!strokes?.length)return;for(const stroke of strokes){const target=resolveLayer(importedTargets?(stroke.nativeLayer==='base'?baseLayer:stroke.nativeLayer??layer):layer);if(importedTargets&&stroke.nativeLayer!==undefined&&stroke.nativeLayer!=='base'&&(!imported||!nativeLayers(imported.layers).some(l=>l.id===stroke.nativeLayer)))throw Error('Choose a retained imported layer for this mask stroke.');if(stroke.kind==='native-mask'){await clearSelection();await execute('layer.select',{layer:target});await copyRetainedLayer({engine:this.engine,store:this.store,sourceHash,width:opened.width,height:opened.height},stroke.nativeMaskSource,target);maskLayers.add(target);continue;}await ensureMask(target);if(!await selection(stroke.selectionSource,target))continue;const operation=nativeMaskStroke(stroke);await execute(operation.command,operation.params);}await clearSelection();};
    const paintPixels=async(layer,strokes)=>{await execute('layer.select',{layer});for(const stroke of strokes||[]){const target=resolveLayer(stroke.nativeLayer==='base'?baseLayer:stroke.nativeLayer??layer);if(stroke.nativeLayer!==undefined&&stroke.nativeLayer!=='base'&&(!imported||!nativeLayers(imported.layers).some(l=>l.id===stroke.nativeLayer)))throw Error('Choose a retained imported layer for this stroke.');await execute('layer.select',{layer:target});const operation=nativeStroke(stroke,{depth});let coverage=stroke.selectionSource;
@@ -266,22 +267,62 @@ class GraphRenderer{
    if(fillSample){
     fillOptions=bucketSettings(fillSample.settings);const target=fillSample.target||{},key=target.kind==='base'?'base':['pixel','native'].includes(target.kind)?target.kind+':'+target.id:null;fillTarget=resolveLayer(layerIds.get(key));const layer=nativeLayers((await this.engine.request('doc.inspect')).layers).find(layer=>layer.id===fillTarget);if(!layer||!['Pixel','Background'].includes(layer.kind))throw Error('Select a retained pixel layer before filling.');const state=(await this.engine.request('canvas.layerStates')).find(state=>state.id===fillTarget);if(state?.pixelsLocked)throw Error('Unlock '+layer.name+' before filling it.');if(!fillOptions.sampleAllLayers)return await prepareBucket();
    }
+   const filterTargets=new Map([...layerIds].map(([key,id])=>[key,{layer:resolveLayer(id),path:[]}]));
+   const prefix=(path,scope)=>scope.every((step,index)=>path[index]?.layer===step.layer);
+   const retainFilterContainer=async(layer,scope=[],selected=null,target=null)=>{
+    const bounds=(await this.engine.request('canvas.layerStates')).find(state=>state.id===layer)?.bounds;
+    if(!bounds||bounds.some(value=>!Number.isSafeInteger(value)))throw Error('Keep the photo open: the native filter container has no exact pixel bounds.');
+    const step={layer,offset:bounds.slice(0,2),size:[bounds[2]-bounds[0],bounds[3]-bounds[1]]};
+    for(const location of filterTargets.values()){
+     if(!prefix(location.path,scope))continue;
+     const tail=location.path.slice(scope.length),node=tail[0]?.layer??location.layer;if(selected&&!selected.has(node))continue;
+     if(!tail.length&&location.layer===target){location.layer=layer;continue;}
+     if(tail.length)tail[0]={...tail[0],offset:tail[0].offset.map((value,index)=>value-step.offset[index])};
+     location.path=[...location.path.slice(0,scope.length),step,...tail];
+    }
+   };
+   const insideFilterTarget=async(location,apply)=>{
+    const frames=[],scope=location.path.slice(),origin=[0,0];let active=document,result,failure;
+    const closeChild=async frame=>{
+     const state=await this.engine.request('session.list');
+     if(state.documents.length===frame.child){await execute('document.activate',{document:frame.parent});return;}
+     if(state.documents.length!==frame.child+1||state.active!==frame.child)throw Error('Preserve the photo: the owned nested filter document is no longer the active session tail.');
+     await this.engine.request('doc.close',{index:frame.child});await execute('document.activate',{document:frame.parent});
+    };
+    try{
+     for(const step of scope){
+      const before=await this.engine.request('session.list');if(before.active!==active||before.documents.length!==active+1)throw Error('Preserve the photo: the native filter parent is no longer the active session tail.');
+      const openedChild=await execute('layer.smartObjects.editContents',{layer:step.layer});if(!Number.isInteger(openedChild.document)||openedChild.document!==before.documents.length)throw Error('Keep the photo open: native Edit Contents did not append its owned document.');
+      frames.push({parent:active,child:openedChild.document});active=openedChild.document;
+      const child=await this.engine.request('doc.inspect');if(child.width!==step.size[0]||child.height!==step.size[1])throw Error('Keep the photo open: the nested filter source dimensions changed.');
+      origin[0]+=step.offset[0];origin[1]+=step.offset[1];
+     }
+     result=await apply({scope,origin});
+     while(frames.length){const frame=frames.at(-1);if((await execute('layer.smartObjects.saveContents')).updated!==true)throw Error('The native filter contents did not confirm their parent update.');await closeChild(frame);frames.pop();}
+    }catch(error){failure=error;}
+    const cleanup=[];while(frames.length){const frame=frames.pop();try{await closeChild(frame);}catch(error){cleanup.push(error);}}
+    if(cleanup.length)throw new AggregateError([failure,...cleanup].filter(Boolean),'Nested filter cleanup failed. Preserve the photo graph and retry after recovery.');if(failure)throw failure;return result;
+   };
    let smartLayer,smartLayerMasked=false;
    for(const operation of graph.operations||[]){
     if(operation.enabled===false||operation.label==='Image color and depth'||operation.label==='Layer styles')continue;if(operation.tool==='gradient'&&operation.label==='Gradient'){const gradient=nativeGradient(operation,{depth}),layer=await execute('layer.new.layer',{name:operation.label||'Gradient',opacity:gradient.opacity});await placeOnTop(layer.layer);if(!await selection(operation.selection?.source,layer.layer))continue;await execute(gradient.command,gradient.params);await clearSelection();smartLayer=null;smartLayerMasked=false;continue;}const filter=nativeFilter(operation);
     if(operation.target){
-     const t=operation.target,key=t.kind==='base'?'base':t.kind+':'+t.id,layer=resolveLayer(layerIds.get(key)),current=nativeLayers((await this.engine.request('doc.inspect')).layers).find(item=>item.id===layer);
-     if(!current)throw Error('Restore the filter target layer, or move this layer filter before a whole-stack filter that contains it.');
-     if(current.kind==='Adjustment')throw Error('Choose a drawable target layer for this smart filter; adjustment layers modify the layers beneath them.');
-     if((await this.engine.request('canvas.layerStates')).find(state=>state.id===layer)?.pixelsLocked)throw Error('Unlock '+current.name+' before applying a layer filter.');
-     await clearSelection();await execute('layer.select',{layer});await execute('layer.groupLayers',{layer,name:current.name});
-     const filtered=(await execute('layer.smartObjects.convertToSmartObject')).layer;remapped.set(layer,filtered);
-     if(operation.settings?.useSelection&&!operation.selection?.source)throw Error('Save a selection before applying a selection-masked smart filter.');
-     if(await selection(operation.settings?.useSelection?operation.selection?.source:null,filtered)){await execute(filter.command,filter.params);await execute('layer.smartFilter.blendingOptions',{layer:filtered,opacity:filter.opacity});}
-     await clearSelection();smartLayer=null;smartLayerMasked=false;continue;
+     const t=operation.target,key=t.kind==='base'?'base':t.kind+':'+t.id,location=filterTargets.get(key);if(!location)throw Error('Restore the filter target layer before applying its effects.');
+     await insideFilterTarget(location,async({scope,origin})=>{
+      const layer=location.layer,current=nativeLayers((await this.engine.request('doc.inspect')).layers).find(item=>item.id===layer);
+      if(!current)throw Error('Restore the retained filter target inside its native contents.');
+      if(current.kind==='Adjustment')throw Error('Choose a drawable target layer for this smart filter; adjustment layers modify the layers beneath them.');
+      if((await this.engine.request('canvas.layerStates')).find(state=>state.id===layer)?.pixelsLocked)throw Error('Unlock '+current.name+' before applying a layer filter.');
+      const selected=new Set(nativeLayers([current]).map(item=>item.id));await clearSelection();await execute('layer.select',{layer});await execute('layer.groupLayers',{layer,name:current.name});
+      const filtered=(await execute('layer.smartObjects.convertToSmartObject')).layer;await retainFilterContainer(filtered,scope,selected,layer);if(!scope.length)remapped.set(layer,filtered);
+      if(operation.settings?.useSelection&&!operation.selection?.source)throw Error('Save a selection before applying a selection-masked smart filter.');
+      const coverage=operation.settings?.useSelection?operation.selection.source:null;
+      if(await selection(coverage,filtered,origin)){await execute(filter.command,filter.params);await execute('layer.smartFilter.blendingOptions',{layer:filtered,opacity:filter.opacity});}await clearSelection();
+     });
+     smartLayer=null;smartLayerMasked=false;continue;
     }
-    if(!smartLayer){await execute('select.allLayers');await execute('layer.groupLayers',{name:'Editable filter source'});smartLayer=(await execute('layer.smartObjects.convertToSmartObject')).layer;}
-    else if(operation.settings?.useSelection||smartLayerMasked){await execute('layer.groupLayers',{layer:smartLayer,name:'Editable masked filter source'});smartLayer=(await execute('layer.smartObjects.convertToSmartObject')).layer;}
+    if(!smartLayer){await execute('select.allLayers');await execute('layer.groupLayers',{name:'Editable filter source'});smartLayer=(await execute('layer.smartObjects.convertToSmartObject')).layer;await retainFilterContainer(smartLayer);}
+    else if(operation.settings?.useSelection||smartLayerMasked){await execute('layer.groupLayers',{layer:smartLayer,name:'Editable masked filter source'});smartLayer=(await execute('layer.smartObjects.convertToSmartObject')).layer;await retainFilterContainer(smartLayer);}
     if(!await selection(operation.settings?.useSelection?operation.selection?.source:null,smartLayer))continue;
     if(operation.settings?.useSelection&&!operation.selection?.source)throw Error('Save a selection before applying a selection-masked smart filter.');
     await execute(filter.command,filter.params);smartLayerMasked=!!operation.settings?.useSelection;await execute('layer.smartFilter.blendingOptions',{layer:smartLayer,opacity:filter.opacity});await clearSelection();
