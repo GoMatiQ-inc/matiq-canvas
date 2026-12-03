@@ -60,3 +60,14 @@ test('Canceled retained previews release their worker and recover with a new nat
 test('Retained preview cleanup failures stay busy until explicit recovery succeeds',{timeout:10000},()=>fixture(async({service})=>{
  const id=randomUUID();await service.render(id,scene([]),{retain:true});const cleanup=service.cleanup.bind(service);let first=true;service.cleanup=async entry=>{if(first){first=false;throw Error('Synthetic retained disposal interruption');}return cleanup(entry);};await assert.rejects(service.closePreview(id),/cleanup needs recovery/);assert.equal(service.busy,true);assert.equal(service.recovering,true);await service.cancel();assert.equal(service.retained,null);assert.equal(service.busy,false);
 }));
+
+test('Native group opacity applies once to overlapping children and retains nested pose updates',{timeout:15000},()=>fixture(async({service})=>{
+ const rect=x=>({kind:'rect',width:12,height:12,fill:'#ffffff',matrix:[1,0,0,1,x,12]}),id=randomUUID(),input=scene([rect(12),rect(16)]);input.groups=[{start:0,end:2,opacity:.5,blend:'normal'}];const first=await service.render(id,input,{retain:true});assert.deepEqual(point(first,14,12),[srgb(.5),srgb(.5),srgb(.5),255],'Overlap receives group opacity once.');
+ input.groups.push({start:0,end:2,opacity:.5,blend:'normal'});const nested=await service.render(id,input,{retain:true});assert.deepEqual(point(nested,14,12),[srgb(.25),srgb(.25),srgb(.25),255]);const next=structuredClone(input);next.groups[0].opacity=.8;next.groups[1].blend='screen';next.objects[0].matrix[4]+=2;const posed=await service.render(id,next,{retain:true}),fresh=await service.render(randomUUID(),next);assert.equal(posed.retained.update,'pose');assert.deepEqual(decode(Buffer.from(posed.base64,'base64')).data,decode(Buffer.from(fresh.base64,'base64')).data);
+ for(const groups of [[{start:0,end:3}],[{start:0,end:2},{start:1,end:2}],Array.from({length:33},()=>({start:0,end:2}))])assert.throws(()=>validateScene({...input,groups}));
+}));
+
+test('Isolated group blending matches float64 source-over against the page backdrop',{timeout:10000},()=>fixture(async({service})=>{
+ const linear=v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4,b=[160,96,192].map(v=>linear(v/255)),s=[80,176,112].map(v=>linear(v/255)),modes={normal:(b,s)=>s,multiply:(b,s)=>b*s,screen:(b,s)=>b+s-b*s};
+ for(const [blend,formula]of Object.entries(modes)){const input=scene([{kind:'rect',matrix:[1,0,0,1,16,12],width:32,height:24,fill:'#50b070'}]);input.background='#a060c0';input.groups=[{start:0,end:1,opacity:.6,blend}];const actual=point(await service.render(randomUUID(),input),16,12),expected=b.map((v,k)=>srgb(.4*v+.6*formula(v,s[k])));for(let k=0;k<3;k++)assert(Math.abs(actual[k]-expected[k])<=1,blend+' isolated component '+k+': '+actual+' vs '+expected);}
+}));

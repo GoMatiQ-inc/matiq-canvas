@@ -42,7 +42,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
  if(ctx.options.pngColors===256||ctx.options.optimize)unsupported('palette or optimized PNG output');
  const width=Math.round(size.width*scale),height=Math.round(size.height*scale);if(width>4096||height>4096||width*height>16_000_000)unsupported('pages beyond the current native size limits');
  if(!ctx.options.transparent&&page.background.type!=='solid')unsupported('gradient or image page backgrounds');
- const scene:any={width,height,background:ctx.options.transparent?null:color(page.background.color),objects:[],fonts:[]},fontRows=new Map<string,any>(),allFonts=[...(await ctx.engine.adapter.services.fonts.list({page_size:100})).results,...await userFonts()];
+ const scene:any={width,height,background:ctx.options.transparent?null:color(page.background.color),objects:[],fonts:[],groups:[]},fontRows=new Map<string,any>(),allFonts=[...(await ctx.engine.adapter.services.fonts.list({page_size:100})).results,...await userFonts()];
  const objects=await deserializeObjects(stillObjects(structuredClone(page.objects)),ctx.engine.loadContext);
  let embedded=0;
  const fontFor=async(o:any)=>{
@@ -51,11 +51,11 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
   const variant=family.variants.find((v:any)=>v.style===style&&(v.weight===weight||family.is_variable));if(!variant)unsupported('synthetic font weight or style for '+o.fontFamily);
   const bytes=await localBytes(variant.url,ctx.signal,true),entry={id,family:name,base64:await base64(bytes)};embedded+=entry.base64.length;fontRows.set(id,entry);return id;
  };
- const visit=async(o:any,groupDepth=0)=>{
+ const visit=async(o:any)=>{
   ctx.signal.throwIfAborted();if(o.visible===false||o.opacity===0||o.scaleX===0||o.scaleY===0)return;
   const label=o.name||o.type;if(o.clipPath)unsupported('clipping on '+label);if(o.shadow)unsupported('shadow on '+label);if(o.backgroundColor)unsupported('object background on '+label);if(o.effects&&Object.values(o.effects).some(Boolean))unsupported('effects on '+label);if(o.stroke&&o.strokeWidth&&(o.strokeUniform||o.strokeDashArray?.length||o.paintFirst==='stroke'))unsupported('uniform or dashed stroke on '+label);if(o.type==='path'&&o.fill&&o.fillRule==='evenodd')unsupported('even-odd path fill on '+label);
   const blend=({'source-over':'normal',multiply:'multiply',screen:'screen',overlay:'overlay',darken:'darken',lighten:'lighten',difference:'difference',exclusion:'exclusion'} as any)[o.globalCompositeOperation||'source-over'];if(!blend)unsupported('blend mode '+o.globalCompositeOperation);
-  if(o.getObjects){if(o.opacity!==1||blend!=='normal')unsupported('isolated group opacity or blending');for(const child of o.getObjects())await visit(child,groupDepth+1);return;}if(groupDepth&&blend!=='normal')unsupported('blend isolation inside groups');
+  if(o.getObjects){const start=scene.objects.length;for(const child of o.getObjects())await visit(child);if(scene.objects.length>start)scene.groups.push({start,end:scene.objects.length,opacity:o.opacity??1,blend});return;}
   const matrix=o.calcTransformMatrix().map((v:number)=>v*scale),node:any={matrix,opacity:o.opacity??1,blend};
   if(o.type==='image'){
    if(o.filters?.length)unsupported('image filters outside Photo');

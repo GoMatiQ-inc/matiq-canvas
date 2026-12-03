@@ -4,7 +4,8 @@ const states=new WeakMap<any,any>();
 export const nativeViewportState=(engine:any)=>states.get(engine)||{phase:'idle'};
 export function attachNativeViewport(engine:any){
  const id=crypto.randomUUID(),bindings=new Map<any,()=>void>();let stopped=false,enabled=false,wasVisible=false,pending=false,running=false,controller:AbortController|null=null,lastKey='',lastView:any=null,revision=0;
- const state=(value:any)=>{states.set(engine,{...nativeViewportState(engine),...value});};
+ const section=document.querySelector('#page-editor'),notice=document.createElement('p');notice.className='native-preview-notice';notice.setAttribute('role','alert');notice.hidden=true;section?.prepend(notice);
+ const state=(value:any)=>{const next={...nativeViewportState(engine),...value};states.set(engine,next);if(next.phase==='unavailable'){notice.textContent='Native preview unavailable: '+next.error+'. The editor is showing its preview renderer.';notice.hidden=false;}else if(next.phase==='ready'||next.phase==='idle')notice.hidden=true;};
  const visible=()=>!document.querySelector<HTMLElement>('#page-editor')?.hidden;
  const snapshot=()=>{const doc=engine.getDocument(),page=doc.pages.find((p:any)=>p.id===engine.state.activePageId),view=engine.activeView();if(!page||!view||view.isDisposed()||engine.state.loadingPages.includes(page.id))return null;const live=view.serialize(page);return {doc,page:live,view,key:JSON.stringify([doc.width,doc.height,live])};};
  function schedule(){
@@ -32,7 +33,7 @@ export function attachNativeViewport(engine:any){
  async function close(){
   if(!enabled)return;try{await bridge.request('design-preview-close',{id});}catch(error){state({phase:'unavailable',error:'Native preview cleanup failed: '+(error as Error).message});}
  }
- const unsubscribe=engine.store.subscribe(schedule),observer=new MutationObserver(schedule);const section=document.querySelector('#page-editor');if(section)observer.observe(section,{attributes:true,attributeFilter:['hidden']});
+ const unsubscribe=engine.store.subscribe(schedule),observer=new MutationObserver(schedule);if(section)observer.observe(section,{attributes:true,attributeFilter:['hidden']});
  void bridge.request('context').then(context=>{if(!stopped&&!context.simulated){enabled=true;schedule();}}).catch(error=>state({phase:'unavailable',error:error.message}));
- return ()=>{stopped=true;pending=false;controller?.abort();unsubscribe();observer.disconnect();for(const [view,off]of bindings){off();view.setNativeFrame(null);}bindings.clear();if(!running)void close();};
+ return ()=>{stopped=true;pending=false;controller?.abort();unsubscribe();observer.disconnect();notice.remove();for(const [view,off]of bindings){off();view.setNativeFrame(null);}bindings.clear();if(!running)void close();};
 }

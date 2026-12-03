@@ -7,6 +7,14 @@ function validateScene(scene){
  if(scene.background!==null)nativeColor(scene.background,32);
  if(!Array.isArray(scene.objects)||scene.objects.length>1000)throw Error('Export at most 1000 native design objects per page.');
  if(!Array.isArray(scene.fonts)||scene.fonts.length>64)throw Error('Supply at most 64 exact local font faces per native page.');
+ if(scene.groups!==undefined&&(!Array.isArray(scene.groups)||scene.groups.length>1000))throw Error('Supply at most one thousand bounded native groups.');
+ const forest=scene.objects.map((_,i)=>({start:i,end:i+1,depth:0}));
+ for(const group of scene.groups||[]){
+  if(!group||!Number.isInteger(group.start)||!Number.isInteger(group.end)||group.start<0||group.end>scene.objects.length||group.end<=group.start||!blends.includes(group.blend||'normal'))throw Error('Supply ordered, nonempty native group ranges and a connected blend mode.');
+  number(group.opacity,1,0,1,'group opacity');const members=forest.filter(n=>n.start>=group.start&&n.end<=group.end);
+  if(!members.length||members[0].start!==group.start||members.at(-1).end!==group.end||forest.some(n=>n.start<group.end&&n.end>group.start&&!members.includes(n)))throw Error('Supply nested or disjoint native groups in child-before-parent order.');
+  const depth=1+Math.max(...members.map(n=>n.depth));if(depth>32)throw Error('Keep native design group nesting within thirty-two levels.');const index=forest.indexOf(members[0]);forest.splice(index,members.length,{start:group.start,end:group.end,depth});
+ }
  const fonts=new Set();for(const font of scene.fonts){if(!font||typeof font.id!=='string'||font.id.length>200||fonts.has(font.id)||typeof font.family!=='string'||!font.family.trim()||font.family.length>120||typeof font.base64!=='string'||font.base64.length>12*1024*1024)throw Error('Supply unique exact local font faces below eight MiB.');fonts.add(font.id);}
  for(const node of scene.objects){
   if(!node||!kinds.includes(node.kind)||!Array.isArray(node.matrix)||node.matrix.length!==6||node.matrix.some(v=>!Number.isFinite(v)||Math.abs(v)>1e6)||Math.abs(node.matrix[0]*node.matrix[3]-node.matrix[1]*node.matrix[2])<1e-12)throw Error('Export finite native design geometry with an invertible transform.');
@@ -23,7 +31,7 @@ function validateScene(scene){
   }else{number(node.width,undefined,.001,100000,'shape width');number(node.height,undefined,.001,100000,'shape height');number(node.radius,0,0,Math.min(node.width,node.height)/2,'corner radius');}
  }
 }
-function structure(scene){return JSON.stringify({...scene,objects:scene.objects.map(({matrix,opacity,blend,...node})=>node)});}
+function structure(scene){return JSON.stringify({...scene,objects:scene.objects.map(({matrix,opacity,blend,...node})=>node),groups:(scene.groups||[]).map(({opacity,blend,...group})=>group)});}
 function poseDelta(next,old){
  const [a,b,c,d,e,f]=old,det=a*d-b*c;if(Math.abs(det)<1e-12)throw Error('Keep an invertible retained object transform.');
  const inverse=[d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det],m=next,n=inverse;
@@ -47,6 +55,7 @@ class DesignRaster{
     if(entry.canceled)throw Error('Native preview canceled.');const before=entry.scene.objects[i],node=scene.objects[i],changed=JSON.stringify(node.matrix)!==JSON.stringify(before.matrix);
     for(const layer of entry.layers.get(i)||[]){if(changed)await entry.engine.request('engine.execute',{command:'edit.transform',params:{layer,matrix:poseDelta(node.matrix,before.matrix)}});if(node.opacity!==before.opacity||node.blend!==before.blend)await entry.engine.request('engine.execute',{command:'layer.setProps',params:{layer,opacity:node.opacity??1,blend:node.blend||'normal'}});}
    }
+   for(let i=0;i<(scene.groups||[]).length;i++){const node=scene.groups[i],before=entry.scene.groups[i];if(node.opacity!==before.opacity||node.blend!==before.blend)await entry.engine.request('engine.execute',{command:'layer.setProps',params:{layer:entry.groups[i],opacity:node.opacity??1,blend:node.blend||'normal'}});}
    if(entry.canceled)throw Error('Native preview canceled.');const result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32',retained:{update:'pose',document:entry.document}};if(entry.canceled)throw Error('Native preview canceled.');entry.scene=structuredClone(scene);entry.result=result;this.renderInfo=result.rendering;return result;
   }catch(error){failure=error;throw error;}finally{entry.settled=true;this.active.delete(entry.id);if(failure){try{await this.closePreview(entry.id);}catch(error){throw new AggregateError([failure,error],'Native preview processing and cleanup failed. Keep the design open and retry cleanup.');}}}
  }
@@ -91,6 +100,13 @@ class DesignRaster{
     if(node.kind==='path')params.path=node.path;else{params.rect=[-node.width/2,-node.height/2,node.width,node.height];if(node.radius)params.radii=node.radius;}
     if(node.stroke)params.stroke={width:node.stroke.width,color:nativeColor(node.stroke.color,32),cap:node.stroke.cap||'butt',join:node.stroke.join||'miter',miterLimit:node.stroke.miterLimit||4};
     const created=await execute('shape.create',params);await execute('shape.edit',{layer:created.layer,transform:matrix});await execute('layer.setProps',{layer:created.layer,...props});entry.layers.get(index).push(created.layer);
+   }
+   entry.groups=[];const forest=scene.objects.map((_,i)=>({start:i,end:i+1,layers:entry.layers.get(i)}));
+   for(const group of scene.groups||[]){
+    check();const members=forest.filter(n=>n.start>=group.start&&n.end<=group.end),layers=members.flatMap(n=>n.layers);
+    if(!layers.length)throw Error('Retain visible native layers before grouping the design.');
+    for(let i=0;i<layers.length;i++)await execute('layer.select',{layer:layers[i],mode:i?'add':'replace'});
+    const created=await execute('layer.groupLayers',{name:'Design group',mode:group.blend||'normal',opacity:(group.opacity??1)*100});entry.groups.push(created.layer);const index=forest.indexOf(members[0]);forest.splice(index,members.length,{start:group.start,end:group.end,layers:[created.layer]});
    }
    check();result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32'};this.renderInfo=result.rendering;check();if(result.width!==scene.width||result.height!==scene.height)throw Error('The native design export dimensions changed; keep the design and retry.');
    if(retain){entry.document=page.document;entry.scene=structuredClone(scene);entry.result=result={...result,retained:{update:'build',document:page.document}};}else await entry.engine.request('doc.close',{index:page.document});
