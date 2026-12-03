@@ -64,3 +64,10 @@ test('Filtered all-layer retouch sources remain portable when filters wrap their
  const invalidHistory=structuredClone(bundle);invalidHistory.records.find(r=>r.kind==='history').record.kind='history';await assert.rejects(b.archive.restore(document,invalidHistory),/missing a retained layer identity/);
  const current=await a.renderer.captureSampling({id:'filtered-current',graph,target:{kind:'pixel',id:'paint'},sample:'current and below'}),currentGraph=structuredClone(graph);currentGraph.pixelLayers[0].strokes.at(-1).sampleSource={id:current.id};currentGraph.pixelLayers[0].strokes.at(-1).settings.sample='current and below';const currentDoc=doc(currentGraph),invalidCurrent=await a.archive.export(currentDoc);invalidCurrent.records.find(r=>r.kind==='history').record.layers['pixel:paint']=999999;await assert.rejects(b.archive.restore(currentDoc,invalidCurrent),/missing a retained layer identity/);
 }));
+
+test('Removal originals retain their independent native/history sources through fresh-device backups',{timeout:30000},()=>fixture(async({open})=>{
+ const a=await open('source'),b=await open('destination'),{graph}=await source(a),original=structuredClone(graph);original.nativeProject={id:'old-cache',revision:'old'};original.historySnapshots=[await a.renderer.capture({id:'before-removal',graph:original,name:'Before removal'})];
+ const replacement=await source(a);replacement.graph.modelOriginalGraph=original;const document=doc(replacement.graph),bundle=await a.archive.export(document),restored=await b.archive.restore(document,bundle),next=restored.document.pages[0].objects[0].canvasPhoto.graph;
+ assert.notEqual(next.nativeSource.id,replacement.graph.nativeSource.id);assert.notEqual(next.modelOriginalGraph.nativeSource.id,original.nativeSource.id);assert.notEqual(next.modelOriginalGraph.historySnapshots[0].id,original.historySnapshots[0].id);assert.equal(next.modelOriginalGraph.nativeProject,undefined);
+ await b.archive.finish(restored.token,true);await fs.rm(a.folder,{recursive:true,force:true});await b.renderer.render({id:'restored-before-removal',graph:next.modelOriginalGraph});assert.equal((await b.store.list('imports')).length,2);
+}));

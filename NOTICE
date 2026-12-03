@@ -19,3 +19,7 @@ Real-ESRGAN SRVGGNetCompact export architecture: Copyright (c) 2021, Xintao Wang
 Optional Depth Anything V2 Small model support: https://github.com/DepthAnything/Depth-Anything-V2
 Small model authors declare Apache-2.0; upstream license retained at licenses/depth-anything-v2-LICENSE.
 Pinned ONNX conversion and candidate provenance limits are recorded in models/depth-anything-v2-small.json. No weights are bundled.
+
+Optional LaMa removal support: https://github.com/advimman/lama
+Pinned third-party ONNX conversion: https://huggingface.co/Carve/LaMa-ONNX
+Declared upstream Apache-2.0 license retained at licenses/lama-LICENSE; candidate provenance limits and exact hashes are recorded in models/lama-fp32.json. No weights are bundled.

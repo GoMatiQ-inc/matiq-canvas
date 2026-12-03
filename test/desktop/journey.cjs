@@ -1,3 +1,4 @@
+const {lamaJourney}=require('../fixtures/lama.cjs');
 const {depthJourney}=require('../fixtures/depth.cjs');
 const {realesrganJourney}=require('../fixtures/realesrgan.cjs');
 const {resampleJourney}=require('../fixtures/resample.cjs');
@@ -156,6 +157,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await rawDecodeJourney(page,{navigation:shell,folder:config.exports,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await spotChannelsJourney(page,{folder:config.exports,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await resampleJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
+   await lamaJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_LAMA_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await depthJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_DEPTH_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await realesrganJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_REALESRGAN_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await stop();console.log(mode+': real SDK setup, folders/components/brand persistence, native Photo, print, undo/redo and reopen passed.');

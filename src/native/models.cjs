@@ -38,6 +38,7 @@ class LocalModels{
   if(typeof rgba!=='string'||rgba.length>6*1024*1024)throw Error('Provide a bounded 1024 × 1024 RGBA model input.');const pixels=Buffer.from(rgba,'base64');if(pixels.length!==1024*1024*4)throw Error('Provide exactly 1024 × 1024 RGBA model pixels.');
   return this.run('sam2-worker.cjs',{rgba:pixels,points});
  }
+ async inpaint({workspace,input,mask,output,width,height}){return this.run('lama-worker.cjs',{workspace,input,mask,output,width,height},{timeout:180000,label:'Local LaMa removal'});}
  async depth({rgba,width,height}){
   if(typeof rgba!=='string'||rgba.length>518*518*6)throw Error('Provide a bounded depth preview.');const pixels=Buffer.from(rgba,'base64');require('./depth-anything.cjs').normalize(pixels,width,height);return this.run('depth-worker.cjs',{rgba:pixels,width,height},{timeout:180000,label:'Local depth estimation'});
  }

@@ -65,3 +65,38 @@ Independent conversion/weight provenance, reference quality comparisons,
 hardware/resource behavior, optional-package delivery and packaged desktop
 qualification remain required. Focused inference/range checks do not qualify
 relative-depth accuracy or physical GPU performance.
+
+# Optional LaMa object removal
+
+The pinned FP32 ONNX candidate comes from revision
+c3c0c9e468934d62e79c329e35d82dd09ff8c444 of:
+https://huggingface.co/Carve/LaMa-ONNX
+
+Prepare a separate folder with lama_fp32.onnx and the exact upstream LICENSE
+and attributed NOTICE described by models/lama-fp32.json. Set CANVAS_LAMA_ROOT
+to the verified candidate for focused tests. Tests and Canvas download nothing;
+installation requires an explicit folder choice and license acknowledgement.
+The upstream code/conversion card declares Apache-2.0. This does not replace
+Canvas's MatiQ No-Sale License. Conversion/weight provenance, visual quality,
+resource/platform behavior and optional-package distribution remain unqualified.
+
+Select an area in Photo, then Local models → LaMa → Remove selected area locally.
+Preview before applying to the current image or a new document. A retained
+native result reopens without weights. Current-image output keeps the previous
+Photo graph for undo and Restore image before removal; portable backups include
+its independent import/history references. The native checkpoint also embeds
+the pre-removal composition as a hidden editable Smart Object.
+
+The existing local ONNX runtime consumes 512 × 512 SDR RGB and a binary mask.
+Canvas chooses a square around selection bounds with 64 pixels of context per
+side, at least 512 pixels. Larger context is reduced to model size; smaller
+images use reflected borders. Conservative mask downsampling retains small
+selected pixels. Generated RGB is bilinearly mapped back and blended through
+the original soft coverage in the native working representation. Original
+alpha and unselected samples remain unchanged. HDR context is refused rather
+than clipped. Context resizing, boundary reflection, feathered coverage and
+large removals still need independent visual/resource qualification.
+
+Current bounds remain 4096 pixels per side, 16 megapixels and a 128 MiB retained
+pre-removal native embedding. No external editor, Python/Torch runtime,
+subscription or account is required by Canvas.

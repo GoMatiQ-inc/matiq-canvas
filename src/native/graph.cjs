@@ -377,7 +377,7 @@ class GraphRenderer{
     await execute(filter.command,filter.params);smartLayerMasked=!!operation.settings?.useSelection;await execute('layer.smartFilter.blendingOptions',{layer:smartLayer,opacity:filter.opacity});await clearSelection();
    }
    if(graph.maskCoverage&&graph.maskEnabled!==false){await execute('select.allLayers');await execute('layer.groupLayers',{name:'Editable subject mask source'});const merged=await execute('layer.smartObjects.convertToSmartObject');const selected=await selection(graph.maskCoverage,merged.layer);await execute(selected?'layer.layerMask.revealSelection':'layer.layerMask.hideAll',{layer:merged.layer});await clearSelection();}
-   if(sceneCapture)return await saveSource('history','Visible refinement source',{},new Map([['scene',(await this.engine.request('doc.inspect')).activeLayer]]));
+   if(sceneCapture){if(graph.paths?.length||graph.nativePathsManaged)await saveWorkPaths(this.engine,execute,graph,imported,retainedPathGeometry);return await saveSource('history','Visible refinement source',{},new Map([['scene',(await this.engine.request('doc.inspect')).activeLayer]]));}
    if(samplingCapture)return await saveSource('retouch','Retouch source',{scope:samplingCapture.sample,targetKey:samplingKey,crop:samplingCrop},samplingLayers);
    if(fillSample)return await prepareBucket();
    if(smart)return await prepareSmart();
