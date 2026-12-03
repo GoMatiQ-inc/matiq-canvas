@@ -1,3 +1,4 @@
+const {nativeViewportJourney,verifyNativeViewportReopened}=require('../fixtures/native-viewport.cjs');
 const {lamaJourney}=require('../fixtures/lama.cjs');
 const {depthJourney}=require('../fixtures/depth.cjs');
 const {realesrganJourney}=require('../fixtures/realesrgan.cjs');
@@ -160,6 +161,8 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await lamaJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_LAMA_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await depthJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_DEPTH_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await realesrganJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_REALESRGAN_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
+   await nativeViewportJourney(page,{folder:config.exports,navigation:shell,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
+   shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyNativeViewportReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': retained native viewport, HDR pixels, export parity, pointer editing, fallback recovery and actual app restart passed.');
    await stop();console.log(mode+': real SDK setup, folders/components/brand persistence, native Photo, print, undo/redo and reopen passed.');
   }
   assert.equal(expired,false);

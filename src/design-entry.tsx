@@ -1,3 +1,4 @@
+import {attachNativeViewport,nativeViewportState} from './native-viewport';
 import {resizeDocument} from '@/editor/engine/magicResize';
 import {flowGroup,applyResizeConstraints,preserveOverrides} from './design-layout.mjs';
 import React,{useEffect,useRef,useState} from 'react';
@@ -62,7 +63,7 @@ const fonts:FontFamily[]=[{id:'font-anton',family:"Anton",category:'sans-serif',
 for(const [family,file,category] of [['Source Sans 3',sourceSans,'sans-serif'],['Source Serif 4',sourceSerif,'serif']] as const)fonts.push({id:family.toLowerCase().replaceAll(' ','-'),family,category,scripts:['latin'],is_variable:true,is_user_font:false,popularity:1,variants:[400,600,700].map(weight=>({weight,style:'normal',url:new URL(file,import.meta.url).href}))});
 let engine:any=null,currentId=crypto.randomUUID();
 const adapter=createAdapter(()=>currentId,fonts);
-function Probe(){const ed=useEditor();useEffect(()=>{engine=ed;ed.patchUi({panelId:'templates'});return()=>{engine=null;};},[ed]);return null;}
+function Probe(){const ed=useEditor();useEffect(()=>{engine=ed;ed.patchUi({panelId:'templates'});const release=attachNativeViewport(ed);return()=>{release();engine=null;};},[ed]);return null;}
 function LinkedTools(){const ed=useEditor();useEditorState(s=>s.selection);const selected=ed.selectedObjects(),[open,setOpen]=useState(false);const send=(type:string)=>{setOpen(false);window.postMessage({type},location.protocol==='file:'?'*':location.origin);};return <div className="canvas-linked-tools"><button disabled={selected.length!==1||selected[0]?.type!=='image'} onClick={()=>send('canvas-edit-photo')}>Edit in Photo</button><button disabled={!selected.length} onClick={()=>send('canvas-save-component')}>Save component</button><div className="canvas-design-menu"><button aria-expanded={open} onClick={()=>setOpen(!open)}>Design tools</button>{open&&<div className="canvas-design-popover" aria-label="Design tools"><button onClick={()=>send('canvas-layout')}>Layout</button><button onClick={()=>send('canvas-resize')}>Resize design</button><button onClick={()=>send('canvas-refresh-components')}>Refresh components</button></div>}</div></div>;}
 
 function findObject(objects:any[],id:string):any{for(const n of objects){if(n.id===id)return n;const found=Array.isArray(n.objects)&&findObject(n.objects,id);if(found)return found;}return null;}
@@ -84,7 +85,7 @@ function App(){const [doc,setDoc]=useState<DoryDocument|null>(null),[meta,setMet
  importAsset:(file:File)=>adapter.uploadAsset(file),removeAsset,
  async importProject(file:File){if(ref.current?.isDirty())await saveCurrent();const next=await importCanvasProject(file,repository,bridge);currentId=next.id;setDoc(next.document);setMeta({id:next.id,title:next.title,mode:'account'});},
  getTitle:()=>engine?.state.title||meta?.title||'Untitled design',
- async save(){await saveCurrent();},getDocument:()=>ref.current?.getDocument(),isDirty:()=>!!ref.current?.isDirty(),
+ nativePreview:()=>nativeViewportState(engine),async save(){await saveCurrent();},getDocument:()=>ref.current?.getDocument(),isDirty:()=>!!ref.current?.isDirty(),
  async export(format='png',options={}){if(!engine)throw Error('Wait for the editor to finish loading.');const files=await runExport(engine,{formatId:format,pages:{kind:'all'},options:{...DEFAULT_EXPORT_OPTIONS,...options}});await downloadFiles(files);return files.map(f=>({filename:f.filename,size:f.blob.size,type:f.blob.type}));},
  async backup(){await saveCurrent();const file=await exportCanvasProject(currentId,repository,bridge);await downloadFiles([{...file,filename:file.filename.replace(/\.doory$/i,'.mqcanvas')}]);},
  async applyBrand(brand:any,typographyOnly=false){if(!engine)throw Error('Open the design first.');const next=structuredClone(engine.getDocument());const apply=(objects:any[])=>{for(const n of objects){if(['textbox','itext','i-text','curvedtext'].includes(n.type)){const name=(n.name||'').toLowerCase(),role=name.includes('head')?'heading':name.includes('caption')?'caption':'body',style=brand.typography[role];if(style?.font)n.fontFamily=style.font;if(Number.isFinite(style?.size)&&style.size>0)n.fontSize=style.size;if(!typographyOnly&&brand.colors[0])n.fill=brand.colors[0].value;}if(Array.isArray(n.objects))apply(n.objects);}};for(const p of next.pages){if(!typographyOnly&&brand.colors[1])p.background={type:'solid',color:brand.colors[1].value};apply(p.objects);}engine.applyDocument(next,{label:(typographyOnly?'Apply typography: ':'Apply brand: ')+brand.name});},

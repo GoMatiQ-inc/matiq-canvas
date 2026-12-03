@@ -86,6 +86,9 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
  };
  try{for(const object of objects)await visit(object);scene.fonts=[...fontRows.values()];return scene;}finally{for(const object of objects)object.dispose();}
 }
+export async function prepareViewportScene(engine:any,document:any,page:any,signal:AbortSignal){
+ return prepare({engine,document,signal,options:{transparent:false,pngColors:'full',optimize:false}} as ExportContext,page,pageSize(document,page),1);
+}
 let configured=false;
 export async function configureNativeDesign(){
  if(configured||(await bridge.request('context')).simulated)return;configured=true;

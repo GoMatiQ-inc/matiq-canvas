@@ -23,17 +23,45 @@ function validateScene(scene){
   }else{number(node.width,undefined,.001,100000,'shape width');number(node.height,undefined,.001,100000,'shape height');number(node.radius,0,0,Math.min(node.width,node.height)/2,'corner radius');}
  }
 }
+function structure(scene){return JSON.stringify({...scene,objects:scene.objects.map(({matrix,opacity,blend,...node})=>node)});}
+function poseDelta(next,old){
+ const [a,b,c,d,e,f]=old,det=a*d-b*c;if(Math.abs(det)<1e-12)throw Error('Keep an invertible retained object transform.');
+ const inverse=[d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det],m=next,n=inverse;
+ return [m[0]*n[0]+m[2]*n[1],m[1]*n[0]+m[3]*n[1],m[0]*n[2]+m[2]*n[3],m[1]*n[2]+m[3]*n[3],m[0]*n[4]+m[2]*n[5]+m[4],m[1]*n[4]+m[3]*n[5]+m[5]];
+}
 class DesignRaster{
- constructor({binary,root,renderer,store}){this.binary=binary;this.root=root;this.renderer=renderer;this.photoRoot=renderer.root;this.photoEngine=renderer.engine;this.store=store;this.active=new Map();}
- get busy(){return this.active.size>0;}
- get recovering(){return [...this.active.values()].some(entry=>entry.settled);}
+ constructor({binary,root,renderer,store}){this.binary=binary;this.root=root;this.renderer=renderer;this.photoRoot=renderer.root;this.photoEngine=renderer.engine;this.store=store;this.active=new Map();this.retained=null;}
+ get busy(){return this.active.size>0||!!this.retained?.releaseFailed;}
+ get recovering(){return !!this.retained?.releaseFailed||[...this.active.values()].some(entry=>entry.settled);}
  async cleanup(entry){await entry.engine.dispose();for(const record of entry.captured){await this.store.remove('history',record.id);await fs.rm(record.path,{force:true});}await fs.rm(entry.root,{recursive:true,force:true});this.active.delete(entry.id);}
- async cancel(id){if(id===undefined){for(const entry of this.active.values())if(entry.settled)await this.cleanup(entry);return {canceled:false};}const entry=this.active.get(id);if(!entry)return {canceled:false};entry.canceled=true;if(entry.settled){await this.cleanup(entry);return {canceled:true};}if(entry.engine.child){entry.engine.fail(Error('Design PNG export canceled.'));entry.engine.child.kill('SIGTERM');}return {canceled:true};}
- async render(id,scene){
+ async closePreview(id){
+  const entry=this.retained;if(!entry||id!==undefined&&entry.id!==id)return {closed:false};
+  if(this.active.has(entry.id))throw Error('Cancel and finish the active native preview before closing it.');
+  try{await this.cleanup(entry);this.retained=null;return {closed:true};}catch(error){entry.releaseFailed=true;throw Error('Native preview cleanup needs recovery. Keep Canvas open and retry closing its preview: '+error.message);}
+ }
+ async dispose(){if(this.active.size)throw Error('Finish native design rendering before closing Canvas.');await this.closePreview();}
+ async pose(entry,scene){
+  this.active.set(entry.id,entry);entry.settled=false;entry.canceled=false;entry.engine.renderMode=this.photoEngine.renderMode;let failure;
+  try{
+   for(let i=0;i<scene.objects.length;i++){
+    if(entry.canceled)throw Error('Native preview canceled.');const before=entry.scene.objects[i],node=scene.objects[i],changed=JSON.stringify(node.matrix)!==JSON.stringify(before.matrix);
+    for(const layer of entry.layers.get(i)||[]){if(changed)await entry.engine.request('engine.execute',{command:'edit.transform',params:{layer,matrix:poseDelta(node.matrix,before.matrix)}});if(node.opacity!==before.opacity||node.blend!==before.blend)await entry.engine.request('engine.execute',{command:'layer.setProps',params:{layer,opacity:node.opacity??1,blend:node.blend||'normal'}});}
+   }
+   if(entry.canceled)throw Error('Native preview canceled.');const result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32',retained:{update:'pose',document:entry.document}};if(entry.canceled)throw Error('Native preview canceled.');entry.scene=structuredClone(scene);entry.result=result;this.renderInfo=result.rendering;return result;
+  }catch(error){failure=error;throw error;}finally{entry.settled=true;this.active.delete(entry.id);if(failure){try{await this.closePreview(entry.id);}catch(error){throw new AggregateError([failure,error],'Native preview processing and cleanup failed. Keep the design open and retry cleanup.');}}}
+ }
+ async cancel(id){if(id===undefined){if(this.retained?.releaseFailed)await this.closePreview();for(const entry of this.active.values())if(entry.settled)await this.cleanup(entry);return {canceled:false};}const entry=this.active.get(id);if(!entry)return {canceled:false};entry.canceled=true;if(entry.settled){await this.cleanup(entry);return {canceled:true};}if(entry.engine.child){entry.engine.fail(Error('Design PNG export canceled.'));entry.engine.child.kill('SIGTERM');}return {canceled:true};}
+ async render(id,scene,{retain=false}={}){
   if(typeof id!=='string'||!/^[0-9a-f-]{36}$/.test(id))throw Error('Start native design export with a new job ID.');if(this.busy)throw Error('Finish or cancel the current design PNG export.');
   validateScene(scene);if(Buffer.byteLength(JSON.stringify(scene))>64*1024*1024)throw Error('Export a native design page below 64 MiB of embedded sources.');
+  if(retain&&this.retained){
+   const cached=this.retained;if(cached.id===id&&structure(cached.scene)===structure(scene)){
+    if(JSON.stringify(cached.scene)===JSON.stringify(scene)&&cached.engine.renderMode===this.photoEngine.renderMode)return {...cached.result,retained:{update:'hit',document:cached.document}};
+    return this.pose(cached,scene);
+   }await this.closePreview();
+  }else if(this.retained?.id===id)throw Error('Use a distinct job ID for exports and retained previews.');
   const root=path.join(this.root,id),entry={id,root,captured:[],canceled:false,settled:false,engine:new PhotoEngine({binary:this.binary,root,label:'design',renderMode:this.photoEngine.renderMode})};this.active.set(id,entry);
-  const captured=entry.captured,check=()=>{if(entry.canceled)throw Error('Design PNG export canceled. Your design remains open.');},execute=(command,params={})=>entry.engine.request('engine.execute',{command,params});
+  entry.layers=new Map();const captured=entry.captured,check=()=>{if(entry.canceled)throw Error('Design PNG export canceled. Your design remains open.');},execute=(command,params={})=>entry.engine.request('engine.execute',{command,params});
   let result,failure;
   try{
    await fs.mkdir(root,{recursive:true,mode:0o700});
@@ -49,24 +77,25 @@ class DesignRaster{
    check();const page=await entry.engine.request('doc.new',{width:scene.width,height:scene.height,mode:'rgb',depth:32,background:'transparent'});
    if(scene.background!==null)await execute('edit.fill',{contents:'color',color:nativeColor(scene.background,32),opacity:100,mode:'normal'});
    for(const [index,node]of scene.objects.entries()){
-    check();const props={opacity:node.opacity??1,blend:node.blend||'normal'},matrix=node.matrix;
+    entry.layers.set(index,[]);check();const props={opacity:node.opacity??1,blend:node.blend||'normal'},matrix=node.matrix;
     if(node.kind==='image'){
      const source=await entry.engine.request('doc.open',{path:sources.get(index)});await entry.engine.request('doc.close',{index:source.index});
      const placed=await entry.engine.request('doc.place',{path:sources.get(index),scale:100,fit:false,center:[source.width/2,source.height/2]});
      const scale=sourceScales.get(index)||[1,1],transform=[matrix[0]*scale[0],matrix[1]*scale[0],matrix[2]*scale[1],matrix[3]*scale[1],matrix[4],matrix[5]];transform[4]-=transform[0]*source.width/2+transform[2]*source.height/2;transform[5]-=transform[1]*source.width/2+transform[3]*source.height/2;
-     await execute('edit.transform',{layer:placed.layer,matrix:transform});await execute('layer.setProps',{layer:placed.layer,...props});continue;
+     await execute('edit.transform',{layer:placed.layer,matrix:transform});await execute('layer.setProps',{layer:placed.layer,...props});entry.layers.get(index).push(placed.layer);continue;
     }
     if(node.kind==='text'){
-     for(const line of node.lines){check();if(!line.text)continue;const created=await execute('type.create',{text:line.text,font:fonts.get(node.font),size:node.size,weight:node.weight,italic:node.italic,tracking:node.tracking||0,color:nativeColor(node.fill,32),underline:!!node.underline,strikethrough:!!node.strikethrough,x:0,y:0}),transform=[...matrix];if(created.warnings?.length)throw Error('Review native design text warnings: '+created.warnings.join('; '));transform[4]+=matrix[0]*line.x+matrix[2]*line.y;transform[5]+=matrix[1]*line.x+matrix[3]*line.y;await execute('type.edit',{layer:created.layer,transform});await execute('layer.setProps',{layer:created.layer,...props});}continue;
+     for(const line of node.lines){check();if(!line.text)continue;const created=await execute('type.create',{text:line.text,font:fonts.get(node.font),size:node.size,weight:node.weight,italic:node.italic,tracking:node.tracking||0,color:nativeColor(node.fill,32),underline:!!node.underline,strikethrough:!!node.strikethrough,x:0,y:0}),transform=[...matrix];if(created.warnings?.length)throw Error('Review native design text warnings: '+created.warnings.join('; '));transform[4]+=matrix[0]*line.x+matrix[2]*line.y;transform[5]+=matrix[1]*line.x+matrix[3]*line.y;await execute('type.edit',{layer:created.layer,transform});await execute('layer.setProps',{layer:created.layer,...props});entry.layers.get(index).push(created.layer);}continue;
     }
     const params={kind:node.kind==='rect'&&node.radius?'roundedRect':node.kind,fill:node.fill===null?null:nativeColor(node.fill,32)};
     if(node.kind==='path')params.path=node.path;else{params.rect=[-node.width/2,-node.height/2,node.width,node.height];if(node.radius)params.radii=node.radius;}
     if(node.stroke)params.stroke={width:node.stroke.width,color:nativeColor(node.stroke.color,32),cap:node.stroke.cap||'butt',join:node.stroke.join||'miter',miterLimit:node.stroke.miterLimit||4};
-    const created=await execute('shape.create',params);await execute('shape.edit',{layer:created.layer,transform:matrix});await execute('layer.setProps',{layer:created.layer,...props});
+    const created=await execute('shape.create',params);await execute('shape.edit',{layer:created.layer,transform:matrix});await execute('layer.setProps',{layer:created.layer,...props});entry.layers.get(index).push(created.layer);
    }
    check();result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32'};this.renderInfo=result.rendering;check();if(result.width!==scene.width||result.height!==scene.height)throw Error('The native design export dimensions changed; keep the design and retry.');
-   await entry.engine.request('doc.close',{index:page.document});
+   if(retain){entry.document=page.document;entry.scene=structuredClone(scene);entry.result=result={...result,retained:{update:'build',document:page.document}};}else await entry.engine.request('doc.close',{index:page.document});
   }catch(error){failure=entry.canceled?Error('Design PNG export canceled. Your design remains open.'):error;}
+  if(retain&&!failure){this.active.delete(id);entry.settled=true;this.retained=entry;return result;}
   entry.settled=true;try{await this.cleanup(entry);}catch(error){throw new AggregateError([failure,error].filter(Boolean),'Design export cleanup needs recovery. Keep Canvas open and retry PNG export: '+error.message);}if(failure)throw failure;return result;
  }
 }

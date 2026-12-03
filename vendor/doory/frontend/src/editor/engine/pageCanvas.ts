@@ -142,6 +142,19 @@ export function objectRect(o: FabricObject): Rect {
   return { left: r.left, top: r.top, width: r.width, height: r.height }
 }
 
+// Native document pixels share Fabric's viewport; Fabric retains hit testing and editing overlays.
+class DocumentCanvas extends Canvas {
+  nativeFrame: HTMLImageElement | null = null
+  nativeSize: PageSize = { width: 1, height: 1 }
+  override _renderBackground(ctx: CanvasRenderingContext2D): void {
+    if (!this.nativeFrame) super._renderBackground(ctx)
+  }
+  override _renderObjects(ctx: CanvasRenderingContext2D, objects: FabricObject[]): void {
+    if (this.nativeFrame) ctx.drawImage(this.nativeFrame, 0, 0, this.nativeSize.width, this.nativeSize.height)
+    else super._renderObjects(ctx, objects)
+  }
+}
+
 export class PageCanvas {
   readonly canvas: Canvas
   readonly pageId: string
@@ -189,7 +202,7 @@ export class PageCanvas {
     const el = document.createElement('canvas')
     el.setAttribute('aria-hidden', 'true')
     container.appendChild(el)
-    this.canvas = new Canvas(el, {
+    this.canvas = new DocumentCanvas(el, {
       width: 1,
       height: 1,
       preserveObjectStacking: true,
@@ -235,6 +248,16 @@ export class PageCanvas {
     this.overlayEl.style.height = `${win.height}px`
     c.requestRenderAll()
     this.drawOverlay()
+  }
+
+  setNativeFrame(frame: HTMLImageElement | null): void {
+    if (this.disposed) return
+    this.dragCache.end()
+    const canvas = this.canvas as DocumentCanvas
+    canvas.nativeFrame = frame
+    canvas.nativeSize = this.size
+    this.canvas.wrapperEl.dataset.nativePreview = frame ? 'true' : 'false'
+    this.canvas.requestRenderAll()
   }
 
   get currentWindow(): CanvasWindow {
@@ -678,7 +701,7 @@ export class PageCanvas {
       }
     })
     on('object:moving', (e) => {
-      this.dragCache.ensure()
+      if (!(this.canvas as DocumentCanvas).nativeFrame) this.dragCache.ensure()
       this.snapMoving(e.target, e.e)
       clampSlotImage(e.target)
       followFrames(this.frames)
@@ -686,20 +709,20 @@ export class PageCanvas {
       host.onSelectionLive(pid)
     })
     on('object:scaling', (e) => {
-      this.dragCache.ensure()
+      if (!(this.canvas as DocumentCanvas).nativeFrame) this.dragCache.ensure()
       this.snapScaling(e.target, e.transform?.corner ?? '', e.e)
       clampSlotImage(e.target)
       followFrames(this.frames)
       host.onSelectionLive(pid)
     })
     on('object:rotating', (e) => {
-      this.dragCache.ensure()
+      if (!(this.canvas as DocumentCanvas).nativeFrame) this.dragCache.ensure()
       clampSlotImage(e.target)
       followFrames(this.frames)
       host.onSelectionLive(pid)
     })
     on('object:resizing', (e) => {
-      this.dragCache.ensure()
+      if (!(this.canvas as DocumentCanvas).nativeFrame) this.dragCache.ensure()
       if (e.target instanceof IText && asDory(e.target).fit) refitTextbox(e.target)
       host.onSelectionLive(pid)
     })
@@ -772,7 +795,7 @@ export class PageCanvas {
 
     on('text:changed', (e) => {
       const t = e.target as IText
-      this.dragCache.ensure()
+      if (!(this.canvas as DocumentCanvas).nativeFrame) this.dragCache.ensure()
       host.ensureText(t.fontFamily, t.fontWeight, t.fontStyle, t.text)
       this.afterTextInput(t)
       host.onCommit(pid, { label: strings.history.editText, coalesceKey: `text:${asDory(t).id ?? ''}` })
@@ -794,7 +817,7 @@ export class PageCanvas {
         if (!t.isEditing) return
         t.selectAll()
         // Typing repaints the page on every key: on a crowded page the other objects are painted once into two layers.
-        this.dragCache.ensure()
+        if (!(this.canvas as DocumentCanvas).nativeFrame) this.dragCache.ensure()
         t.renderCursorOrSelection()
         c.requestRenderAll()
       }, 0)

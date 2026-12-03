@@ -19,4 +19,4 @@ async function designRasterJourney(page,{folder,chooseFile,navigation=page}){
 async function verifyDesignRasterReopened(page,folder){
  await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Design precision'&&window.canvasDesign.engine()?.activeView());const files=await page.evaluate(()=>window.canvasDesign.export('png')),png=decode(await fs.readFile(path.join(folder,files[0].filename))),p=(5*png.width+5)*4;assert.deepEqual(Array.from(png.data.subarray(p,p+4)),[255,srgb(.125),srgb(.0625),255]);
 }
-module.exports={designRasterJourney,verifyDesignRasterReopened};
+module.exports={designRasterJourney,verifyDesignRasterReopened,hdrSource};

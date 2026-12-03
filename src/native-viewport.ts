@@ -1,0 +1,38 @@
+import {bridge} from './local-adapter';
+import {prepareViewportScene} from './native-design';
+const states=new WeakMap<any,any>();
+export const nativeViewportState=(engine:any)=>states.get(engine)||{phase:'idle'};
+export function attachNativeViewport(engine:any){
+ const id=crypto.randomUUID(),bindings=new Map<any,()=>void>();let stopped=false,enabled=false,wasVisible=false,pending=false,running=false,controller:AbortController|null=null,lastKey='',lastView:any=null,revision=0;
+ const state=(value:any)=>{states.set(engine,{...nativeViewportState(engine),...value});};
+ const visible=()=>!document.querySelector<HTMLElement>('#page-editor')?.hidden;
+ const snapshot=()=>{const doc=engine.getDocument(),page=doc.pages.find((p:any)=>p.id===engine.state.activePageId),view=engine.activeView();if(!page||!view||view.isDisposed()||engine.state.loadingPages.includes(page.id))return null;const live=view.serialize(page);return {doc,page:live,view,key:JSON.stringify([doc.width,doc.height,live])};};
+ function schedule(){
+  if(stopped||!enabled)return;pending=true;const shown=visible();if(shown&&!wasVisible)lastKey='';wasVisible=shown;
+  for(const view of engine.allViews())if(!bindings.has(view)){const events=['object:moving','object:scaling','object:rotating','object:resizing','text:changed'];for(const event of events)view.canvas.on(event,schedule);bindings.set(view,()=>{for(const event of events)view.canvas.off(event,schedule);});}
+  for(const [view,off]of bindings)if(view.isDisposed()){off();bindings.delete(view);}
+  if(!visible()){controller?.abort();return;}if(!running)void flush();
+ }
+ async function flush(){
+  running=true;
+  try{while(pending&&!stopped){
+   pending=false;if(!visible())break;const captured=snapshot();if(!captured)break;if(captured.key===lastKey&&captured.view===lastView)continue;
+   const token=++revision,abort=new AbortController();controller=abort;state({phase:'rendering',revision:token,error:null});let cancellation=Promise.resolve(),cancelError:unknown;
+   const cancel=()=>{cancellation=bridge.request('design-cancel',{id}).catch(error=>{cancelError=error;});};abort.signal.addEventListener('abort',cancel,{once:true});
+   try{
+    const scene=await prepareViewportScene(engine,captured.doc,captured.page,abort.signal);abort.signal.throwIfAborted();if(stopped)break;
+    const frame=await bridge.request('design-preview',{id,scene});abort.signal.throwIfAborted();const image=new Image();image.src='data:'+frame.mime+';base64,'+frame.base64;await image.decode();abort.signal.throwIfAborted();
+    const current=snapshot();if(stopped||!visible())break;if(!current||current.key!==captured.key||current.view!==captured.view){pending=true;continue;}
+    captured.view.setNativeFrame(image);lastKey=captured.key;lastView=captured.view;state({phase:'ready',revision:token,key:captured.key,error:null,width:frame.width,height:frame.height,rendering:frame.rendering,retained:frame.retained,source:image.src});
+   }catch(error){
+    if(!abort.signal.aborted&&!stopped&&visible()){const current=snapshot();if(!current||current.key!==captured.key||current.view!==captured.view){pending=true;continue;}captured.view.setNativeFrame(null);lastKey=captured.key;lastView=captured.view;state({phase:'unavailable',revision:token,error:(error as Error).message});window.postMessage({type:'canvas-native-preview-error',message:'Native preview unavailable: '+(error as Error).message},location.protocol==='file:'?'*':location.origin);}
+   }finally{abort.signal.removeEventListener('abort',cancel);await cancellation;if(cancelError&&!stopped)state({phase:'unavailable',error:'Native preview cancellation failed: '+String(cancelError)});if(controller===abort)controller=null;}
+  }}finally{running=false;if(stopped)await close();else if(pending&&visible())void flush();}
+ }
+ async function close(){
+  if(!enabled)return;try{await bridge.request('design-preview-close',{id});}catch(error){state({phase:'unavailable',error:'Native preview cleanup failed: '+(error as Error).message});}
+ }
+ const unsubscribe=engine.store.subscribe(schedule),observer=new MutationObserver(schedule);const section=document.querySelector('#page-editor');if(section)observer.observe(section,{attributes:true,attributeFilter:['hidden']});
+ void bridge.request('context').then(context=>{if(!stopped&&!context.simulated){enabled=true;schedule();}}).catch(error=>state({phase:'unavailable',error:error.message}));
+ return ()=>{stopped=true;pending=false;controller?.abort();unsubscribe();observer.disconnect();for(const [view,off]of bindings){off();view.setNativeFrame(null);}bindings.clear();if(!running)void close();};
+}
