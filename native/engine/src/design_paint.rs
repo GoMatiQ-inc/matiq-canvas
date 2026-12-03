@@ -41,3 +41,26 @@ mod tests{
   assert_eq!(sample("linear",&[0.,0.,10.,0.],5.,2.),Some(0.5));assert_eq!(sample("radial",&[0.,0.,0.,0.,0.,10.],3.,4.),Some(0.5));assert_eq!(sample("linear",&[0.,0.,0.,0.],0.,0.),None);assert_eq!(sample("radial",&[0.,0.,0.,0.,5.,10.],0.,0.),Some(-1.));
  }
 }
+
+fn clip_values(value:&Value,rect:photocraft_geom::Rect,depth:usize,budget:&mut usize)->Result<Vec<f32>,String>{
+ if depth>16||*budget==0{return Err("Keep clip trees within sixteen levels and one thousand nodes.".into());}*budget-=1;
+ let mut coverage=if let Some(children)=value.get("children"){
+  let children=children.as_array().ok_or("Supply a native clip child list.")?;let mut union=vec![0.;rect.width() as usize*rect.height() as usize];
+  for child in children{let values=clip_values(child,rect,depth+1,budget)?;for (a,b) in union.iter_mut().zip(values){*a=1.-(1.-*a)*(1.-b);}}union
+ }else{
+  let mut path=photocraft_engine::vector_cmds::parse_path(value)?;
+  if path.subpaths.len()>1000||path.subpaths.iter().map(|s|s.knots.len()).sum::<usize>()>10000||path.subpaths.iter().flat_map(|s|&s.knots).any(|k|[k.anchor,k.in_ctrl,k.out_ctrl].iter().any(|p|!p.x.is_finite()||!p.y.is_finite()||p.x.abs()>100000.||p.y.abs()>100000.)){return Err("Keep clip paths finite and bounded.".into());}
+  path.inverted=false;photocraft_vector::path_coverage(&path,rect)
+ };
+ if let Some(nested)=value.get("clip"){for(a,b)in coverage.iter_mut().zip(clip_values(nested,rect,depth+1,budget)?){*a*=b;}}
+ if value.get("inverted").and_then(Value::as_bool).unwrap_or(false){for a in &mut coverage{*a=1.-*a;}}
+ Ok(coverage)
+}
+pub fn clip(engine:&mut Headless,p:&Value)->Result<Value,String>{
+ let id=LayerId(p["layer"].as_u64().ok_or("Choose the native clipped layer.")?);let doc=&engine.session.active().ok_or("Open the design before clipping.")?.doc;
+ if doc.size.width>4096||doc.size.height>4096||u64::from(doc.size.width)*u64::from(doc.size.height)>16_000_000{return Err("Keep native clips inside the current design pixel budget.".into());}
+ if doc.layer(id).is_none(){return Err("Restore the clipped native layer.".into());}
+ let coverage=clip_values(&p["clip"],doc.bounds(),0,&mut 1000)?;
+ let mut mask=photocraft_doc::LayerMask::hide_all();mask.surface=Surface::with_default(PixelFormat::new(ColorMode::Grayscale,SampleType::F32,false),&[0.]);mask.surface.write_region(doc.bounds(),&coverage);mask.surface.prune();
+ engine.session.edit("Compose nested design clip",move|doc,_|{doc.layer_mut(id).unwrap().mask=Some(mask);Ok(())}).map_err(|e|e.to_string())?;Ok(json!({"layer":id.0}))
+}

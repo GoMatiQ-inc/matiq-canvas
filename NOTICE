@@ -23,3 +23,5 @@ Pinned ONNX conversion and candidate provenance limits are recorded in models/de
 Optional LaMa removal support: https://github.com/advimman/lama
 Pinned third-party ONNX conversion: https://huggingface.co/Carve/LaMa-ONNX
 Declared upstream Apache-2.0 license retained at licenses/lama-LICENSE; candidate provenance limits and exact hashes are recorded in models/lama-fp32.json. No weights are bundled.
+
+DejaVu Sans test fixture: Copyright (c) 2003 Bitstream, Inc.; DejaVu changes are public domain. The unchanged test font retains its Bitstream Vera permission notice at test/fixtures/fonts/LICENSE-DejaVu.txt. Source: https://dejavu-fonts.github.io/. It is not an installed application font.
