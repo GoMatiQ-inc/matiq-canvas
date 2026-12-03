@@ -1,7 +1,13 @@
 const {outputResample}=require('../photo-resample.mjs');
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash}=require('node:crypto');
 const {PhotoEngine}=require('./photo.cjs'),{writeAtomicFile}=require('./atomic-file.cjs'),{nativeColor}=require('./color.cjs'),{number}=require('./paint.cjs'),{validateGraph}=require('./graph.cjs');
+const paint=value=>value&&typeof value==='object'?'#ffffffff':value;
 const kinds=['rect','ellipse','path','text','image'],blends=['normal','multiply','screen','overlay','darken','lighten','difference','exclusion'];
+function validateAppearance(node){
+  if(node.clips!==undefined&&(!Array.isArray(node.clips)||node.clips.length>16))throw Error('Keep native object clips within sixteen masks.');
+  for(const clip of node.clips||[])validateScene({width:1,height:1,background:null,fonts:[],objects:[{kind:'path',matrix:[1,0,0,1,0,0],opacity:1,fill:null,path:clip}]});
+  if(node.styles!==undefined&&(!Array.isArray(node.styles)||node.styles.length>2||node.styles.some(s=>!['dropShadow','stroke'].includes(s.kind)||!Array.isArray(s.color)||s.color.length!==4||s.color.some(v=>!Number.isFinite(v)||v<0||v>1))))throw Error('Supply bounded connected design effects and valid RGBA colors.');
+}
 function validateScene(scene){
  if(!scene||!Number.isInteger(scene.width)||!Number.isInteger(scene.height)||scene.width<1||scene.height<1||Math.max(scene.width,scene.height)>4096||scene.width*scene.height>16_000_000)throw Error('Export native PNG pages up to 4096 pixels per side and 16 megapixels.');
  if(scene.background!==null)nativeColor(scene.background,32);
@@ -11,27 +17,40 @@ function validateScene(scene){
  const forest=scene.objects.map((_,i)=>({start:i,end:i+1,depth:0}));
  for(const group of scene.groups||[]){
   if(!group||!Number.isInteger(group.start)||!Number.isInteger(group.end)||group.start<0||group.end>scene.objects.length||group.end<=group.start||!blends.includes(group.blend||'normal'))throw Error('Supply ordered, nonempty native group ranges and a connected blend mode.');
-  number(group.opacity,1,0,1,'group opacity');const members=forest.filter(n=>n.start>=group.start&&n.end<=group.end);
+  validateAppearance(group);number(group.opacity,1,0,1,'group opacity');const members=forest.filter(n=>n.start>=group.start&&n.end<=group.end);
   if(!members.length||members[0].start!==group.start||members.at(-1).end!==group.end||forest.some(n=>n.start<group.end&&n.end>group.start&&!members.includes(n)))throw Error('Supply nested or disjoint native groups in child-before-parent order.');
   const depth=1+Math.max(...members.map(n=>n.depth));if(depth>32)throw Error('Keep native design group nesting within thirty-two levels.');const index=forest.indexOf(members[0]);forest.splice(index,members.length,{start:group.start,end:group.end,depth});
  }
  const fonts=new Set();for(const font of scene.fonts){if(!font||typeof font.id!=='string'||font.id.length>200||fonts.has(font.id)||typeof font.family!=='string'||!font.family.trim()||font.family.length>120||typeof font.base64!=='string'||font.base64.length>12*1024*1024)throw Error('Supply unique exact local font faces below eight MiB.');fonts.add(font.id);}
  for(const node of scene.objects){
   if(!node||!kinds.includes(node.kind)||!Array.isArray(node.matrix)||node.matrix.length!==6||node.matrix.some(v=>!Number.isFinite(v)||Math.abs(v)>1e6)||Math.abs(node.matrix[0]*node.matrix[3]-node.matrix[1]*node.matrix[2])<1e-12)throw Error('Export finite native design geometry with an invertible transform.');
+  validateAppearance(node);
   number(node.opacity,1,0,1,'object opacity');if(!blends.includes(node.blend||'normal'))throw Error('Choose a connected native design blend mode.');
   if(node.kind==='image'){validateGraph(node.graph);continue;}
-  if(node.fill!==null)nativeColor(node.fill,32);
-  if(node.stroke){nativeColor(node.stroke.color,32);number(node.stroke.width,0,0,2000,'design stroke width');}
+  if(node.fill!==null)nativeColor(paint(node.fill),32);
+  if(node.stroke){nativeColor(paint(node.stroke.color),32);number(node.stroke.width,0,0,2000,'design stroke width');}
   if(node.kind==='path'){
    if(!Array.isArray(node.path?.subpaths)||!node.path.subpaths.length||node.path.subpaths.length>1000)throw Error('Restore bounded native path subpaths.');
    let count=0;for(const sub of node.path.subpaths){if(typeof sub.closed!=='boolean'||!Array.isArray(sub.knots)||sub.knots.length<2)throw Error('Restore native path knots and closure.');count+=sub.knots.length;for(const knot of sub.knots)for(const key of ['anchor','in','out'])if(key==='anchor'||knot[key]!==undefined){if(!Array.isArray(knot[key])||knot[key].length!==2||knot[key].some(v=>!Number.isFinite(v)||Math.abs(v)>100000))throw Error('Restore finite native Bézier anchors and handles.');}}if(count>10000)throw Error('Export at most ten thousand native path knots.');
   }else if(node.kind==='text'){
    if(!fonts.has(node.font)||!Array.isArray(node.lines)||node.lines.length>1000||node.lines.some(l=>typeof l.text!=='string'||l.text.length>100000||![l.x,l.y].every(Number.isFinite)))throw Error('Supply exact local fonts and bounded positioned text lines.');
+   if(node.backgrounds!==undefined&&(!Array.isArray(node.backgrounds)||node.backgrounds.length>10000))throw Error('Keep native text background decorations within ten thousand rectangles.');
+   for(const box of node.backgrounds||[]){for(const key of ['x','y','width','height'])number(box[key],undefined,key==='width'||key==='height'?.001:-100000,100000,'text background '+key);nativeColor(box.fill,32);}
+   for(const line of node.lines){if(line.runs!==undefined&&(!Array.isArray(line.runs)||line.runs.length>10000))throw Error('Keep native styled text runs bounded.');for(const run of line.runs||[]){if(!fonts.has(run.font)||!Number.isInteger(run.start)||!Number.isInteger(run.end)||run.start<0||run.end<run.start||run.end>[...line.text].length)throw Error('Supply exact local fonts and valid native character ranges.');nativeColor(run.color,32);number(run.size,undefined,.1,1296,'styled text size');number(run.weight,400,100,900,'styled text weight');number(run.baselineShift,0,-1296,1296,'styled text baseline');}}
    number(node.size,undefined,.1,1296,'native text size');number(node.weight,400,100,900,'native text weight');number(node.tracking,0,-1000,10000,'native text tracking');if(typeof node.italic!=='boolean')throw Error('Choose an explicit native text style.');
   }else{number(node.width,undefined,.001,100000,'shape width');number(node.height,undefined,.001,100000,'shape height');number(node.radius,0,0,Math.min(node.width,node.height)/2,'corner radius');}
  }
 }
-function structure(scene){return JSON.stringify({...scene,objects:scene.objects.map(({matrix,opacity,blend,...node})=>node),groups:(scene.groups||[]).map(({opacity,blend,...group})=>group)});}
+async function decorate(execute,layers,node){
+ if(!layers.length)return layers;const styles=node.styles||[],clips=node.clips||[];if(!styles.length&&!clips.length&&layers.length===1)return layers;
+ for(const layer of layers)await execute('layer.setProps',{layer,opacity:1,blend:'normal'});
+ for(let i=0;i<layers.length;i++)await execute('layer.select',{layer:layers[i],mode:i?'add':'replace'});
+ let group=(await execute('layer.groupLayers',{name:'Design appearance',mode:'normal',opacity:100})).layer;
+ for(let i=0;i<clips.length;i++){if(i)group=(await execute('layer.groupLayers',{layer:group,name:'Design clip',mode:'normal',opacity:100})).layer;await execute('layer.vectorMask.add',{layer:group,path:clips[i]});}
+ for(const style of styles){if(!['dropShadow','stroke'].includes(style.kind))throw Error('Choose a connected design appearance effect.');const params={layer:group,add:true,color:style.color.slice(0,3).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4),blend:'normal',opacity:100*(style.color[3]??1),size:number(style.size,0,0,250,'effect size')};if(style.kind==='stroke')Object.assign(params,{position:'outside',size:params.size/2});if(style.kind==='dropShadow')Object.assign(params,{angle:number(style.angle,0,-180,180,'shadow angle'),distance:number(style.distance,0,0,500,'shadow distance'),useGlobalLight:false,spread:0});await execute('layer.layerStyle.'+style.kind,params);}
+ await execute('layer.setProps',{layer:group,opacity:node.opacity??1,blend:node.blend||'normal'});return [group];
+}
+function structure(scene){return JSON.stringify({...scene,objects:scene.objects.map(({matrix,opacity,blend,...node})=>({...node,...(node.fill&&typeof node.fill==='object'||node.stroke?.color&&typeof node.stroke.color==='object'||node.clips?.length||node.styles?.length?{matrix}:{} )})),groups:(scene.groups||[]).map(({opacity,blend,...group})=>group)});}
 function poseDelta(next,old){
  const [a,b,c,d,e,f]=old,det=a*d-b*c;if(Math.abs(det)<1e-12)throw Error('Keep an invertible retained object transform.');
  const inverse=[d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det],m=next,n=inverse;
@@ -91,22 +110,25 @@ class DesignRaster{
      const source=await entry.engine.request('doc.open',{path:sources.get(index)});await entry.engine.request('doc.close',{index:source.index});
      const placed=await entry.engine.request('doc.place',{path:sources.get(index),scale:100,fit:false,center:[source.width/2,source.height/2]});
      const scale=sourceScales.get(index)||[1,1],transform=[matrix[0]*scale[0],matrix[1]*scale[0],matrix[2]*scale[1],matrix[3]*scale[1],matrix[4],matrix[5]];transform[4]-=transform[0]*source.width/2+transform[2]*source.height/2;transform[5]-=transform[1]*source.width/2+transform[3]*source.height/2;
-     await execute('edit.transform',{layer:placed.layer,matrix:transform});await execute('layer.setProps',{layer:placed.layer,...props});entry.layers.get(index).push(placed.layer);continue;
+     await execute('edit.transform',{layer:placed.layer,matrix:transform});await execute('layer.setProps',{layer:placed.layer,...props});entry.layers.get(index).push(placed.layer);entry.layers.set(index,await decorate(execute,entry.layers.get(index),node));continue;
     }
     if(node.kind==='text'){
-     for(const line of node.lines){check();if(!line.text)continue;const created=await execute('type.create',{text:line.text,font:fonts.get(node.font),size:node.size,weight:node.weight,italic:node.italic,tracking:node.tracking||0,color:nativeColor(node.fill,32),underline:!!node.underline,strikethrough:!!node.strikethrough,x:0,y:0}),transform=[...matrix];if(created.warnings?.length)throw Error('Review native design text warnings: '+created.warnings.join('; '));transform[4]+=matrix[0]*line.x+matrix[2]*line.y;transform[5]+=matrix[1]*line.x+matrix[3]*line.y;await execute('type.edit',{layer:created.layer,transform});await execute('layer.setProps',{layer:created.layer,...props});entry.layers.get(index).push(created.layer);}continue;
+     for(const box of node.backgrounds||[]){const transform=[...matrix];transform[4]+=matrix[0]*(box.x+box.width/2)+matrix[2]*(box.y+box.height/2);transform[5]+=matrix[1]*(box.x+box.width/2)+matrix[3]*(box.y+box.height/2);const created=await execute('shape.create',{kind:'rect',rect:[-box.width/2,-box.height/2,box.width,box.height],fill:nativeColor(box.fill,32)});await execute('shape.edit',{layer:created.layer,transform});entry.layers.get(index).push(created.layer);}
+     for(const line of node.lines){check();if(!line.text)continue;const created=await execute('type.create',{text:line.text,font:fonts.get(node.font),size:node.size,weight:node.weight,italic:node.italic,tracking:node.tracking||0,color:nativeColor(paint(node.fill),32),underline:!!node.underline,strikethrough:!!node.strikethrough,x:0,y:0}),transform=[...matrix];if(created.warnings?.length)throw Error('Review native design text warnings: '+created.warnings.join('; '));transform[4]+=matrix[0]*line.x+matrix[2]*line.y;transform[5]+=matrix[1]*line.x+matrix[3]*line.y;if(line.runs?.length)await execute('type.edit',{layer:created.layer,runs:line.runs.map(run=>({...run,font:fonts.get(run.font),color:nativeColor(run.color,32)}))});await execute('type.edit',{layer:created.layer,transform});if(node.fill&&typeof node.fill==='object')await entry.engine.request('canvas.designGradient',{layer:created.layer,gradient:node.fill});await execute('layer.setProps',{layer:created.layer,...props});entry.layers.get(index).push(created.layer);}entry.layers.set(index,await decorate(execute,entry.layers.get(index),node));continue;
     }
-    const params={kind:node.kind==='rect'&&node.radius?'roundedRect':node.kind,fill:node.fill===null?null:nativeColor(node.fill,32)};
+    const params={kind:node.kind==='rect'&&node.radius?'roundedRect':node.kind,fill:node.fill===null?null:nativeColor(paint(node.fill),32)};
     if(node.kind==='path')params.path=node.path;else{params.rect=[-node.width/2,-node.height/2,node.width,node.height];if(node.radius)params.radii=node.radius;}
-    if(node.stroke)params.stroke={width:node.stroke.width,color:nativeColor(node.stroke.color,32),cap:node.stroke.cap||'butt',join:node.stroke.join||'miter',miterLimit:node.stroke.miterLimit||4};
-    const created=await execute('shape.create',params);await execute('shape.edit',{layer:created.layer,transform:matrix});await execute('layer.setProps',{layer:created.layer,...props});entry.layers.get(index).push(created.layer);
+    if(node.stroke)params.stroke={width:node.stroke.width,color:nativeColor(paint(node.stroke.color),32),cap:node.stroke.cap||'butt',join:node.stroke.join||'miter',miterLimit:node.stroke.miterLimit||4};
+    const split=node.fill&&typeof node.fill==='object'||node.stroke?.color&&typeof node.stroke.color==='object';
+    const passes=split?[{...params,stroke:undefined},...(params.stroke?[{...params,fill:null}]:[])]:[params];
+    for(let pass=0;pass<passes.length;pass++){const created=await execute('shape.create',passes[pass]);await execute('shape.edit',{layer:created.layer,transform:matrix});const gradient=split?(pass?node.stroke.color:node.fill):null;if(gradient&&typeof gradient==='object')await entry.engine.request('canvas.designGradient',{layer:created.layer,gradient});await execute('layer.setProps',{layer:created.layer,...props});entry.layers.get(index).push(created.layer);}entry.layers.set(index,await decorate(execute,entry.layers.get(index),node));
    }
    entry.groups=[];const forest=scene.objects.map((_,i)=>({start:i,end:i+1,layers:entry.layers.get(i)}));
    for(const group of scene.groups||[]){
     check();const members=forest.filter(n=>n.start>=group.start&&n.end<=group.end),layers=members.flatMap(n=>n.layers);
     if(!layers.length)throw Error('Retain visible native layers before grouping the design.');
     for(let i=0;i<layers.length;i++)await execute('layer.select',{layer:layers[i],mode:i?'add':'replace'});
-    const created=await execute('layer.groupLayers',{name:'Design group',mode:group.blend||'normal',opacity:(group.opacity??1)*100});entry.groups.push(created.layer);const index=forest.indexOf(members[0]);forest.splice(index,members.length,{start:group.start,end:group.end,layers:[created.layer]});
+    const created=await execute('layer.groupLayers',{name:'Design group',mode:group.blend||'normal',opacity:(group.opacity??1)*100});const decorated=await decorate(execute,[created.layer],group);entry.groups.push(decorated[0]);const index=forest.indexOf(members[0]);forest.splice(index,members.length,{start:group.start,end:group.end,layers:decorated});
    }
    check();result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32'};this.renderInfo=result.rendering;check();if(result.width!==scene.width||result.height!==scene.height)throw Error('The native design export dimensions changed; keep the design and retry.');
    if(retain){entry.document=page.document;entry.scene=structuredClone(scene);entry.result=result={...result,retained:{update:'build',document:page.document}};}else await entry.engine.request('doc.close',{index:page.document});

@@ -1,3 +1,5 @@
+import {designPaint,designDecorations,UnsupportedDesign} from './design-paint';
+import {buildFill} from '@/editor/engine/objects/fills';
 import {outputResample} from './photo-resample.mjs';
 import {primaryFamily} from '@/editor/engine/text/fontStack';
 import {embeddedDataBlob} from './local-bytes.mjs';
@@ -9,7 +11,6 @@ import {pageMultiplier} from '@/editor/engine/export/formats';
 import {exportFormats,exportFilename,pageFilename,type ExportContext} from '@/editor/engine/export/registry';
 import {bridge,userFonts,resolveSrc} from './local-adapter';
 const original=exportFormats.get('png')!;
-class UnsupportedDesign extends Error{}
 const unsupported=(message:string):never=>{throw new UnsupportedDesign(message);};
 const fontWeight=(value:any)=>value==='bold'?700:value==='normal'?400:Number(value)||400;
 const color=(value:any)=>{if(value===null||value===''||value==='none')return null;if(typeof value!=='string')return unsupported('gradient or pattern fills');const c=new Color(value);if(c.isUnrecognised)return unsupported('unrecognized color '+value);return '#'+c.toHexa();};
@@ -36,13 +37,13 @@ function pathData(o:any){
   else unsupported('path command '+command);
  }
  if(subpaths.some(s=>s.knots.length<2||!s.closed&&o.fill))unsupported('open filled paths');
- return {subpaths};
+ return {subpaths,fillRule:o.fillRule||'nonzero'};
 }
 async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
  if(ctx.options.pngColors===256||ctx.options.optimize)unsupported('palette or optimized PNG output');
  const width=Math.round(size.width*scale),height=Math.round(size.height*scale);if(width>4096||height>4096||width*height>16_000_000)unsupported('pages beyond the current native size limits');
- if(!ctx.options.transparent&&page.background.type!=='solid')unsupported('gradient or image page backgrounds');
- const scene:any={width,height,background:ctx.options.transparent?null:color(page.background.color),objects:[],fonts:[],groups:[]},fontRows=new Map<string,any>(),allFonts=[...(await ctx.engine.adapter.services.fonts.list({page_size:100})).results,...await userFonts()];
+ if(!ctx.options.transparent&&page.background.type==='image')unsupported('image page backgrounds');
+ const scene:any={width,height,background:ctx.options.transparent||page.background.type==='gradient'?null:color(page.background.color),objects:[],fonts:[],groups:[]},fontRows=new Map<string,any>(),allFonts=[...(await ctx.engine.adapter.services.fonts.list({page_size:100})).results,...await userFonts()];
  const objects=await deserializeObjects(stillObjects(structuredClone(page.objects)),ctx.engine.loadContext);
  let embedded=0;
  const fontFor=async(o:any)=>{
@@ -53,10 +54,10 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
  };
  const visit=async(o:any)=>{
   ctx.signal.throwIfAborted();if(o.visible===false||o.opacity===0||o.scaleX===0||o.scaleY===0)return;
-  const label=o.name||o.type;if(o.clipPath)unsupported('clipping on '+label);if(o.shadow)unsupported('shadow on '+label);if(o.backgroundColor)unsupported('object background on '+label);if(o.effects&&Object.values(o.effects).some(Boolean))unsupported('effects on '+label);if(o.stroke&&o.strokeWidth&&(o.strokeUniform||o.strokeDashArray?.length||o.paintFirst==='stroke'))unsupported('uniform or dashed stroke on '+label);if(o.type==='path'&&o.fill&&o.fillRule==='evenodd')unsupported('even-odd path fill on '+label);
+  const label=o.name||o.type;if(o.backgroundColor)unsupported('object background on '+label);if(o.stroke&&o.strokeWidth&&!o.effects?.outline&&(o.strokeUniform||o.strokeDashArray?.length||o.paintFirst==='stroke'))unsupported('uniform or dashed stroke on '+label);
   const blend=({'source-over':'normal',multiply:'multiply',screen:'screen',overlay:'overlay',darken:'darken',lighten:'lighten',difference:'difference',exclusion:'exclusion'} as any)[o.globalCompositeOperation||'source-over'];if(!blend)unsupported('blend mode '+o.globalCompositeOperation);
-  if(o.getObjects){const start=scene.objects.length;for(const child of o.getObjects())await visit(child);if(scene.objects.length>start)scene.groups.push({start,end:scene.objects.length,opacity:o.opacity??1,blend});return;}
-  const matrix=o.calcTransformMatrix().map((v:number)=>v*scale),node:any={matrix,opacity:o.opacity??1,blend};
+  if(o.getObjects){const start=scene.objects.length;for(const child of o.getObjects())await visit(child);if(scene.objects.length>start)scene.groups.push({start,end:scene.objects.length,opacity:o.opacity??1,blend,...designDecorations(o,scale,pathData)});return;}
+  const matrix=o.calcTransformMatrix().map((v:number)=>v*scale),node:any={matrix,opacity:o.opacity??1,blend,...designDecorations(o,scale,pathData)};
   if(o.type==='image'){
    if(o.filters?.length)unsupported('image filters outside Photo');
    const photo=o.canvasPhoto,original=photo?.original||o,src=original.src;const resolved=await resolveSrc(src),blob=await localBytes(resolved,ctx.signal);if(!['image/png','image/jpeg','image/webp'].includes(blob.type))unsupported('image format '+blob.type);
@@ -65,7 +66,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
    if(!photo){const natural=o.getOriginalSize();if(o.cropX||o.cropY||o.width!==natural.width||o.height!==natural.height)node.graph.crop={x:o.cropX||0,y:o.cropY||0,w:o.width,h:o.height};}
    embedded+=JSON.stringify(node.graph).length;
   }else{
-   node.fill=color(o.fill);if(o.stroke&&o.strokeWidth)node.stroke={width:o.strokeWidth,color:color(o.stroke),cap:o.strokeLineCap||'butt',join:o.strokeLineJoin||'miter',miterLimit:o.strokeMiterLimit||4};
+   node.fill=designPaint(o.fill,o,scale,color);if(o.stroke&&o.strokeWidth&&!o.effects?.outline)node.stroke={width:o.strokeWidth,color:designPaint(o.stroke,o,scale,color),cap:o.strokeLineCap||'butt',join:o.strokeLineJoin||'miter',miterLimit:o.strokeMiterLimit||4};
    if(node.fill===null&&!node.stroke)return;
    if(o.type==='rect'){if(o.rx!==o.ry)unsupported('elliptical rounded corners');Object.assign(node,{kind:'rect',width:o.width,height:o.height,radius:o.rx||0});}
    else if(o.type==='ellipse')Object.assign(node,{kind:'ellipse',width:o.width,height:o.height});
@@ -77,14 +78,18 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
     else points=o.points.map((p:any)=>[p.x-o.pathOffset.x,p.y-o.pathOffset.y]);
     if(o.type==='polyline'&&node.fill)unsupported('open filled polylines');if(o.type==='line')node.fill=null;Object.assign(node,{kind:'path',path:{subpaths:[{closed,knots:points.map(anchor=>({anchor}))}]}});
    }else if(['text','i-text','textbox'].includes(o.type)){
-    if(o.path||o.overline||!['normal','italic'].includes(o.fontStyle||'normal')||o.direction==='rtl'||o.textAlign.startsWith('justify')||Object.keys(o.styles||{}).length||node.stroke||o.textBackgroundColor)unsupported('curved, rich, bidirectional, justified, outlined or highlighted text');
-    node.kind='text';node.font=await fontFor(o);node.size=o.fontSize;node.weight=fontWeight(o.fontWeight);node.italic=o.fontStyle==='italic';node.tracking=o.charSpacing||0;node.underline=!!o.underline;node.strikethrough=!!o.linethrough;
-    let top=-o.height/2;node.lines=o._textLines.map((line:string[],i:number)=>{const height=o.getHeightOfLine(i),entry={text:line.join(''),x:-o.width/2+o._getLineLeftOffset(i),y:top+height/o.lineHeight*(1-o._fontSizeFraction)};top+=height;return entry;});
+    if(o.path||!['normal','italic'].includes(o.fontStyle||'normal')||o.direction==='rtl'||o.textAlign.startsWith('justify')||node.stroke)unsupported('curved, bidirectional, justified or directly stroked text');
+    node.kind='text';node.backgrounds=[];node.font=await fontFor(o);node.size=o.fontSize;node.weight=fontWeight(o.fontWeight);node.italic=o.fontStyle==='italic';node.tracking=o.charSpacing||0;node.underline=!!o.underline;node.strikethrough=!!o.linethrough;
+    let top=-o.height/2;node.lines=o._textLines.map((line:string[],i:number)=>{const height=o.getHeightOfLine(i),entry={text:line.join(''),x:-o.width/2+o._getLineLeftOffset(i),y:top+height/o.lineHeight*(1-o._fontSizeFraction)};top+=height;return entry;});for(let i=0;i<node.lines.length;i++){const runs:any[]=[];let at=0;for(let j=0;j<o._textLines[i].length;j++){const text=o._textLines[i][j],style=o.getCompleteStyleDeclaration(i,j),end=at+[...text].length;const bound=o.__charBounds[i][j],line=node.lines[i],fontSize=style.fontSize,box=(fill:any,y:number,h:number)=>{if(bound.kernedWidth>0&&h>0)node.backgrounds.push({x:line.x+bound.left,y,width:bound.kernedWidth,height:h,fill:color(fill)});};if(style.stroke&&style.strokeWidth&&(!o.effects?.outline||style.stroke!==o.stroke||style.strokeWidth!==o.strokeWidth))unsupported('per-character text strokes');if(typeof o.fill==='object'&&style.fill!==o.fill)unsupported('mixed gradient and color text spans');
+ if(style.textBackgroundColor||o.textBackgroundColor)box(style.textBackgroundColor||o.textBackgroundColor,line.y-o.getHeightOfLine(i)/o.lineHeight*(1-o._fontSizeFraction),o.getHeightOfLine(i)/o.lineHeight);
+ if(style.overline||o.overline)box(style.fill,line.y-(style.deltaY||0)-fontSize*.88,fontSize/15);
+ const run={start:at,end,font:await fontFor(style),size:style.fontSize,weight:fontWeight(style.fontWeight),italic:style.fontStyle==='italic',color:typeof style.fill==='string'?color(style.fill):'#ffffff',underline:!!style.underline,strikethrough:!!style.linethrough,baselineShift:-(style.deltaY||0)};const previous=runs.at(-1);if(previous&&JSON.stringify({...previous,start:0,end:0})===JSON.stringify({...run,start:0,end:0}))previous.end=end;else runs.push(run);at=end;}node.lines[i].runs=runs;}
+
    }else unsupported('object type '+o.type);
   }
   if(embedded>60*1024*1024)throw Error('Export fewer embedded sources per PNG page; this page exceeds sixty MiB.');scene.objects.push(node);
  };
- try{for(const object of objects)await visit(object);scene.fonts=[...fontRows.values()];return scene;}finally{for(const object of objects)object.dispose();}
+ try{if(!ctx.options.transparent&&page.background.type==='gradient'){const fill=buildFill({type:'gradient',kind:page.background.kind,angle:page.background.angle??90,stops:page.background.stops}),o={width:size.width,height:size.height,calcTransformMatrix:()=>[1,0,0,1,size.width/2,size.height/2]};scene.objects.push({kind:'rect',width:size.width,height:size.height,matrix:[scale,0,0,scale,size.width/2*scale,size.height/2*scale],opacity:1,fill:designPaint(fill,o,scale,color)});}for(const object of objects)await visit(object);scene.fonts=[...fontRows.values()];return scene;}finally{for(const object of objects)object.dispose();}
 }
 export async function prepareViewportScene(engine:any,document:any,page:any,signal:AbortSignal){
  return prepare({engine,document,signal,options:{transparent:false,pngColors:'full',optimize:false}} as ExportContext,page,pageSize(document,page),1);

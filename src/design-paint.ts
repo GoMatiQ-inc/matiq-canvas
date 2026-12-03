@@ -1,0 +1,22 @@
+import {Color,util} from 'fabric';
+export class UnsupportedDesign extends Error{}
+const rgba=(value:any,opacity=1)=>{const c=new Color(value);if(c.isUnrecognised)throw Error('Restore a recognized local gradient color.');const [r,g,b,a]=c.getSource();return [r/255,g/255,b/255,a*opacity];};
+export function designPaint(value:any,o:any,scale:number,color:(v:any)=>any){
+ if(!value||typeof value==='string')return color(value);
+ if(!['linear','radial'].includes(value.type)||!Array.isArray(value.colorStops))throw new UnsupportedDesign('Native pattern fills are still being connected.');
+ const g=value,c=g.coords,percentage=g.gradientUnits==='percentage',frame=[percentage?o.width:1,0,0,percentage?o.height:1,-o.width/2+(g.offsetX||0),-o.height/2+(g.offsetY||0)];
+ const matrix=util.multiplyTransformMatrices(o.calcTransformMatrix(),util.multiplyTransformMatrices(frame as any,g.gradientTransform||[1,0,0,1,0,0])).map((v:number)=>v*scale);
+ return {kind:g.type,matrix,coords:g.type==='linear'?[c.x1,c.y1,c.x2,c.y2]:[c.x1,c.y1,c.x2,c.y2,c.r1,c.r2],stops:g.colorStops.map((s:any)=>[s.offset,...rgba(s.color,s.opacity??1)])};
+}
+export function designDecorations(o:any,scale:number,pathData:(o:any)=>any){
+ const styles:any[]=[],clips:any[]=[];const shadow=o.shadow;
+ if(shadow){const scaling=o.getObjectScaling(),sx=shadow.nonScaling?1:scaling.x,sy=shadow.nonScaling?1:scaling.y,dx=shadow.offsetX*sx*scale,dy=shadow.offsetY*sy*scale;styles.push({kind:'dropShadow',color:rgba(shadow.color),size:shadow.blur*(sx+sy)/2*scale,distance:Math.hypot(dx,dy),angle:Math.atan2(dy,-dx)*180/Math.PI});}
+ const outline=o.effects?.outline;if(outline)styles.push({kind:'stroke',color:rgba(outline.color),size:outline.width*scale});
+ const visit=(clip:any,parent:any,depth=0)=>{if(depth>16)throw Error('Keep native clip nesting within sixteen levels.');const matrix=clip.absolutePositioned?clip.calcTransformMatrix():util.multiplyTransformMatrices(parent,clip.calcOwnMatrix());let path;
+ if(clip.getObjects){const combined:any[]=[];for(const child of clip.getObjects()){if(child.clipPath)throw new UnsupportedDesign('Clipped children inside compound clips are still being connected.');const start=clips.length;visit(child,matrix,depth+1);combined.push(...clips.splice(start).flatMap(p=>p.subpaths));}clips.push({subpaths:combined,inverted:!!clip.inverted});if(clip.clipPath)visit(clip.clipPath,matrix,depth+1);return;}
+ if(clip.type==='path')path=pathData(clip);else if(clip.type==='rect'&&(clip.rx||clip.ry)){const w=clip.width/2,h=clip.height/2,x=Math.min(clip.rx||clip.ry,w),y=Math.min(clip.ry||clip.rx,h),k=.5522847498307936;path={subpaths:[{closed:true,knots:[{anchor:[-w+x,-h]},{anchor:[w-x,-h],out:[w-x+k*x,-h]},{anchor:[w,-h+y],in:[w,-h+y-k*y]},{anchor:[w,h-y],out:[w,h-y+k*y]},{anchor:[w-x,h],in:[w-x+k*x,h]},{anchor:[-w+x,h],out:[-w+x-k*x,h]},{anchor:[-w,h-y],in:[-w,h-y+k*y]},{anchor:[-w,-h+y],out:[-w,-h+y-k*y],},{anchor:[-w+x,-h],in:[-w+x-k*x,-h]}]}]};}else if(clip.type==='rect'){const w=clip.width/2,h=clip.height/2;path={subpaths:[{closed:true,knots:[[-w,-h],[w,-h],[w,h],[-w,h]].map(anchor=>({anchor}))}]};}
+ else if(clip.type==='ellipse'){const x=clip.width/2,y=clip.height/2,k=.5522847498307936;path={subpaths:[{closed:true,knots:[{anchor:[x,0],in:[x,-k*y],out:[x,k*y]},{anchor:[0,y],in:[k*x,y],out:[-k*x,y]},{anchor:[-x,0],in:[-x,k*y],out:[-x,-k*y]},{anchor:[0,-y],in:[-k*x,-y],out:[k*x,-y]}]}]};}
+ else if(['polygon','triangle'].includes(clip.type)){const points=clip.type==='triangle'?[[0,-clip.height/2],[clip.width/2,clip.height/2],[-clip.width/2,clip.height/2]]:clip.points.map((p:any)=>[p.x-clip.pathOffset.x,p.y-clip.pathOffset.y]);path={subpaths:[{closed:true,knots:points.map((anchor:any)=>({anchor}))}]};}else throw new UnsupportedDesign('This native clip geometry is still being connected.');
+ const point=(p:number[])=>[(matrix[0]*p[0]+matrix[2]*p[1]+matrix[4])*scale,(matrix[1]*p[0]+matrix[3]*p[1]+matrix[5])*scale];for(const sub of path.subpaths)for(const knot of sub.knots)for(const key of ['anchor','in','out'])if(knot[key])knot[key]=point(knot[key]);path.inverted=!!clip.inverted;clips.push(path);if(clip.clipPath)visit(clip.clipPath,matrix,depth+1);};
+ if(o.clipPath)visit(o.clipPath,o.calcTransformMatrix());return {styles,clips};
+}
