@@ -1,5 +1,5 @@
 const {photoOutputOptions}=require('../photo-output.mjs');
-const {readSavedPaths,restoreImportedClipping}=require('./saved-paths.cjs');
+const {readSavedPaths,restoreImportedClipping,photoshopPathContainer}=require('./saved-paths.cjs');
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
 const {writeAtomicFile}=require('./atomic-file.cjs');
 function nativeLayers(layers,parent=null,depth=0){return layers.flatMap(layer=>[{...layer,parent,depth},...nativeLayers(layer.children||[],layer.id,depth+1)]);}
@@ -12,7 +12,7 @@ class NativeFiles{
   let opened;
   try{
    opened=await this.engine.request('canvas.openImage',{path:original,demosaic});if(Math.max(opened.width,opened.height)>4096)throw Error('This linked native workflow currently supports originals up to 4096 pixels per side. Your imported original remains retained.');
-   if(bytes.subarray(0,4).toString('ascii')==='8BPS')await this.engine.request('canvas.clippingMetadata',{action:'restore-psd'});
+   if(photoshopPathContainer(bytes))await this.engine.request('canvas.clippingMetadata',{action:'restore-psd'});
    await this.engine.request('canvas.restorePuppetPsd');const info=await this.engine.request('doc.inspect'),layerStates=await this.engine.request('canvas.layerStates'),paths=await readSavedPaths(this.engine,sourceHash);
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'}),warnings=[...(opened.warnings||[]),...(saved.warnings||[])];
    await this.engine.request('engine.execute',{command:'image.mode.bits32'});await this.engine.request('engine.execute',{command:'edit.convertToProfile',params:{profile:'srgb',intent:'relative',bpc:true}});
@@ -32,7 +32,15 @@ class NativeFiles{
   if(!['pcraft','psd','png','tiff','ora','exr'].includes(format))throw Error('Choose a connected native photo format.');
   const record=await this.store.read('graphs',project?.id);if(!record||record.status!=='saved'||record.revision!==project?.revision)throw Error('Apply the current Photo graph to save a native checkpoint before exporting.');
   const directory=path.join(this.root,'exports',randomUUID()),file=path.join(directory,'photo.'+format);await fs.mkdir(directory,{recursive:true,mode:0o700});let opened;
-  try{opened=await this.engine.request('doc.open',{path:record.checkpoint});if(output){await this.engine.request('engine.execute',{command:'edit.convertToProfile',params:{profile:output.profile,intent:output.intent,bpc:output.bpc}});if(output.depth!=='preserve')await this.engine.request('engine.execute',{command:'image.mode.bits'+output.depth});}if(format==='psd'){await restoreImportedClipping(this.engine,record.graph.nativeSource?await this.store.read('imports',record.graph.nativeSource.id):null);const names=(await this.engine.request('canvas.savedPaths',{includeGeometry:false})).paths.map(p=>p.name);if(names.some(name=>/[^ -~]/.test(name)||name.length>255))throw Error('PSD saved-path name encoding is not qualified for these names. Use up to 255 ASCII characters, or save an editable native project to retain the names.');await this.engine.request('canvas.clippingMetadata',{action:'prepare-psd'});await this.engine.request('canvas.preparePuppetPsd');}if(format==='png'){const preview=await this.engine.request('canvas.render',{maxSide:4096});return {bytes:Buffer.from(preview.base64,'base64'),name:'Photo.png'};}const saved=await this.engine.request('doc.save',{path:file,format,...(format==='tiff'?{tiffLayers:true}:{})});if(saved.warnings?.length)throw Error('Native export requires review: '+saved.warnings.join('; '));return {bytes:await fs.readFile(file),name:'Photo.'+format};}
+  try{opened=await this.engine.request('doc.open',{path:record.checkpoint});if(output){await this.engine.request('engine.execute',{command:'edit.convertToProfile',params:{profile:output.profile,intent:output.intent,bpc:output.bpc}});if(output.depth!=='preserve')await this.engine.request('engine.execute',{command:'image.mode.bits'+output.depth});}if(['psd','tiff'].includes(format)){await restoreImportedClipping(this.engine,record.graph.nativeSource?await this.store.read('imports',record.graph.nativeSource.id):null);const names=(await this.engine.request('canvas.savedPaths',{includeGeometry:false})).paths.map(p=>p.name);if(names.some(name=>/[^ -~]/.test(name)||name.length>255))throw Error('PSD/TIFF saved-path name encoding is not qualified for these names. Use up to 255 ASCII characters, or save an editable native project to retain the names.');await this.engine.request('canvas.clippingMetadata',{action:'prepare-psd'});await this.engine.request('canvas.preparePuppetPsd');}const savedPaths=format==='tiff'?await this.engine.request('canvas.savedPaths',{includeGeometry:false}):null;if(format==='png'){const preview=await this.engine.request('canvas.render',{maxSide:4096});return {bytes:Buffer.from(preview.base64,'base64'),name:'Photo.png'};}const saved=await this.engine.request('doc.save',{path:file,format,...(format==='tiff'?{tiffLayers:true}:{})});if(saved.warnings?.length)throw Error('Native export requires review: '+saved.warnings.join('; '));
+   if(savedPaths?.paths.length){
+    let verified;
+    try{
+     verified=await this.engine.request('doc.open',{path:file});await this.engine.request('canvas.clippingMetadata',{action:'restore-psd'});const actual=await this.engine.request('canvas.savedPaths',{includeGeometry:false}),expectedClip=savedPaths.clippingPath,actualClip=actual.clippingPath;
+     if(JSON.stringify(actual.paths.map(p=>p.name))!==JSON.stringify(savedPaths.paths.map(p=>p.name))||(actualClip?.name??null)!==(expectedClip?.name??null)||expectedClip&&Math.abs(actualClip.flatness-expectedClip.flatness)>1/65536)throw Error('TIFF could not retain the saved paths or clipping settings. Save an editable native project or PSD to preserve them.');
+    }finally{if(verified)await this.engine.request('doc.close',{index:verified.index});}
+   }
+   return {bytes:await fs.readFile(file),name:'Photo.'+format};}
   finally{try{if(opened)await this.engine.request('doc.close',{index:opened.index});}finally{await fs.rm(directory,{recursive:true,force:true});}}
  }
 }

@@ -715,3 +715,27 @@ source graph preservation and saved presets, and is included in both desktop
 journey definitions. Final actual-shell and independent color/interoperability
 qualification remain deferred. Working-space color models/profiles, custom ICC,
 soft proof, CMYK output and other formats' output color choices remain unfinished.
+
+
+### Layered TIFF paths and editable Puppet Warp
+
+TIFF Photoshop resources use the same clipping-flatness restoration and export
+preparation as PSD. Saved-path name/length safeguards apply to both formats.
+Editable Puppet Warp is prepared through the existing mesh descriptor writer
+before TIFF export and restored through the existing import helper, including
+nested and stacked smart filters at 8/16/32-bit depth. No new parser or worker
+build is introduced.
+
+Native round trips cover TIFF/native/PSD path renames, curves, clipping identity,
+flatness, duplicate-name deletion and rejection of unsafe path-name encoding.
+The shared renderer path journey now imports both PSD and layered TIFF and exports
+native projects, PSD and TIFF through actual controls, then verifies saved metadata
+and reopening. Both actual desktop journey definitions include the same workflow;
+their final execution and cross-application fidelity remain deferred.
+
+The upstream single locked-Background TIFF shortcut can discard saved paths.
+TIFF exports containing paths are read back and checked before delivery; loss
+fails visibly and leaves the source checkpoint and retryable PSD/native alternatives
+intact. Preserving path resources through that flat-TIFF shortcut remains unfinished.
+Native-project clipping values retain precedence over stale Photoshop resource
+bytes; only PSD/TIFF containers use resource restoration.
