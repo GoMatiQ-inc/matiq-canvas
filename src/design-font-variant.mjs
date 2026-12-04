@@ -1,6 +1,10 @@
-export function fontFamilyKey(name){return name.trim().replace(/^["']|["']$/g,'').toLowerCase();}
+export function fontFamilyKey(name){
+ const value=name.trim(),first=value[0],last=value.at(-1);
+ return ((first==='"'||first==="'")&&first===last?value.slice(1,-1):value).toLowerCase();
+}
 export function selectDesignFontFamily(families,name){
- const matches=families.filter(f=>fontFamilyKey(f.family)===fontFamilyKey(name));
+ const key=fontFamilyKey(name),matches=families.filter(f=>fontFamilyKey(f.family)===key);
+ if(matches.length<2)return matches[0];
  const signature=f=>JSON.stringify([!!f.is_variable,f.variants.map(v=>JSON.stringify([Number(v.weight),v.style,v.url])).sort()]);
  if(new Set(matches.map(signature)).size>1)throw Error('This font family has multiple local sources. Import the desired face under a unique family name before native export.');
  return matches[0];

@@ -15,7 +15,7 @@ test('Retained font selection follows style priority and CSS weight search bound
 });
 
 test('Font identity is case-insensitive and rejects conflicting family sources without changing records',()=>{
- const original={family:'Local Family',...family(face(400),face(700))},same={family:'local FAMILY',...family(face(700),face(400))},rows=[original,same],before=structuredClone(rows);assert.equal(fontFamilyKey('  "Local FAMILY"  '),'local family');assert.equal(selectDesignFontFamily(rows,'LOCAL family'),original);assert.deepEqual(rows,before);assert.equal(selectDesignFontFamily(rows,'Missing'),undefined);
+ const original={family:'Local Family',...family(face(400),face(700))},same={family:'local FAMILY',...family(face(700),face(400))},rows=[original,same],before=structuredClone(rows);assert.equal(fontFamilyKey('  "Local FAMILY"  '),'local family');assert.equal(fontFamilyKey("Founders'"),"founders'");assert.equal(fontFamilyKey("\"Founders'\""),"founders'");assert.equal(selectDesignFontFamily(rows,'LOCAL family'),original);assert.deepEqual(rows,before);assert.equal(selectDesignFontFamily(rows,'Missing'),undefined);
  const conflict={...same,variants:[{...face(400),url:'different-file'}]};assert.throws(()=>selectDesignFontFamily([original,conflict],'local family'),/multiple local sources/);assert.deepEqual(rows,before);
 });
 test('Equal style/weight descriptors must identify one retained source file',()=>{
