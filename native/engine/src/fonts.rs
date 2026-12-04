@@ -46,7 +46,7 @@ pub fn design_info(engine:&photocraft_automation::Headless,p:&Value)->Result<Val
 }
 
 
-pub fn glyph_strokes(engine:&mut photocraft_automation::Headless,p:&Value)->Result<Value,String>{
+pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:bool)->Result<Value,String>{
  use photocraft_doc::{Layer,LayerContent,LayerId,ShapeLayer,Path,PathOp,vector::{Knot,Subpath}};
  use photocraft_text::render::{glyph_outlines,PathEl};
  let active=engine.session.active().ok_or("Open the design before styled glyph strokes.")?;
@@ -62,18 +62,20 @@ pub fn glyph_strokes(engine:&mut photocraft_automation::Headless,p:&Value)->Resu
  fn finish(knots:&mut Vec<Knot>,path:&mut Path){if knots.len()>1&&knots.first().unwrap().anchor==knots.last().unwrap().anchor{let last=knots.pop().unwrap();knots[0].in_ctrl=last.in_ctrl;}if knots.len()>1{path.subpaths.push(Subpath{closed:true,knots:std::mem::take(knots),op:PathOp::Combine});}else{knots.clear();}}
  for (glyph,span) in layout.glyphs.iter().zip(&layout.glyph_ranges){
   let mut span=span.clone();if directions.get(&span.start)==Some(&true){while let Some(&(start,rtl))=heads.get(&span.start){if !rtl||start>=span.start{break;}span.start=start;}}else{while let Some(&(end,rtl))=tails.get(&span.end){if rtl||end<=span.end{break;}span.end=end;}}
-  let first=ranges.partition_point(|r|r.end<=span.start);let last=ranges.partition_point(|r|r.start<span.end);if first>=last{continue;}if last-first!=1||ranges[first].start>span.start||ranges[first].end<span.end{return Err("This stroke boundary divides a shaped ligature. Keep the ligature in one stroke style or use the preview renderer while preserving the editable text.".into());}
+  let first=ranges.partition_point(|r|r.end<=span.start);let last=ranges.partition_point(|r|r.start<span.end);if first>=last{continue;}if last-first!=1||ranges[first].start>span.start||ranges[first].end<span.end{return Err(if filled{"This fill boundary divides a shaped ligature. Keep the ligature in one fill style or use the preview renderer while preserving the editable text."}else{"This stroke boundary divides a shaped ligature. Keep the ligature in one stroke style or use the preview renderer while preserving the editable text."}.into());}
   selected.glyphs.clear();selected.glyphs.push(*glyph);let path=&mut paths[first];
-  let outlines=glyph_outlines(&selected,&photocraft_geom::Affine::IDENTITY,warp.as_ref());if outlines.is_empty()&&warp.is_none()&&photocraft_text::render::ink_bounds(&selected).is_some(){return Err("This font glyph has no vector outline for a native character stroke. Keep its editable text and use the preview renderer or choose an outline font.".into());}
-  for glyph in outlines{let mut knots=Vec::new();for el in glyph.elements{budget+=1;if budget>200_000{return Err("Reduce styled glyph outlines below 200000 commands per line.".into());}match el{
+  let outlines=glyph_outlines(&selected,&photocraft_geom::Affine::IDENTITY,warp.as_ref());if outlines.is_empty()&&warp.is_none()&&photocraft_text::render::ink_bounds(&selected).is_some(){return Err(if filled{"This font glyph has no vector outline for a native character fill. Keep its editable text and use the preview renderer or choose an outline font."}else{"This font glyph has no vector outline for a native character stroke. Keep its editable text and use the preview renderer or choose an outline font."}.into());}
+  for glyph in outlines{let first_contour=path.subpaths.len();let mut knots=Vec::new();for el in glyph.elements{budget+=1;if budget>200_000{return Err("Reduce styled glyph outlines below 200000 commands per line.".into());}match el{
    PathEl::MoveTo(a)=>{finish(&mut knots,path);knots.push(Knot::corner(a[0],a[1]));},
    PathEl::LineTo(a)=>knots.push(Knot::corner(a[0],a[1])),
    PathEl::QuadTo(c,a)=>{let previous=knots.last_mut().ok_or("Restore a valid glyph contour.")?;previous.out_ctrl=photocraft_geom::Point::new(previous.anchor.x+(c[0]-previous.anchor.x)*2./3.,previous.anchor.y+(c[1]-previous.anchor.y)*2./3.);let mut next=Knot::corner(a[0],a[1]);next.in_ctrl=photocraft_geom::Point::new(a[0]+(c[0]-a[0])*2./3.,a[1]+(c[1]-a[1])*2./3.);knots.push(next);},
    PathEl::CurveTo(c,d,a)=>{knots.last_mut().ok_or("Restore a valid glyph contour.")?.out_ctrl=photocraft_geom::Point::new(c[0],c[1]);let mut next=Knot::corner(a[0],a[1]);next.in_ctrl=photocraft_geom::Point::new(d[0],d[1]);knots.push(next);},
    PathEl::Close=>finish(&mut knots,path)
-  }}finish(&mut knots,path);}
+  }}finish(&mut knots,path);
+   // Join contours within each glyph so nonzero fill retains its counters.
+   if filled&&path.subpaths.len()>first_contour{for contour in &mut path.subpaths[first_contour+1..]{contour.op=PathOp::Join;}}}
  }
  drop(text);for path in &paths{photocraft_vector::flatten::validate_shape(path,None).map_err(str::to_string)?;}
- let ids=engine.session.edit("Prepare positioned styled glyph strokes",move|doc,_|{Ok(paths.into_iter().map(|path|if path.subpaths.is_empty(){None}else{let layer=Layer::new("Styled glyph stroke",LayerContent::Shape(ShapeLayer{path,fill:None,..Default::default()}));let id=layer.id;doc.layers.push(layer);Some(id.0)}).collect::<Vec<_>>())}).map_err(|e|e.to_string())?;
+ let ids=engine.session.edit("Prepare positioned styled glyph paths",move|doc,_|{Ok(paths.into_iter().map(|path|if path.subpaths.is_empty(){None}else{let layer=Layer::new(if filled{"Styled glyph fill"}else{"Styled glyph stroke"},LayerContent::Shape(ShapeLayer{path,fill:None,..Default::default()}));let id=layer.id;doc.layers.push(layer);Some(id.0)}).collect::<Vec<_>>())}).map_err(|e|e.to_string())?;
  Ok(json!({"layers":ids}))
 }
