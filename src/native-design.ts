@@ -56,10 +56,17 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
  };
  const visit=async(o:any)=>{
   ctx.signal.throwIfAborted();if(o.visible===false||o.opacity===0||o.scaleX===0||o.scaleY===0)return;
-  const label=o.name||o.type;if(o.backgroundColor)unsupported('object background on '+label);
   const blend=({'source-over':'normal',multiply:'multiply',screen:'screen',overlay:'overlay',darken:'darken',lighten:'lighten',difference:'difference',exclusion:'exclusion'} as any)[o.globalCompositeOperation||'source-over'];if(!blend)unsupported('blend mode '+o.globalCompositeOperation);
-  if(o.getObjects){const start=scene.objects.length;for(const child of o.getObjects())await visit(child);if(scene.objects.length>start)scene.groups.push({start,end:scene.objects.length,opacity:o.opacity??1,blend,...designDecorations(o,scale,pathData)});return;}
-  const matrix=o.calcTransformMatrix().map((v:number)=>v*scale),node:any={matrix,opacity:o.opacity??1,blend,...designDecorations(o,scale,pathData)};
+  const start=scene.objects.length,decorations=designDecorations(o,scale,pathData);let backgroundGroup:any;
+  if(o.backgroundColor){
+   const size=o._getNonTransformedDimensions();
+   scene.objects.push({kind:'rect',width:size.x,height:size.y,matrix:o.calcTransformMatrix().map((v:number)=>v*scale),fill:color(o.backgroundColor),opacity:1,blend:'normal',styles:decorations.styles.filter(s=>s.kind==='dropShadow')});
+   decorations.styles=decorations.styles.filter(s=>s.kind!=='dropShadow');
+   backgroundGroup={start,opacity:o.opacity??1,blend,...decorations};
+  }
+  if(o.getObjects){for(const child of o.getObjects())await visit(child);if(scene.objects.length>start)scene.groups.push({start,end:scene.objects.length,opacity:o.opacity??1,blend,...decorations});return;}
+  const matrix=o.calcTransformMatrix().map((v:number)=>v*scale),node:any={matrix,opacity:o.opacity??1,blend,...decorations};
+  if(backgroundGroup)Object.assign(node,{opacity:1,blend:'normal',styles:[],clips:[]});
   let imageBorder:any,imageAppearance:any;
   node.strokeFirst=o.paintFirst==='stroke';if(o.stroke&&o.strokeWidth&&!o.effects?.outline)node.stroke={width:o.strokeWidth,color:designPaint(o.stroke,o,scale,color),cap:o.strokeLineCap||'butt',join:o.strokeLineJoin||'miter',miterLimit:o.strokeMiterLimit||4};
   if(node.stroke){node.stroke.uniform=!!o.strokeUniform;node.stroke.dashes=o.strokeDashArray?.some((n:number)=>n!==0)?o.strokeDashArray.map((n:number)=>n/o.strokeWidth):[];node.stroke.dashOffset=(o.strokeDashOffset||0)/o.strokeWidth;if(node.stroke.uniform)node.stroke.width*=scale;}
@@ -85,7 +92,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
    embedded+=JSON.stringify(node.graph).length;
   }else{
    node.fill=designPaint(o.fill,o,scale,color);
-   if(node.fill===null&&!node.stroke&&!['text','i-text','textbox'].includes(o.type))return;
+   if(node.fill===null&&!node.stroke&&!['text','i-text','textbox'].includes(o.type)){if(backgroundGroup)scene.groups.push({...backgroundGroup,end:scene.objects.length});return;}
    if(o.type==='rect'){if((o.rx??0)!==0||(o.ry??0)!==0)Object.assign(node,{kind:'path',path:roundedRectPath(o.width,o.height,o.rx??0,o.ry??0)});else Object.assign(node,{kind:'rect',width:o.width,height:o.height,radius:0});}
    else if(o.type==='ellipse')Object.assign(node,{kind:'ellipse',width:o.width,height:o.height});
    else if(o.type==='path')Object.assign(node,{kind:'path',path:pathData(o)});
@@ -109,6 +116,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
   for(const paint of [node.fill,node.stroke?.color,imageBorder?.stroke?.color,...(node.backgrounds||[]).map((b:any)=>b.fill),...(node.lines||[]).flatMap((l:any)=>(l.runs||[]).flatMap((r:any)=>[r.fill,r.stroke?.color]))])if(paint?.kind==='pattern'){const resolved=await resolveSrc(paint.source),blob=await localBytes(resolved,ctx.signal);if(!['image/png','image/jpeg','image/webp'].includes(blob.type))unsupported('pattern image format '+blob.type);paint.graph={source:'data:'+blob.type+';base64,'+await base64(blob)};delete paint.source;embedded+=JSON.stringify(paint.graph).length;}
   if(embedded>60*1024*1024)throw Error('Export fewer embedded sources per PNG page; this page exceeds sixty MiB.');
   if(imageBorder){const start=scene.objects.length;scene.objects.push(...(o.paintFirst==='stroke'?[imageBorder,node]:[node,imageBorder]));scene.groups.push({start,end:scene.objects.length,...imageAppearance});}else scene.objects.push(node);
+  if(backgroundGroup)scene.groups.push({...backgroundGroup,end:scene.objects.length});
  };
  try{if(!ctx.options.transparent&&page.background.type==='image'){const resolved=await resolveSrc(page.background.src),blob=await localBytes(resolved,ctx.signal);if(!['image/png','image/jpeg','image/webp'].includes(blob.type))unsupported('background image format '+blob.type);const built=await buildBackground(page.background,size.width,size.height,async()=>resolved);(built.object as any).docSrc=page.background.src;objects.unshift(built.object);}if(!ctx.options.transparent&&page.background.type==='gradient'){const fill=buildFill({type:'gradient',kind:page.background.kind,angle:page.background.angle??90,stops:page.background.stops}),o={width:size.width,height:size.height,calcTransformMatrix:()=>[1,0,0,1,size.width/2,size.height/2]};scene.objects.push({kind:'rect',width:size.width,height:size.height,matrix:[scale,0,0,scale,size.width/2*scale,size.height/2*scale],opacity:1,fill:designPaint(fill,o,scale,color)});}for(const object of objects)await visit(object);scene.fonts=[...fontRows.values()];return scene;}finally{for(const object of objects)object.dispose();}
 }

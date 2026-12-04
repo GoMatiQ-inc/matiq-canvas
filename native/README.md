@@ -456,3 +456,21 @@ Photo crop journey also checks borders on resized/cropped float sources. Actual
 standalone/Solutions and final visual/platform/artifact qualification remain
 deferred until full implementation. No native rebuild or new dependency is
 needed for this integration.
+
+
+### Object backgrounds
+
+Solid object backgrounds now use the retained Fabric renderer's
+stroke-inclusive local dimensions, including images, shapes, text and nested
+groups. A background receives the object's drop shadow; its contents do not
+cast that same shadow again. The combined appearance retains object opacity,
+blend, clips and connected outline effects. Background-only objects remain
+visible even when their fill and stroke are empty. Images keep Photo source
+placement separate from their frame/background.
+
+The existing compact options panel exposes a solid/transparent background
+color control through the same history API. Focused renderer checks compare
+background and shadow placement to a separate rectangle reference, verify
+single group opacity numerically, and cover nested image/text clips, history,
+native preview/PNG parity and saved reopening. Actual platform and both-shell
+release qualification remain deferred. The existing worker is reused.

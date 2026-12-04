@@ -168,6 +168,12 @@ export class StyleApi {
     }, t.history.changeBorder, key)
   }
 
+  setObjectBackground(color: string): void {
+    const value = color ? normalizeColor(color) : ''
+    if (value) this.engine.rememberColor(value)
+    this.each((o) => o.set('backgroundColor', value), 'Change object background', 'object-background')
+  }
+
   setOpacity(opacity: number): void {
     const value = clampOrUndefined(opacity, 0, 1)
     if (value === undefined) return
