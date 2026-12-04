@@ -42,7 +42,7 @@ pub fn design_info(engine:&photocraft_automation::Headless,p:&Value)->Result<Val
  for (glyph,range) in layout.glyphs.iter().zip(&layout.glyph_ranges){if glyph.id==0&&t.text.get(range.clone()).is_some_and(|s|s.chars().any(|c|!c.is_whitespace()&&!matches!(c,'\u{200c}'|'\u{200d}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))){return Err("The selected local font is missing a text glyph. Import a covering font before native export.".into());}}
  let warp=photocraft_text::render::layout_deform(&layout,t);
  let at=|n:usize|t.text[..n.min(t.text.len())].chars().count();
- Ok(json!({"lines":layout.lines.iter().map(|l|json!({"baseline":l.baseline,"x0":l.x0,"x1":l.x1})).collect::<Vec<_>>(),"clusters":layout.clusters.iter().map(|c|json!({"start":at(c.range.start),"end":at(c.range.end),"x":c.x,"advance":c.advance,"line":c.line,"rtl":c.rtl,"frame":warp.as_ref().and_then(|w|match w.place_glyph(f64::from(c.x+c.advance/2.)){photocraft_text::warp::Placement::Frame(m)=>Some(m),_=>None}),"visible":!warp.as_ref().is_some_and(|w|matches!(w.place_glyph(f64::from(c.x+c.advance/2.)),photocraft_text::warp::Placement::Hidden))})).collect::<Vec<_>>()}))
+ Ok(json!({"bounds":layout.bounds(),"caretMasks":photocraft_text::render::supports_caret_masks(&layout),"lines":layout.lines.iter().map(|l|json!({"baseline":l.baseline,"x0":l.x0,"x1":l.x1})).collect::<Vec<_>>(),"clusters":layout.clusters.iter().map(|c|json!({"start":at(c.range.start),"end":at(c.range.end),"x":c.x,"advance":c.advance,"line":c.line,"rtl":c.rtl,"frame":warp.as_ref().and_then(|w|match w.place_glyph(f64::from(c.x+c.advance/2.)){photocraft_text::warp::Placement::Frame(m)=>Some(m),_=>None}),"visible":!warp.as_ref().is_some_and(|w|matches!(w.place_glyph(f64::from(c.x+c.advance/2.)),photocraft_text::warp::Placement::Hidden))})).collect::<Vec<_>>()}))
 }
 
 
@@ -64,12 +64,19 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
   let map=|x:f32|{let i=stops.partition_point(|(a,_)|*a<=x).saturating_sub(1);let (a,b)=stops[i];if let Some(&(c,d))=stops.get(i+1).filter(|(c,_)|*c>a){b+(x-a)*(d-b)/(c-a)}else{b+x-a}};
   for d in &mut layout.decorations{d.x0=map(d.x0);d.x1=map(d.x1);}
  }
- let warp=photocraft_text::render::layout_deform(&layout,t);
+ let bounds=if let Some(value)=p.get("warpBounds"){
+  if matches!(t.shape,photocraft_doc::text::TextShape::Path {..}){return Err("Choose paragraph preset warp separately from text on a path.".into());}
+  let values=value.as_array().filter(|v|v.len()==4).ok_or("Supply four finite paragraph warp bounds.")?;
+  let mut bounds=[0f32;4];for (i,v) in values.iter().enumerate(){bounds[i]=v.as_f64().filter(|v|v.is_finite()&&v.abs()<=1_000_000.).ok_or("Keep paragraph warp bounds finite and within one million pixels.")? as f32;}
+  if bounds[0]>=bounds[2]||bounds[1]>=bounds[3]{return Err("Keep paragraph warp bounds positive.".into());}
+  Some(bounds)
+ }else{layout.bounds()};
+ let warp=if p.get("warpBounds").is_some(){t.warp.as_ref().zip(bounds).and_then(|(w,b)|photocraft_text::warp::Warp::new(w,b))}else{photocraft_text::render::layout_deform(&layout,t)};
  let mut flows=Vec::new();if let Some(layers)=p.get("flowLayers"){
   let layers=layers.as_array().filter(|a|!a.is_empty()&&a.len()<=64).ok_or("Keep native flow coverage within sixty-four text layers.")?;
   for layer in layers{let id=photocraft_doc::LayerId(layer.as_u64().ok_or("Choose each native flow text layer explicitly.")?);let LayerContent::Text(part)=&active.doc.layer(id).ok_or("Restore every native flow text layer.")?.content else{return Err("Choose text layers for flow coverage.".into());};if part.text!=t.text{return Err("Keep the complete original text in every flow segment.".into());}flows.push(photocraft_text::render::layout_deform(&layout,part).ok_or("Attach every native flow segment to its path.")?);}
  }
- let warps:Vec<_>=if flows.is_empty(){vec![warp.as_ref()]}else{flows.iter().map(Some).collect()};let stroke_deform=if !filled&&warps.iter().any(|w|w.is_some_and(|w|matches!(w.place_glyph(0.),photocraft_text::warp::Placement::Bend))){Some(json!({"warp":t.warp,"bounds":layout.bounds()}))}else{None};let mut selected=layout.clone();selected.glyphs.clear();selected.glyph_ranges.clear();selected.decorations.clear();
+ let warps:Vec<_>=if flows.is_empty(){vec![warp.as_ref()]}else{flows.iter().map(Some).collect()};let stroke_deform=if !filled&&warps.iter().any(|w|w.is_some_and(|w|matches!(w.place_glyph(0.),photocraft_text::warp::Placement::Bend))){Some(json!({"warp":t.warp,"bounds":bounds}))}else{None};let mut selected=layout.clone();selected.glyphs.clear();selected.glyph_ranges.clear();selected.decorations.clear();
  let mut represented=layout.glyph_ranges.clone();represented.sort_by_key(|r|(r.start,r.end));let mut covered:Vec<std::ops::Range<usize>>=Vec::new();for r in represented{if let Some(previous)=covered.last_mut().filter(|p|p.end>=r.start){previous.end=previous.end.max(r.end);}else{covered.push(r);}}
  let directions:BTreeMap<usize,bool>=layout.clusters.iter().map(|c|(c.range.start,c.rtl)).collect();
  let tails:BTreeMap<usize,(usize,bool)>=layout.clusters.iter().filter(|c|c.advance>0.&&t.text.get(c.range.clone()).is_some_and(|s|!s.chars().all(char::is_whitespace))&&{let i=covered.partition_point(|r|r.start<=c.range.start);i==0||covered[i-1].end<=c.range.start}).map(|c|(c.range.start,(c.range.end,c.rtl))).collect();let heads:BTreeMap<usize,(usize,bool)>=tails.iter().map(|(&start,&(end,rtl))|(end,(start,rtl))).collect();

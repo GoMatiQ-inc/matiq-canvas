@@ -24,3 +24,5 @@ Canvas applies the existing kind hydration/dehydration hooks to clipping objects
 - Retain explicit image clip trees when no declarative frame/slot replaces them; preserve frame/slot regeneration behavior.
 
 - Retain tool-owned text warp metadata through serialization and text style history; add preset/bend/distortion/orientation controls using the shared Canvas transform validation. Switching to path curvature clears preset deformation.
+
+- Connect preset text warp controls to the shared native paragraph bounds, retaining positioned lines, rich paints, undo/redo and saved metadata.

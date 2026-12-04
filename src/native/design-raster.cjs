@@ -50,9 +50,10 @@ function validateScene(scene){
    if(!Array.isArray(node.path?.subpaths)||!node.path.subpaths.length||node.path.subpaths.length>1000)throw Error('Restore bounded native path subpaths.');
    let count=0;for(const sub of node.path.subpaths){if(typeof sub.closed!=='boolean'||!Array.isArray(sub.knots)||sub.knots.length<2)throw Error('Restore native path knots and closure.');count+=sub.knots.length;for(const knot of sub.knots)for(const key of ['anchor','in','out'])if(key==='anchor'||knot[key]!==undefined){if(!Array.isArray(knot[key])||knot[key].length!==2||knot[key].some(v=>!Number.isFinite(v)||Math.abs(v)>100000))throw Error('Restore finite native Bézier anchors and handles.');}}if(count>10000)throw Error('Export at most ten thousand native path knots.');
   }else if(node.kind==='text'){
-   if(node.warp!==undefined){textWarpParams(node.warp);if(node.curve)throw Error('Choose a preset warp or a text path for this native text object.');if(Array.isArray(node.lines)&&node.lines.filter(l=>l.text).length>1)throw Error('Use a single text line for preset warp, or remove the warp before exporting a paragraph.');}
+   if(node.warp!==undefined){textWarpParams(node.warp);if(node.curve)throw Error('Choose a preset warp or a text path for this native text object.');}
    validateSynthesis(node);
    if(!fonts.has(node.font)||!Array.isArray(node.lines)||node.lines.length>1000||node.lines.some(l=>typeof l.text!=='string'||l.text.length>100000||![l.x,l.y].every(Number.isFinite)))throw Error('Supply exact local fonts and bounded positioned text lines.');
+   if(node.warp&&node.lines.reduce((n,l)=>n+[...l.text].length,0)>200000)throw Error('Keep paragraph warp below 200000 shaped characters per object.');
    if(node.curve){if(node.curve.path?.subpaths?.some(s=>s.knots?.length>4096)||node.curve.path?.subpaths?.length>64||node.lines.reduce((n,l)=>n+[...l.text].length,0)*node.curve.path?.subpaths?.length>200000)throw Error('Keep native path text within sixty-four subpaths, 4096 knots per subpath and 200000 total shaped characters.');validateScene({width:1,height:1,background:null,fonts:[],objects:[{kind:'path',matrix:[1,0,0,1,0,0],opacity:1,fill:null,path:node.curve.path}]});number(node.curve.start,0,-100000,100000,'type path offset');if(!['left','center','right'].includes(node.curve.align)||typeof node.curve.flip!=='boolean')throw Error('Choose an explicit native path alignment and side.');}
    for(const line of node.lines){if(line.direction!==undefined&&!['ltr','rtl','auto'].includes(line.direction))throw Error('Choose a native paragraph direction.');if(line.justifyWidth!==undefined)number(line.justifyWidth,undefined,.001,100000,'justified line width');}
    if(node.backgrounds!==undefined&&(!Array.isArray(node.backgrounds)||node.backgrounds.length>10000))throw Error('Keep native text background decorations within ten thousand rectangles.');
@@ -160,25 +161,44 @@ class DesignRaster{
     if(node.kind==='text'){
      const textLayers=[],backgroundLayers=[];let flow=null,flowShape;
      if(node.curve?.path.subpaths.length>1){flowShape=(await execute('shape.create',{kind:'path',path:node.curve.path,fill:null})).layer;await execute('layer.setProps',{layer:flowShape,visible:false});const measured=await execute('canvas.designPathInfo',{layer:flowShape});let before=0;flow=(node.curve.flip?measured.subpaths.reverse():measured.subpaths).map((segment,i,all)=>{const row={...segment,before,last:i===all.length-1};before+=segment.length;return row;});}
-     for(const [lineIndex,line]of node.lines.entries()){
+     const prepareLine=async(lineIndex,line,measureEmpty=false)=>{
       const positioned=[];for(const segment of flow||[null]){
-      check();if(!line.text)continue;
-      const created=await execute('type.create',{text:line.text,font:fonts.get(node.font),size:node.size,weight:node.weight,italic:node.fauxItalic?false:node.italic,fauxBold:!!node.fauxBold,fauxItalic:!!node.fauxItalic,tracking:node.tracking||0,color:nativeColor(node.fill===null?'#00000000':paint(node.fill),32),underline:!!node.underline,strikethrough:!!node.strikethrough,direction:line.direction||'ltr',...(line.justifyWidth?{box:[0,0,line.justifyWidth,Math.max(node.size*10,200)],align:'justifyAll'}:{}),x:0,y:0}),transform=[...matrix];
+      check();if(!line.text&&!measureEmpty)continue;
+      const created=await execute('type.create',{text:line.text,font:fonts.get(node.font),size:node.size,weight:node.weight,italic:node.fauxItalic?false:node.italic,fauxBold:!!node.fauxBold,fauxItalic:!!node.fauxItalic,tracking:node.tracking||0,color:nativeColor(node.fill===null?'#00000000':paint(node.fill),32),underline:!!node.underline,strikethrough:!!node.strikethrough,direction:line.direction||'ltr',...(line.justifyWidth?{box:[0,0,line.justifyWidth,Math.max(node.size*10,200)],align:'justifyAll'}:{}),x:0,y:0}),transform=[...matrix],offset=[line.x,line.y];
       if(created.warnings?.length)throw Error('Review native design text warnings: '+created.warnings.join('; '));
       transform[4]+=matrix[0]*line.x+matrix[2]*line.y;transform[5]+=matrix[1]*line.x+matrix[3]*line.y;
       if(line.runs?.length)await execute('type.edit',{layer:created.layer,runs:line.runs.map(({stroke,fill,...run})=>({...run,font:fonts.get(run.font),italic:run.fauxItalic?false:run.italic,color:nativeColor(run.color,32)}))});
       if(node.warp)await execute('type.warpText',{layer:created.layer,...textWarpParams(node.warp)});
       if(node.curve){let shape=flowShape,start=node.curve.start;if(segment){const flat=await execute('canvas.designTextInfo',{layer:created.layer,aliases:[...new Set([fonts.get(node.font),...(line.runs||[]).map(r=>fonts.get(r.font))])]});if(flat.lines.length!==1)throw Error('Keep native flow text on its original positioned line.');start-=(flat.lines[0].x1-flat.lines[0].x0)*(node.curve.align==='right'?1:node.curve.align==='center'?.5:0)+segment.before;}else{shape=(await execute('shape.create',{kind:'path',path:node.curve.path,fill:null})).layer;await execute('layer.setProps',{layer:shape,visible:false});}await execute('type.attachToPath',{layer:created.layer,shape,subpath:segment?.subpath||0,start,flip:node.curve.flip});await execute('type.setStyle',{layer:created.layer,align:segment?'left':node.curve.align});if(segment)await execute('canvas.designFlowPath',{layer:created.layer,start,last:segment.last});transform.splice(0,6,...matrix);}
       const layout=await execute('canvas.designTextInfo',{layer:created.layer,aliases:[...new Set([fonts.get(node.font),...(line.runs||[]).map(r=>fonts.get(r.font))])]});
-      positioned.push({created,transform,layout,segment});
+      if(!node.curve&&(line.direction==='rtl'||line.justifyWidth)){if(layout.lines.length!==1)throw Error('The native paragraph did not retain the editor line. Adjust the line width or font before exporting.');const baseline=layout.lines[0];offset[0]-=baseline.x0;offset[1]-=baseline.baseline;transform[4]-=matrix[0]*baseline.x0+matrix[2]*baseline.baseline;transform[5]-=matrix[1]*baseline.x0+matrix[3]*baseline.baseline;}
+      positioned.push({created,transform,layout,segment,offset});
       }
+      return positioned;
+     };
+     const params=node.warp?textWarpParams(node.warp):null,sharedWarp=params&&params.style!=='none'&&(params.bend||params.horizontalDistortion||params.verticalDistortion)&&node.lines.length>1;
+     let prepared;
+     if(sharedWarp){
+      prepared=[];const bounds=[Infinity,Infinity,-Infinity,-Infinity];
+      for(const [i,line]of node.lines.entries()){
+       const positioned=await prepareLine(i,line,true);prepared.push(positioned);
+       for(const item of positioned){
+        const b=item.layout.bounds;if(!Array.isArray(b)||b.length!==4||!b.every(Number.isFinite)||item.layout.caretMasks!==true)throw Error('Paragraph warp requires the current native outline-font pipeline. Keep the design open and choose an outline font or update Canvas.');
+        const [x,y]=item.offset;
+        bounds[0]=Math.min(bounds[0],b[0]+x);bounds[1]=Math.min(bounds[1],b[1]+y);bounds[2]=Math.max(bounds[2],b[2]+x);bounds[3]=Math.max(bounds[3],b[3]+y);
+       }
+      }
+      for(const positioned of prepared)for(const item of positioned){const [x,y]=item.offset;item.warpBounds=[bounds[0]-x,bounds[1]-y,bounds[2]-x,bounds[3]-y];}
+     }
+     for(const [lineIndex,line]of node.lines.entries()){
+      const positioned=prepared?.[lineIndex]||await prepareLine(lineIndex,line);
       const flowLayers=flow?positioned.map(p=>p.created.layer):undefined;
       if(flow)for(const id of flowLayers)await execute('layer.setProps',{layer:id,visible:false});
-      for(const {created,transform,layout,segment}of positioned){
-      if(!node.curve&&(line.direction==='rtl'||line.justifyWidth)){if(layout.lines.length!==1)throw Error('The native paragraph did not retain the editor line. Adjust the line width or font before exporting.');const baseline=layout.lines[0];transform[4]-=matrix[0]*baseline.x0+matrix[2]*baseline.baseline;transform[5]-=matrix[1]*baseline.x0+matrix[3]*baseline.baseline;}
+      for(const {created,transform,layout,segment,warpBounds}of positioned){
+      if(!line.text){await execute('layer.setProps',{layer:created.layer,visible:false});continue;}
       if(!flow||segment===flow[0]){
       const strokeLayers=[],ranges=textStrokeRanges(node,line)??(flow||node.warp?(node.stroke?[{start:0,end:[...line.text].length,stroke:node.stroke}]:[]):null),strokes=ranges===null?(node.stroke?[{stroke:node.stroke}]:[]):ranges;
-      const shapedResult=ranges?.length?await entry.engine.request('canvas.designGlyphStrokes',{layer:created.layer,matrix:transform,ranges:paintRangeGroups(ranges,'stroke'),flowLayers}):{layers:[],partitions:[]},shaped=shapedResult.layers;
+      const shapedResult=ranges?.length?await entry.engine.request('canvas.designGlyphStrokes',{layer:created.layer,matrix:transform,ranges:paintRangeGroups(ranges,'stroke'),flowLayers,warpBounds}):{layers:[],partitions:[]},shaped=shapedResult.layers;
       if(shapedResult.partitions?.length){
        const contributions=[];
        const paintStroke=async(layer,item,region)=>{
@@ -193,9 +213,9 @@ class DesignRaster{
       }else{
       for(const [i,item]of strokes.entries()){let outline;if(ranges===null){outline=(await execute('layer.duplicate',{layer:created.layer,inPlace:true})).layer;await execute('type.convertToShape',{layer:outline});}else{outline=shaped[i];if(outline===null)continue;}const stroke=item.stroke;await execute('shape.edit',{layer:outline,fill:null,stroke:{width:stroke.width,color:nativeColor(paint(stroke.color),32),cap:stroke.cap||'butt',join:stroke.join||'miter',miterLimit:stroke.miterLimit||4,dashes:stroke.dashes||[],dashOffset:stroke.dashOffset||0}});await entry.engine.request('canvas.designStroke',{layer:outline,matrix:transform,uniform:!!stroke.uniform,deform:shapedResult.deform});const fill=stroke.color;if(fill&&typeof fill==='object')await entry.engine.request(fill.kind==='pattern'?'canvas.designPattern':'canvas.designGradient',fill.kind==='pattern'?{layer:outline,pattern:fill,path:sources.get(patternKey(fill))}:{layer:outline,gradient:fill});await execute('layer.moveTo',{layer:outline,target:created.layer,position:node.strokeFirst?'below':'above'});strokeLayers.push(outline);}
       }
-      const fills=textFillRanges(node,line,!!flow),fillLayers=[];
+      const fills=textFillRanges(node,line,!!flow||!!sharedWarp),fillLayers=[];
       if(fills!==null){
-       const fillResult=fills.length?(await entry.engine.request('canvas.designGlyphFills',{layer:created.layer,matrix:transform,overlines:(node.backgrounds||[]).filter(b=>b.decoration==='overline'&&(b.line??0)===lineIndex).map(b=>({start:b.start,end:b.end,y:b.y-line.y+(!node.curve&&(line.direction==='rtl'||line.justifyWidth)?layout.lines[0].baseline:0),height:b.height})),ranges:paintRangeGroups(fills,'fill'),flowLayers})):{layers:[],partitions:[]},paths=fillResult.layers;
+       const fillResult=fills.length?(await entry.engine.request('canvas.designGlyphFills',{layer:created.layer,matrix:transform,overlines:(node.backgrounds||[]).filter(b=>b.decoration==='overline'&&(b.line??0)===lineIndex).map(b=>({start:b.start,end:b.end,y:b.y-line.y+(!node.curve&&(line.direction==='rtl'||line.justifyWidth)?layout.lines[0].baseline:0),height:b.height})),ranges:paintRangeGroups(fills,'fill'),flowLayers,warpBounds})):{layers:[],partitions:[]},paths=fillResult.layers;
        const paintFill=async(layer,item)=>{const gradient=typeof item.fill==='string'?{kind:'linear',matrix:[1,0,0,1,0,0],coords:[0,0,1,0],stops:[[0,...nativeColor(item.fill,8)]]}:item.fill;await entry.engine.request(gradient.kind==='pattern'?'canvas.designPattern':'canvas.designGradient',gradient.kind==='pattern'?{layer,pattern:gradient,path:sources.get(patternKey(gradient))}:{layer,gradient});};
        const contributions=[];const keepCoverage=async layer=>fillResult.reference?(await execute('layer.duplicate',{layer,inPlace:true})).layer:null;
        for(const [i,item]of fills.entries()){const layer=paths[i];if(layer===null)continue;const coverage=await keepCoverage(layer);await paintFill(layer,item);await execute('layer.moveTo',{layer,target:created.layer,position:'above'});fillLayers.push(layer);if(coverage)contributions.push({layer,coverage});}

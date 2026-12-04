@@ -655,6 +655,16 @@ pub(crate) fn rasterize_passes(
     rasterize_many_passes(layout, transform, format, antialias, &[warp], per_colour)
 }
 
+/// Whether every shaped glyph supports the shared vector caret-mask pipeline.
+pub fn supports_caret_masks(layout: &TextLayout) -> bool {
+    layout.glyphs.iter().all(|g| {
+        let face = &layout.faces[g.face as usize];
+        let Ok(font) = skrifa::FontRef::from_index(face.font.data.as_ref(), face.font.index) else { return false };
+        let coords: Vec<NormalizedCoord> = face.coords.iter().map(|&c| NormalizedCoord::from_bits(c)).collect();
+        color_glyph(&font, GlyphId::new(g.id), &coords).is_none() && font.outline_glyphs().get(GlyphId::new(g.id)).is_some()
+    })
+}
+
 /// Rasterize a logical caret strip through the same non-rigid outline deformation.
 /// Callers retain whole-line coverage when joining complementary painted strips.
 pub fn rasterize_warped_caret(layout: &TextLayout, transform: &Affine, format: PixelFormat, antialias: AntiAlias, warp: &Warp, band: [f64;2]) -> Rendered {
