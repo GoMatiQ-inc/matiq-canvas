@@ -127,6 +127,9 @@ export interface TextPatch {
   textCase?: TextCase
   listStyle?: ListStyle
   curveAmount?: number
+  pathAlign?: 'baseline' | 'center' | 'ascender' | 'descender'
+  pathSide?: 'left' | 'right'
+  pathStartOffset?: number
   /** `auto` lets the content decide (the first letter); `ltr` / `rtl` fix it. */
   direction?: TextDirection | 'auto'
 }
@@ -147,6 +150,11 @@ export function sanitizeTextPatch(patch: TextPatch): TextPatch {
   if (spacing === undefined) delete out.charSpacing
   else out.charSpacing = spacing
   if (!isFiniteNumber(patch.curveAmount)) delete out.curveAmount
+  if (!['baseline', 'center', 'ascender', 'descender'].includes(patch.pathAlign as string)) delete out.pathAlign
+  if (!['left', 'right'].includes(patch.pathSide as string)) delete out.pathSide
+  const offset = clampOrUndefined(patch.pathStartOffset, -10000, 10000)
+  if (offset === undefined) delete out.pathStartOffset
+  else out.pathStartOffset = offset
   const w = patch.fontWeight
   if (typeof w === 'number') {
     if (isFiniteNumber(w)) out.fontWeight = Math.min(900, Math.max(100, Math.round(w / 100) * 100))
@@ -212,6 +220,11 @@ export function applyTextPatch(t: IText, patch: TextPatch): boolean {
     syncDirection(t)
   }
   if (patch.textAlign !== undefined) t.set('textAlign', patch.textAlign)
+  if (t.path) {
+    if (patch.pathAlign !== undefined) t.set('pathAlign', patch.pathAlign)
+    if (patch.pathSide !== undefined) t.set('pathSide', patch.pathSide)
+    if (patch.pathStartOffset !== undefined) t.set('pathStartOffset', patch.pathStartOffset)
+  }
   if (patch.lineHeight !== undefined) t.set('lineHeight', patch.lineHeight)
   if (patch.charSpacing !== undefined) t.set('charSpacing', patch.charSpacing)
 

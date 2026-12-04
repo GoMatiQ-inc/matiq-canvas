@@ -296,6 +296,20 @@ export function TextSection() {
         <p className={ed.hintText}>{t.ctx.curveHelp}</p>
       </PopoverTool>
 
+      {obj.path && !curve ? <PopoverTool label="Path layout" trigger={I.curve} width={220} testId="ed-path-layout">
+        <label className={ed.propLabel}>Baseline
+          <select aria-label="Path baseline" className={ed.select} value={String(obj.pathAlign || 'baseline')} onChange={(e) => editor.style.text({ pathAlign: e.target.value as 'baseline' | 'center' | 'ascender' | 'descender' }, 'Change path baseline')}>
+            <option value="baseline">Baseline</option><option value="ascender">Ascender</option><option value="center">Center</option><option value="descender">Descender</option>
+          </select>
+        </label>
+        <label className={ed.propLabel}>Direction
+          <select aria-label="Path direction" className={ed.select} value={String(obj.pathSide || 'left')} onChange={(e) => editor.style.text({ pathSide: e.target.value as 'left' | 'right' }, 'Change path direction')}>
+            <option value="left">Forward</option><option value="right">Reverse</option>
+          </select>
+        </label>
+        <LimitedNumber label="Start offset" value={Number(obj.pathStartOffset || 0)} limit={{ min: -10000, max: 10000, step: 1, decimals: 1 }} testId="ed-path-offset" onChange={(value) => editor.style.text({ pathStartOffset: value }, 'Change path offset', 'path-offset')} />
+      </PopoverTool> : null}
+
       <OpacityTool />
     </>
   )
