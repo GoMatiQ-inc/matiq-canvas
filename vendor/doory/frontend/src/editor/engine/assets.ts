@@ -5,6 +5,7 @@ import { embeddedDataBlob } from '../../../../../../src/local-bytes.mjs'
  */
 import type { AssetRef, EditorAdapter } from '@/types/adapter'
 import type { DocObject, DoryDocument } from '@/types/document'
+import { paintDeclarations } from '@/lib/document'
 import { walkObjects } from './docOps'
 
 export const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/svg+xml'] as const
@@ -78,7 +79,7 @@ export class AssetManager {
     const inline = new Set<string>()
     const collect = (o: DocObject): void => {
       if (typeof o.src === 'string' && isInlineSrc(o.src)) inline.add(o.src)
-      for (const key of ['fill', 'stroke']) { const paint = o[key] as Record<string, unknown> | undefined; if (paint?.type === 'pattern' && typeof paint.source === 'string' && isInlineSrc(paint.source)) inline.add(paint.source) }
+      for (const declaration of paintDeclarations(o)) for (const key of ['fill', 'stroke']) { const paint = declaration[key] as Record<string, unknown> | undefined; if (paint?.type === 'pattern' && typeof paint.source === 'string' && isInlineSrc(paint.source)) inline.add(paint.source) }
     }
     for (const page of doc.pages) {
       walkObjects(page.objects, collect)
@@ -96,7 +97,8 @@ export class AssetManager {
           next.assetId = ref.id
         }
       }
-      for (const key of ['fill', 'stroke']) { const paint = o[key] as Record<string, unknown> | undefined; if (paint?.type === 'pattern' && typeof paint.source === 'string') { const ref = refs.get(paint.source); if (ref) next[key] = { ...paint, source: ref.url } } }
+      if (o.styles) next.styles = structuredClone(o.styles)
+      for (const declaration of paintDeclarations(next)) for (const key of ['fill', 'stroke']) { const paint = declaration[key] as Record<string, unknown> | undefined; if (paint?.type === 'pattern' && typeof paint.source === 'string') { const ref = refs.get(paint.source); if (ref) declaration[key] = { ...paint, source: ref.url } } }
       if (Array.isArray(o.objects)) next.objects = (o.objects as DocObject[]).map(rewrite)
       return next
     }

@@ -35,6 +35,13 @@ export function createBlankDocument(
   }
 }
 
+/** Object paints and character paints in both saved range and legacy row style forms. */
+export function paintDeclarations(object: Record<string, unknown>): Record<string, unknown>[] {
+  const styles = object.styles
+  const declarations = Array.isArray(styles) ? styles.map((run) => run?.style) : Object.values(styles || {}).flatMap((row) => row && typeof row === 'object' ? Object.values(row) : [])
+  return [object, ...declarations.filter((value) => value && typeof value === 'object' && !Array.isArray(value))]
+}
+
 const LOCAL_SRC = /^idb:\/\/([0-9a-f-]{36})$/i
 
 /** Every `idb://<uuid>` file reference in the document (page backgrounds, nested objects and audio tracks). */

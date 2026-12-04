@@ -14,13 +14,14 @@
  * Doory-specific props (all optional) are listed in EXTRA_PROPS below and typed in
  * types/document.ts.
  */
-import { classRegistry, Gradient, type FabricObject, Group, Rect, type StaticCanvas } from 'fabric'
+import { classRegistry, Gradient, Pattern, type FabricObject, Group, Rect, type StaticCanvas } from 'fabric'
 import { type DocObject, type DocPage } from '@/types/document'
 import './objects/builtinKinds'
 import './objects/complexText'
 import { type KindLoadContext, kindOfDoc, kindOfLive, objectKinds } from './objects/kinds'
 import { applyLock, asDory, ensureId } from './objects/dory'
 import { type FontUse, fontsInObjects } from './docOps'
+import { paintDeclarations } from '@/lib/document'
 import { readField } from './fields'
 import { t } from '../strings'
 
@@ -119,7 +120,7 @@ function dehydrateTree(json: DocObject, obj: FabricObject): DocObject {
   for (const key of ['fill', 'stroke'] as const) { const live = obj[key] as any, paint = out[key] as any; if (live?.type === 'pattern' && live.canvasSource && paint) paint.source = live.canvasSource }
   if (Array.isArray(out.styles)) out.styles = out.styles.map((run: any) => {
     const style = { ...run.style }
-    for (const key of ['fill', 'stroke']) if (style[key]?.toObject) style[key] = style[key].toObject()
+    for (const key of ['fill', 'stroke']) if (style[key]?.toObject) { const live = style[key]; style[key] = live.toObject(); if (live.type === 'pattern' && live.canvasSource) style[key].source = live.canvasSource }
     return { ...run, style }
   })
   const kindId = kindOfLive(obj)
@@ -208,11 +209,11 @@ async function prepareTree(json: DocObject, ctx: LoadContext): Promise<void> {
   const kind = objectKinds.list().find((k) => k.id === kindOfDoc(json))
   await kind?.prepare?.(json, ctx)
   for (const key of ['fill', 'stroke']) { const paint = json[key] as any; if (paint?.type === 'pattern' && typeof paint.source === 'string') paint.source = await ctx.resolveSrc(paint.source) }
-  const styles = json.styles as any
-  const declarations: any[] = Array.isArray(styles) ? styles.map((run: any) => run.style) : Object.values(styles || {}).flatMap((row: any) => Object.values(row))
+  const declarations = paintDeclarations(json).slice(1)
   for (const style of declarations) for (const key of ['fill', 'stroke']) {
-    const paint = style[key]
-    if (paint && ['linear', 'radial'].includes(paint.type)) style[key] = new Gradient(paint)
+    const paint = style[key] as any
+    if (paint?.type === 'pattern') { if (typeof paint.source !== 'string' || !paint.source) throw new Error('Restore the local image source for this character pattern before opening the design.'); const source = paint.source; const pattern = await Pattern.fromObject({ ...paint, source: await ctx.resolveSrc(source) }); (pattern as any).canvasSource = source; style[key] = pattern }
+    else if (paint && ['linear', 'radial'].includes(paint.type)) style[key] = new Gradient(paint)
   }
   if (Array.isArray(json.objects)) await Promise.all((json.objects as DocObject[]).map((c) => prepareTree(c, ctx)))
 }
