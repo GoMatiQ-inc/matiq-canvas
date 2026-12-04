@@ -19,3 +19,12 @@ test('Imported sibling arrangement moves complete copied subtrees and preserves 
  assert.equal(arrangeImportedLayer(graph,2,1),false);assert.equal(arrangeImportedLayer(graph,2,-1),true);assert.deepEqual(retainedImportedLayers(graph).filter(l=>l.parent===1).map(l=>l.id),[3,2]);
  graph.nativeEdits.push({kind:'props',layer:1,patch:{locked:true}});assert.throws(()=>arrangeImportedLayer(graph,2,1),/Unlock/);
 });
+test('Imported reparenting retains preorder/depth, rejects cycles and resolves refined ancestry from its live anchor',()=>{
+ const {reparentImportedLayer,retainedPixelParent}=require('../src/photo-imported-layers.mjs'),graph=seed(),copy=duplicateImportedLayer(graph,1).members[0].id;
+ graph.pixelLayers=[{id:'refined',nativePlacement:{above:{kind:'native',id:2},parent:1}},{id:'second',nativePlacement:{above:{kind:'pixel',id:'refined'},parent:1}}];
+ assert.equal(reparentImportedLayer(graph,2,copy),true);let tree=retainedImportedLayers(graph);assert.equal(tree.find(l=>l.id===2).parent,copy);assert.equal(tree.find(l=>l.id===2).depth,1);assert.equal(retainedPixelParent(graph,graph.pixelLayers[1]),copy);
+ assert.throws(()=>reparentImportedLayer(graph,copy,2),/group/);assert.throws(()=>reparentImportedLayer(graph,copy,copy),/itself|descendant|cycle/);
+ assert.equal(reparentImportedLayer(graph,2,null),true);tree=retainedImportedLayers(graph);assert.equal(tree[0].id,2);assert.equal(tree[0].parent,null);assert.equal(tree[0].depth,0);assert.equal(retainedPixelParent(graph,graph.pixelLayers[0]),null);
+ graph.nativeEdits.push({kind:'props',layer:copy,patch:{locked:true}});const before=structuredClone(graph);assert.throws(()=>reparentImportedLayer(graph,2,copy),/Unlock/);assert.deepEqual(graph,before);
+ const unchanged=seed();unchanged.nativeEdits=[{kind:'reparent',layer:3,parent:1}];assert.deepEqual(retainedImportedLayers(unchanged).map(l=>l.id),[1,2,3]);
+});

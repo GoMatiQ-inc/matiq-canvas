@@ -1,4 +1,4 @@
-import {retainedImportedLayers} from './photo-imported-layers.mjs';
+import {retainedImportedLayers,retainedPixelParent} from './photo-imported-layers.mjs';
 export {nativeJournal} from './photo-layer-order.mjs';
 import {photoLayers,nativeJournal} from './photo-layer-order.mjs';
 import {nativePreviewSource} from './project-native-refs.mjs';
@@ -28,7 +28,7 @@ export function refinementGraph(graph,target,result,id){
   next.nativeLayerChanges||=[];let change=next.nativeLayerChanges.find(layer=>layer.id===target.id);if(!change){change={id:target.id};next.nativeLayerChanges.push(change);}change.visible=false;
   layer.nativePlacement={above:{kind:'native',id:target.id},parent:source.parent??null};
  }else if(target.kind==='base')next.baseVisible=false;
- else{owner.visible=false;if(owner.nativePlacement)layer.nativePlacement={above:{kind:'pixel',id:owner.id},parent:owner.nativePlacement.parent};}
+ else{owner.visible=false;if(owner.nativePlacement)layer.nativePlacement={above:{kind:'pixel',id:owner.id},parent:retainedPixelParent(next,owner)};}
  next.pixelLayers||=[];next.pixelLayers.push(layer);
  const index=field?order.indexOf(target.kind+':'+target.id)+1:0;order.splice(index,0,'pixel:'+id);next.layerOrder=order;return next;
 }

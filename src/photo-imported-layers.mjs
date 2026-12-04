@@ -20,6 +20,7 @@ export function retainedImportedLayers(image={}){
    const moving=importedSubtree(layers,source.id),ids=new Set(moving.map(l=>l.id));layers=layers.filter(l=>!ids.has(l.id));
    const index=layers.findIndex(l=>l.id===target.id)+(action.position==='below'?importedSubtree(layers,target.id).length:0);layers.splice(index,0,...moving);
   }
+  if(action.kind==='reparent')layers=reparentTree(layers,action.layer,action.parent);
   if(action.kind==='delete'){const removed=new Set(importedSubtree(layers,action.layer).map(l=>l.id));layers=layers.filter(l=>!removed.has(l.id));}
  }
  for(const change of image.nativeLayerChanges||[]){const layer=layers.find(l=>l.id===change.id);if(layer)Object.assign(layer,change);}
@@ -49,4 +50,28 @@ export function arrangeImportedLayer(image,id,direction){
  const layers=retainedImportedLayers(image),source=layers.find(l=>l.id===id);if(!source)throw Error('Select a retained imported layer before arranging it.');
  const siblings=layers.filter(l=>l.parent===source.parent),target=siblings[siblings.indexOf(source)-direction];
  if(!target)return false;return moveImportedLayer(image,id,target.id,direction===1?'above':'below');
+}
+
+function reparentTree(layers,id,parent){
+ const source=layers.find(l=>l.id===id),destination=layers.find(l=>l.id===parent),moving=importedSubtree(layers,id),ids=new Set(moving.map(l=>l.id));
+ if(!source||parent!==null&&destination?.kind!=='Group')throw Error('Choose a retained layer and an existing parent group or image root.');
+ if(ids.has(parent))throw Error('A group cannot move inside itself or its descendants.');
+ if(source.parent===parent)return layers;
+ const depth=(destination?.depth??-1)+1,delta=depth-(source.depth??0),rest=layers.filter(l=>!ids.has(l.id));
+ const at=parent===null?0:rest.findIndex(l=>l.id===parent)+1;
+ rest.splice(at,0,...moving.map(l=>({...l,parent:l.id===id?parent:l.parent,depth:(l.depth??0)+delta})));return rest;
+}
+export function reparentImportedLayer(image,id,parent){
+ const layers=retainedImportedLayers(image),source=layers.find(l=>l.id===id);reparentTree(layers,id,parent);
+ if(source.parent===parent)return false;
+ for(const start of [id,parent])for(let layer=layers.find(l=>l.id===start);layer;layer=layers.find(l=>l.id===layer.parent))if(layer.locked)throw Error('Unlock '+layer.name+' before moving layers between groups.');
+ nativeJournal(image).push({kind:'reparent',layer:id,parent});delete image.nativeProject;return true;
+}
+export function retainedPixelParent(image,pixel){
+ const seen=new Set();let owner=pixel;
+ while(owner?.nativePlacement){if(seen.has(owner.id))throw Error('Restore acyclic refined layer placement before editing this image.');seen.add(owner.id);
+  const anchor=owner.nativePlacement.above;if(anchor.kind==='native'){const layer=retainedImportedLayers(image).find(l=>l.id===anchor.id);if(!layer)throw Error('Restore the refined layer source before resolving its parent.');return layer.parent??null;}
+  owner=image.pixelLayers?.find(l=>l.id===anchor.id);if(!owner)throw Error('Restore the refined pixel source before resolving its parent.');
+ }
+ return null;
 }
