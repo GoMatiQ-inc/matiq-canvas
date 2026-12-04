@@ -79,3 +79,18 @@ pub fn pattern(engine:&mut Headless,root:&std::path::Path,p:&Value)->Result<Valu
  for(i,pixel)in coverage.px.iter().enumerate(){let mut rgba=[0.;4];if pixel[3]>0.{let (x,y)=((i%doc.size.width as usize) as f64+0.5-m[4],(i/doc.size.width as usize) as f64+0.5-m[5]);let (u,v)=((m[3]*x-m[2]*y)/det-0.5,(-m[1]*x+m[0]*y)/det-0.5);if !u.is_finite()||!v.is_finite()||u.abs()>1e15||v.abs()>1e15{return Err("Keep pattern sampling coordinates within the supported numeric range.".into());}let (x0,y0)=(u.floor() as i64,v.floor() as i64);let (fx,fy)=((u-u.floor()) as f32,(v-v.floor()) as f32);for(dx,dy,weight)in [(0,0,(1.-fx)*(1.-fy)),(1,0,fx*(1.-fy)),(0,1,(1.-fx)*fy),(1,1,fx*fy)]{let sample=at(x0+dx,y0+dy);rgba[3]+=sample[3]*weight;for c in 0..3{rgba[c]+=sample[c]*sample[3]*weight;}}if rgba[3]>0.{let alpha=rgba[3];for c in &mut rgba[..3]{*c/=alpha;}}rgba[3]*=pixel[3];}data.extend_from_slice(&rgba);}
  let mut surface=Surface::new(PixelFormat::new(ColorMode::Rgb,SampleType::F32,true));surface.write_region(doc.bounds(),&data);surface.prune();engine.session.edit("Compose native design pattern",move|doc,_|{doc.layer_mut(id).unwrap().content=LayerContent::Raster(surface);Ok(())}).map_err(|e|e.to_string())?;Ok(json!({"layer":id.0}))
 }
+
+
+pub fn stroke_outline(engine:&mut Headless,p:&Value)->Result<Value,String>{
+ let id=LayerId(p["layer"].as_u64().ok_or("Choose the native glyph outline layer.")?);let values=numbers(&p["matrix"],6)?;let transform=photocraft_geom::Affine{m:values.try_into().map_err(|_|"Supply a finite text stroke transform.")?};let uniform=p["uniform"].as_bool().ok_or("Choose an explicit text stroke scaling mode.")?;
+ let doc=&engine.session.active().ok_or("Open the design before stroking text.")?.doc;
+ let LayerContent::Shape(original)=&doc.layer(id).ok_or("Restore the native glyph outline layer.")?.content else{return Err("Choose a native glyph outline shape.".into());};
+ let mut shape=original.clone();let stroke=shape.stroke.as_ref().ok_or("Set a native glyph stroke before expanding its outline.")?;
+ photocraft_vector::flatten::validate_shape(&shape.path,Some(stroke)).map_err(str::to_string)?;
+ let source=if uniform{shape.path.transform(&transform)}else{shape.path.clone()};let style=photocraft_vector::stroke_style(stroke);
+ let polygons=photocraft_vector::stroke_polygons(&photocraft_vector::flatten_path(&source,photocraft_vector::DEFAULT_TOLERANCE),&style,photocraft_vector::DEFAULT_TOLERANCE);
+ if polygons.iter().map(Vec::len).sum::<usize>()>200_000{return Err("Reduce text stroke complexity below 200000 outline points.".into());}
+ shape.path=photocraft_doc::Path::new(polygons.into_iter().filter(|p|p.len()>2).enumerate().map(|(i,points)|photocraft_doc::vector::Subpath{closed:true,op:if i==0{photocraft_doc::PathOp::Combine}else{photocraft_doc::PathOp::Join},knots:points.into_iter().map(|p|photocraft_doc::vector::Knot::corner(p.0,p.1)).collect()}).collect());
+ if !uniform{shape.path=shape.path.transform(&transform);}shape.fill=Some(stroke.paint.clone());shape.stroke=None;shape.live=None;
+ photocraft_engine::vector_cmds::refresh_shape(doc,&mut shape);engine.session.edit("Compose native glyph stroke outline",move|doc,_|{doc.layer_mut(id).unwrap().content=LayerContent::Shape(shape);Ok(())}).map_err(|e|e.to_string())?;Ok(json!({"layer":id.0}))
+}

@@ -16,7 +16,7 @@ import { Tooltip } from '../../ui/Tooltip'
 import { LimitedNumber, OpacityTool, Stepper } from '../controls'
 import { FontPicker } from '../FontPicker'
 import { createFontPreview } from '../fontPreview'
-import { FONT_SIZE, LETTER_SPACING, LINE_HEIGHT } from '../limits'
+import { FONT_SIZE, LETTER_SPACING, LINE_HEIGHT, STROKE_WIDTH } from '../limits'
 import { PopoverTool, ToolButton } from '../parts'
 import ed from '../../chrome/ed.module.css'
 
@@ -309,6 +309,17 @@ export function TextSection() {
         </label>
         <LimitedNumber label="Start offset" value={Number(obj.pathStartOffset || 0)} limit={{ min: -10000, max: 10000, step: 1, decimals: 1 }} testId="ed-path-offset" onChange={(value) => editor.style.text({ pathStartOffset: value }, 'Change path offset', 'path-offset')} />
       </PopoverTool> : null}
+
+      <PopoverTool label="Glyph stroke" trigger={<span className={ed.toolText}>Stroke</span>} width={220} testId="ed-glyph-stroke">
+        <ColorTool label="Text stroke color" value={readFill(obj.stroke, 'transparent')} allowNone ring testId="ed-text-stroke-color" onChange={(fill) => { if (fill.type === 'solid') editor.style.setStroke(fill.color === 'transparent' ? { color: null } : { color: fill.color }, 'text-stroke-color') }} />
+        <LimitedNumber label="Text stroke width" value={Number(obj.strokeWidth || 0)} limit={STROKE_WIDTH} testId="ed-text-stroke-width" onChange={(width) => editor.style.setStroke({ width }, 'text-stroke-width')} />
+        <label className={ed.propLabel}>Paint order
+          <select aria-label="Text stroke order" className={ed.select} value={String(obj.paintFirst || 'fill')} onChange={(e) => editor.style.text({ paintFirst: e.target.value as 'fill' | 'stroke' }, 'Change text stroke order')}>
+            <option value="fill">Stroke over fill</option><option value="stroke">Fill over stroke</option>
+          </select>
+        </label>
+        <label><input type="checkbox" aria-label="Scale stroke with text" checked={!obj.strokeUniform} onChange={(e) => editor.style.text({ strokeUniform: !e.target.checked }, 'Change text stroke scaling')} /> Scale stroke with text</label>
+      </PopoverTool>
 
       <OpacityTool />
     </>

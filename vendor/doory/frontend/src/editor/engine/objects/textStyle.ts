@@ -127,6 +127,8 @@ export interface TextPatch {
   textCase?: TextCase
   listStyle?: ListStyle
   curveAmount?: number
+  paintFirst?: 'fill' | 'stroke'
+  strokeUniform?: boolean
   pathAlign?: 'baseline' | 'center' | 'ascender' | 'descender'
   pathSide?: 'left' | 'right'
   pathStartOffset?: number
@@ -150,6 +152,8 @@ export function sanitizeTextPatch(patch: TextPatch): TextPatch {
   if (spacing === undefined) delete out.charSpacing
   else out.charSpacing = spacing
   if (!isFiniteNumber(patch.curveAmount)) delete out.curveAmount
+  if (!['fill', 'stroke'].includes(patch.paintFirst as string)) delete out.paintFirst
+  if (typeof patch.strokeUniform !== 'boolean') delete out.strokeUniform
   if (!['baseline', 'center', 'ascender', 'descender'].includes(patch.pathAlign as string)) delete out.pathAlign
   if (!['left', 'right'].includes(patch.pathSide as string)) delete out.pathSide
   const offset = clampOrUndefined(patch.pathStartOffset, -10000, 10000)
@@ -219,6 +223,8 @@ export function applyTextPatch(t: IText, patch: TextPatch): boolean {
     else d.textDir = patch.direction
     syncDirection(t)
   }
+  if (patch.paintFirst !== undefined) t.set('paintFirst', patch.paintFirst)
+  if (patch.strokeUniform !== undefined) t.set('strokeUniform', patch.strokeUniform)
   if (patch.textAlign !== undefined) t.set('textAlign', patch.textAlign)
   if (t.path) {
     if (patch.pathAlign !== undefined) t.set('pathAlign', patch.pathAlign)
