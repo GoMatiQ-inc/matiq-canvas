@@ -1,0 +1,21 @@
+{
+  "repository": "https://github.com/storytold/photocraft",
+  "revision": "45066c48292e92229ada3459a83453439514c83d",
+  "path": "crates/text",
+  "license": "MIT OR Apache-2.0",
+  "changes": [
+    "Standalone manifest uses unchanged pinned dependencies.",
+    "Bundled font build reuses byte-identical retained DesignCraft fonts.",
+    "Native multi-warp coverage API retains one color pass across path flow segments.",
+    "Retained unchanged upstream dictionary and notices; test asset paths reuse identical retained fonts.",
+    "Preserve upstream Rust/Clippy lint levels and complexity threshold in the standalone manifest."
+  ],
+  "upstream_sha256": {
+    "Cargo.toml": "772a9a6fd339cfea18dbb8c5c0abd74847922e24549780183cfe3ae617259312",
+    "build.rs": "621b664e5a96811b25c77b7fb0dfcb95b973562d4c175b3d05f8d1a6112eddf7",
+    "src/render.rs": "ff9843a40c4e07583abe37b6b723c11592179c3da22edda8223a3b941166092d",
+    "src/fonts.rs": "fe8b35b1df96ebe5e6252ca0fb34eeb0c3fe08a1fe8cb98c5eff1539409e16a0",
+    "src/cjk.rs": "5aae68355fa0a1312e12a6621ba60096baec89f65c0993cb78b8af3a39eb7a2d",
+    "src/spell.rs": "01977cdde7367637b09e627cd4cb8c285c7f3eff0567575c9f777114275e6d31"
+  }
+}

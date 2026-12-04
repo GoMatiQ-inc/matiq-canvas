@@ -1,3 +1,4 @@
+const {pathFlowJourney}=require('../fixtures/path-flow.cjs');
 const {shapeStrokeJourney}=require('../fixtures/shape-strokes.cjs');
 const {designPathFillsJourney}=require('../fixtures/design-path-fills.cjs');
 const {patternControlsJourney}=require('../fixtures/pattern-controls.cjs');
@@ -168,6 +169,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await lamaJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_LAMA_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await depthJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_DEPTH_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await realesrganJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_REALESRGAN_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
+   await pathFlowJourney(page,{folder:config.exports,navigation:shell});
    await shapeStrokeJourney(page,{folder:config.exports,navigation:shell});
    await designPathFillsJourney(page,{folder:config.exports,navigation:shell});
    await patternControlsJourney(page,{folder:config.exports,navigation:shell});

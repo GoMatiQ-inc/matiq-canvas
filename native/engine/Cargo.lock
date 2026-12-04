@@ -3121,7 +3121,6 @@ dependencies = [
 [[package]]
 name = "photocraft-text"
 version = "0.23.1"
-source = "git+https://github.com/storytold/photocraft?rev=45066c48292e92229ada3459a83453439514c83d#45066c48292e92229ada3459a83453439514c83d"
 dependencies = [
  "flate2",
  "parley",
