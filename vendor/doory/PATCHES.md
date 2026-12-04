@@ -22,3 +22,5 @@ Canvas applies the existing kind hydration/dehydration hooks to clipping objects
 
 - Prepare nested clip objects through the same local source resolution and image-filter hooks as visible objects before Fabric reconstruction.
 - Retain explicit image clip trees when no declarative frame/slot replaces them; preserve frame/slot regeneration behavior.
+
+- Retain tool-owned text warp metadata through serialization and text style history; add preset/bend/distortion/orientation controls using the shared Canvas transform validation. Switching to path curvature clears preset deformation.

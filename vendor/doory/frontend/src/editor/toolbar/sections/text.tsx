@@ -1,3 +1,4 @@
+import {textWarpStyles} from '@canvas-text-warp'
 import { PatternTool } from '../PatternTool'
 import { DashPicker } from './shapes'
 import { dashStyleOf } from '../../engine/api/style'
@@ -195,7 +196,10 @@ export function TextSection() {
   const lineHeight = Number(obj.lineHeight ?? 1.16)
   const spacing = Math.round(Number(obj.charSpacing ?? 0))
   const curve = typeof obj.curveAmount === 'number' ? obj.curveAmount : 0
+  const warp = obj.canvasTextWarp as {warpStyle:string;bend:number;hDistort:number;vDistort:number;vertical:boolean} | undefined
+  const setWarp = (patch: Record<string, unknown>) => editor.style.text({canvasTextWarp:{warpStyle:'arc',bend:35,hDistort:0,vDistort:0,vertical:false,...warp,...patch} as any}, 'Change text warp', 'text-warp-'+Object.keys(patch)[0])
   const multiline = String(obj.text ?? '').includes('\n')
+  const warpMultipleLines = sel.objects.some(o => String(o.text ?? '').includes('\n') || (((editor.activeView()?.getById(String(o.id))) as any)?._textLines?.length ?? 1)>1)
   const rtl = obj.direction === 'rtl'
   const dirChoice = obj.textDir === 'ltr' || obj.textDir === 'rtl' ? obj.textDir : 'auto'
 
@@ -289,6 +293,23 @@ export function TextSection() {
             ))}
           </div>
         )}
+      </PopoverTool>
+
+      <PopoverTool label={warpMultipleLines ? "Preset warp currently requires one text line" : "Warp text"} disabled={warpMultipleLines && !warp} trigger={<span className={ed.toolText}>Warp</span>} width={240} testId="ed-text-warp">
+        <label className={ed.propLabel}>Preset
+          <select aria-label="Text warp preset" className={ed.select} value={warp?.warpStyle || 'none'} data-testid="ed-text-warp-preset" onChange={(e) => e.target.value === 'none' ? editor.style.text({canvasTextWarp:null}, 'Remove text warp') : setWarp({warpStyle:e.target.value})}>
+            {textWarpStyles.map((style:string) => <option key={style} disabled={warpMultipleLines && style!=='none'} value={style.replace(/ (\w)/g,(_,c:string)=>c.toUpperCase())}>{style === 'none' ? 'None' : style[0].toUpperCase()+style.slice(1)}</option>)}
+          </select>
+        </label>
+        {warp && !warpMultipleLines ? <>
+          <LimitedNumber label="Bend" value={warp.bend} limit={{min:-100,max:100,step:1,decimals:0}} testId="ed-text-warp-bend" onChange={(bend) => setWarp({bend})} />
+          <LimitedNumber label="Horizontal distortion" value={warp.hDistort} limit={{min:-100,max:100,step:1,decimals:0}} testId="ed-text-warp-horizontal" onChange={(hDistort) => setWarp({hDistort})} />
+          <LimitedNumber label="Vertical distortion" value={warp.vDistort} limit={{min:-100,max:100,step:1,decimals:0}} testId="ed-text-warp-vertical" onChange={(vDistort) => setWarp({vDistort})} />
+          <label className={ed.propLabel}>Orientation
+            <select aria-label="Text warp orientation" className={ed.select} value={warp.vertical?'vertical':'horizontal'} onChange={(e) => setWarp({vertical:e.target.value==='vertical'})}><option value="horizontal">Horizontal</option><option value="vertical">Vertical</option></select>
+          </label>
+          <p className={ed.hintText}>Full-color PNG and editable project backups currently preserve this warp.</p>
+        </> : warp ? <p className={ed.hintText}>Choose None to remove the warp, or return this text to a single line.</p> : null}
       </PopoverTool>
 
       <PopoverTool label={multiline ? t.ctx.curveSingleLine : t.toolbar.curve} trigger={I.curve} width={200} disabled={multiline} testId="ed-curve">

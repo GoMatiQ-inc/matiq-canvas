@@ -1,3 +1,4 @@
+import { normalizeTextWarp } from '@canvas-text-warp'
 /**
  * Text styling that understands per-character styles: while editing with a selection range the
  * character-level props apply to the range; otherwise they apply to the whole object (clearing any
@@ -130,6 +131,7 @@ export interface TextPatch {
   charSpacing?: number
   textCase?: TextCase
   listStyle?: ListStyle
+  canvasTextWarp?: {warpStyle: string; bend: number; hDistort: number; vDistort: number; vertical: boolean} | null
   curveAmount?: number
   paintFirst?: 'fill' | 'stroke'
   strokeUniform?: boolean
@@ -147,6 +149,7 @@ export interface TextPatch {
  */
 export function sanitizeTextPatch(patch: TextPatch): TextPatch {
   const out: TextPatch = { ...patch }
+  if (patch.canvasTextWarp !== undefined) out.canvasTextWarp = patch.canvasTextWarp === null ? null : normalizeTextWarp(patch.canvasTextWarp)
   const size = clampOrUndefined(patch.fontSize, FONT_SIZE_RANGE[0], FONT_SIZE_RANGE[1])
   const lineHeight = clampOrUndefined(patch.lineHeight, LINE_HEIGHT_RANGE[0], LINE_HEIGHT_RANGE[1])
   const spacing = clampOrUndefined(patch.charSpacing, CHAR_SPACING_RANGE[0], CHAR_SPACING_RANGE[1])
@@ -277,7 +280,14 @@ export function applyTextPatch(t: IText, patch: TextPatch, capturedRange?: { sta
     d.listStyle = style === 'none' ? undefined : style
   }
 
-  if (patch.curveAmount !== undefined) applyCurve(t, patch.curveAmount)
+  if (patch.canvasTextWarp !== undefined) {
+    if (patch.canvasTextWarp) applyCurve(t, 0)
+    d.canvasTextWarp = patch.canvasTextWarp ? structuredClone(patch.canvasTextWarp) : undefined
+  }
+  if (patch.curveAmount !== undefined) {
+    if (patch.curveAmount) d.canvasTextWarp = undefined
+    applyCurve(t, patch.curveAmount)
+  }
   else if (d.curveAmount && (patch.fontSize !== undefined || patch.fontFamily !== undefined || patch.fontWeight !== undefined || patch.charSpacing !== undefined || textChanged)) {
     refitCurve(t)
   }

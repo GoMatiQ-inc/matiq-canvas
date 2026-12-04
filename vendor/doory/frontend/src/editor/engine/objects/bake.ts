@@ -45,7 +45,7 @@ export function bakeScale(obj: FabricObject): boolean {
 
   if (obj instanceof IText) {
     const d = asDory(obj)
-    if (d.curveAmount) return false
+    if (d.curveAmount || d.canvasTextWarp) return false
     const k = sy
     if (d.fit) {
       d.userFontSize = (d.userFontSize ?? obj.fontSize) * k

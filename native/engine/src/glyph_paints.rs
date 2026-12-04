@@ -63,7 +63,7 @@ fn caret_region(part:&Value)->Result<Option<CaretRegion>,String>{
  let raw=part["matrix"].as_array().filter(|m|m.len()==6).ok_or("Supply the original glyph frame.")?;let m:Result<Vec<_>,_>=raw.iter().map(|v|v.as_f64().filter(|v|v.is_finite()&&v.abs()<=1e6).ok_or("Keep the glyph frame finite and bounded.")).collect();
  let frame=Affine{m:m?.try_into().map_err(|_|"Supply six glyph frame coordinates.")?};Ok(Some((frame.inverse().ok_or("Keep the glyph frame invertible.")?,a,b)))
 }
-fn clip_polygon(mut polygon:Vec<(f64,f64)>,region:&CaretRegion)->Vec<(f64,f64)>{
+pub(crate) fn clip_polygon(mut polygon:Vec<(f64,f64)>,region:&CaretRegion)->Vec<(f64,f64)>{
  let (inv,lo,hi)=region;
  for (edge,sign) in [(*lo,1.),(*hi,-1.)]{
   let side=|p:(f64,f64)|sign*(inv.m[0]*p.0+inv.m[2]*p.1+inv.m[4]-edge);let mut clipped=Vec::new();

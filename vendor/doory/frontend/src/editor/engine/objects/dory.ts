@@ -35,6 +35,7 @@ export interface DoryProps {
   id?: string
   name?: string
   locked?: boolean
+  canvasTextWarp?: {warpStyle: string; bend: number; hDistort: number; vDistort: number; vertical: boolean}
   curveAmount?: number
   effects?: ObjectEffects
   maskShape?: MaskShape

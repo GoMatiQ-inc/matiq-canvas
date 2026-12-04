@@ -43,11 +43,34 @@ test('Bent divided glyph fills preserve shaped coverage and complementary alpha'
  const font=path.join(root,'caret.ttf');await fs.copyFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf'),font);await engine.request('canvas.registerFont',{path:font,alias:'CaretFixture'});
  await engine.request('doc.new',{width:180,height:120,mode:'rgb',depth:32,background:'transparent'});const execute=(command,params={})=>engine.request('engine.execute',{command,params});
  for(const sample of [{text:'fi',direction:'ltr'},{text:'لا',direction:'rtl',fauxBold:true}]){const type=await execute('type.create',{...sample,font:'CaretFixture',size:68,x:0,y:0,color:[1,1,1,1]});const transform=[1,0,0,1,20,82];
- for(const style of ['arc','arcLower','arcUpper','arch','bulge','shellLower','shellUpper','flag','wave','fish','rise','fisheye','inflate','squeeze','twist'])for(const bend of [-35,35]){await execute('type.warpText',{layer:type.layer,style,bend});
+ for(const style of ['arc','arcLower','arcUpper','arch','bulge','shellLower','shellUpper','flag','wave','fish','rise','fisheye','inflate','squeeze','twist'])for(const bend of [-100,-35,35,100]){await execute('type.warpText',{layer:type.layer,style,bend});
  const result=await engine.request('canvas.designGlyphFills',{layer:type.layer,matrix:transform,ranges:[{start:0,end:1},{start:1,end:2}]});assert(result.deformed?.length>=2,'Divide one original bent ligature instead of reshaping its characters.');assert(result.reference);
  const render=async ids=>{const keep=new Set(ids);for(const row of (await engine.request('doc.inspect')).layers)await execute('layer.setProps',{layer:row.id,visible:keep.has(row.id)});return decode(Buffer.from((await engine.request('canvas.render',{maxSide:4096})).base64,'base64')).data;};
  const whole=await render([result.reference]),parts=[];for(const part of result.deformed){const coverage=(await execute('layer.duplicate',{layer:part.layer,inPlace:true})).layer;await execute('layer.setProps',{layer:part.layer,visible:true});await engine.request('canvas.designGradient',{layer:part.layer,gradient:{kind:'linear',matrix:[1,0,0,1,0,0],coords:[0,0,1,0],stops:[[0,...(part.range?[0,1,0,.6]:[1,0,0,.6])]]}});parts.push({layer:part.layer,coverage});}
  const merged=await engine.request('canvas.mergeGlyphPaints',{reference:result.reference,parts}),actual=await render([merged.layer]);let changed=0;
- for(let i=3;i<whole.length;i+=4){assert(Math.abs(actual[i]-whole[i]*.6)<=1,'Retain shared bent contour coverage '+style+' '+bend+' at '+Math.floor(i/4)+' actual '+actual[i]+' expected '+whole[i]*.6);if(whole[i])changed++;}assert(changed>100);
+ for(let i=3;i<whole.length;i+=4){assert(Math.abs(actual[i]-whole[i]*.6)<=1,'Retain shared bent contour coverage '+style+' '+bend+' at '+Math.floor(i/4)+' actual '+actual[i]+' expected '+whole[i]*.6);if(whole[i])changed++;}if(Math.abs(bend)<100)assert(changed>100);
  }}
+}));
+test('Bent divided strokes expand whole contours before caret cuts and preserve dashes without false caps',{timeout:90000},()=>fixture(async({engine,root})=>{
+ const font=path.join(root,'stroke-caret.ttf');await fs.copyFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf'),font);await engine.request('canvas.registerFont',{path:font,alias:'StrokeCaretFixture'});
+ const execute=(command,params={})=>engine.request('engine.execute',{command,params}),transform=[1.1,.1,-.15,.9,25,88];
+ const render=async ids=>{const keep=new Set(ids);for(const row of (await engine.request('doc.inspect')).layers)await execute('layer.setProps',{layer:row.id,visible:keep.has(row.id)});return decode(Buffer.from((await engine.request('canvas.render',{maxSide:4096})).base64,'base64')).data;};
+ for(const sample of [{text:'fi',direction:'ltr'},{text:'لا',direction:'rtl'}]){
+  for(const uniform of [false,true])for(const style of ['arc','arcLower','arcUpper','arch','bulge','shellLower','shellUpper','flag','wave','fish','rise','fisheye','inflate','squeeze','twist'])for(const bend of [-100,-35,35,100]){
+   const document=await engine.request('doc.new',{width:180,height:130,mode:'rgb',depth:32,background:'transparent'}),type=await execute('type.create',{...sample,font:'StrokeCaretFixture',size:55,x:0,y:0,color:[1,1,1,1]});
+   await execute('type.warpText',{layer:type.layer,style,bend});
+   const split=await engine.request('canvas.designGlyphStrokes',{layer:type.layer,matrix:transform,ranges:[{start:0,end:1},{start:1,end:2}]});assert(split.partitions.length);assert(split.deform);
+   const whole=await engine.request('canvas.designGlyphStrokes',{layer:type.layer,matrix:transform,ranges:[{start:0,end:2}]});assert(whole.deform);
+   const dashed=style==='flag'||style==='wave',stroke={width:dashed?5:3,color:[1,1,1,1],join:'round',cap:'round',dashes:dashed?[2,1]:[],dashOffset:dashed?-.5:0};
+   const expand=async(layer,band)=>{await execute('shape.edit',{layer,fill:null,stroke});await engine.request('canvas.designStroke',{layer,matrix:transform,uniform,deform:whole.deform,...(band?{band}:{})});await execute('layer.setProps',{layer,visible:true});};
+   await expand(whole.layers[0]);const reference=await render([whole.layers[0]]),parts=[];
+   for(const partition of split.partitions)for(const [index,part]of partition.parts.entries()){
+    const layer=index===partition.parts.length-1?partition.layer:(await execute('layer.duplicate',{layer:partition.layer,inPlace:true})).layer;await expand(layer,part.band);const coverage=(await execute('layer.duplicate',{layer,inPlace:true})).layer;
+    await engine.request('canvas.designGradient',{layer,gradient:{kind:'linear',matrix:[1,0,0,1,0,0],coords:[0,0,1,0],stops:[[0,...(part.range?[0,1,0,.6]:[1,0,0,.6])]]}});parts.push({layer,coverage});
+   }
+   const merged=await engine.request('canvas.mergeGlyphPaints',{stroke:true,parts}),actual=await render([merged.layer]);let ink=0,red=0,green=0;
+   for(let i=0;i<reference.length;i+=4){assert(Math.abs(actual[i+3]-reference[i+3]*.6)<=2,'Preserve full stroke alpha '+sample.text+' '+style+' '+bend+' uniform '+uniform+' pixel '+i/4+': '+actual[i+3]+' vs '+reference[i+3]*.6);if(actual[i+3]>30){ink++;if(actual[i]>actual[i+1])red++;if(actual[i+1]>actual[i])green++;}}
+   if(Math.abs(bend)<100)assert(ink>80&&red>10&&green>10,'Paint both logical caret regions.');assert.equal((await execute('type.info',{layer:type.layer})).text,sample.text);await engine.request('doc.close',{index:document.index??document.document});
+  }
+ }
 }));

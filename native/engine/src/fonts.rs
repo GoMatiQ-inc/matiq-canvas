@@ -69,7 +69,7 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
   let layers=layers.as_array().filter(|a|!a.is_empty()&&a.len()<=64).ok_or("Keep native flow coverage within sixty-four text layers.")?;
   for layer in layers{let id=photocraft_doc::LayerId(layer.as_u64().ok_or("Choose each native flow text layer explicitly.")?);let LayerContent::Text(part)=&active.doc.layer(id).ok_or("Restore every native flow text layer.")?.content else{return Err("Choose text layers for flow coverage.".into());};if part.text!=t.text{return Err("Keep the complete original text in every flow segment.".into());}flows.push(photocraft_text::render::layout_deform(&layout,part).ok_or("Attach every native flow segment to its path.")?);}
  }
- let warps:Vec<_>=if flows.is_empty(){vec![warp.as_ref()]}else{flows.iter().map(Some).collect()};let mut selected=layout.clone();selected.glyphs.clear();selected.glyph_ranges.clear();selected.decorations.clear();
+ let warps:Vec<_>=if flows.is_empty(){vec![warp.as_ref()]}else{flows.iter().map(Some).collect()};let stroke_deform=if !filled&&warps.iter().any(|w|w.is_some_and(|w|matches!(w.place_glyph(0.),photocraft_text::warp::Placement::Bend))){Some(json!({"warp":t.warp,"bounds":layout.bounds()}))}else{None};let mut selected=layout.clone();selected.glyphs.clear();selected.glyph_ranges.clear();selected.decorations.clear();
  let mut represented=layout.glyph_ranges.clone();represented.sort_by_key(|r|(r.start,r.end));let mut covered:Vec<std::ops::Range<usize>>=Vec::new();for r in represented{if let Some(previous)=covered.last_mut().filter(|p|p.end>=r.start){previous.end=previous.end.max(r.end);}else{covered.push(r);}}
  let directions:BTreeMap<usize,bool>=layout.clusters.iter().map(|c|(c.range.start,c.rtl)).collect();
  let tails:BTreeMap<usize,(usize,bool)>=layout.clusters.iter().filter(|c|c.advance>0.&&t.text.get(c.range.clone()).is_some_and(|s|!s.chars().all(char::is_whitespace))&&{let i=covered.partition_point(|r|r.start<=c.range.start);i==0||covered[i-1].end<=c.range.start}).map(|c|(c.range.start,(c.range.end,c.rtl))).collect();let heads:BTreeMap<usize,(usize,bool)>=tails.iter().map(|(&start,&(end,rtl))|(end,(start,rtl))).collect();
@@ -103,7 +103,12 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
    }}
    if parts.len()>64{return Err("Keep one shaped glyph within sixty-four paint regions.".into());}
    if let Some(bend)=warps.iter().flatten().find(|w|matches!(w.place_glyph(0.),photocraft_text::warp::Placement::Bend)){
-    if !filled{return Err("Non-rigid divided glyph strokes still need contour-region integration.".into());}
+    if !filled{
+     selected.glyphs=vec![*glyph];selected.glyph_ranges=vec![span.clone()];selected.decorations.clear();
+     let mut path=Path::new(Vec::new());append_outlines(glyph_outlines(&selected,&photocraft_geom::Affine::IDENTITY,None),&mut path,&mut budget)?;
+     if path.subpaths.is_empty(){return Err("Choose an outline font before dividing bent glyph strokes.".into());}
+     partitions.push((LayerContent::Shape(ShapeLayer{path,fill:None,..Default::default()}),json!({"parts":parts,"matrix":transform.m})));continue;
+    }
     selected.glyphs=vec![*glyph];selected.glyph_ranges=vec![span.clone()];selected.decorations.clear();for style in &mut selected.styles{style.color=photocraft_color::Color::WHITE;}
     let bounds=photocraft_text::render::ink_rect_warped(&selected,&transform,Some(bend));
     partition_pixels=partition_pixels.saturating_add((u64::from(bounds.width())*u64::from(bounds.height())).saturating_mul(parts.len() as u64));
@@ -130,7 +135,7 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
   }
   if filled{glyphs[first].push((*glyph,span));continue;}
   selected.glyphs.clear();selected.glyphs.push(*glyph);let path=&mut paths[group_for[first]];
-  let outlines:Vec<_>=warps.iter().flat_map(|w|glyph_outlines(&selected,&photocraft_geom::Affine::IDENTITY,*w)).collect();if outlines.is_empty()&&warp.is_none()&&photocraft_text::render::ink_bounds(&selected).is_some(){return Err("This font glyph has no vector outline for a native character stroke. Keep its editable text and use the preview renderer or choose an outline font.".into());}
+  let outlines:Vec<_>=warps.iter().flat_map(|w|glyph_outlines(&selected,&photocraft_geom::Affine::IDENTITY,if stroke_deform.is_some(){None}else{*w})).collect();if outlines.is_empty()&&warp.is_none()&&photocraft_text::render::ink_bounds(&selected).is_some(){return Err("This font glyph has no vector outline for a native character stroke. Keep its editable text and use the preview renderer or choose an outline font.".into());}
   append_outlines(outlines,path,&mut budget)?;
  }
  if filled{
@@ -160,7 +165,7 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
  let result=engine.session.edit("Prepare positioned styled glyph paths",move|doc,_|{
   let layers=paths.into_iter().map(|path|if path.subpaths.is_empty(){None}else{let layer=Layer::new("Styled glyph stroke",LayerContent::Shape(ShapeLayer{path,fill:None,..Default::default()}));let id=layer.id;doc.layers.push(layer);Some(id.0)}).collect::<Vec<_>>();
   let partitions=partitions.into_iter().map(|(content,mut meta)|{let layer=Layer::new("Divided glyph stroke source",content);meta["layer"]=json!(layer.id.0);doc.layers.push(layer);meta}).collect::<Vec<_>>();
-  Ok(json!({"layers":layers,"partitions":partitions}))
+  Ok(json!({"layers":layers,"partitions":partitions,"deform":stroke_deform}))
  }).map_err(|e|e.to_string())?;Ok(result)
 }
 

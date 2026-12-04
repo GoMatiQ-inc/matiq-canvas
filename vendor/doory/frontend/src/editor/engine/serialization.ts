@@ -31,6 +31,7 @@ export const EXTRA_PROPS: readonly string[] = [
   'canvasLayout',
   'canvasConstraints',
   'canvasPhoto',
+  'canvasTextWarp',
   'canvasComponent',
   /** User-editable layer name. */
   'name',

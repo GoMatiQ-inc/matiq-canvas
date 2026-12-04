@@ -88,14 +88,32 @@ pub fn pattern(engine:&mut Headless,root:&std::path::Path,p:&Value)->Result<Valu
 
 pub fn stroke_outline(engine:&mut Headless,p:&Value)->Result<Value,String>{
  let id=LayerId(p["layer"].as_u64().ok_or("Choose the native glyph outline layer.")?);let values=numbers(&p["matrix"],6)?;let transform=photocraft_geom::Affine{m:values.try_into().map_err(|_|"Supply a finite text stroke transform.")?};let uniform=p["uniform"].as_bool().ok_or("Choose an explicit text stroke scaling mode.")?;
+ let deform=if let Some(value)=p.get("deform").filter(|v|!v.is_null()){
+  let warp:photocraft_doc::text::TextWarp=serde_json::from_value(value["warp"].clone()).map_err(|_|"Restore the native text deformation settings.")?;
+  let bounds=numbers(&value["bounds"],4)?;let bounds:[f32;4]=bounds.into_iter().map(|v|v as f32).collect::<Vec<_>>().try_into().map_err(|_|"Supply the original text deformation bounds.")?;
+  Some(photocraft_text::warp::Warp::new(&warp,bounds).ok_or("Choose an active bounded preset before deforming glyph strokes.")?)
+ }else{None};
+ let band=if let Some(value)=p.get("band").filter(|v|!v.is_null()){
+  if deform.is_none(){return Err("Attach logical caret cuts to their text deformation.".into());}
+  let raw=value.as_array().filter(|v|v.len()==2).ok_or("Supply two logical caret boundaries.")?;
+  let lo=raw[0].as_f64().filter(|v|v.is_finite()&&v.abs()<=1e9).ok_or("Keep caret boundaries finite and bounded.")?;let hi=raw[1].as_f64().filter(|v|v.is_finite()&&v.abs()<=1e9).ok_or("Keep caret boundaries finite and bounded.")?;
+  if lo>=hi{return Err("Order the logical caret boundaries from left to right.".into());}Some((photocraft_geom::Affine::IDENTITY,lo,hi))
+ }else{None};
  let doc=&engine.session.active().ok_or("Open the design before stroking text.")?.doc;
  let LayerContent::Shape(original)=&doc.layer(id).ok_or("Restore the native glyph outline layer.")?.content else{return Err("Choose a native glyph outline shape.".into());};
  let mut shape=original.clone();let stroke=shape.stroke.as_ref().ok_or("Set a native glyph stroke before expanding its outline.")?;
  photocraft_vector::flatten::validate_shape(&shape.path,Some(stroke)).map_err(str::to_string)?;
  let source=if uniform{shape.path.transform(&transform)}else{shape.path.clone()};let style=photocraft_vector::stroke_style(stroke);
- let polygons=photocraft_vector::stroke_polygons(&photocraft_vector::flatten_path(&source,photocraft_vector::DEFAULT_TOLERANCE),&style,photocraft_vector::DEFAULT_TOLERANCE);
+ let mut polygons=photocraft_vector::stroke_polygons(&photocraft_vector::flatten_path(&source,photocraft_vector::DEFAULT_TOLERANCE),&style,photocraft_vector::DEFAULT_TOLERANCE);
+ if uniform&&deform.is_some(){
+  let inverse=transform.inverse().ok_or("Keep warped text transforms invertible before preserving stroke width.")?;
+  let m=inverse.m;for polygon in &mut polygons{for point in polygon{*point=(m[0]*point.0+m[2]*point.1+m[4],m[1]*point.0+m[3]*point.1+m[5]);}}
+ }
+ if let Some(region)=&band{polygons=polygons.into_iter().map(|p|crate::glyph_paints::clip_polygon(p,region)).collect();}
  if polygons.iter().map(Vec::len).sum::<usize>()>200_000{return Err("Reduce text stroke complexity below 200000 outline points.".into());}
  shape.path=photocraft_doc::Path::new(polygons.into_iter().filter(|p|p.len()>2).enumerate().map(|(i,points)|photocraft_doc::vector::Subpath{closed:true,op:if i==0{photocraft_doc::PathOp::Combine}else{photocraft_doc::PathOp::Join},knots:points.into_iter().map(|p|photocraft_doc::vector::Knot::corner(p.0,p.1)).collect()}).collect());
- if !uniform{shape.path=shape.path.transform(&transform);}shape.fill=Some(stroke.paint.clone());shape.stroke=None;shape.live=None;
+ if let Some(warp)=deform{
+  shape.path=photocraft_vector::map::map_path(&shape.path,|p|{let (x,y)=warp.apply(p.x,p.y);let m=transform.m;photocraft_geom::Point::new(m[0]*x+m[2]*y+m[4],m[1]*x+m[3]*y+m[5])},0.002);
+ }else if !uniform{shape.path=shape.path.transform(&transform);}shape.fill=Some(stroke.paint.clone());shape.stroke=None;shape.live=None;
  photocraft_engine::vector_cmds::refresh_shape(doc,&mut shape);engine.session.edit("Compose native glyph stroke outline",move|doc,_|{doc.layer_mut(id).unwrap().content=LayerContent::Shape(shape);Ok(())}).map_err(|e|e.to_string())?;Ok(json!({"layer":id.0}))
 }
