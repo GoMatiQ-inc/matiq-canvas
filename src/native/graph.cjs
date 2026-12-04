@@ -65,7 +65,8 @@ function validateGraph(graph){
  }
  for(const stroke of [...(graph.strokes||[]),...(graph.pixelLayers||[]).flatMap(l=>l.strokes||[])])if((stroke.variant||stroke.tool)==='colorReplacement'&&depth===32)throw Error('Color replacement requires 8-bit or 16-bit processing. Choose it explicitly in Image → Image color and depth; the float source is retained.');
  for(const operation of graph.operations||[])if(operation.enabled!==false&&operation.label!=='Image color and depth'&&operation.label!=='Image size and resampling'){if(operation.label==='Layer styles')nativeStyle(operation);else if(operation.tool==='gradient'&&operation.label==='Gradient')nativeGradient(operation);else nativeFilter(operation);}
- if((graph.opacity??100)!==100||graph.blend&&graph.blend!=='normal')throw Error('Keep image-stack opacity at 100% and Normal for this native slice; the design object retains its own opacity and blend setting.');
+ if(graph.opacity!==undefined&&(typeof graph.opacity!=='number'||!Number.isFinite(graph.opacity)||graph.opacity<0||graph.opacity>100))throw Error('Use image opacity between 0 and 100.');
+ if(graph.blend&&graph.blend!=='normal')throw Error('Keep the Photo image-stack blend mode Normal; the design object retains its own blend setting.');
  for(const adjustment of graph.adjustments||[]){
   if(adjustment.enabled===false)continue;
   nativeAdjustment(adjustment);
@@ -400,6 +401,8 @@ class GraphRenderer{
    const channelPreview=channelView===undefined?undefined:{...await this.engine.request('canvas.alphaPreview',{channel:channelIndices.get(channelView)}),id:channelView};
    if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}
    const resize=outputResample(graph);if(resize)await this.resample(this.engine,resize);
+   // Isolate the complete image before attenuation; per-child opacity changes overlaps.
+   if((graph.opacity??100)!==100){await clearSelection();await execute('select.allLayers');await execute('layer.groupLayers',{name:'Photo opacity',mode:'normal',opacity:graph.opacity});}
    if(ephemeral){if(selectionStroke&&!regionSelection?.base64)throw Error('Select a nonempty region before applying this drag.');return {...await this.engine.request('canvas.render',{maxSide:4096}),layerBounds,layerMasks,vectorMasks,workPathTransforms,transformInputs,importedChannelInventory,importedSpotInventory,spotChannels,...(channelPreview?{channelPreview}:{}),...(regionSelection?{regionSelection}:{})};}
    const revision=randomUUID(),checkpoint=path.join(this.root,'projects',key,revision+'.pcraft');await fs.mkdir(path.dirname(checkpoint),{recursive:true,mode:0o700});
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'});if(saved.warnings?.length)throw Error('The native checkpoint reported warnings: '+saved.warnings.join('; '));
