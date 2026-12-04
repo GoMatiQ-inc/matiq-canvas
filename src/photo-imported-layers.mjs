@@ -67,11 +67,16 @@ export function reparentImportedLayer(image,id,parent){
  for(const start of [id,parent])for(let layer=layers.find(l=>l.id===start);layer;layer=layers.find(l=>l.id===layer.parent))if(layer.locked)throw Error('Unlock '+layer.name+' before moving layers between groups.');
  nativeJournal(image).push({kind:'reparent',layer:id,parent});delete image.nativeProject;return true;
 }
-export function retainedPixelParent(image,pixel){
- const seen=new Set();let owner=pixel;
- while(owner?.nativePlacement){if(seen.has(owner.id))throw Error('Restore acyclic refined layer placement before editing this image.');seen.add(owner.id);
-  const anchor=owner.nativePlacement.above;if(anchor.kind==='native'){const layer=retainedImportedLayers(image).find(l=>l.id===anchor.id);if(!layer)throw Error('Restore the refined layer source before resolving its parent.');return layer.parent??null;}
-  owner=image.pixelLayers?.find(l=>l.id===anchor.id);if(!owner)throw Error('Restore the refined pixel source before resolving its parent.');
+export function retainedPixelAnchor(image,pixel){
+ const seen=new Set([pixel?.id]);let anchor=pixel?.nativePlacement?.above;
+ while(anchor?.kind==='pixel'){
+  if(seen.has(anchor.id))throw Error('Restore acyclic refined layer placement before editing this image.');seen.add(anchor.id);
+  const owner=image.pixelLayers?.find(l=>l.id===anchor.id);if(!owner)throw Error('Restore the refined pixel source before resolving its placement.');
+  if(!owner.nativePlacement)return anchor;anchor=owner.nativePlacement.above;
  }
- return null;
+ return anchor??null;
+}
+export function retainedPixelParent(image,pixel){
+ const anchor=retainedPixelAnchor(image,pixel);if(!anchor||anchor.kind==='pixel')return null;
+ const layer=retainedImportedLayers(image).find(l=>l.id===anchor.id);if(!layer)throw Error('Restore the refined layer source before resolving its parent.');return layer.parent??null;
 }
