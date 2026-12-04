@@ -1,3 +1,4 @@
+const {quickMaskJourney}=require('../fixtures/quick-mask.cjs');
 const {outputProfilesJourney}=require('../fixtures/output-profiles.cjs');
 const {bmpImagesJourney}=require('../fixtures/bmp-images.cjs');
 const {outlineEffectsJourney}=require('../fixtures/outline-effects.cjs');
@@ -194,6 +195,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyBackgroundsReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': native backgrounds and pattern edits survive actual app restart.');
    await bmpImagesJourney(page,{folder:config.exports,navigation:shell});
    await outputProfilesJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell});
+   await quickMaskJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
    await outlineEffectsJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await textStrokeJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyTextStrokeReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': native glyph stroke settings survive actual app restart.');

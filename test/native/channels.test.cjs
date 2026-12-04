@@ -108,3 +108,20 @@ test('Background TIFF paths retain Quick Mask separately from saved alpha and sp
  }
  assert.deepEqual((await engine.request('session.list')).documents,[]);
 }));
+
+test('Imported Quick Mask stays independent of Photo pixel painting and smart filters',{timeout:20000},()=>fixture(async({root,engine,renderer,files,store})=>{
+ const execute=(command,params={})=>engine.request('engine.execute',{command,params}),plain=path.join(root,'plain.pcraft'),masked=path.join(root,'quick.pcraft');
+ await engine.request('doc.new',{width,height,mode:'rgb',depth:32,background:'white'});await execute('channel.new',{name:'Retained alpha',fill:'gray'});await execute('channel.target',{channel:'composite'});await engine.request('doc.save',{path:plain,format:'pcraft'});await execute('select.editInQuickMaskMode',{on:true});await execute('edit.fill',{target:'quickMask',contents:'gray',opacity:100,mode:'normal'});await execute('channel.target',{channel:'composite'});await engine.request('doc.save',{path:masked,format:'pcraft'});await engine.request('doc.close');const original=await fs.readFile(masked);
+ const results=[],buckets=[],selections=[],targeted=[];
+ for(const [name,file]of [['plain',plain],['masked',masked]]){
+  const imported=await files.import(file);if(imported.warnings.length)await files.accept(imported.nativeSource.id);
+  const graph={source:'data:image/png;base64,'+imported.preview.base64,nativeSource:imported.nativeSource,strokes:[{tool:'pencil',points:[{x:24,y:24}],size:12,color:'#ff0000',settings:{hardness:100}}],operations:[{label:'Gaussian blur',settings:{radius:2}}]},before=structuredClone(graph),result=await renderer.render({id:'quick-mask-edit-'+name,graph});assert.deepEqual(graph,before);results.push(result);
+  targeted.push(await renderer.render({id:'quick-mask-targeted-'+name,graph:{...graph,operations:[{label:'Gaussian blur',settings:{radius:2},target:{kind:'base'}}]}}));
+  const clean={source:graph.source,nativeSource:graph.nativeSource},bucket=await renderer.render({id:'quick-bucket-'+name,graph:clean,preview:true,fillSample:{point:{x:24,y:24},target:{kind:'base'},settings:{tolerance:0,antiAlias:false}}});assert.match(bucket.selectionSource,/^data:image\/png;base64,/);buckets.push(bucket.selectionSource);
+  const selected=await renderer.render({id:'quick-selection-'+name,graph:clean,preview:true,selectionSample:{kind:'quick',points:[{x:24,y:24}],settings:{size:8},target:{kind:'base'}}});assert.equal(selected.empty,false);selections.push(selected.base64);
+
+ }
+ assert.equal(results[1].base64,results[0].base64,'Quick Mask must not redirect a Photo pixel edit or smart filter.');assert.equal(targeted[1].base64,targeted[0].base64,'Targeted filters must edit the drawable layer.');assert.equal(buckets[1],buckets[0],'Bucket previews must not paint their mask into Quick Mask.');assert.equal(selections[1],selections[0],'Smart selection previews must not paint their coverage into Quick Mask.');
+ const record=await store.read('graphs',results[1].nativeProject.id),opened=await engine.request('doc.open',{path:record.checkpoint});try{const info=await engine.request('doc.inspect');assert.equal(info.quickMask,true);assert.deepEqual(info.channels.alpha.map(c=>c.name),['Retained alpha']);await execute('channel.target',{channel:'composite'});const sample=await coverage(engine,'quickMask');assert(Math.abs(sample(24,24)-128)<=1);}finally{await engine.request('doc.close',{index:opened.index});}
+ assert.deepEqual(await fs.readFile(masked),original);assert.deepEqual((await engine.request('session.list')).documents,[]);
+}));

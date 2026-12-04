@@ -765,3 +765,19 @@ remain deferred.
 
 Native-project clipping values retain precedence over stale Photoshop resource
 bytes; only PSD/TIFF containers use resource restoration.
+
+### Imported Quick Mask and Photo edit targets
+
+An imported Quick Mask stays retained independently of Photo's pixel operations.
+Native smart filters explicitly target pixels; bucket and smart-selection preview
+fills also specify pixels rather than inheriting the imported channel state.
+The previous inherited filter target edited Quick Mask instead of installing a
+Smart Object filter, then failed when setting filter blending options.
+
+Native regressions compare imports with and without Quick Mask through painting,
+global/targeted smart filters, bucket coverage and smart-selection previews. They
+also check retained mask coverage, saved alpha and unchanged source bytes.
+The shared renderer journey imports a real native file, adds blur through the
+actual controls, exports editable mask/alpha/filter state, applies to the design
+and reopens saved work. Both desktop journey definitions use it; final actual
+standalone/Solutions execution and release qualification remain deferred.

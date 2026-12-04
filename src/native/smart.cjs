@@ -27,6 +27,6 @@ function nativeFilter(operation){
   case 'RAW develop':id='cameraRaw';if(s.demosaic||s.lens)throw Error('RAW decoding options belong to the native import workflow; use the retained source with its verified decoder settings.');params={exposure:n('exposure',0,-5,5),temperature:n('temperature',0,-100,100),tint:n('tint',0,-100,100),highlights:n('highlights',0,-100,100),shadows:n('shadows',0,-100,100),whites:n('whites',0,-100,100),blacks:n('blacks',0,-100,100),noiseLuminance:n('denoise',0,0,100)};break;
   default:throw Error('The '+operation.label+' smart operation is not connected yet. Its exact settings remain retained.');
  }
- return {command:'filter.'+id,params,opacity:number(operation.opacity,100,0,100,'filter opacity')/100};
+ return {command:'filter.'+id,params:{...params,target:'pixels'},opacity:number(operation.opacity,100,0,100,'filter opacity')/100};
 }
 module.exports={nativeFilter};
