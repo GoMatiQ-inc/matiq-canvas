@@ -77,6 +77,8 @@ The renderer keeps the original editable text and path. Native checks compare se
 The Background TIFF path integration in native/engine/src/tiff_paths.rs calls the
 pinned PhotoCraft public document_to_psd_with, ImageSourceData, resource serializer
 and TIFF codec APIs. This preserves Background records and saved paths without an
-upstream IO fork or a new dependency. The existing PhotoCraft MIT OR Apache-2.0
+upstream IO fork or a new dependency. The helper follows the pinned TIFF writer's
+merged-transparency marker convention when saved alpha/spot samples are present.
+The existing PhotoCraft MIT OR Apache-2.0
 licenses and attribution apply to those libraries; Canvas-owned glue remains
 under the MatiQ No-Sale License.

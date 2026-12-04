@@ -739,12 +739,18 @@ RGB Background when needed, using the public pinned PSD-model/TIFF-block/codec
 APIs. It retains the layer name and locks instead of converting the Background to
 an unlocked layer. The existing export read-back check remains active.
 
-The helper is limited to RGB without saved extra channels or Quick Mask, 4096
+The helper supports RGB with saved alpha and spot channels, excluding Quick Mask,
+4096
 pixels per side, a 384 MiB input/512 MiB encoded output, and a 768 MiB decoder
 allocation budget. It reads/writes only through the existing authorized workspace
 and atomically replaces the owned temporary export. Invalid type, dimensions or
 depth and out-of-root files fail before replacement. Wider color/channel and
-large-document work remain unfinished.
+large-document work remain unfinished. Saved planes retain names, coverage, spot
+color and solidity at 8/16/32 bits. TIFF composite transparency is marked
+separately from saved alpha/spot samples, preventing an extra saved alpha channel
+on reopening. Focused native tests cover both transparency configurations; the
+shared renderer workflow exports a Background with a path and both saved plane
+types, applies it to the design and reopens the saved project.
 
 Output profile conversion first promotes the temporary document to 32-bit float,
 then restores the selected depth (or its actual initial depth for Keep current
