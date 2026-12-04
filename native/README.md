@@ -521,3 +521,14 @@ composition and saved reopening. These are functional integration checks;
 browser/native faux-style pixel equivalence and independent typography
 qualification remain. Divided-ligature paint boundaries remain explicitly guarded
 pending the shared shaped-coverage implementation.
+
+
+Local font imports now reject case-insensitive collisions with bundled or
+retained family names before loading a FontFace or saving library data. Native
+family matching also uses the same case-insensitive identity. Identical legacy
+duplicate records remain usable; conflicting family sources or multiple distinct
+files describing the same selected weight/style fail with an actionable unique-name
+repair message. Existing records are never renamed or deleted automatically.
+The renderer regression verifies rejected imports preserve the library count,
+loaded face count and active document. Metadata interpretation for multi-file
+family uploads and the remaining independent font-identity cases still need work.

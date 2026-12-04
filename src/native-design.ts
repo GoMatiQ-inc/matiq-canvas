@@ -1,4 +1,4 @@
-import {selectDesignFontVariant} from './design-font-variant.mjs';
+import {selectDesignFontFamily,selectDesignFontVariant} from './design-font-variant.mjs';
 import {designBlendNative} from './design-blends.mjs';
 import {designImageFilters} from './design-image-filters.mjs';
 import {designPaint,designDecorations,roundedRectPath,UnsupportedDesign} from './design-paint';
@@ -52,9 +52,9 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
  let embedded=0;
  const fontFor=async(o:any)=>{
   const name=primaryFamily(o.fontFamily),weight=fontWeight(o.fontWeight),style=o.fontStyle==='italic'?'italic':'normal';
-  const family=allFonts.find(f=>f.family===name);if(!family)unsupported('missing exact font '+o.fontFamily);
+  const family=selectDesignFontFamily(allFonts,name);if(!family)unsupported('missing exact font '+o.fontFamily);
   const variant=selectDesignFontVariant(family,weight,style);if(!variant)unsupported('missing retained font face for '+o.fontFamily);
-  const id=name+':'+variant.weight+':'+variant.style,selected={font:id,fauxBold:!family.is_variable&&weight>=600&&Number(variant.weight)<600,fauxItalic:style==='italic'&&variant.style!=='italic'};if(fontRows.has(id))return selected;
+  const id=family.family+':'+variant.weight+':'+variant.style,selected={font:id,fauxBold:!family.is_variable&&weight>=600&&Number(variant.weight)<600,fauxItalic:style==='italic'&&variant.style!=='italic'};if(fontRows.has(id))return selected;
   const bytes=await localBytes(variant.url,ctx.signal,true),entry={id,family:name,base64:await base64(bytes)};embedded+=entry.base64.length;fontRows.set(id,entry);return selected;
  };
  const visit=async(o:any)=>{
