@@ -56,7 +56,7 @@ async function activate(host,options={}){
  function serializePhoto(operation){const result=photoTail.then(operation);photoTail=result.then(()=>{},()=>{});return result;}
  async function photoAction(value){return serializePhoto(async()=>{
   switch(value.action){
-   case 'import-file':{if(nativeDirty)throw Error('Save the open native session before importing another image.');const chosen=await dialogs().showOpenDialog(host.window,{title:'Import PSD or RAW — '+hostName,properties:['openFile'],filters:[{name:'Local images and projects',extensions:['psd','psb','pcraft','ora','dng','cr2','cr3','nef','arw','raf','orf','rw2','tif','tiff','png','jpg','jpeg','webp']}]});if(chosen.canceled)return {canceled:true};return nativeFiles.import(chosen.filePaths[0]);}
+   case 'import-file':{if(nativeDirty)throw Error('Save the open native session before importing another image.');const chosen=await dialogs().showOpenDialog(host.window,{title:'Import PSD or RAW — '+hostName,properties:['openFile'],filters:[{name:'Local images and projects',extensions:['psd','psb','pcraft','ora','dng','cr2','cr3','nef','arw','raf','orf','rw2','tif','tiff','png','jpg','jpeg','webp','bmp']}]});if(chosen.canceled)return {canceled:true};return nativeFiles.import(chosen.filePaths[0]);}
    case 'redecode-raw':{if(nativeDirty)throw Error('Save the open native session before decoding RAW again.');return nativeFiles.redecode(value.id,value.demosaic);}
    case 'accept-import':return nativeFiles.accept(value.id);
    case 'export-graph':{if(nativeDirty)throw Error('Save the open native session before exporting this graph.');const result=await graphRenderer.render({id:value.id,graph:value.graph,channelView:value.channelView}),file=await nativeFiles.export(result.nativeProject,value.format),chosen=await dialogs().showSaveDialog(host.window,{title:'Export editable photo — '+hostName,defaultPath:file.name});if(chosen.canceled)return {canceled:true};await writeAtomicFile(chosen.filePath,file.bytes);return {saved:true,...result};}
@@ -83,13 +83,13 @@ async function activate(host,options={}){
    }
    case 'open':case 'place':{
     if(value.action==='open'&&nativeDirty)throw Error('Save the current photo before opening another.');
-    const chosen=await dialogs().showOpenDialog(host.window,{title:'Import local image — '+hostName,properties:['openFile'],filters:[{name:'Images and layered projects',extensions:['png','jpg','jpeg','webp','tif','tiff','psd','psb','pcraft','ora','svg','exr','dng','cr2','nef','arw']}]});
+    const chosen=await dialogs().showOpenDialog(host.window,{title:'Import local image — '+hostName,properties:['openFile'],filters:[{name:'Images and layered projects',extensions:['png','jpg','jpeg','webp','bmp','tif','tiff','psd','psb','pcraft','ora','svg','exr','dng','cr2','nef','arw']}]});
     if(chosen.canceled)return {canceled:true};const source=chosen.filePaths[0],stat=await fs.stat(source);if(!stat.isFile()||stat.size>1024**3)throw Error('Choose a regular local file up to one GiB. Larger-file memory handling requires qualification.');
     const destination=path.join(photoRoot,'imports',randomUUID()+path.extname(source).toLowerCase());await fs.mkdir(path.dirname(destination),{recursive:true,mode:0o700});await fs.copyFile(source,destination);
     nativeDirty=true;return photo.request(value.action==='open'?'doc.open':'doc.place',{path:destination});
    }
    case 'save':case 'export':{
-    const format=value.action==='save'?'pcraft':value.format;if(!['pcraft','psd','png','jpeg','webp','tiff','ora','exr'].includes(format))throw Error('Choose a supported native output format.');
+    const format=value.action==='save'?'pcraft':value.format;if(!['pcraft','psd','png','jpeg','webp','bmp','tiff','ora','exr'].includes(format))throw Error('Choose a supported native output format.');
     const extension=format==='jpeg'?'jpg':format,target=path.join(photoRoot,'saved','current.'+extension);await fs.mkdir(path.dirname(target),{recursive:true,mode:0o700});const result=await photo.request('doc.save',{path:target,format});
     if(result.warnings?.length)throw Error('Review the native save warnings before closing: '+result.warnings.join('; '));if(value.action==='save'){nativeDirty=false;return result;}
     const chosen=await dialogs().showSaveDialog(host.window,{title:'Export photo — '+hostName,defaultPath:'Untitled.'+extension,filters:[{name:format.toUpperCase(),extensions:[extension]}]});if(chosen.canceled)return {canceled:true};await fs.copyFile(target,chosen.filePath);return {saved:true};

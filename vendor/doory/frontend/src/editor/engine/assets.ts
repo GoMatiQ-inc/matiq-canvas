@@ -8,7 +8,7 @@ import type { DocObject, DoryDocument } from '@/types/document'
 import { paintDeclarations } from '@/lib/document'
 import { walkObjects } from './docOps'
 
-export const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/svg+xml'] as const
+export const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/bmp', 'image/gif', 'image/avif', 'image/svg+xml'] as const
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 export class UploadError extends Error {
@@ -21,7 +21,7 @@ export class UploadError extends Error {
 export function validateImageFile(file: File | Blob, maxBytes = MAX_UPLOAD_BYTES): void {
   const type = file.type
   if (!ACCEPTED_IMAGE_TYPES.includes(type as (typeof ACCEPTED_IMAGE_TYPES)[number])) {
-    throw new UploadError('That file type is not supported. Use PNG, JPG, WebP, GIF, AVIF or SVG.')
+    throw new UploadError('That file type is not supported. Use PNG, JPG, WebP, BMP, GIF, AVIF or SVG.')
   }
   if (file.size > maxBytes) {
     throw new UploadError(`That image is larger than ${Math.round(maxBytes / (1024 * 1024))} MB.`)

@@ -682,3 +682,15 @@ signs, nested clipping with child shadows, native PNG and preview-renderer JPEG,
 and saved reopening. It is connected to both actual desktop journey definitions;
 final actual-shell/platform and independent appearance qualification remains
 deferred. The existing native workers and dependencies are reused.
+
+
+### BMP design and Photo sources
+
+BMP sources use the existing native decoder without an intermediate conversion.
+The design and Photo file pickers, shared asset validator, image/background/pattern
+projection and graph validator accept image/bmp. Design edits keep the original
+local BMP asset behind the editable Photo graph and generated PNG preview.
+The shared journey covers file insertion, original-byte preservation, native
+Gaussian blur/apply, clipped patterns, tiled background, PNG parity and reopening.
+The native design check compares BMP with an independently generated equivalent
+PNG. This does not add AVIF decoding, animation flattening or new codec dependencies.

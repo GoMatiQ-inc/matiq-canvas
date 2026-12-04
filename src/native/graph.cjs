@@ -20,7 +20,7 @@ const {transformParams,composeAffine,relativeAffine}=require('../photo-transform
 const {photoLayers}=require('../photo-layer-order.mjs');
 function workingDepth(graph){const settings=(graph.operations||[]).filter(o=>o.enabled!==false&&o.label==='Image color and depth').at(-1)?.settings;if(!settings)return 32;if(settings.model!=='RGB'||settings.profile!=='sRGB'||settings.proof)throw Error('This native workflow supports RGB with sRGB and no soft proof. Preserve the other requested color settings for later qualification.');const depth={'8-bit':8,'16-bit':16,'32-bit float':32}[settings.depth];if(!depth)throw Error('Choose an explicit native image bit depth.');return depth;}
 function validateGraph(graph){
- if(!graph||typeof graph.source!=='string'||!/^data:image\/(png|jpeg|webp);base64,/.test(graph.source))throw Error('Choose an embedded PNG, JPEG or WebP image for the current native workflow.');
+ if(!graph||typeof graph.source!=='string'||!/^data:image\/(png|jpeg|webp|bmp);base64,/.test(graph.source))throw Error('Choose an embedded PNG, JPEG, WebP or BMP image for the current native workflow.');
  outputResample(graph); photoLayers(graph);const depth=workingDepth(graph);
  if(graph.paths!==undefined&&(!Array.isArray(graph.paths)||graph.paths.length>128))throw Error('Keep at most 128 retained work paths.');
  if(graph.nativePathsManaged!==undefined&&typeof graph.nativePathsManaged!=='boolean'||graph.nativePathsManaged&&!graph.nativeSource)throw Error('Manage imported saved paths only with their retained native source.');

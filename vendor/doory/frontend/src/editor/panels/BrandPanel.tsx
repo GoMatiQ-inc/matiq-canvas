@@ -216,7 +216,7 @@ function Kit({ brand }: { brand: Brand }) {
   }
 
   const addLogo = async (target: BrandKit): Promise<void> => {
-    const [file] = await pickFiles('image/png,image/jpeg,image/webp,image/svg+xml', false)
+    const [file] = await pickFiles('image/png,image/jpeg,image/webp,image/bmp,image/svg+xml', false)
     if (!file) return
     try {
       const ref = await editor.assets.upload(file, file.name)

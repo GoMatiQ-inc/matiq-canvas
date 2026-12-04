@@ -358,3 +358,10 @@ test('Divided patterned strokes retain clipping, source alpha and paint order',{
  const original=pixels(await service.render(randomUUID(),input));node.lines[0].runs=[{start:0,end:2,font:'exact',size:40,weight:400,color:'#00000000',stroke:{width:4,color:a}},{start:2,end:4,font:'exact',size:40,weight:400,color:'#00000000',stroke:{width:4,color:b}}];const mixed=pixels(await service.render(randomUUID(),input));assert(!Buffer.from(original).equals(Buffer.from(mixed)));for(let i=3;i<original.length;i+=4)assert(Math.abs(original[i]-mixed[i])<=2,'Apply patterned stroke alpha and clipping once.');
  node.fill='#0000ff';node.lines[0].runs.forEach(r=>r.color='#0000ff');node.strokeFirst=false;const front=pixels(await service.render(randomUUID(),input));node.strokeFirst=true;assert(!Buffer.from(front).equals(Buffer.from(pixels(await service.render(randomUUID(),input)))),'Preserve fill/stroke paint order.');
 }));
+
+test('BMP sources use the existing native decoder without rewriting the original bytes',{timeout:10000},()=>fixture(async({service})=>{
+ const {bmp}=require('../fixtures/bmp.cjs'),bytes=bmp(),source='data:image/bmp;base64,'+bytes.toString('base64'),input=scene([image({source})]),before=structuredClone(input),result=await service.render(randomUUID(),input);
+ assert.deepEqual(input,before);assert.deepEqual(point(result,2,4),[255,64,0,255]);assert.deepEqual(point(result,14,4),[0,64,255,255]);
+ const png=encode({width:24,height:16,channels:4,data:Uint8Array.from({length:24*16*4},(_,i)=>{const channel=i%4,x=Math.floor(i/4)%24;return channel===3?255:channel===1?64:channel===0?(x<12?255:0):(x<12?0:255);})});
+ const reference=await service.render(randomUUID(),scene([image({source:'data:image/png;base64,'+Buffer.from(png).toString('base64')})]));assert.deepEqual(decode(Buffer.from(result.base64,'base64')).data,decode(Buffer.from(reference.base64,'base64')).data);
+}));

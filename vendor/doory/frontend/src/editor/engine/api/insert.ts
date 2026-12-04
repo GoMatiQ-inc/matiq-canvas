@@ -276,13 +276,13 @@ export class InsertApi {
 
   /** Opens the system file picker and inserts the chosen images. */
   async pickAndInsertImages(): Promise<void> {
-    const files = await pickFiles('image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml', true)
+    const files = await pickFiles('image/png,image/jpeg,image/webp,image/bmp,image/gif,image/avif,image/svg+xml', true)
     await this.imageFiles(files)
   }
 
   /** Uploads without inserting (Uploads panel "Upload" button). */
   async pickAndUpload(): Promise<void> {
-    const files = await pickFiles('image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml', true)
+    const files = await pickFiles('image/png,image/jpeg,image/webp,image/bmp,image/gif,image/avif,image/svg+xml', true)
     const store = this.engine.store
     store.setState((s) => ({ uploading: s.uploading + files.length }))
     for (const file of files) {
@@ -376,7 +376,7 @@ export class InsertApi {
 
   /** Click on an unfilled placeholder: choose an image and drop it into the frame. */
   async fillPlaceholder(pageId: string, id: string): Promise<void> {
-    const files = await pickFiles('image/png,image/jpeg,image/webp,image/gif,image/avif', false)
+    const files = await pickFiles('image/png,image/jpeg,image/webp,image/bmp,image/gif,image/avif', false)
     const file = files[0]
     if (!file) return
     try {
@@ -485,7 +485,7 @@ export class InsertApi {
   }
 
   async pickAndReplaceImage(): Promise<void> {
-    const files = await pickFiles('image/png,image/jpeg,image/webp,image/gif,image/avif', false)
+    const files = await pickFiles('image/png,image/jpeg,image/webp,image/bmp,image/gif,image/avif', false)
     const file = files[0]
     if (!file) return
     try {
