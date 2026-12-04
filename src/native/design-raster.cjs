@@ -176,7 +176,7 @@ class DesignRaster{
       }
       return positioned;
      };
-     const params=node.warp?textWarpParams(node.warp):null,sharedWarp=params&&params.style!=='none'&&(params.bend||params.horizontalDistortion||params.verticalDistortion)&&node.lines.length>1;
+     const params=node.warp?textWarpParams(node.warp):null,activeWarp=params&&params.style!=='none'&&(params.bend||params.horizontalDistortion||params.verticalDistortion),sharedWarp=activeWarp&&node.lines.length>1;
      let prepared;
      if(sharedWarp){
       prepared=[];const bounds=[Infinity,Infinity,-Infinity,-Infinity];
@@ -194,7 +194,7 @@ class DesignRaster{
       const positioned=prepared?.[lineIndex]||await prepareLine(lineIndex,line);
       const flowLayers=flow?positioned.map(p=>p.created.layer):undefined;
       if(flow)for(const id of flowLayers)await execute('layer.setProps',{layer:id,visible:false});
-      for(const {created,transform,layout,segment,warpBounds}of positioned){
+      for(const {created,transform,layout,segment,warpBounds,offset}of positioned){
       if(!line.text){await execute('layer.setProps',{layer:created.layer,visible:false});continue;}
       if(!flow||segment===flow[0]){
       const strokeLayers=[],ranges=textStrokeRanges(node,line)??(flow||node.warp?(node.stroke?[{start:0,end:[...line.text].length,stroke:node.stroke}]:[]):null),strokes=ranges===null?(node.stroke?[{stroke:node.stroke}]:[]):ranges;
@@ -235,7 +235,7 @@ class DesignRaster{
       const visual=[...layout.clusters].sort((a,b)=>a.x-b.x),advances=new Map(visual.map((c,i)=>[c,line.justifyWidth?Math.max(c.advance,(visual[i+1]?.x??layout.lines[0].x1)-c.x):c.advance]));
       for(const box of (node.backgrounds||[]).filter(b=>!b.decoration&&(b.line??0)===lineIndex)){
        const advanced=node.curve||line.direction==='rtl'||line.justifyWidth,regions=advanced&&Number.isInteger(box.start)?layout.clusters.filter(c=>c.visible&&c.start<box.end&&c.end>box.start).map(c=>{const advance=advances.get(c),count=Math.max(1,c.end-c.start),a=Math.max(0,box.start-c.start)/count,b=Math.min(count,box.end-c.start)/count;return {x:node.curve?c.x+advance*(c.rtl?1-b:a):line.x+c.x-layout.lines[0].x0+advance*(c.rtl?1-b:a),y:node.curve?box.y-line.y:box.y,width:advance*(b-a),height:box.height,frame:node.curve?c.frame:null};}):[box];
-       for(const r of regions){if(r.width<=0)continue;const f=r.frame||[1,0,0,1,0,0],m=matrix,t=[m[0]*f[0]+m[2]*f[1],m[1]*f[0]+m[3]*f[1],m[0]*f[2]+m[2]*f[3],m[1]*f[2]+m[3]*f[3],m[0]*f[4]+m[2]*f[5]+m[4],m[1]*f[4]+m[3]*f[5]+m[5]];t[4]+=t[0]*(r.x+r.width/2)+t[2]*(r.y+r.height/2);t[5]+=t[1]*(r.x+r.width/2)+t[3]*(r.y+r.height/2);const bg=await execute('shape.create',{kind:'rect',rect:[-r.width/2,-r.height/2,r.width,r.height],fill:nativeColor(paint(box.fill),32)});await execute('shape.edit',{layer:bg.layer,transform:t});if(box.fill&&typeof box.fill==='object')await entry.engine.request('canvas.designGradient',{layer:bg.layer,gradient:box.fill});await execute('layer.moveTo',{layer:bg.layer,target:positioned[0].created.layer,position:'below'});backgroundLayers.push(bg.layer);}
+       for(const r of regions){if(r.width<=0)continue;const f=r.frame||[1,0,0,1,0,0],m=matrix,t=[m[0]*f[0]+m[2]*f[1],m[1]*f[0]+m[3]*f[1],m[0]*f[2]+m[2]*f[3],m[1]*f[2]+m[3]*f[3],m[0]*f[4]+m[2]*f[5]+m[4],m[1]*f[4]+m[3]*f[5]+m[5]];t[4]+=t[0]*(r.x+r.width/2)+t[2]*(r.y+r.height/2);t[5]+=t[1]*(r.x+r.width/2)+t[3]*(r.y+r.height/2);const bg=await execute('shape.create',{kind:'rect',rect:[-r.width/2,-r.height/2,r.width,r.height],fill:nativeColor(paint(box.fill),32)});if(activeWarp){const bounds=warpBounds||layout.bounds;if(!Array.isArray(bounds)||bounds.length!==4||!bounds.every(Number.isFinite))throw Error('Restore current native text bounds before deforming character backgrounds.');await execute('shape.edit',{layer:bg.layer,transform:[1,0,0,1,r.x+r.width/2-offset[0],r.y+r.height/2-offset[1]]});await execute('edit.transform.warp',{layer:bg.layer,rect:[Math.floor(bounds[0]),Math.floor(bounds[1]),Math.ceil(bounds[2]),Math.ceil(bounds[3])],warp:{style:params.style,bend:params.bend,hDistort:params.horizontalDistortion,vDistort:params.verticalDistortion,vertical:params.orientation==='vertical',bounds}});await execute('shape.edit',{layer:bg.layer,transform});}else await execute('shape.edit',{layer:bg.layer,transform:t});if(box.fill&&typeof box.fill==='object')await entry.engine.request('canvas.designGradient',{layer:bg.layer,gradient:box.fill});await execute('layer.moveTo',{layer:bg.layer,target:positioned[0].created.layer,position:'below'});backgroundLayers.push(bg.layer);}
       }
      }
      }
