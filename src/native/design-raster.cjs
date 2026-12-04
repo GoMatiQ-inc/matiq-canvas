@@ -36,6 +36,7 @@ function validateScene(scene){
   for(const fill of [node.fill,node.stroke?.color])validatePattern(fill);
   validateAppearance(node);
   number(node.opacity,1,0,1,'object opacity');if(!blends.includes(node.blend||'normal'))throw Error('Choose a connected native design blend mode.');
+  if(node.strokeFirst!==undefined&&typeof node.strokeFirst!=='boolean')throw Error('Choose an explicit native paint order.');
   if(node.kind==='image'){validateGraph(node.graph);continue;}
   if(node.fill!==null)nativeColor(paint(node.fill),32);
   if(node.stroke)validateStroke(node.stroke);
@@ -43,7 +44,6 @@ function validateScene(scene){
    if(!Array.isArray(node.path?.subpaths)||!node.path.subpaths.length||node.path.subpaths.length>1000)throw Error('Restore bounded native path subpaths.');
    let count=0;for(const sub of node.path.subpaths){if(typeof sub.closed!=='boolean'||!Array.isArray(sub.knots)||sub.knots.length<2)throw Error('Restore native path knots and closure.');count+=sub.knots.length;for(const knot of sub.knots)for(const key of ['anchor','in','out'])if(key==='anchor'||knot[key]!==undefined){if(!Array.isArray(knot[key])||knot[key].length!==2||knot[key].some(v=>!Number.isFinite(v)||Math.abs(v)>100000))throw Error('Restore finite native Bézier anchors and handles.');}}if(count>10000)throw Error('Export at most ten thousand native path knots.');
   }else if(node.kind==='text'){
-   if(node.strokeFirst!==undefined&&typeof node.strokeFirst!=='boolean')throw Error('Choose an explicit native text paint order.');
    if(!fonts.has(node.font)||!Array.isArray(node.lines)||node.lines.length>1000||node.lines.some(l=>typeof l.text!=='string'||l.text.length>100000||![l.x,l.y].every(Number.isFinite)))throw Error('Supply exact local fonts and bounded positioned text lines.');
    if(node.curve){validateScene({width:1,height:1,background:null,fonts:[],objects:[{kind:'path',matrix:[1,0,0,1,0,0],opacity:1,fill:null,path:node.curve.path}]});number(node.curve.start,0,-100000,100000,'type path offset');if(!['left','center','right'].includes(node.curve.align)||typeof node.curve.flip!=='boolean')throw Error('Choose an explicit native path alignment and side.');}
    for(const line of node.lines){if(line.direction!==undefined&&!['ltr','rtl','auto'].includes(line.direction))throw Error('Choose a native paragraph direction.');if(line.justifyWidth!==undefined)number(line.justifyWidth,undefined,.001,100000,'justified line width');}
@@ -77,7 +77,7 @@ function textFillRanges(node,line){
  for(const run of line.runs||[]){if(run.start<at)throw Error('Keep character fill runs ordered without overlap.');add(at,run.start,node.fill);add(run.start,run.end,Object.hasOwn(run,'fill')?run.fill:node.fill&&typeof node.fill==='object'?node.fill:run.color);at=run.end;}
  add(at,[...line.text].length,node.fill);if(ranges.length>1000)throw Error('Keep styled glyph fills within 1000 contiguous ranges per line.');return ranges;
 }
-function structure(scene){return JSON.stringify({...scene,objects:scene.objects.map(({matrix,opacity,blend,...node})=>({...node,...(node.fill&&typeof node.fill==='object'||node.stroke?.color&&typeof node.stroke.color==='object'||node.clips?.length||node.styles?.length||node.kind==='text'&&(node.underline||node.strikethrough||node.backgrounds?.some(b=>b.decoration)||node.stroke?.uniform||node.lines.some(l=>(l.runs||[]).some(r=>r.underline||r.strikethrough||Object.hasOwn(r,'fill')||r.stroke?.uniform||r.stroke?.color&&typeof r.stroke.color==='object')))?{matrix}:{} )})),groups:(scene.groups||[]).map(({opacity,blend,...group})=>group)});}
+function structure(scene){return JSON.stringify({...scene,objects:scene.objects.map(({matrix,opacity,blend,...node})=>({...node,...(node.fill&&typeof node.fill==='object'||node.stroke?.color&&typeof node.stroke.color==='object'||node.stroke?.uniform||node.clips?.length||node.styles?.length||node.kind==='text'&&(node.underline||node.strikethrough||node.backgrounds?.some(b=>b.decoration)||node.stroke?.uniform||node.lines.some(l=>(l.runs||[]).some(r=>r.underline||r.strikethrough||Object.hasOwn(r,'fill')||r.stroke?.uniform||r.stroke?.color&&typeof r.stroke.color==='object')))?{matrix}:{} )})),groups:(scene.groups||[]).map(({opacity,blend,...group})=>group)});}
 function poseDelta(next,old){
  const [a,b,c,d,e,f]=old,det=a*d-b*c;if(Math.abs(det)<1e-12)throw Error('Keep an invertible retained object transform.');
  const inverse=[d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det],m=next,n=inverse;
@@ -173,10 +173,10 @@ class DesignRaster{
     }
     const params={kind:node.kind==='rect'&&node.radius?'roundedRect':node.kind,fill:node.fill===null?null:nativeColor(paint(node.fill),32)};
     if(node.kind==='path')params.path=node.path;else{params.rect=[-node.width/2,-node.height/2,node.width,node.height];if(node.radius)params.radii=node.radius;}
-    if(node.stroke)params.stroke={width:node.stroke.width,color:nativeColor(paint(node.stroke.color),32),cap:node.stroke.cap||'butt',join:node.stroke.join||'miter',miterLimit:node.stroke.miterLimit||4};
-    const split=node.fill&&typeof node.fill==='object'||node.stroke?.color&&typeof node.stroke.color==='object';
-    const passes=split?[{...params,stroke:undefined},...(params.stroke?[{...params,fill:null}]:[])]:[params];
-    for(let pass=0;pass<passes.length;pass++){const created=await execute('shape.create',passes[pass]);await execute('shape.edit',{layer:created.layer,transform:matrix});const gradient=split?(pass?node.stroke.color:node.fill):null;if(gradient&&typeof gradient==='object')await entry.engine.request(gradient.kind==='pattern'?'canvas.designPattern':'canvas.designGradient',gradient.kind==='pattern'?{layer:created.layer,pattern:gradient,path:sources.get(patternKey(gradient))}:{layer:created.layer,gradient});await execute('layer.setProps',{layer:created.layer,...props});entry.layers.get(index).push(created.layer);}entry.layers.set(index,await decorate(execute,entry.layers.get(index),node));
+    if(node.stroke)params.stroke={width:node.stroke.width,color:nativeColor(paint(node.stroke.color),32),cap:node.stroke.cap||'butt',join:node.stroke.join||'miter',miterLimit:node.stroke.miterLimit||4,dashes:node.stroke.dashes||[],dashOffset:node.stroke.dashOffset||0};
+    const split=!!node.stroke||node.strokeFirst||node.fill&&typeof node.fill==='object'||node.stroke?.color&&typeof node.stroke.color==='object';
+    const passes=split?[...(node.fill===null?[]:[{...params,stroke:undefined}]),...(params.stroke?[{...params,fill:null}]:[])]:[params];if(split&&node.strokeFirst)passes.reverse();
+    for(const pass of passes){const created=await execute('shape.create',pass);if(pass.stroke)await entry.engine.request('canvas.designStroke',{layer:created.layer,matrix,uniform:!!node.stroke.uniform});else await execute('shape.edit',{layer:created.layer,transform:matrix});const gradient=split?(pass.stroke?node.stroke.color:node.fill):null;if(gradient&&typeof gradient==='object')await entry.engine.request(gradient.kind==='pattern'?'canvas.designPattern':'canvas.designGradient',gradient.kind==='pattern'?{layer:created.layer,pattern:gradient,path:sources.get(patternKey(gradient))}:{layer:created.layer,gradient});await execute('layer.setProps',{layer:created.layer,...props});entry.layers.get(index).push(created.layer);}entry.layers.set(index,await decorate(execute,entry.layers.get(index),node));
    }
    entry.groups=[];const forest=scene.objects.map((_,i)=>({start:i,end:i+1,layers:entry.layers.get(i)}));
    for(const group of scene.groups||[]){

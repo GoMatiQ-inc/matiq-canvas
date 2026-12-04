@@ -75,6 +75,13 @@ function ShapeMore({ stroke }: { stroke: boolean }) {
         {stroke ? (
           <Accordion title={t.toolbar.dash} testId="more-dash">
             <DashPicker value={dash} onChange={(d) => editor.style.setStroke({ dash: d })} />
+            <LimitedNumber label="Dash offset" value={Number(o.strokeDashOffset || 0)} limit={{ min: -10000, max: 10000, step: 1, decimals: 1 }} testId="ed-shape-dash-offset" onChange={(dashOffset) => editor.style.setStroke({ dashOffset }, 'shape-dash-offset')} />
+            <label className={ed.propLabel}>Paint order
+              <select aria-label="Shape stroke order" className={ed.select} value={String(o.paintFirst || 'fill')} onChange={(e) => editor.style.setStroke({ paintFirst: e.target.value as 'fill' | 'stroke' }, 'shape-stroke-order')}>
+                <option value="fill">Stroke over fill</option><option value="stroke">Fill over stroke</option>
+              </select>
+            </label>
+            <label><input type="checkbox" aria-label="Scale stroke with shape" checked={!o.strokeUniform} onChange={(e) => editor.style.setStroke({ uniform: !e.target.checked }, 'shape-stroke-scaling')} /> Scale stroke with shape</label>
           </Accordion>
         ) : null}
         {kind === 'polygon' ? (
@@ -110,20 +117,20 @@ export function ShapeSection() {
   const sel = useSelection()
   const o = sel.objects[0] ?? {}
   const fill = readFill(o.fill, 'transparent')
-  const strokeColor = typeof o.stroke === 'string' && Number(o.strokeWidth ?? 0) > 0 ? o.stroke : 'transparent'
+  const strokePaint = Number(o.strokeWidth ?? 0) > 0 ? readFill(o.stroke, 'transparent') : { type: 'solid' as const, color: 'transparent' }
   return (
     <>
       <Placeholder on={false} />
       <ColorTool label={t.toolbar.fill} value={fill} allowNone allowGradient testId="ed-fill" onChange={(f, key) => editor.style.setFill(f, key)} />
       <ColorTool
         label={t.toolbar.stroke}
-        value={{ type: 'solid', color: strokeColor }}
+        value={strokePaint}
+        allowGradient
         allowNone
         ring
         testId="ed-stroke"
         onChange={(f) => {
-          if (f.type !== 'solid') return
-          editor.style.setStroke(f.color === 'transparent' ? { color: null } : { color: f.color }, 'stroke-color')
+          editor.style.setStroke({ color: f.type === 'solid' && f.color === 'transparent' ? null : f }, 'stroke-color')
         }}
       />
       <ShapeMore stroke />

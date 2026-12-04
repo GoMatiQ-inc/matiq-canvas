@@ -44,9 +44,12 @@ export function safeLinkUrl(raw: string): string | null {
 export type DashStyle = 'solid' | 'dashed' | 'dotted'
 
 export interface StrokePatch {
-  color?: string | null
+  color?: string | FillSpec | null
   width?: number
   dash?: DashStyle
+  dashOffset?: number
+  uniform?: boolean
+  paintFirst?: 'fill' | 'stroke'
 }
 
 export function dashArray(style: DashStyle, width: number): number[] | null {
@@ -136,18 +139,20 @@ export class StyleApi {
 
   setStroke(input: StrokePatch, key = 'stroke'): void {
     const width = clampOrUndefined(input.width, 0, STROKE_WIDTH_MAX)
-    const patch: StrokePatch = { ...input, width }
-    if (input.width !== undefined && width === undefined) return
+    const dashOffset = clampOrUndefined(input.dashOffset, -10000, 10000)
+    const patch: StrokePatch = { ...input, width, dashOffset }
+    if (input.width !== undefined && width === undefined || input.dashOffset !== undefined && dashOffset === undefined) return
     this.each((o) => {
       const currentWidth = o.strokeWidth
       if (patch.color !== undefined) {
         if (patch.color === null) o.set({ stroke: null, strokeWidth: 0 })
         else {
-          this.engine.rememberColor(normalizeColor(patch.color))
-          o.set({ stroke: patch.color, strokeWidth: currentWidth > 0 ? currentWidth : Math.max(2, patch.width ?? 2) })
+          const spec: FillSpec = typeof patch.color === 'string' ? { type: 'solid', color: patch.color } : patch.color
+          if (spec.type === 'solid') this.engine.rememberColor(normalizeColor(spec.color))
+          o.set({ stroke: buildFill(spec), strokeWidth: currentWidth > 0 ? currentWidth : Math.max(2, patch.width ?? 2) })
         }
         if (isEditableSvgChild(o)) {
-          asDory(o).origStroke = patch.color === null ? undefined : normalizeColor(patch.color)
+          asDory(o).origStroke = typeof patch.color === 'string' ? normalizeColor(patch.color) : patch.color?.type === 'solid' ? normalizeColor(patch.color.color) : undefined
         }
       }
       if (patch.width !== undefined) {
@@ -157,7 +162,9 @@ export class StyleApi {
       if (patch.dash !== undefined) {
         o.set({ strokeDashArray: dashArray(patch.dash, o.strokeWidth || 2), strokeLineCap: patch.dash === 'dotted' ? 'round' : o.strokeLineCap })
       }
-      if (!(o instanceof IText)) o.set('strokeUniform', true)
+      if (patch.dashOffset !== undefined) o.set('strokeDashOffset', patch.dashOffset)
+      if (patch.uniform !== undefined) o.set('strokeUniform', patch.uniform)
+      if (patch.paintFirst !== undefined) o.set('paintFirst', patch.paintFirst)
     }, t.history.changeBorder, key)
   }
 
