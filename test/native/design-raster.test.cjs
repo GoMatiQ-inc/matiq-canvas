@@ -446,3 +446,31 @@ test('Retained shared paragraph warp stays identical to fresh export through ver
  const pixels=result=>decode(Buffer.from(result.base64,'base64')).data,same=(a,b)=>{const x=pixels(a),y=pixels(b);let changed=0;for(let i=0;i<x.length;i++)if(x[i]!==y[i])changed++;assert.equal(changed,0,'Match retained paragraph pixels to fresh native composition.');};
  await service.render(id,before,{retain:true});same(await service.render(id,after,{retain:true}),await service.render(randomUUID(),after));same(await service.render(id,after,{retain:true}),await service.render(randomUUID(),after));after.objects[0].opacity=.5;same(await service.render(id,after,{retain:true}),await service.render(randomUUID(),after));
 }));
+
+test('Retained text pointer queries use current source identity, shared bounds and pose without changing pixels',{timeout:20000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),node={kind:'text',textId:'pointer-text',font:'pointer-font',size:36,weight:400,italic:false,fill:'#102030',matrix:[1.1,.2,-.15,.9,140,120],warp:{warpStyle:'arc',bend:45},lines:[{text:'Canvas',x:0,y:0},{text:'More text',x:15,y:55}],hitIds:['pointer-text']},input={width:400,height:300,background:null,fonts:[{id:'pointer-font',family:'Pointer fixture',base64:font.toString('base64')}],objects:[node]},id=randomUUID();
+ let frame=await service.render(id,input,{retain:true});assert.deepEqual(frame.textTargets,['pointer-text']);
+ const check=async(index,line=0,shared=true)=>{
+  const entry=service.retained,row=entry.textRows.get('pointer-text').find(r=>r.line===line),matrix=node.matrix,origin=row.baseMatrix;
+  // This fixture changes translation only, so the independent reference has a direct delta.
+  const transform=[...row.transform];transform[4]+=matrix[4]-origin[4];transform[5]+=matrix[5]-origin[5];
+  if(shared)assert(row.warpBounds,'Retain paragraph-wide deformation bounds for every hidden source line.');
+  const c=await entry.engine.request('engine.execute',{command:'type.caret',params:{layer:row.layer,index,matrix:transform,warpBounds:row.warpBounds}}),point=c.path[Math.floor(c.path.length/2)];
+  const hit=await service.hitText({id,token:frame.textToken,target:'pointer-text',x:point[0],y:point[1]});assert.equal(hit.index,index);assert.equal(hit.line,line);assert(hit.distanceSquared<1e-8);assert.equal(hit.token,frame.textToken);
+ };
+ await check(2);await check(3,1);const old=frame.textToken;node.matrix[4]+=20;frame=await service.render(id,input,{retain:true});assert.notEqual(frame.textToken,old);await check(2);
+ await assert.rejects(service.hitText({id,token:old,target:'pointer-text',x:0,y:0}),/current native text preview/);
+ await assert.rejects(service.hitText({id,token:frame.textToken,target:'missing',x:0,y:0}),/identity/);
+ assert.equal((await service.render(id,input,{retain:true})).base64,frame.base64,'Queries never change paint/history state.');
+ node.lines=[node.lines[0]];frame=await service.render(id,input,{retain:true});node.matrix[4]+=17;frame=await service.render(id,input,{retain:true});assert.equal(frame.retained.update,'pose');await check(2,0,false);
+ await service.closePreview(id);await assert.rejects(service.hitText({id,token:frame.textToken,target:'pointer-text',x:0,y:0}),/current native text preview/);
+}));
+
+test('Canceled retained pointer queries rebuild their native source before accepting another click',{timeout:15000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),input={width:200,height:140,background:null,fonts:[{id:'cancel-pointer',family:'Cancel pointer fixture',base64:font.toString('base64')}],objects:[{kind:'text',textId:'cancel-text',font:'cancel-pointer',size:36,weight:400,italic:false,fill:'#102030',matrix:[1,0,0,1,30,60],warp:{warpStyle:'arc',bend:45},lines:[{text:'Canvas',x:0,y:0}]}]},id=randomUUID(),first=await service.render(id,input,{retain:true}),entry=service.retained,original=entry.engine.request.bind(entry.engine);
+ let release,arrive;const gate=new Promise(resolve=>release=resolve),entered=new Promise(resolve=>arrive=resolve);
+ entry.engine.request=async(method,params)=>{if(method==='engine.execute'&&params.command==='type.hitTest'){arrive();await gate;}return original(method,params);};
+ const pending=service.hitText({id,token:first.textToken,target:'cancel-text',x:60,y:60});
+ try{await entered;await service.cancel(id);}finally{release();}
+ await assert.rejects(pending);const fresh=await service.render(id,input,{retain:true});assert.equal(fresh.retained.update,'build','A canceled native worker cannot supply a retained cache hit.');assert.notEqual(fresh.textToken,first.textToken);
+}));

@@ -2,7 +2,7 @@ const {nativeDesignBlendModes}=require('../design-blends.mjs');
 const {validateDesignFilters}=require('../design-image-filters.mjs');
 const {outputResample}=require('../photo-resample.mjs');
 const {nativeTextWarpParams:textWarpParams}=require('../design-text-warp.mjs');
-const fs=require('node:fs/promises'),path=require('node:path'),{createHash}=require('node:crypto');
+const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
 const {PhotoEngine}=require('./photo.cjs'),{writeAtomicFile}=require('./atomic-file.cjs'),{nativeColor}=require('./color.cjs'),{number}=require('./paint.cjs'),{validateGraph}=require('./graph.cjs');
 const paint=value=>value&&typeof value==='object'?'#ffffffff':value;
 const kinds=['rect','ellipse','path','text','image'],blends=nativeDesignBlendModes;
@@ -36,9 +36,11 @@ function validateScene(scene){
   if(!members.length||members[0].start!==group.start||members.at(-1).end!==group.end||forest.some(n=>n.start<group.end&&n.end>group.start&&!members.includes(n)))throw Error('Supply nested or disjoint native groups in child-before-parent order.');
   const depth=1+Math.max(...members.map(n=>n.depth));if(depth>32)throw Error('Keep native design group nesting within thirty-two levels.');const index=forest.indexOf(members[0]);forest.splice(index,members.length,{start:group.start,end:group.end,depth});
  }
+ const textIds=new Set();
  const fonts=new Set();for(const font of scene.fonts){if(!font||typeof font.id!=='string'||font.id.length>200||fonts.has(font.id)||typeof font.family!=='string'||!font.family.trim()||font.family.length>120||typeof font.base64!=='string'||font.base64.length>12*1024*1024)throw Error('Supply unique exact local font faces below eight MiB.');fonts.add(font.id);}
  for(const [nodeIndex,node] of [...masks,...scene.objects].entries()){
   if(!node||!kinds.includes(node.kind)||!Array.isArray(node.matrix)||node.matrix.length!==6||node.matrix.some(v=>!Number.isFinite(v)||Math.abs(v)>1e6)||Math.abs(node.matrix[0]*node.matrix[3]-node.matrix[1]*node.matrix[2])<1e-12)throw Error('Export finite native design geometry with an invertible transform.');
+  if(node.textId!==undefined){if(node.kind!=='text'||typeof node.textId!=='string'||!node.textId.length||node.textId.length>200||nodeIndex>=masks.length&&textIds.has(node.textId))throw Error('Supply a unique bounded native text identity.');if(nodeIndex>=masks.length)textIds.add(node.textId);}
   for(const fill of [node.fill,node.stroke?.color])validatePattern(fill);
   validateAppearance(node,Math.min(nodeIndex,masks.length));
   number(node.opacity,1,0,1,'object opacity');if(!blends.includes(node.blend||'normal'))throw Error('Choose a connected native design blend mode.');
@@ -99,10 +101,10 @@ function textFillRanges(node,line,force=false){
 }
 // Rebuild shared paragraph-warp coverage on matrix changes; resampling it changes glyph pixels.
 function structure(scene){return JSON.stringify({...scene,objects:scene.objects.map(({matrix,opacity,blend,...node})=>({...node,...(node.fill&&typeof node.fill==='object'||node.stroke?.color&&typeof node.stroke.color==='object'||node.stroke?.uniform||node.clips?.length||node.styles?.length||node.kind==='text'&&(node.warp&&node.lines.length>1||node.curve?.path.subpaths.length>1||node.underline||node.strikethrough||node.backgrounds?.some(b=>b.decoration)||node.stroke?.uniform||node.lines.some(l=>(l.runs||[]).some(r=>r.underline||r.strikethrough||Object.hasOwn(r,'fill')||Object.hasOwn(r,'stroke')||r.stroke?.uniform||r.stroke?.color&&typeof r.stroke.color==='object')))?{matrix}:{} )})),groups:(scene.groups||[]).map(({opacity,blend,...group})=>group)});}
+function multiplyMatrix(m,n){return [m[0]*n[0]+m[2]*n[1],m[1]*n[0]+m[3]*n[1],m[0]*n[2]+m[2]*n[3],m[1]*n[2]+m[3]*n[3],m[0]*n[4]+m[2]*n[5]+m[4],m[1]*n[4]+m[3]*n[5]+m[5]];}
 function poseDelta(next,old){
  const [a,b,c,d,e,f]=old,det=a*d-b*c;if(Math.abs(det)<1e-12)throw Error('Keep an invertible retained object transform.');
- const inverse=[d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det],m=next,n=inverse;
- return [m[0]*n[0]+m[2]*n[1],m[1]*n[0]+m[3]*n[1],m[0]*n[2]+m[2]*n[3],m[1]*n[2]+m[3]*n[3],m[0]*n[4]+m[2]*n[5]+m[4],m[1]*n[4]+m[3]*n[5]+m[5]];
+ return multiplyMatrix(next,[d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det]);
 }
 class DesignRaster{
  constructor({binary,root,renderer,store}){this.binary=binary;this.root=root;this.renderer=renderer;this.photoRoot=renderer.root;this.photoEngine=renderer.engine;this.store=store;this.active=new Map();this.retained=null;}
@@ -115,6 +117,23 @@ class DesignRaster{
   try{await this.cleanup(entry);this.retained=null;return {closed:true};}catch(error){entry.releaseFailed=true;throw Error('Native preview cleanup needs recovery. Keep Canvas open and retry closing its preview: '+error.message);}
  }
  async dispose(){if(this.active.size)throw Error('Finish native design rendering before closing Canvas.');await this.closePreview();}
+ async hitText({id,token,target,x,y}){
+  number(x,NaN,-1e6,1e6,'native text pointer X');number(y,NaN,-1e6,1e6,'native text pointer Y');
+  const entry=this.retained;if(this.busy||!entry||entry.id!==id||entry.canceled||entry.result.textToken!==token)throw Error('Wait for the current native text preview before placing its cursor.');
+  const rows=entry.textRows.get(target);if(typeof target!=='string'||!rows?.length)throw Error('Choose a current native text identity before placing its cursor.');
+  this.active.set(entry.id,entry);entry.settled=false;
+  try{
+   let best;
+   for(const row of rows){
+    const node=entry.scene.objects[row.object],matrix=JSON.stringify(node.matrix)===JSON.stringify(row.baseMatrix)?row.transform:multiplyMatrix(poseDelta(node.matrix,row.baseMatrix),row.transform);
+    const hit=await entry.engine.request('engine.execute',{command:'type.hitTest',params:{layer:row.layer,x,y,matrix,...(row.warpBounds?{warpBounds:row.warpBounds}:{})}});
+    if(!Number.isInteger(hit.index)||!Number.isFinite(hit.distanceSquared)||hit.distanceSquared<0)throw Error('Restore native text cursor geometry before placing the cursor.');
+    if(!best||hit.distanceSquared<best.distanceSquared)best={index:hit.index,line:row.line,distanceSquared:hit.distanceSquared};
+   }
+   if(entry.canceled||this.retained!==entry||entry.result.textToken!==token)throw Error('The native text preview changed. Click the current text again.');
+   return {...best,token,target};
+  }finally{entry.settled=true;this.active.delete(entry.id);}
+ }
  async hitBounds(entry,scene){
   const targets=scene.objects.flatMap((node,i)=>node.kind==='text'&&node.hitIds?.length?[[i,node.hitIds]]:[]);if(!targets.length)return [];
   const states=new Map((await entry.engine.request('canvas.layerStates')).map(row=>[row.id,row.bounds])),found=new Map();
@@ -129,7 +148,7 @@ class DesignRaster{
     for(const layer of entry.layers.get(i)||[]){if(changed)await entry.engine.request('engine.execute',{command:'edit.transform',params:{layer,matrix:poseDelta(node.matrix,before.matrix)}});if(node.opacity!==before.opacity||node.blend!==before.blend)await entry.engine.request('engine.execute',{command:'layer.setProps',params:{layer,opacity:node.opacity??1,blend:node.blend||'normal'}});}
    }
    for(let i=0;i<(scene.groups||[]).length;i++){const node=scene.groups[i],before=entry.scene.groups[i];if(node.opacity!==before.opacity||node.blend!==before.blend)await entry.engine.request('engine.execute',{command:'layer.setProps',params:{layer:entry.groups[i],opacity:node.opacity??1,blend:node.blend||'normal'}});}
-   if(entry.canceled)throw Error('Native preview canceled.');const result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32',hitBounds:await this.hitBounds(entry,scene),retained:{update:'pose',document:entry.document}};if(entry.canceled)throw Error('Native preview canceled.');entry.scene=structuredClone(scene);entry.result=result;this.renderInfo=result.rendering;return result;
+   if(entry.canceled)throw Error('Native preview canceled.');const result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32',hitBounds:await this.hitBounds(entry,scene),textToken:randomUUID(),textTargets:[...entry.textRows.keys()],retained:{update:'pose',document:entry.document}};if(entry.canceled)throw Error('Native preview canceled.');entry.scene=structuredClone(scene);entry.result=result;this.renderInfo=result.rendering;return result;
   }catch(error){failure=error;throw error;}finally{entry.settled=true;this.active.delete(entry.id);if(failure){try{await this.closePreview(entry.id);}catch(error){throw new AggregateError([failure,error],'Native preview processing and cleanup failed. Keep the design open and retry cleanup.');}}}
  }
  async cancel(id){if(id===undefined){if(this.retained?.releaseFailed)await this.closePreview();for(const entry of this.active.values())if(entry.settled)await this.cleanup(entry);return {canceled:false};}const entry=this.active.get(id);if(!entry)return {canceled:false};entry.canceled=true;if(entry.settled){await this.cleanup(entry);return {canceled:true};}if(entry.engine.child){entry.engine.fail(Error('Design PNG export canceled.'));entry.engine.child.kill('SIGTERM');}return {canceled:true};}
@@ -137,13 +156,13 @@ class DesignRaster{
   if(typeof id!=='string'||!/^[0-9a-f-]{36}$/.test(id))throw Error('Start native design export with a new job ID.');if(this.busy)throw Error('Finish or cancel the current design PNG export.');
   validateScene(scene);if(Buffer.byteLength(JSON.stringify(scene))>64*1024*1024)throw Error('Export a native design page below 64 MiB of embedded sources.');
   if(retain&&this.retained){
-   const cached=this.retained;if(cached.id===id&&structure(cached.scene)===structure(scene)){
+   const cached=this.retained;if(cached.id===id&&!cached.canceled&&structure(cached.scene)===structure(scene)){
     if(JSON.stringify(cached.scene)===JSON.stringify(scene)&&cached.engine.renderMode===this.photoEngine.renderMode)return {...cached.result,retained:{update:'hit',document:cached.document}};
     return this.pose(cached,scene);
    }await this.closePreview();
   }else if(this.retained?.id===id)throw Error('Use a distinct job ID for exports and retained previews.');
   const root=path.join(this.root,id),entry={id,root,captured:[],canceled:false,settled:false,engine:new PhotoEngine({binary:this.binary,root,label:'design',renderMode:this.photoEngine.renderMode})};this.active.set(id,entry);
-  entry.layers=new Map();const captured=entry.captured,check=()=>{if(entry.canceled)throw Error('Design PNG export canceled. Your design remains open.');},execute=(command,params={})=>command.startsWith('canvas.')?entry.engine.request(command,params):entry.engine.request('engine.execute',{command,params});
+  entry.layers=new Map();entry.textRows=new Map();const captured=entry.captured,check=()=>{if(entry.canceled)throw Error('Design PNG export canceled. Your design remains open.');},execute=(command,params={})=>command.startsWith('canvas.')?entry.engine.request(command,params):entry.engine.request('engine.execute',{command,params});
   let result,failure;
   try{
    await fs.mkdir(root,{recursive:true,mode:0o700});
@@ -203,6 +222,7 @@ class DesignRaster{
       const flowLayers=flow?positioned.map(p=>p.created.layer):undefined;
       if(flow)for(const id of flowLayers)await execute('layer.setProps',{layer:id,visible:false});
       for(const {created,transform,layout,segment,warpBounds,offset}of positioned){
+      if(retain&&Number.isInteger(index)&&node.textId){const rows=entry.textRows.get(node.textId)||[];rows.push({object:index,line:lineIndex,layer:created.layer,transform:[...transform],baseMatrix:[...matrix],...(warpBounds?{warpBounds:[...warpBounds]}:{})});entry.textRows.set(node.textId,rows);}
       if(!line.text){await execute('layer.setProps',{layer:created.layer,visible:false});continue;}
       if(!flow||segment===flow[0]){
       const strokeLayers=[],ranges=textStrokeRanges(node,line)??(flow||node.warp?(node.stroke?[{start:0,end:[...line.text].length,stroke:node.stroke}]:[]):null),strokes=ranges===null?(node.stroke?[{stroke:node.stroke}]:[]):ranges;
@@ -265,7 +285,7 @@ class DesignRaster{
     const created=await execute('layer.groupLayers',{name:'Design group',mode:group.blend||'normal',opacity:(group.opacity??1)*100});const decorated=await decorate(execute,[created.layer],group,entry.layers);entry.groups.push(decorated[0]);const index=forest.indexOf(members[0]);forest.splice(index,members.length,{start:group.start,end:group.end,layers:decorated});
    }
    check();result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32'};this.renderInfo=result.rendering;check();if(result.width!==scene.width||result.height!==scene.height)throw Error('The native design export dimensions changed; keep the design and retry.');
-   if(retain){result.hitBounds=await this.hitBounds(entry,scene);entry.document=page.document;entry.scene=structuredClone(scene);entry.result=result={...result,retained:{update:'build',document:page.document}};}else await entry.engine.request('doc.close',{index:page.document});
+   if(retain){result.textToken=randomUUID();result.textTargets=[...entry.textRows.keys()];result.hitBounds=await this.hitBounds(entry,scene);entry.document=page.document;entry.scene=structuredClone(scene);entry.result=result={...result,retained:{update:'build',document:page.document}};}else await entry.engine.request('doc.close',{index:page.document});
   }catch(error){failure=entry.canceled?Error('Design PNG export canceled. Your design remains open.'):error;}
   if(retain&&!failure){this.active.delete(id);entry.settled=true;this.retained=entry;return result;}
   entry.settled=true;try{await this.cleanup(entry);}catch(error){throw new AggregateError([failure,error].filter(Boolean),'Design export cleanup needs recovery. Keep Canvas open and retry PNG export: '+error.message);}if(failure)throw failure;return result;

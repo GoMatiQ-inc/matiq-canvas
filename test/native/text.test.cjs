@@ -165,3 +165,15 @@ test('Native path-text hits retain a visible boundary at a negative path start',
  }
 
 }));
+
+test('Read-only native text geometry accepts the exact retained paint pose and paragraph warp bounds',{timeout:10000},()=>fixture(async({engine})=>{
+ const execute=(command,params={})=>engine.request('engine.execute',{command,params});
+ await engine.request('doc.new',{width:500,height:300,mode:'rgb',depth:32,background:'transparent'});
+ const {layer}=await execute('type.create',{text:'Canvas',font:'Inter',size:48,x:0,y:0});await execute('type.warpText',{layer,style:'arc',bend:45});
+ const before=await execute('type.caret',{layer,index:2}),matrix=[1.1,.2,-.15,.9,180,140],posed=await execute('type.caret',{layer,index:2,matrix});
+ before.path.forEach(([x,y],i)=>{const expected=[matrix[0]*x+matrix[2]*y+matrix[4],matrix[1]*x+matrix[3]*y+matrix[5]];expected.forEach((v,j)=>assert(Math.abs(v-posed.path[i][j])<1e-5,'Use retained paint pose without editing the native layer.'));});
+ const warpBounds=[-50,-100,400,150],shared=await execute('type.caret',{layer,index:2,matrix,warpBounds});assert.notDeepEqual(shared.path,posed.path,'Use shared paragraph bounds for native deformation.');
+ const point=shared.path[Math.floor(shared.path.length/2)],hit=await execute('type.hitTest',{layer,x:point[0],y:point[1],matrix,warpBounds});assert.equal(hit.index,2);assert(hit.distanceSquared<1e-10,'Return the winning document-space distance for retained line/flow comparisons.');
+ assert.deepEqual(await execute('type.caret',{layer,index:2}),before,'Never mutate document geometry during retained queries.');
+ for(const bad of [{matrix:[1,0,0,1,NaN,0]},{matrix:[1,2]},{warpBounds:[1,2,0,4]},{warpBounds:[0,0,Infinity,4]}])await assert.rejects(execute('type.caret',{layer,index:2,...bad}),/matrix|bounds/i);
+}));

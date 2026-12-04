@@ -67,20 +67,39 @@ struct Frame {
     deform: Option<photocraft_text::warp::Warp>,
 }
 
-fn frame(doc: &Document, id: LayerId, cmd: &str) -> Result<Frame> {
+fn frame(doc: &Document, id: LayerId, cmd: &str, params: Option<&Value>) -> Result<Frame> {
     let layer = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
     let LayerContent::Text(t) = &layer.content else {
         return Err(bad(cmd, format!("layer {} is {} {} layer, not a type layer", id.0, layer.content.article(), layer.content.kind_name())));
     };
     let text = t.text.clone();
-    let transform = t.transform;
+    let mut transform = t.transform;
+    if let Some(matrix) = params.and_then(|p| p.get("matrix")) {
+        let values = matrix.as_array().filter(|a| a.len() == 6).ok_or_else(|| bad(cmd, "supply six finite matrix values"))?;
+        for (i, value) in values.iter().enumerate() {
+            transform.m[i] = value.as_f64().filter(|v| v.is_finite() && v.abs() <= 1e6).ok_or_else(|| bad(cmd, "keep matrix values finite and within one million"))?;
+        }
+    }
     let ink = t.cache.as_ref().map(|c| c.content_bounds()).filter(|r| !r.is_empty());
     let dpi = doc.resolution_dpi;
     let layout = {
         let mut eng = photocraft_text::shared().lock().unwrap_or_else(|e| e.into_inner());
         eng.layout(t, dpi)
     };
-    let deform = photocraft_text::render::layout_deform(&layout, t);
+    let deform = if let Some(input) = params.and_then(|p| p.get("warpBounds")) {
+        let values = input.as_array().filter(|a| a.len() == 4).ok_or_else(|| bad(cmd, "supply four finite paragraph warp bounds"))?;
+        let mut bounds = [0f32; 4];
+        for (i, value) in values.iter().enumerate() {
+            bounds[i] = value.as_f64().filter(|v| v.is_finite() && v.abs() <= 1e6).ok_or_else(|| bad(cmd, "keep paragraph warp bounds finite and within one million"))? as f32;
+        }
+        if bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
+            return Err(bad(cmd, "keep paragraph warp bounds positive"));
+        }
+        let warp = t.warp.as_ref().filter(|_| !matches!(t.shape, photocraft_doc::text::TextShape::Path { .. })).ok_or_else(|| bad(cmd, "use paragraph warp bounds only with preset text"))?;
+        photocraft_text::warp::Warp::new(warp, bounds)
+    } else {
+        photocraft_text::render::layout_deform(&layout, t)
+    };
     Ok(Frame { id, text, transform, ink, layout, deform })
 }
 
@@ -122,7 +141,7 @@ impl Frame {
     }
 
     /// Compare shaped insertion boundaries in document space; folds need no inverse map.
-    fn deformed_hit(&self, x: f64, y: f64) -> Result<(usize, usize)> {
+    fn deformed_hit(&self, x: f64, y: f64) -> Result<(usize, usize, f64)> {
         let mut best = (f64::INFINITY, 0, 0);
         let mut consider = |byte: usize, line: usize, column: f32| -> Result<()> {
             let l = &self.layout.lines[line];
@@ -142,7 +161,7 @@ impl Frame {
         for (line, l) in self.layout.lines.iter().enumerate().filter(|(_, l)| l.range.is_empty()) {
             consider(l.range.start, line, l.x1)?;
         }
-        Ok((photocraft_text::char_index(&self.text, best.1), best.2))
+        Ok((photocraft_text::char_index(&self.text, best.1), best.2, best.0))
     }
 
     /// Same hit as the Type tool, without its zoom slop: the laid-out line boxes or the rendered ink.
@@ -163,7 +182,7 @@ fn topmost(doc: &Document, x: f64, y: f64) -> Option<Frame> {
         .collect();
     ids.reverse();
     ids.into_iter().find_map(|id| {
-        let f = frame(doc, id, "type.hitTest").ok()?;
+        let f = frame(doc, id, "type.hitTest", None).ok()?;
         f.contains(x, y).then_some(f)
     })
 }
@@ -189,21 +208,26 @@ fn hit_test(s: &Session, p: &Value) -> Result<Value> {
     const CMD: &str = "type.hitTest";
     let x = req_f64(p, "x", CMD)?;
     let y = req_f64(p, "y", CMD)?;
+    if (p.get("matrix").is_some() || p.get("warpBounds").is_some()) && p.get("layer").is_none_or(Value::is_null) {
+        return Err(bad(CMD, "choose a named layer for paint geometry overrides"));
+    }
     let doc = s.active().ok_or(EngineError::NoDocument)?.doc.clone();
     let frame = match p.get("layer") {
         Some(v) if !v.is_null() => {
             let id = v.as_u64().ok_or_else(|| bad(CMD, "`layer` must be a layer id"))?;
-            frame(&doc, LayerId(id), CMD)?
+            frame(&doc, LayerId(id), CMD, Some(p))?
         }
         _ => topmost(&doc, x, y).ok_or_else(|| bad(CMD, "no type layer under the point"))?,
     };
     let (tx, ty) = to_text(frame.transform, x, y);
-    let (index, line) = if frame.deform.is_some() {
+    let (index, line, distance_squared) = if frame.deform.is_some() {
         frame.deformed_hit(x, y)?
     } else {
-        photocraft_text::hit_char(&frame.layout, &frame.text, tx, ty)
+        let (index, line) = photocraft_text::hit_char(&frame.layout, &frame.text, tx, ty);
+        let path = frame.caret_path(frame.layout.caret_segment(photocraft_text::byte_index(&frame.text, index)), CMD)?;
+        (index, line, path_distance_squared(&path, [x, y]))
     };
-    Ok(json!({ "layer": frame.id.0, "index": index, "line": line, "inside": frame.contains(x, y) }))
+    Ok(json!({ "layer": frame.id.0, "index": index, "line": line, "inside": frame.contains(x, y), "distanceSquared": distance_squared }))
 }
 
 fn caret(s: &Session, p: &Value) -> Result<Value> {
@@ -211,7 +235,7 @@ fn caret(s: &Session, p: &Value) -> Result<Value> {
     let index = req_index(p, "index", CMD)?;
     let id = resolve_layer(s, p, CMD)?;
     let doc = s.active().ok_or(EngineError::NoDocument)?.doc.clone();
-    let frame = frame(&doc, id, CMD)?;
+    let frame = frame(&doc, id, CMD, Some(p))?;
     check_index(&frame.text, index, CMD)?;
     let byte = photocraft_text::byte_index(&frame.text, index);
     let seg = frame.layout.caret_segment(byte);
@@ -227,7 +251,7 @@ fn navigate(s: &Session, p: &Value) -> Result<Value> {
     let doc_x = opt_f64(p, "x", CMD)?;
     let id = resolve_layer(s, p, CMD)?;
     let doc = s.active().ok_or(EngineError::NoDocument)?.doc.clone();
-    let frame = frame(&doc, id, CMD)?;
+    let frame = frame(&doc, id, CMD, None)?;
     check_index(&frame.text, index, CMD)?;
     let next = match mov {
         "wordPrev" => photocraft_text::word_boundary(&frame.text, index, false),
@@ -255,7 +279,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Hit-Test Type",
             menu: &[],
             shortcut: None,
-            params: r##"{"layer":id?, "x":px, "y":px} → {"layer","index":char,"line","inside":bool}. No layer: the topmost visible type layer whose laid-out text or rendered pixels contain the point (same order as the Type tool); a miss is an error. With a layer, index is the nearest shaped caret, measured along its deformed document-space path when warped, even when inside is false"##,
+            params: r##"{"layer":id?, "x":px, "y":px, "matrix":[a,b,c,d,e,f]?, "warpBounds":[x0,y0,x1,y1]?} → {"layer","index":char,"line","inside":bool,"distanceSquared":px²}. Optional geometry overrides require a named layer. No layer: the topmost visible type layer whose laid-out text or rendered pixels contain the point (same order as the Type tool); a miss is an error. With a layer, index is the nearest shaped caret, measured along its deformed document-space path when warped, even when inside is false"##,
             enabled: has_doc,
             journal: false,
             run: |s, p| hit_test(s, p),
@@ -265,7 +289,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Type Caret",
             menu: &[],
             shortcut: None,
-            params: r##"{"layer":id?, "index":char (0..=length; empty text is 0)} → {"index","line","segment":[[x,y],[x,y]],"path":[[x,y],...]} caret endpoints and sampled curve in document pixels, including native text deformation, rotation and vertical type"##,
+            params: r##"{"layer":id?, "index":char (0..=length; empty text is 0), "matrix":[a,b,c,d,e,f]?, "warpBounds":[x0,y0,x1,y1]?} → {"index","line","segment":[[x,y],[x,y]],"path":[[x,y],...]} caret endpoints and sampled curve in document pixels, including native text deformation, rotation and vertical type"##,
             enabled: has_doc,
             journal: false,
             run: |s, p| caret(s, p),

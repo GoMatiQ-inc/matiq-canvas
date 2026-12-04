@@ -815,13 +815,15 @@ export class PageCanvas {
       // Fabric places the caret after this event, so defer placeholder selection.
       // Input may arrive first; never select newly typed or composing text.
       const textarea = t.hiddenTextarea
+      const pointerEntry = !!e.e
       let inputStarted = false
       const noteInput = () => { inputStarted = true }
       for (const event of ['input', 'compositionstart']) textarea?.addEventListener(event, noteInput, true)
       setTimeout(() => {
         for (const event of ['input', 'compositionstart']) textarea?.removeEventListener(event, noteInput, true)
         if (!t.isEditing || t.hiddenTextarea !== textarea) return
-        if (!inputStarted) t.selectAll()
+        // Pointer entry already chose an insertion point; programmatic entry selects the placeholder.
+        if (!inputStarted && !pointerEntry) t.selectAll()
         // Typing repaints the page on every key: on a crowded page the other objects are painted once into two layers.
         if (!(this.canvas as DocumentCanvas).nativeFrame) this.dragCache.ensure()
         t.renderCursorOrSelection()
