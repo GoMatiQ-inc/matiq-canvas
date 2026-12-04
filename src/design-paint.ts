@@ -18,7 +18,7 @@ export function roundedRectPath(width:number,height:number,rx:number,ry:number){
 export function designDecorations(o:any,scale:number,pathData:(o:any)=>any){
  const styles:any[]=[],clips:any[]=[];const shadow=o.shadow;
  if(shadow){const scaling=o.getObjectScaling(),sx=shadow.nonScaling?1:scaling.x,sy=shadow.nonScaling?1:scaling.y,dx=shadow.offsetX*sx*scale,dy=shadow.offsetY*sy*scale;styles.push({kind:'dropShadow',color:rgba(shadow.color),size:shadow.blur*(sx+sy)/2*scale,distance:Math.hypot(dx,dy),angle:Math.atan2(dy,-dx)*180/Math.PI});}
- const outline=o.effects?.outline;if(outline)styles.push({kind:'stroke',color:rgba(outline.color),size:outline.width*scale});
+ const outline=o.effects?.outline;if(outline&&!('fontFamily' in o))styles.push({kind:'stroke',color:rgba(outline.color),size:outline.width*scale});
  const visit=(clip:any,parent:any,depth=0)=>{if(depth>16)throw Error('Keep native clip nesting within sixteen levels.');const matrix=clip.absolutePositioned?clip.calcTransformMatrix():util.multiplyTransformMatrices(parent,clip.calcOwnMatrix());let path;
  if(clip.getObjects){const combined:any[]=[];for(const child of clip.getObjects()){combined.push(visit(child,matrix,depth+1));}const tree:any={children:combined,inverted:!!clip.inverted};if(clip.clipPath)tree.clip=visit(clip.clipPath,matrix,depth+1);return tree;}
  if(clip.type==='path'){path=pathData({...clip,fill:null});for(const sub of path.subpaths)sub.closed=true;}else if(clip.type==='rect')path=roundedRectPath(clip.width,clip.height,clip.rx??0,clip.ry??0);

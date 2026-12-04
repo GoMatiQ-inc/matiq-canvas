@@ -1,3 +1,4 @@
+const {outlineEffectsJourney}=require('../fixtures/outline-effects.cjs');
 const {textEntryJourney}=require('../fixtures/text-entry.cjs');
 const {fontStylesJourney}=require('../fixtures/font-styles.cjs');
 const {designBlendsJourney}=require('../fixtures/design-blends.cjs');
@@ -189,6 +190,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await patternControlsJourney(page,{folder:config.exports,navigation:shell});
    await backgroundsJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyBackgroundsReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': native backgrounds and pattern edits survive actual app restart.');
+   await outlineEffectsJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await textStrokeJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyTextStrokeReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': native glyph stroke settings survive actual app restart.');
    await textPathJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();

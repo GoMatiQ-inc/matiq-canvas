@@ -1,3 +1,4 @@
+import './group-clip-cache';
 import {attachNativeViewport,nativeViewportState} from './native-viewport';
 import {resizeDocument} from '@/editor/engine/magicResize';
 import {flowGroup,applyResizeConstraints,preserveOverrides} from './design-layout.mjs';

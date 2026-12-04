@@ -647,3 +647,31 @@ clipped geometry. Pixel/work bounds remain unchanged, and empty contributions
 are skipped before fractional-area evaluation. Non-rigid glyph deformation,
 fonts without usable vector outlines, independent cross-application appearance
 and final desktop/platform qualification remain explicit limits.
+
+
+### Text outline and effect ownership
+
+The design editor's outline/hollow preset now projects its existing actual glyph
+stroke, including transparent text, per-character overrides and curved placement.
+It no longer relies on a layer-style silhouette derived from fill alpha, which
+made hollow text disappear. Other design layer-style behavior is unchanged.
+
+Applying unrelated effects preserves manual glyph strokes and independently
+imported shadows/highlights. Removing a controlled preset clears its own native
+properties. Global manual stroke edits release the outline preset's metadata
+ownership while retaining other effects, so subsequent effect changes and saved
+reopening do not silently revert the edit. Character-range overrides continue
+to layer over their baseline.
+
+A narrow Fabric 7.2 compatibility wrapper keeps cache rendering for groups that
+have clip paths. Upstream otherwise disables a group cache when a child has an
+offset shadow, then calls the clip renderer without the cache context it requires.
+Unclipped groups retain upstream cache behavior; the wrapper does not suppress
+renderer errors or invent missing clip dimensions.
+
+The shared renderer journey checks direct/hollow stroke equality, actual effect
+switches, preset removal, independent-property retention, history, both curve
+signs, nested clipping with child shadows, native PNG and preview-renderer JPEG,
+and saved reopening. It is connected to both actual desktop journey definitions;
+final actual-shell/platform and independent appearance qualification remains
+deferred. The existing native workers and dependencies are reused.

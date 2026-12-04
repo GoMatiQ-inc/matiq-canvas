@@ -10,6 +10,7 @@ import { applyCase, toggleCase } from '../text/case'
 import { type TextDirection, alignmentForDirection, detectDirection } from '../text/direction'
 import { applyListStyle, detectListStyle } from '../text/lists'
 import { asDory } from './dory'
+import { releaseOutlinePreset } from './effects'
 import { applyCurve, refitCurve } from './curvedText'
 import { type FillSpec, buildFill } from './fills'
 
@@ -228,6 +229,8 @@ export function applyTextPatch(t: IText, patch: TextPatch, capturedRange?: { sta
       charPatch.strokeWidth = Math.max(1, Math.min(2000, Number(current) || 2))
     }
   }
+
+  if ((!range && ('stroke' in charPatch || 'strokeWidth' in charPatch)) || patch.paintFirst !== undefined || patch.strokeUniform !== undefined || patch.strokeDashOffset !== undefined) releaseOutlinePreset(t)
 
   if (Object.keys(charPatch).length > 0) {
     if (range) {

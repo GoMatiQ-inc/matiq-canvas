@@ -71,7 +71,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
   const matrix=o.calcTransformMatrix().map((v:number)=>v*scale),node:any={matrix,opacity:o.opacity??1,blend,...decorations};
   if(backgroundGroup)Object.assign(node,{opacity:1,blend:'normal',styles:[],clips:[]});
   let imageBorder:any,imageAppearance:any;
-  node.strokeFirst=o.paintFirst==='stroke';if(o.stroke&&o.strokeWidth&&!o.effects?.outline)node.stroke={width:o.strokeWidth,color:designPaint(o.stroke,o,scale,color),cap:o.strokeLineCap||'butt',join:o.strokeLineJoin||'miter',miterLimit:o.strokeMiterLimit||4};
+  node.strokeFirst=o.paintFirst==='stroke';if(o.stroke&&o.strokeWidth&&(!o.effects?.outline||'fontFamily' in o))node.stroke={width:o.strokeWidth,color:designPaint(o.stroke,o,scale,color),cap:o.strokeLineCap||'butt',join:o.strokeLineJoin||'miter',miterLimit:o.strokeMiterLimit||4};
   if(node.stroke){node.stroke.uniform=!!o.strokeUniform;node.stroke.dashes=o.strokeDashArray?.some((n:number)=>n!==0)?o.strokeDashArray.map((n:number)=>n/o.strokeWidth):[];node.stroke.dashOffset=(o.strokeDashOffset||0)/o.strokeWidth;if(node.stroke.uniform)node.stroke.width*=scale;}
 
   if(o.type==='image'){

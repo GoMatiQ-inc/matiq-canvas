@@ -15,7 +15,7 @@ import { serializeObject } from '../serialization'
 import { DoryLine } from '../objects/DoryLine'
 import { asDory } from '../objects/dory'
 import { SVG_EDIT_LIMITS, applyColorMap, elementColors, isSvgSource, parseSvgElement, shapeCount, svgEditProblem, type ElementColorMap } from '../objects/elements'
-import { applyEffects } from '../objects/effects'
+import { applyEffects, releaseOutlinePreset } from '../objects/effects'
 import { readField } from '../fields'
 import { type FillSpec, buildFill } from '../objects/fills'
 import { FILTER_PRESETS, applyImageFilters, normalizeSpecs, withSpec } from '../objects/filters'
@@ -144,6 +144,7 @@ export class StyleApi {
     const patch: StrokePatch = { ...input, width, dashOffset }
     if (input.width !== undefined && width === undefined || input.dashOffset !== undefined && dashOffset === undefined) return
     this.each((o) => {
+      if (o instanceof IText) releaseOutlinePreset(o)
       const currentWidth = o.strokeWidth
       if (patch.color !== undefined) {
         if (patch.color === null) o.set({ stroke: null, strokeWidth: 0 })
