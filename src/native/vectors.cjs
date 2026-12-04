@@ -1,3 +1,4 @@
+const {photoTextLayout}=require('../photo-text.mjs');
 const {nativeColor}=require('./color.cjs');
 const {number}=require('./paint.cjs');
 function vectorColor(value,fallback,depth,colors){value=value??fallback;if(value==='none')return null;if(typeof value!=='string'||!/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value))throw Error('Choose a hexadecimal vector fill or stroke color.');return colors(value,depth);}
@@ -12,8 +13,8 @@ function nativeVector(layer,{depth=32,colors=nativeColor}={}){
  if(layer.type==='text'){
   if(typeof layer.text!=='string'||layer.text.length>100000)throw Error('Keep native editable text below 100000 characters.');
   if(layer.typeMask)throw Error('Type masks need a qualified native selection path; keep the requested mask retained.');
-  const size=n('size',24,0.1,1296),baseline=[transform[4]-s*size,transform[5]+c*size];
-  return {text:true,font:layer.font||'Inter',size,params:{text:layer.text,name:layer.name||'Text',x:0,y:0,font:layer.font||'Inter',size,color:color(layer.color,'#243d2d'),leading:size*1.2,orientation:layer.vertical?'vertical':'horizontal'},transform:[c,s,-s,c,...baseline],opacity:n('opacity',100,0,100)/100,visible:layer.visible!==false,locked:!!layer.locked};
+  const size=n('size',24,0.1,1296),{layout,align,direction,lineHeight,tracking}=photoTextLayout(layer),leading=size*lineHeight,anchor=layout==='point'?(align==='center'?w/2:align==='right'?w:0):0,baseline=layout==='paragraph'?[transform[4],transform[5]]:[transform[4]+c*anchor-s*size,transform[5]+s*anchor+c*size];
+  return {text:true,font:layer.font||'Inter',size,leading,params:{text:layer.text,name:layer.name||'Text',x:0,y:0,font:layer.font||'Inter',size,color:color(layer.color,'#243d2d'),leading,tracking,align,direction,...(layout==='paragraph'?{box:[0,0,w,h]}:{}),orientation:layer.vertical?'vertical':'horizontal'},transform:[c,s,-s,c,...baseline],opacity:n('opacity',100,0,100)/100,visible:layer.visible!==false,locked:!!layer.locked};
  }
  if(layer.type==='path'){
   if(!Array.isArray(layer.points)||layer.points.length<2||layer.points.length>10000)throw Error('Use a vector path with 2–10000 finite points.');

@@ -1,6 +1,6 @@
 use super::build::engine_antialias;
 use super::{
-    Affine, AntiAlias, Caps, CharStyle, Color, ColorMode, D, Descriptor, E, FontBaseline, Kerning, Orientation, ParagraphRun, ParagraphStyle, Point, TextAlign,
+    Affine, AntiAlias, Caps, CharStyle, Color, ColorMode, D, Descriptor, E, FontBaseline, Kerning, Orientation, ParagraphRun, ParagraphStyle, Point, TextAlign, TextDirection,
     TextLayer, TextRun, TextShape, TextWarp, TySh, dnum, ed, engine_data, enum_value, guess_from_postscript, parse_tysh,
 };
 
@@ -628,6 +628,7 @@ pub(crate) fn para_style(base: &[Option<&E>], d: &E, k: f32) -> ParagraphStyle {
     let num = |key: &str| lookup(d, base, key).and_then(E::as_f64);
     let numk = |key: &str, k: f32| num(key).map(|v| v as f32 * k).filter(|v| v.is_finite());
     ParagraphStyle {
+        direction: match num("ParagraphDirection") { Some(0.0) => TextDirection::Ltr, Some(1.0) => TextDirection::Rtl, _ => TextDirection::Auto },
         align: match num("Justification").map(|v| v as i64) {
             Some(1) => TextAlign::Right,
             Some(2) => TextAlign::Center,

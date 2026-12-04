@@ -1,7 +1,7 @@
 use super::edit::{TEMPLATE_NODES, edited_object, fits, is_stub, names_one_frame, new_object, pad_frames, td_edited_object, with_modes};
 use super::import::{OPENTYPE_KEYS, TXT2_FEATURES, TXT2_STYLISTIC_SETS, kern_units, manual, object_frame, pair_runs, parse_txt2, postscript_for, real};
 use super::{
-    AntiAlias, Caps, CharStyle, Color, ColorMode, D, Descriptor, E, FontBaseline, Id, Kerning, Orientation, ParagraphStyle, TextAlign, TextLayer, TextShape,
+    AntiAlias, Caps, CharStyle, Color, ColorMode, D, Descriptor, E, FontBaseline, Id, Kerning, Orientation, ParagraphStyle, TextAlign, TextDirection, TextLayer, TextShape,
     TySh, UnicodeString, ed, engine_data, enum_value, enumv, parse_tysh, write_tysh,
 };
 
@@ -77,7 +77,7 @@ pub(crate) fn paragraph_properties(p: &ParagraphStyle, k: f32) -> E {
         TextAlign::JustifyCenter => 5,
         TextAlign::JustifyAll => 6,
     };
-    E::Dict(vec![
+    let mut properties = vec![
         ("Justification".into(), E::Int(j)),
         ("FirstLineIndent".into(), real(p.first_line_indent_pt / k)),
         ("StartIndent".into(), real(p.start_indent_pt / k)),
@@ -87,7 +87,11 @@ pub(crate) fn paragraph_properties(p: &ParagraphStyle, k: f32) -> E {
         ("AutoHyphenate".into(), E::Bool(p.hyphenate)),
         ("AutoLeading".into(), real(p.auto_leading)),
         ("LeadingType".into(), E::Int(0)),
-    ])
+    ];
+    if p.direction != TextDirection::Auto {
+        properties.push(("ParagraphDirection".into(), E::Int(if p.direction == TextDirection::Rtl { 1 } else { 0 })));
+    }
+    E::Dict(properties)
 }
 
 pub(super) fn utf16_len(s: &str) -> i64 {

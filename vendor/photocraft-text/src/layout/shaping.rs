@@ -339,6 +339,10 @@ impl<'a> Para<'a> {
         for (range, size) in &self.synthetic_small_caps {
             b.push(StyleProperty::FontSize(*size), range.clone());
         }
+        // The bidi marker sets paragraph direction without adding a tracking gap.
+        if !self.prefix.is_empty() {
+            b.push(StyleProperty::LetterSpacing(0.0), 0..self.prefix.len());
+        }
         // Korean breaks lines at spaces, between words, as Photoshop sets it; Unicode's
         // default rules break between any two Hangul syllables, mid-word (#5959).
         for range in hangul_runs(&self.ptext) {

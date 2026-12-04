@@ -12,7 +12,7 @@
 use photocraft_color::{Color, ColorMode};
 use photocraft_doc::TextLayer;
 use photocraft_doc::text::{
-    AntiAlias, Caps, CharStyle, FontBaseline, Kerning, Orientation, ParagraphRun, ParagraphStyle, TextAlign, TextRun, TextShape, TextWarp,
+    AntiAlias, Caps, CharStyle, FontBaseline, Kerning, Orientation, ParagraphRun, ParagraphStyle, TextAlign, TextDirection, TextRun, TextShape, TextWarp,
 };
 use photocraft_geom::{Affine, Point};
 use photocraft_psd::descriptor::{Descriptor, Id, UnicodeString, Value as D, VersionedDescriptor};
@@ -216,6 +216,31 @@ mod nonfinite_tests {
         assert_eq!(para_style(&[], &d, 1.0).start_indent_pt, 0.0);
         let d = parse(b"<< /FontSize 24.0 >>").unwrap();
         assert_eq!(char_style(&[], &d, &[], 1.0).size_pt, 24.0);
+    }
+
+    #[test]
+    fn paragraph_direction_round_trips_and_inherits() {
+        for (direction, code) in [(TextDirection::Auto, None), (TextDirection::Ltr, Some(0)), (TextDirection::Rtl, Some(1))] {
+            let properties = paragraph_properties(&ParagraphStyle { direction, ..Default::default() }, 1.0);
+            assert_eq!(properties.get("ParagraphDirection").and_then(E::as_i64), code);
+            assert_eq!(para_style(&[], &properties, 1.0).direction, direction);
+            let mut layer = TextLayer { text: "local text".into(), runs: vec![TextRun { len: 10, style: CharStyle::default() }], paragraphs: vec![ParagraphRun { len: 10, style: ParagraphStyle { direction, ..Default::default() } }], ..Default::default() };
+            let bytes = build_tysh(&layer, 72.0, None);
+            let restored = text_layer_from_tysh(&bytes, 72.0).unwrap();
+            assert_eq!(restored.paragraph_runs()[0].style.direction, direction);
+            layer = restored;
+            layer.paragraphs[0].style.direction = TextDirection::Auto;
+            let cleared = text_layer_from_tysh(&build_tysh(&layer, 72.0, None), 72.0).unwrap();
+            assert_eq!(cleared.paragraph_runs()[0].style.direction, TextDirection::Auto);
+        }
+        let sheet = parse(b"<< /ParagraphDirection 1 >>").unwrap();
+        let plain = parse(b"<< /Justification 6 >>").unwrap();
+        let explicit = parse(b"<< /ParagraphDirection 0 >>").unwrap();
+        assert_eq!(para_style(&[Some(&sheet)], &plain, 1.0).direction, TextDirection::Rtl);
+        assert_eq!(para_style(&[Some(&sheet)], &explicit, 1.0).direction, TextDirection::Ltr);
+        for bad in [b"<< /ParagraphDirection 2 >>".as_slice(), b"<< /ParagraphDirection 1.5 >>", b"<< /ParagraphDirection (rtl) >>"] {
+            assert_eq!(para_style(&[], &parse(bad).unwrap(), 1.0).direction, TextDirection::Auto);
+        }
     }
 
     /// #9470: `BaselineDirection` sets vertical type's roman text upright (1, what Photoshop's

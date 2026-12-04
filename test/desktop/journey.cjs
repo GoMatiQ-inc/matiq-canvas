@@ -1,3 +1,4 @@
+const {photoParagraphsJourney}=require('../fixtures/photo-paragraphs.cjs');
 const {clipGeometryJourney,circleArcsJourney}=require('../fixtures/clip-geometry.cjs');
 const {importedDuplicatesJourney}=require('../fixtures/imported-duplicates.cjs');
 const {layerBlendsJourney}=require('../fixtures/layer-blends.cjs');
@@ -194,6 +195,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await roundedCornersJourney(page,{folder:config.exports,navigation:shell});
    await clipGeometryJourney(page,{folder:config.exports,navigation:shell});
    await circleArcsJourney(page,{folder:config.exports,navigation:shell});
+   await photoParagraphsJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell});
    await pathFlowJourney(page,{folder:config.exports,navigation:shell});
    await shapeStrokeJourney(page,{folder:config.exports,navigation:shell});
    await designPathFillsJourney(page,{folder:config.exports,navigation:shell});

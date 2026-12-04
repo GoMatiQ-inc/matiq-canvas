@@ -376,6 +376,9 @@ fn alignment_point_and_box() {
     // Justified line: last glyph ends at the right edge (within a pixel).
     let last_glyph_x = l.glyphs.iter().filter(|g| (g.y - first.baseline).abs() < 1e-3).map(|g| g.x).fold(f32::MIN, f32::max);
     assert!(last_glyph_x > 110.0, "{last_glyph_x}");
+    for line in &l.lines[..l.lines.len() - 1] {
+        assert!((line.x1 - line.x0 - 120.0).abs() < 0.01, "measure the justified clusters: {line:?}");
+    }
     let right = with_para(
         TextLayer { shape: TextShape::Box { x: 0.0, y: 0.0, width: 200.0, height: 100.0 }, ..point("end", 12.0) },
         ParagraphStyle { align: TextAlign::Right, ..Default::default() },
@@ -3917,4 +3920,47 @@ fn vertical_path_decoration_clipping_and_warp() {
     let rect = crate::render::ink_rect_warped(&layout, &Affine::IDENTITY, Some(&warp));
     assert!(!rect.is_empty(), "clipped vertical decoration must draw");
     assert!(rect.y0 >= 19 && rect.y1 <= 61, "decoration bounds should be within clipped range: {rect:?}");
+}
+
+#[test]
+fn paragraph_direction_keeps_neutral_ltr_geometry() {
+    let mut e = TextEngine::new();
+    for tracking in [0.0, 20.0, 200.0] {
+        let layer = TextLayer {
+            shape: TextShape::Box { x: 0.0, y: 0.0, width: 144.0, height: 88.0 },
+            ..styled("123 - 45", CharStyle { font_family: "Inter".into(), size_pt: 14.0, tracking, ..Default::default() })
+        };
+        let auto = e.layout(&layer, 72.0);
+        let ltr = e.layout(&with_para(layer.clone(), ParagraphStyle { direction: TextDirection::Ltr, ..Default::default() }), 72.0);
+        let positions = |layout: &crate::TextLayout| layout.glyphs.iter().map(|g| (g.id, g.x, g.y)).collect::<Vec<_>>();
+        assert_eq!(positions(&auto), positions(&ltr), "An explicit LTR marker must not change visible glyph positions at tracking {tracking}.");
+        assert_eq!(auto.clusters.len(), ltr.clusters.len(), "Keep synthetic direction markers out of editable clusters.");
+    }
+}
+
+#[test]
+fn justified_last_line_respects_physical_alignment_in_both_directions() {
+    let mut e = TextEngine::new();
+    for direction in [TextDirection::Ltr, TextDirection::Rtl] {
+        for align in [TextAlign::JustifyLeft, TextAlign::JustifyCenter, TextAlign::JustifyRight, TextAlign::JustifyAll] {
+            let layer = with_para(
+                TextLayer { shape: TextShape::Box { x: 8.0, y: 0.0, width: 144.0, height: 88.0 }, ..point("12345", 14.0) },
+                ParagraphStyle { direction, align, ..Default::default() },
+            );
+            let layout = e.layout(&layer, 72.0);
+            let line = &layout.lines[0];
+            if align == TextAlign::JustifyAll {
+                assert!((line.x1 - line.x0 - 144.0).abs() < 0.01, "Justify all lines distributes even a single word: {line:?}");
+            } else {
+                assert!(line.x1 - line.x0 < 100.0, "An unstretched last line must retain its measured width: {line:?}");
+            }
+            let error = match align {
+                TextAlign::JustifyLeft | TextAlign::JustifyAll => line.x0 - 8.0,
+                TextAlign::JustifyCenter => (line.x0 + line.x1) / 2.0 - 80.0,
+                TextAlign::JustifyRight => line.x1 - 152.0,
+                _ => unreachable!(),
+            };
+            assert!(error.abs() < 0.01, "{direction:?} {align:?}: {line:?}");
+        }
+    }
 }

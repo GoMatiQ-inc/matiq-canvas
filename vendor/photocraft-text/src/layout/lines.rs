@@ -361,6 +361,7 @@ impl Para<'_> {
         let scaled_offset = offset * (self.break_scale - 1.0);
         base + if f.last {
             match self.ps.align {
+                TextAlign::JustifyLeft | TextAlign::JustifyAll => -offset,
                 TextAlign::JustifyCenter => slack * 0.5 - offset,
                 TextAlign::JustifyRight => slack - offset,
                 _ => scaled_offset,
@@ -411,8 +412,15 @@ impl Para<'_> {
     pub(super) fn place_line(&self, optical: &mut crate::optical::Cache, out: &mut TextLayout, line: &Line<'_>, f: &LineFrame) {
         let env = self.env;
         let m = *line.metrics();
-        let adv = m.advance - m.trailing_whitespace;
         let slots = collect_kern_slots(line, self);
+        // Parley justifies cluster advances without updating the line metrics.
+        // Scale growth is added during emission, so measure the shaped advances here.
+        let adv = match self.ps.align {
+            TextAlign::JustifyLeft | TextAlign::JustifyCenter | TextAlign::JustifyRight | TextAlign::JustifyAll => {
+                slots.iter().map(|s| s.advance - s.growth).sum::<f32>() - m.trailing_whitespace
+            }
+            _ => m.advance - m.trailing_whitespace,
+        };
         let mut kern_px = self.kerning(optical, &slots);
         let (trailing_tabs, trailing_growth) = self.apply_tab_stops(&slots, &mut kern_px, f.index);
         let line_kern: f32 = kern_px.iter().sum::<f32>() - trailing_tabs;
@@ -513,6 +521,12 @@ impl Para<'_> {
             let source_range = cursor.as_deref().and_then(|c| c.glyph_range.get(c.emitted)).cloned().unwrap_or_default();
             if let Some(c) = cursor.as_deref_mut() {
                 c.before_glyph(lc.kern_px, &mut state.extra);
+            }
+            // The synthetic bidi marker has no source glyph or editable range.
+            if !self.prefix.is_empty() && source_range.end <= self.prefix.len() {
+                state.extra += g.advance * (hs - 1.0);
+                pen += g.advance;
+                continue;
             }
             out.glyphs.push(PlacedGlyph {
                 face,
