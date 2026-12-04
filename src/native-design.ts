@@ -1,7 +1,7 @@
 import {selectDesignFontFamily,selectDesignFontVariant} from './design-font-variant.mjs';
 import {designBlendNative} from './design-blends.mjs';
 import {designImageFilters} from './design-image-filters.mjs';
-import {designPaint,designDecorations,roundedRectPath,UnsupportedDesign} from './design-paint';
+import {designPaint,designDecorations,roundedRectPath,circlePath,UnsupportedDesign} from './design-paint';
 import {buildBackground} from '@/editor/engine/objects/background';
 import {buildFill} from '@/editor/engine/objects/fills';
 import {outputResample} from './photo-resample.mjs';
@@ -97,6 +97,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
    node.fill=designPaint(o.fill,o,scale,color);
    if(node.fill===null&&!node.stroke&&!['text','i-text','textbox'].includes(o.type)){if(backgroundGroup)scene.groups.push({...backgroundGroup,end:scene.objects.length});return;}
    if(o.type==='rect'){if((o.rx??0)!==0||(o.ry??0)!==0)Object.assign(node,{kind:'path',path:roundedRectPath(o.width,o.height,o.rx??0,o.ry??0)});else Object.assign(node,{kind:'rect',width:o.width,height:o.height,radius:0});}
+   else if(o.type==='circle'){const path=circlePath(o.radius,o.startAngle,o.endAngle,o.counterClockwise);if(!path){if(backgroundGroup)scene.groups.push({...backgroundGroup,end:scene.objects.length});return;}Object.assign(node,{kind:'path',path});}
    else if(o.type==='ellipse')Object.assign(node,{kind:'ellipse',width:o.width,height:o.height});
    else if(o.type==='path')Object.assign(node,{kind:'path',path:pathData(o)});
    else if(['polygon','polyline','triangle','line'].includes(o.type)){
