@@ -1,13 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Rect,Point} from 'fabric';
+import {ActiveSelection,Rect,Point} from 'fabric';
 import {attachNativeControls} from '../src/native-controls.mjs';
 function fixture(extra={}){
- const events=[],canvas={viewportTransform:[1,0,0,1,0,0],uniformScaling:true,uniScaleKey:'shiftKey',getZoom:()=>1,getRetinaScaling:()=>1,fire(name,payload){events.push({name,payload});}};
+ const events=[],listeners=new Map(),canvas={active:null,getActiveObject(){return this.active;},on(name,fn){if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name).add(fn);return ()=>listeners.get(name).delete(fn);},viewportTransform:[1,0,0,1,0,0],uniformScaling:true,uniScaleKey:'shiftKey',getZoom:()=>1,getRetinaScaling:()=>1,fire(name,payload){events.push({name,payload});for(const fn of listeners.get(name)||[])fn(payload);}};
  const object=new Rect({width:20,height:30,strokeWidth:0,left:100,top:100,originX:'center',originY:'center',...extra});object.canvas=canvas;object.setCoords();
  const original={controls:object.controls,calcOCoords:object.calcOCoords,_renderControls:object._renderControls},manager=attachNativeControls(canvas);manager.set(new Map([[object,[80,40,180,160]]]));
  const action=(key,x,y,originX='left',originY='top')=>{const e={shiftKey:false},o=object,control=o.controls[key],coords=o.oCoords[key],transform={target:o,corner:key,originX,originY,scaleX:o.scaleX,scaleY:o.scaleY,ex:coords.x,ey:coords.y,theta:o.angle*Math.PI/180,width:o.width,height:o.height,original:{scaleX:o.scaleX,scaleY:o.scaleY,left:o.left,top:o.top}};return control.getActionHandler(e,o,control)(e,transform,x,y);};
- return {object,events,original,manager,action};
+ return {object,events,original,manager,action,canvas,listeners};
 }
 test('Native controls enclose visible bounds and scale around the opposite visible corner without changing logical dimensions',()=>{
  const f=fixture(),o=f.object;assert.equal(o.oCoords.br.x,180);assert.equal(o.oCoords.br.y,160);assert(f.action('br',190,172));assert(Math.abs(o.scaleX-1.1)<1e-6);assert(Math.abs(o.scaleY-1.1)<1e-6);assert.deepEqual([o.width,o.height],[20,30]);
@@ -29,4 +29,16 @@ test('Native controls delegate editing geometry and preserve later control repla
  const f=fixture(),o=f.object;o.isEditing=true;o.setCoords();assert.equal(o.oCoords.br.x,110);assert.equal(o.oCoords.br.y,115);o.isEditing=false;o.setCoords();assert.equal(o.oCoords.br.x,180);
  const replacement={};o.controls=replacement;f.manager.dispose();assert.equal(o.controls,replacement);
  const locked=fixture({lockRotation:true});assert.equal(locked.action('mtr',230,100,'center','center'),false);assert.equal(locked.object.angle,0);locked.manager.dispose();
+});
+
+test('Native multi-selection controls enclose selected glyph bounds and retain real selection scaling',()=>{
+ const f=fixture(),plain=new Rect({width:20,height:15,strokeWidth:0,left:20,top:130,originX:'center',originY:'center'}),active=new ActiveSelection([f.object,plain],{canvas:f.canvas}),original=active.controls;f.canvas.active=active;f.canvas.fire('selection:created',{selected:[f.object,plain]});
+ assert.equal(active.oCoords.br.x,180);assert.equal(active.oCoords.br.y,160);assert.equal(active.oCoords.tl.x,10);assert.equal(active.oCoords.tl.y,40);
+ const corner=active.controls.br,e={shiftKey:false},t={target:active,corner:'br',originX:'left',originY:'top',scaleX:active.scaleX,scaleY:active.scaleY,ex:180,ey:160,theta:0,original:{scaleX:1,scaleY:1}},old=active.calcTransformMatrix(),anchor=new Point(10,40).transform([1/old[0],0,0,1/old[3],-old[4]/old[0],-old[5]/old[3]]);
+ assert(corner.getActionHandler(e,active,corner)(e,t,197,172));assert(Math.abs(active.scaleX-1.1)<1e-6);const fixed=anchor.transform(active.calcTransformMatrix());assert(Math.abs(fixed.x-10)<1e-6&&Math.abs(fixed.y-40)<1e-6);assert.deepEqual([f.object.width,f.object.height],[20,30]);assert(f.events.some(e=>e.name==='object:scaling'&&e.payload.target===active));
+ f.canvas.active=null;f.canvas.fire('selection:cleared',{});assert.equal(active.controls,original);f.manager.dispose();assert([...f.listeners.values()].every(s=>s.size===0));
+});
+test('Native control selection observers leave unrelated selections and later listeners intact',()=>{
+ const f=fixture(),a=new Rect({width:10,height:10}),b=new Rect({width:10,height:10,left:30}),active=new ActiveSelection([a,b],{canvas:f.canvas}),original=active.controls;f.canvas.active=active;f.canvas.fire('selection:updated',{});assert.equal(active.controls,original);
+ let calls=0;const stop=f.canvas.on('selection:created',()=>calls++);f.manager.dispose();f.canvas.fire('selection:created',{});assert.equal(calls,1);stop();
 });

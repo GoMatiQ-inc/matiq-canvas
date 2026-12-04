@@ -86,7 +86,7 @@ export function bakeScale(obj: FabricObject): boolean {
 
 /** Bakes `obj` and re-anchors it so its centre does not move. */
 export function bakeInPlace(obj: FabricObject): boolean {
-  const center = obj.getCenterPoint()
+  const center = obj.getRelativeCenterPoint()
   const changed = bakeScale(obj)
   if (changed) {
     obj.setPositionByOrigin(center, 'center', 'center')

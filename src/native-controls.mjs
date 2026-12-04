@@ -1,8 +1,8 @@
-import {Rect,Point,util} from 'fabric';
+import {ActiveSelection,Rect,Point,util} from 'fabric';
 
 // Keep control-only geometry out of the document and reuse Fabric's anchored handlers.
 export function attachNativeControls(canvas){
- const bindings=new Map();
+ const bindings=new Map();let regions=new Map();
  const properties=['angle','scaleX','scaleY','skewX','skewY','flipX','flipY','originX','originY','padding','cornerSize','touchCornerSize','borderScaleFactor','hasControls','hasBorders','borderColor','borderDashArray','cornerColor','cornerStrokeColor','cornerDashArray','transparentCorners','cornerStyle','borderOpacityWhenMoving','isMoving','lockScalingX','lockScalingY','lockScalingFlip','lockSkewingX','lockSkewingY','lockRotation','centeredScaling','centeredRotation','minScaleLimit','snapAngle','snapThreshold'];
  function visual(object,bounds,controls,events=[]){
   const inverse=util.invertTransform(object.calcTransformMatrix()),corners=[[bounds[0],bounds[1]],[bounds[2],bounds[1]],[bounds[2],bounds[3]],[bounds[0],bounds[3]]].map(([x,y])=>new Point(x,y).transform(inverse));
@@ -18,11 +18,14 @@ export function attachNativeControls(canvas){
   for(const [object,b]of bindings){for(const key of ['calcOCoords','_renderControls','controls'])if(object[key]===b.installed[key]){if(b.own[key])object[key]=b.original[key];else delete object[key];}object.setCoords();}
   bindings.clear();
  }
- return {
-  clear:restore,
-  set(regions){
+ function sync(){
    restore();
-   for(const [object,bounds]of regions){
+   const targets=new Map(regions),active=canvas.getActiveObject?.();
+   if(active instanceof ActiveSelection){
+    const native=active.getObjects().flatMap(object=>regions.has(object)?[regions.get(object)]:[]);
+    if(native.length){const b=active.getBoundingRect();targets.set(active,[Math.min(b.left,...native.map(b=>b[0])),Math.min(b.top,...native.map(b=>b[1])),Math.max(b.left+b.width,...native.map(b=>b[2])),Math.max(b.top+b.height,...native.map(b=>b[3]))]);}
+   }
+   for(const [object,bounds]of targets){
     if(typeof object.calcOCoords!=='function'||typeof object._renderControls!=='function')continue;
     const original={calcOCoords:object.calcOCoords,_renderControls:object._renderControls,controls:object.controls},own=Object.fromEntries(Object.keys(original).map(key=>[key,Object.hasOwn(object,key)]));
     const usable=()=>!object.isEditing&&object.group===object.parent;
@@ -52,7 +55,12 @@ export function attachNativeControls(canvas){
     };
     Object.assign(object,installed);bindings.set(object,{original,own,installed});object.setCoords();
    }
-  },
-  dispose:restore
+   canvas.requestRenderAll?.();
+ }
+ const off=['selection:created','selection:updated','selection:cleared'].map(event=>canvas.on?.(event,sync)).filter(fn=>typeof fn==='function');
+ return {
+  clear(){regions.clear();restore();},
+  set(next){regions=new Map(next);sync();},
+  dispose(){for(const stop of off)stop();regions.clear();restore();}
  };
 }
