@@ -36,6 +36,7 @@ export function ToolButton({ label, shortcut, pressed, disabled, danger, feature
 }
 
 interface PopoverToolProps {
+  onOpen?: () => void
   label: string
   /** Icon or text shown on the trigger. */
   trigger: ReactNode
@@ -55,7 +56,7 @@ interface PopoverToolProps {
 }
 
 /** Toolbar button that opens a popover under it . */
-export function PopoverTool({ label, trigger, children, placement = 'bottom', width, pressed, disabled, shortcut, testId, flush, inline }: PopoverToolProps) {
+export function PopoverTool({ label, trigger, children, placement = 'bottom', width, pressed, disabled, shortcut, testId, flush, inline, onOpen }: PopoverToolProps) {
   const ref = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   /** Opened with Enter / Space: focus moves into the popover. A pointer click leaves focus where it was. */
@@ -74,6 +75,7 @@ export function PopoverTool({ label, trigger, children, placement = 'bottom', wi
           disabled={disabled}
           data-testid={testId}
           onClick={(e) => {
+            if (!open) onOpen?.()
             setKeyboard(e.detail === 0)
             setOpen((o) => !o)
           }}

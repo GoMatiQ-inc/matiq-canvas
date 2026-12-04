@@ -1,3 +1,4 @@
+import { PatternTool } from '../PatternTool'
 import { DashPicker } from './shapes'
 import { dashStyleOf } from '../../engine/api/style'
 import { PilcrowLeft, PilcrowRight } from 'lucide-react'
@@ -203,7 +204,8 @@ export function TextSection() {
       <FontTool family={family} stack={stack} sample={String(obj.text ?? '')} weight={weightToNumber(weight as string | number | undefined)} italic={italic} />
       <WeightTool family={family} weight={weightToNumber(weight as string | number | undefined)} italic={italic} entry={fontEntry} onDownloaded={setFontEntry} />
       <Stepper label={t.ctx.sizeInput} value={size} limit={FONT_SIZE} testId="ed-font-size" onChange={(n, key) => editor.style.text({ fontSize: n }, t.history.changeFontSize, key === 'step' ? 'size-step' : 'font-size')} />
-      <ColorTool label={t.toolbar.textColor} value={fill} allowGradient testId="ed-text-color" onChange={(f, key) => editor.style.text({ fill: f }, t.history.changeTextColor, key ?? 'text-color')} />
+      {(textValue(sel, 'fill') as any)?.type !== 'pattern' && <ColorTool label={t.toolbar.textColor} value={fill} allowGradient testId="ed-text-color" onChange={(f, key) => editor.style.text({ fill: f }, t.history.changeTextColor, key ?? 'text-color')} />}
+      <PatternTool target="fill" value={textValue(sel, 'fill')} disabled={sel.locked} />
 
       <ToolButton label={t.toolbar.bold} shortcut="Mod+B" pressed={isBold(weight)} testId="ed-bold" onClick={() => editor.style.text({ fontWeight: isBold(weight) ? 400 : 700 }, t.history.bold)}>
         {I.bold}
@@ -313,7 +315,8 @@ export function TextSection() {
       </PopoverTool> : null}
 
       <PopoverTool label="Glyph stroke" trigger={<span className={ed.toolText}>Stroke</span>} width={220} testId="ed-glyph-stroke">
-        <ColorTool label="Text stroke color" value={readFill(textValue(sel, 'stroke'), 'transparent')} allowNone allowGradient ring testId="ed-text-stroke-color" onChange={(stroke) => editor.style.text({ stroke, strokeWidth: stroke.type === 'solid' && stroke.color === 'transparent' ? 0 : Math.max(1, Number(textValue(sel, 'strokeWidth') || 2)) }, 'Change glyph stroke color', 'text-stroke-color')} />
+        {(textValue(sel, 'stroke') as any)?.type !== 'pattern' && <ColorTool label="Text stroke color" value={readFill(textValue(sel, 'stroke'), 'transparent')} allowNone allowGradient ring testId="ed-text-stroke-color" onChange={(stroke) => editor.style.text({ stroke, strokeWidth: stroke.type === 'solid' && stroke.color === 'transparent' ? 0 : Math.max(1, Number(textValue(sel, 'strokeWidth') || 2)) }, 'Change glyph stroke color', 'text-stroke-color')} />}
+        <PatternTool target="stroke" value={textValue(sel, 'stroke')} disabled={sel.locked} />
         <LimitedNumber label="Text stroke width" value={Number(textValue(sel, 'strokeWidth') || 0)} limit={STROKE_WIDTH} testId="ed-text-stroke-width" onChange={(strokeWidth) => editor.style.text({ strokeWidth, ...(strokeWidth > 0 && !textValue(sel, 'stroke') ? { stroke: { type: 'solid', color: '#000000' } as const } : {}) }, 'Change glyph stroke width', 'text-stroke-width')} />
         <DashPicker value={dashStyleOf(Array.isArray(obj.strokeDashArray) ? obj.strokeDashArray as number[] : null)} onChange={(dash) => editor.style.setStroke({ dash }, 'text-stroke-dash')} />
         <LimitedNumber label="Dash offset" value={Number(obj.strokeDashOffset || 0)} limit={{ min: -10000, max: 10000, step: 1, decimals: 1 }} testId="ed-text-dash-offset" onChange={(strokeDashOffset) => editor.style.text({ strokeDashOffset }, 'Change text dash offset', 'text-dash-offset')} />

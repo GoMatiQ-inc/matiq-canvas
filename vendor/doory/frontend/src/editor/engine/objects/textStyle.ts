@@ -3,7 +3,7 @@
  * character-level props apply to the range; otherwise they apply to the whole object (clearing any
  * stale per-character overrides of the same props, so the change is visible everywhere).
  */
-import type { IText, TextStyleDeclaration } from 'fabric'
+import { util, type IText, type Pattern, type TextStyleDeclaration } from 'fabric'
 import type { DocTextFit, ListStyle, TextCase } from '@/types/document'
 import { CHAR_SPACING_RANGE, FONT_SIZE_RANGE, LINE_HEIGHT_RANGE, clampOrUndefined, isFiniteNumber } from '../numbers'
 import { applyCase, toggleCase } from '../text/case'
@@ -120,6 +120,7 @@ export interface TextPatch {
   fontStyle?: 'normal' | 'italic'
   underline?: boolean
   linethrough?: boolean
+  pattern?: { target: 'fill' | 'stroke'; value: Pattern }
   fill?: FillSpec
   stroke?: FillSpec
   strokeWidth?: number
@@ -181,8 +182,8 @@ const CHAR_LEVEL = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'underl
 type CharKey = (typeof CHAR_LEVEL)[number]
 
 /** A partial selection while editing. Selecting the whole text counts as styling the whole object. */
-function hasRange(t: IText): boolean {
-  return t.isEditing && t.selectionStart !== t.selectionEnd && !(t.selectionStart === 0 && t.selectionEnd >= t.text.length)
+export function textSelectionRange(t: IText): { start: number; end: number } | null {
+  return t.isEditing && t.selectionStart !== t.selectionEnd && !(t.selectionStart === 0 && t.selectionEnd >= util.string.graphemeSplit(t.text).length) ? { start: t.selectionStart, end: t.selectionEnd } : null
 }
 
 function clearStyleKeys(t: IText, keys: readonly string[]): void {
@@ -199,10 +200,10 @@ function clearStyleKeys(t: IText, keys: readonly string[]): void {
 }
 
 /** Applies `patch` to `t`. Returns true when the text content changed (case / list). */
-export function applyTextPatch(t: IText, patch: TextPatch): boolean {
+export function applyTextPatch(t: IText, patch: TextPatch, capturedRange?: { start: number; end: number } | null): boolean {
   let textChanged = false
   const d = asDory(t)
-  const range = hasRange(t)
+  const range = capturedRange === undefined ? textSelectionRange(t) : capturedRange
   if (!range && patch.fontSize !== undefined && d.fit) {
     d.userFontSize = patch.fontSize
     if (d.fit.minFontSize !== undefined && d.fit.minFontSize > patch.fontSize) {
@@ -220,9 +221,17 @@ export function applyTextPatch(t: IText, patch: TextPatch): boolean {
     }
   }
 
+  if (patch.pattern) {
+    charPatch[patch.pattern.target] = patch.pattern.value
+    if (patch.pattern.target === 'stroke') {
+      const current = range ? t.getSelectionStyles(range.start, range.start + 1, true)[0]?.strokeWidth : t.strokeWidth
+      charPatch.strokeWidth = Math.max(1, Math.min(2000, Number(current) || 2))
+    }
+  }
+
   if (Object.keys(charPatch).length > 0) {
     if (range) {
-      t.setSelectionStyles(charPatch as TextStyleDeclaration, t.selectionStart, t.selectionEnd)
+      t.setSelectionStyles(charPatch as TextStyleDeclaration, range.start, range.end)
     } else {
       clearStyleKeys(t, Object.keys(charPatch))
       t.set(charPatch)

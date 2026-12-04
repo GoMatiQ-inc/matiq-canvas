@@ -3,13 +3,14 @@
  * image adjustments, masks, upscaling, recolouring, links and QR content. Continuous controls (sliders, colour
  * scrubbing) pass a `key` so their steps coalesce into one undo step.
  */
-import { type FabricImage, type FabricObject, IText, Point, Polygon, Rect, Shadow, util } from 'fabric'
+import { type FabricImage, type FabricObject, IText, Pattern, Point, Polygon, Rect, Shadow, util } from 'fabric'
 import type { ArrowHead, DocField, DocTextFit, ImageFilterSpec, MaskShape, ObjectEffects, ShadowSpec } from '@/types/document'
 import type { AssetRef } from '@/types/adapter'
 import type { EditorEngine } from '../editor'
 import { BACKGROUND_REMOVAL_TASK, BackgroundRemovalError, DEVICE_OPTION, removeBackground as runRemoval, type BgRemovalPhase } from '../bgRemoval'
 import { UpscaleError, fitsOutput, maxOutputPixels, targetSize, upscaleImage as runUpscale, type CropRect, type UpscaleMethod, type UpscaleProgress } from '../upscale'
 import { MAX_UPLOAD_BYTES } from '../assets'
+import { serializeObject } from '../serialization'
 import { DoryLine } from '../objects/DoryLine'
 import { asDory } from '../objects/dory'
 import { SVG_EDIT_LIMITS, applyColorMap, elementColors, isSvgSource, parseSvgElement, shapeCount, svgEditProblem, type ElementColorMap } from '../objects/elements'
@@ -20,7 +21,7 @@ import { FILTER_PRESETS, applyImageFilters, normalizeSpecs, withSpec } from '../
 import { applyMask } from '../objects/masks'
 import { hasSlot } from '../objects/slot'
 import { createPlaceholder, createPolygon, createStar } from '../objects/factories'
-import { type TextPatch, applyTextFit, applyTextPatch, refitTextbox, sanitizeTextPatch } from '../objects/textStyle'
+import { type TextPatch, applyTextFit, applyTextPatch, refitTextbox, sanitizeTextPatch, textSelectionRange } from '../objects/textStyle'
 import { CORNER_RADIUS_MAX, STROKE_WIDTH_MAX, clampOrUndefined } from '../numbers'
 import { qrDataUrl } from '../objects/qr'
 import type { QrSpec } from '../objects/dory'
@@ -217,6 +218,30 @@ export class StyleApi {
       }
       void Promise.all([...faces.values()].map((f) => this.engine.fonts.load(f.family, f.weight, f.style, f.text))).then(run)
     } else run()
+  }
+
+  /** Capture before choosing/loading an image so an asynchronous result cannot paint a different target. */
+  textPatternTarget(target: 'fill' | 'stroke'): (paint: Pattern | FillSpec) => void {
+    const view = this.engine.activeView()
+    const rows = this.targets().filter((o): o is IText => o instanceof IText).map((object) => ({
+      object, range: textSelectionRange(object), start: object.selectionStart, end: object.selectionEnd, before: JSON.stringify(serializeObject(object)),
+    }))
+    if (!view || !rows.length) throw new Error('Select editable text before choosing a pattern.')
+    return (paint) => {
+      const selected = this.targets()
+      if (this.engine.activeView() !== view || selected.length !== rows.length || rows.some((r) =>
+        !selected.includes(r.object) || view.getById(asDory(r.object).id!) !== r.object || JSON.stringify(serializeObject(r.object)) !== r.before ||
+        r.object.isEditing && (r.object.selectionStart !== r.start || r.object.selectionEnd !== r.end))) {
+        throw new Error('The text selection changed while the image loaded. Close the pattern panel, select the text and try again.')
+      }
+      if (!(paint instanceof Pattern) && paint.type === 'solid') this.engine.rememberColor(normalizeColor(paint.color))
+      for (const row of rows) {
+        const patch: TextPatch = paint instanceof Pattern ? { pattern: { target, value: paint } } : { [target]: paint }
+        if (!(paint instanceof Pattern) && target === 'stroke') patch.strokeWidth = Math.max(1, Number(row.range ? row.object.getSelectionStyles(row.range.start, row.range.start + 1, true)[0]?.strokeWidth : row.object.strokeWidth) || 2)
+        applyTextPatch(row.object, patch, row.range)
+      }
+      this.finish('Change text ' + target + ' paint')
+    }
   }
 
   private patchEffects(obj: FabricObject, patch: ObjectEffects): void {
