@@ -74,3 +74,12 @@ test('Bent divided strokes expand whole contours before caret cuts and preserve 
   }
  }
 }));
+test('Outline conversion retains visible faux-bold and oblique glyph geometry through native reopening',{timeout:20000},()=>fixture(async({engine,root})=>{
+ const font=path.join(root,'outline-fixture.ttf');await fs.copyFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf'),font);await engine.request('canvas.registerFont',{path:font,alias:'OutlineFixture'});
+ const execute=(command,params={})=>engine.request('engine.execute',{command,params}),render=async()=>decode(Buffer.from((await engine.request('canvas.render',{maxSide:4096})).base64,'base64')).data,area=data=>data.reduce((sum,v,i)=>sum+(i%4===3?v/255:0),0);
+ for(const sample of [{text:'IO fi',direction:'ltr'},{text:'لا',direction:'rtl'}])for(const style of [{weight:400},{weight:400,fauxBold:true},{weight:400,fauxBold:true,fauxItalic:true},{weight:700}]){
+  const doc=await engine.request('doc.new',{width:220,height:120,mode:'rgb',depth:32,background:'transparent'}),type=await execute('type.create',{...sample,...style,font:'OutlineFixture',size:55,x:30,y:90,color:[1,1,1,1]});await execute('type.edit',{layer:type.layer,antialias:'smooth'});const before=await render();assert(area(before)>100);
+  await execute('type.convertToShape',{layer:type.layer});const converted=await render(),ratio=area(converted)/area(before);assert(Math.abs(ratio-1)<.005,'Keep visible glyph ink on outline conversion '+JSON.stringify({...sample,...style})+': area ratio '+ratio);
+  const file=path.join(root,'outline.pcraft');await engine.request('doc.save',{path:file,format:'pcraft'});await engine.request('doc.close',{index:doc.index??doc.document});const reopened=await engine.request('doc.open',{path:file});assert((await engine.request('doc.inspect')).layers.some(l=>l.kind==='Shape'));assert.deepEqual(await render(),converted,'Retain converted vector contours through native reopening.');await engine.request('doc.close',{index:reopened.index});
+ }
+}));

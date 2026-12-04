@@ -897,7 +897,13 @@ pub fn glyph_outlines(layout: &TextLayout, transform: &Affine, warp: Option<&War
         }
         let mut rec = Recorder { glyph, post: Xform(transform.m), warp: bend, out: Vec::new() };
         let settings = DrawSettings::unhinted(Size::new(face.size_px), LocationRef::new(&coords));
-        if outline.draw(settings, &mut rec).is_ok() && !rec.out.is_empty() {
+        if is_bold(layout, g) {
+            let mut bold = crate::embolden::Outline::default();
+            if outline.draw(settings, &mut bold).is_err() { continue; }
+            bold.embolden(f64::from(faux_bold_radius(face.size_px)));
+            bold.replay(&mut rec);
+        } else if outline.draw(settings, &mut rec).is_err() { continue; }
+        if !rec.out.is_empty() {
             glyphs.push(GlyphOutline { glyph_index: i, style: g.style, elements: rec.out });
         }
     }
@@ -905,8 +911,8 @@ pub fn glyph_outlines(layout: &TextLayout, transform: &Affine, warp: Option<&War
 }
 
 /// Glyph outlines of `layout` in document space (through `transform`, bent by `warp`), one
-/// element list per glyph, for Type › Create Work Path and Convert to Shape. Faux bold is not
-/// applied (the regular outline is converted); faux italic and scaling are. Under a
+/// element list per glyph, for Type › Create Work Path and Convert to Shape. Faux bold,
+/// faux italic and scaling use the same glyph geometry as visible text. Under a
 /// warp, control points are mapped directly, which is exact for straight segments and a close
 /// approximation for curves.
 pub fn outlines(layout: &TextLayout, transform: &Affine, warp: Option<&Warp>) -> Vec<Vec<PathEl>> {
