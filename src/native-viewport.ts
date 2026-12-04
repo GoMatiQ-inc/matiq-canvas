@@ -1,9 +1,10 @@
+import {attachNativeHitAreas} from './native-hit-areas.mjs';
 import {bridge} from './local-adapter';
 import {prepareViewportScene} from './native-design';
 const states=new WeakMap<any,any>();
 export const nativeViewportState=(engine:any)=>states.get(engine)||{phase:'idle'};
 export function attachNativeViewport(engine:any){
- const id=crypto.randomUUID(),bindings=new Map<any,()=>void>();let stopped=false,enabled=false,wasVisible=false,pending=false,running=false,controller:AbortController|null=null,lastKey='',lastView:any=null,revision=0;
+ const id=crypto.randomUUID(),bindings=new Map<any,()=>void>(),hitAreas=new Map<any,ReturnType<typeof attachNativeHitAreas>>();let stopped=false,enabled=false,wasVisible=false,pending=false,running=false,controller:AbortController|null=null,lastKey='',lastView:any=null,revision=0;
  const section=document.querySelector('#page-editor'),notice=document.createElement('p');notice.className='native-preview-notice';notice.setAttribute('role','alert');notice.hidden=true;section?.prepend(notice);
  const state=(value:any)=>{const next={...nativeViewportState(engine),...value};states.set(engine,next);if(next.phase==='unavailable'){notice.textContent='Native preview unavailable: '+next.error+'. The editor is showing its preview renderer.';notice.hidden=false;}else if(next.phase==='ready'||next.phase==='idle')notice.hidden=true;};
  const visible=()=>!document.querySelector<HTMLElement>('#page-editor')?.hidden;
@@ -11,7 +12,7 @@ export function attachNativeViewport(engine:any){
  const snapshot=()=>{const doc=engine.getDocument(),page=doc.pages.find((p:any)=>p.id===engine.state.activePageId),view=engine.activeView();if(!page||!view||view.isDisposed()||engine.state.loadingPages.includes(page.id))return null;let live=view.serialize(page);const editing=view.canvas.getActiveObject();if(editing?.isEditing&&!editing.path){live=structuredClone(live);const flatten=(objects:any[])=>{for(const object of objects){if(object.id===editing.id){delete object.curveAmount;delete object.path;}if(object.objects)flatten(object.objects);}};flatten(live.objects);}return {doc,page:live,view,key:JSON.stringify([doc.width,doc.height,live])};};
  function schedule(){
   if(stopped||!enabled)return;pending=true;const shown=visible();if(shown&&!wasVisible)lastKey='';wasVisible=shown;
-  for(const view of engine.allViews())if(!bindings.has(view)){const events=['object:moving','object:scaling','object:rotating','object:resizing','text:changed','text:editing:entered','text:editing:exited'];for(const event of events)view.canvas.on(event,schedule);bindings.set(view,()=>{for(const event of events)view.canvas.off(event,schedule);});}
+  for(const view of engine.allViews())if(!bindings.has(view)){const hits=attachNativeHitAreas(view.canvas);hitAreas.set(view,hits);const events=['object:moving','object:scaling','object:rotating','object:resizing','text:changed','text:editing:entered','text:editing:exited'];for(const event of events)view.canvas.on(event,schedule);bindings.set(view,()=>{for(const event of events)view.canvas.off(event,schedule);hits.dispose();hitAreas.delete(view);});}
   for(const [view,off]of bindings)if(view.isDisposed()){off();bindings.delete(view);}
   if(!visible()){controller?.abort();return;}if(!running)void flush();
  }
@@ -19,15 +20,15 @@ export function attachNativeViewport(engine:any){
   running=true;
   try{while(pending&&!stopped){
    pending=false;if(!visible())break;const captured=snapshot();if(!captured)break;if(captured.key===lastKey&&captured.view===lastView)continue;
-   const token=++revision,abort=new AbortController();controller=abort;state({phase:'rendering',revision:token,error:null});let cancellation=Promise.resolve(),cancelError:unknown;
+   const token=++revision,abort=new AbortController();controller=abort;hitAreas.get(captured.view)?.clear();state({phase:'rendering',revision:token,error:null});let cancellation=Promise.resolve(),cancelError:unknown;
    const cancel=()=>{cancellation=bridge.request('design-cancel',{id}).catch(error=>{cancelError=error;});};abort.signal.addEventListener('abort',cancel,{once:true});
    try{
     const scene=await prepareViewportScene(engine,captured.doc,captured.page,abort.signal);abort.signal.throwIfAborted();if(stopped)break;
     const frame=await bridge.request('design-preview',{id,scene});abort.signal.throwIfAborted();const image=new Image();image.src='data:'+frame.mime+';base64,'+frame.base64;await image.decode();abort.signal.throwIfAborted();
     const current=snapshot();if(stopped||!visible())break;if(!current||current.key!==captured.key||current.view!==captured.view){lastKey='';pending=true;continue;}
-    captured.view.setNativeFrame(image);lastKey=captured.key;lastView=captured.view;state({phase:'ready',revision:token,key:captured.key,error:null,width:frame.width,height:frame.height,rendering:frame.rendering,retained:frame.retained,source:image.src});
+    if(scene.objects.some((o:any)=>o.hitIds?.length)&&!Array.isArray(frame.hitBounds))throw Error('Restore the current native text hit response before selecting deformed text.');hitAreas.get(captured.view)?.set(frame.hitBounds||[]);captured.view.setNativeFrame(image);lastKey=captured.key;lastView=captured.view;state({phase:'ready',revision:token,key:captured.key,error:null,width:frame.width,height:frame.height,rendering:frame.rendering,retained:frame.retained,source:image.src});
    }catch(error){
-    if(!abort.signal.aborted&&!stopped&&visible()){const current=snapshot();if(!current||current.key!==captured.key||current.view!==captured.view){lastKey='';pending=true;continue;}captured.view.setNativeFrame(null);lastKey=captured.key;lastView=captured.view;state({phase:'unavailable',revision:token,key:captured.key,error:(error as Error).message});window.postMessage({type:'canvas-native-preview-error',message:'Native preview unavailable: '+(error as Error).message},location.protocol==='file:'?'*':location.origin);}
+    if(!abort.signal.aborted&&!stopped&&visible()){const current=snapshot();if(!current||current.key!==captured.key||current.view!==captured.view){lastKey='';pending=true;continue;}hitAreas.get(captured.view)?.clear();captured.view.setNativeFrame(null);lastKey=captured.key;lastView=captured.view;state({phase:'unavailable',revision:token,key:captured.key,error:(error as Error).message});window.postMessage({type:'canvas-native-preview-error',message:'Native preview unavailable: '+(error as Error).message},location.protocol==='file:'?'*':location.origin);}
    }finally{abort.signal.removeEventListener('abort',cancel);await cancellation;if(cancelError&&!stopped)state({phase:'unavailable',error:'Native preview cancellation failed: '+String(cancelError)});if(controller===abort)controller=null;}
   }}finally{running=false;if(stopped)await close();else if(pending&&visible())void flush();}
  }

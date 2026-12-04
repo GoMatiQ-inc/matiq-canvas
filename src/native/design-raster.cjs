@@ -51,6 +51,7 @@ function validateScene(scene){
    let count=0;for(const sub of node.path.subpaths){if(typeof sub.closed!=='boolean'||!Array.isArray(sub.knots)||sub.knots.length<2)throw Error('Restore native path knots and closure.');count+=sub.knots.length;for(const knot of sub.knots)for(const key of ['anchor','in','out'])if(key==='anchor'||knot[key]!==undefined){if(!Array.isArray(knot[key])||knot[key].length!==2||knot[key].some(v=>!Number.isFinite(v)||Math.abs(v)>100000))throw Error('Restore finite native Bézier anchors and handles.');}}if(count>10000)throw Error('Export at most ten thousand native path knots.');
   }else if(node.kind==='text'){
    if(node.warp!==undefined){textWarpParams(node.warp);if(node.curve)throw Error('Choose a preset warp or a text path for this native text object.');}
+   if(node.hitIds!==undefined&&(!Array.isArray(node.hitIds)||node.hitIds.length>65||node.hitIds.some(id=>typeof id!=='string'||!id.length||id.length>200)))throw Error('Supply bounded native text hit identities.');
    validateSynthesis(node);
    if(!fonts.has(node.font)||!Array.isArray(node.lines)||node.lines.length>1000||node.lines.some(l=>typeof l.text!=='string'||l.text.length>100000||![l.x,l.y].every(Number.isFinite)))throw Error('Supply exact local fonts and bounded positioned text lines.');
    if(node.warp&&node.lines.reduce((n,l)=>n+[...l.text].length,0)>200000)throw Error('Keep paragraph warp below 200000 shaped characters per object.');
@@ -113,6 +114,12 @@ class DesignRaster{
   try{await this.cleanup(entry);this.retained=null;return {closed:true};}catch(error){entry.releaseFailed=true;throw Error('Native preview cleanup needs recovery. Keep Canvas open and retry closing its preview: '+error.message);}
  }
  async dispose(){if(this.active.size)throw Error('Finish native design rendering before closing Canvas.');await this.closePreview();}
+ async hitBounds(entry,scene){
+  const targets=scene.objects.flatMap((node,i)=>node.kind==='text'&&node.hitIds?.length?[[i,node.hitIds]]:[]);if(!targets.length)return [];
+  const states=new Map((await entry.engine.request('canvas.layerStates')).map(row=>[row.id,row.bounds])),found=new Map();
+  for(const [i,ids]of targets)for(const layer of entry.layers.get(i)||[]){const b=states.get(layer);if(!Array.isArray(b)||b.length!==4||!b.every(Number.isFinite))throw Error('Restore valid native layer bounds before selecting warped text.');if(b[0]>=b[2]||b[1]>=b[3])continue;for(const id of ids){const old=found.get(id);found.set(id,old?[Math.min(old[0],b[0]),Math.min(old[1],b[1]),Math.max(old[2],b[2]),Math.max(old[3],b[3])]:[...b]);}}
+  if(found.size>2000)throw Error('Keep native text hit groups within two thousand identities.');return [...found].map(([id,bounds])=>({id,bounds}));
+ }
  async pose(entry,scene){
   this.active.set(entry.id,entry);entry.settled=false;entry.canceled=false;entry.engine.renderMode=this.photoEngine.renderMode;let failure;
   try{
@@ -121,7 +128,7 @@ class DesignRaster{
     for(const layer of entry.layers.get(i)||[]){if(changed)await entry.engine.request('engine.execute',{command:'edit.transform',params:{layer,matrix:poseDelta(node.matrix,before.matrix)}});if(node.opacity!==before.opacity||node.blend!==before.blend)await entry.engine.request('engine.execute',{command:'layer.setProps',params:{layer,opacity:node.opacity??1,blend:node.blend||'normal'}});}
    }
    for(let i=0;i<(scene.groups||[]).length;i++){const node=scene.groups[i],before=entry.scene.groups[i];if(node.opacity!==before.opacity||node.blend!==before.blend)await entry.engine.request('engine.execute',{command:'layer.setProps',params:{layer:entry.groups[i],opacity:node.opacity??1,blend:node.blend||'normal'}});}
-   if(entry.canceled)throw Error('Native preview canceled.');const result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32',retained:{update:'pose',document:entry.document}};if(entry.canceled)throw Error('Native preview canceled.');entry.scene=structuredClone(scene);entry.result=result;this.renderInfo=result.rendering;return result;
+   if(entry.canceled)throw Error('Native preview canceled.');const result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32',hitBounds:await this.hitBounds(entry,scene),retained:{update:'pose',document:entry.document}};if(entry.canceled)throw Error('Native preview canceled.');entry.scene=structuredClone(scene);entry.result=result;this.renderInfo=result.rendering;return result;
   }catch(error){failure=error;throw error;}finally{entry.settled=true;this.active.delete(entry.id);if(failure){try{await this.closePreview(entry.id);}catch(error){throw new AggregateError([failure,error],'Native preview processing and cleanup failed. Keep the design open and retry cleanup.');}}}
  }
  async cancel(id){if(id===undefined){if(this.retained?.releaseFailed)await this.closePreview();for(const entry of this.active.values())if(entry.settled)await this.cleanup(entry);return {canceled:false};}const entry=this.active.get(id);if(!entry)return {canceled:false};entry.canceled=true;if(entry.settled){await this.cleanup(entry);return {canceled:true};}if(entry.engine.child){entry.engine.fail(Error('Design PNG export canceled.'));entry.engine.child.kill('SIGTERM');}return {canceled:true};}
@@ -257,7 +264,7 @@ class DesignRaster{
     const created=await execute('layer.groupLayers',{name:'Design group',mode:group.blend||'normal',opacity:(group.opacity??1)*100});const decorated=await decorate(execute,[created.layer],group,entry.layers);entry.groups.push(decorated[0]);const index=forest.indexOf(members[0]);forest.splice(index,members.length,{start:group.start,end:group.end,layers:decorated});
    }
    check();result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32'};this.renderInfo=result.rendering;check();if(result.width!==scene.width||result.height!==scene.height)throw Error('The native design export dimensions changed; keep the design and retry.');
-   if(retain){entry.document=page.document;entry.scene=structuredClone(scene);entry.result=result={...result,retained:{update:'build',document:page.document}};}else await entry.engine.request('doc.close',{index:page.document});
+   if(retain){result.hitBounds=await this.hitBounds(entry,scene);entry.document=page.document;entry.scene=structuredClone(scene);entry.result=result={...result,retained:{update:'build',document:page.document}};}else await entry.engine.request('doc.close',{index:page.document});
   }catch(error){failure=entry.canceled?Error('Design PNG export canceled. Your design remains open.'):error;}
   if(retain&&!failure){this.active.delete(id);entry.settled=true;this.retained=entry;return result;}
   entry.settled=true;try{await this.cleanup(entry);}catch(error){throw new AggregateError([failure,error].filter(Boolean),'Design export cleanup needs recovery. Keep Canvas open and retry PNG export: '+error.message);}if(failure)throw failure;return result;

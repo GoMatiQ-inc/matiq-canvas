@@ -431,3 +431,12 @@ test('Warped character backgrounds follow shared paragraph bounds against a dens
   await engine.request('doc.close',{index:doc.document});
  }
 }));
+
+test('Retained warped text hit metadata follows native pose updates and stays out of exports',{timeout:15000},()=>fixture(async({service,engine})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),node={kind:'text',font:'hit-font',size:48,weight:400,italic:false,fill:'#008000',matrix:[1,0,0,1,35,65],warp:{warpStyle:'arc',bend:100},lines:[{text:'OO',x:0,y:0}],hitIds:['text-id','group-id']},input={width:220,height:160,background:null,fonts:[{id:'hit-font',family:'Hit fixture',base64:font.toString('base64')}],objects:[node]},id=randomUUID();
+ const first=await service.render(id,input,{retain:true});assert.equal(first.hitBounds.length,2);const bounds=first.hitBounds.find(r=>r.id==='text-id').bounds;assert.deepEqual(first.hitBounds.find(r=>r.id==='group-id').bounds,bounds);
+ const rgba=decode(Buffer.from(first.base64,'base64'));let ink=0;for(let y=0;y<rgba.height;y++)for(let x=0;x<rgba.width;x++)if(rgba.data[(y*rgba.width+x)*4+3]>10){ink++;assert(x>=bounds[0]&&y>=bounds[1]&&x<bounds[2]&&y<bounds[3],'Enclose visible native glyph coverage.');}assert(ink>100);
+ node.matrix[4]+=12;const moved=await service.render(id,input,{retain:true});assert.equal(moved.retained.update,'pose');assert.deepEqual(moved.hitBounds.find(r=>r.id==='text-id').bounds,[bounds[0]+12,bounds[1],bounds[2]+12,bounds[3]]);
+ assert.deepEqual((await service.render(id,input,{retain:true})).hitBounds,moved.hitBounds);const exported=await service.render(randomUUID(),input);assert.equal(exported.base64,moved.base64);assert(!Object.hasOwn(exported,'hitBounds'));
+ for(const hitIds of [['x'.repeat(201)],[3],Array(66).fill('x')])assert.throws(()=>validateScene({...input,objects:[{...node,hitIds}]}),/hit identities/);assert.deepEqual((await engine.request('session.list')).documents,[]);await service.closePreview(id);
+}));
