@@ -3,6 +3,7 @@ export class UnsupportedDesign extends Error{}
 const rgba=(value:any,opacity=1)=>{const c=new Color(value);if(c.isUnrecognised)throw Error('Restore a recognized local gradient color.');const [r,g,b,a]=c.getSource();return [r/255,g/255,b/255,a*opacity];};
 export function designPaint(value:any,o:any,scale:number,color:(v:any)=>any){
  if(!value||typeof value==='string')return color(value);
+ if(value.type==='pattern'){const source=value.source;if(!source||typeof source.src!=='string')throw new UnsupportedDesign('non-image pattern sources');const frame=[1,0,0,1,-o.width/2+(value.offsetX||0),-o.height/2+(value.offsetY||0)],matrix=util.multiplyTransformMatrices(o.calcTransformMatrix(),util.multiplyTransformMatrices(frame as any,value.patternTransform||[1,0,0,1,0,0])).map((v:number)=>v*scale);return {kind:'pattern',matrix,repeat:value.repeat||'repeat',source:value.canvasSource||source.src};}
  if(!['linear','radial'].includes(value.type)||!Array.isArray(value.colorStops))throw new UnsupportedDesign('Native pattern fills are still being connected.');
  const g=value,c=g.coords,percentage=g.gradientUnits==='percentage',frame=[percentage?o.width:1,0,0,percentage?o.height:1,-o.width/2+(g.offsetX||0),-o.height/2+(g.offsetY||0)];
  const matrix=util.multiplyTransformMatrices(o.calcTransformMatrix(),util.multiplyTransformMatrices(frame as any,g.gradientTransform||[1,0,0,1,0,0])).map((v:number)=>v*scale);

@@ -1,4 +1,5 @@
 import {designPaint,designDecorations,UnsupportedDesign} from './design-paint';
+import {buildBackground} from '@/editor/engine/objects/background';
 import {buildFill} from '@/editor/engine/objects/fills';
 import {outputResample} from './photo-resample.mjs';
 import {primaryFamily} from '@/editor/engine/text/fontStack';
@@ -42,8 +43,7 @@ function pathData(o:any){
 async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
  if(ctx.options.pngColors===256||ctx.options.optimize)unsupported('palette or optimized PNG output');
  const width=Math.round(size.width*scale),height=Math.round(size.height*scale);if(width>4096||height>4096||width*height>16_000_000)unsupported('pages beyond the current native size limits');
- if(!ctx.options.transparent&&page.background.type==='image')unsupported('image page backgrounds');
- const scene:any={width,height,background:ctx.options.transparent||page.background.type==='gradient'?null:color(page.background.color),objects:[],fonts:[],groups:[]},fontRows=new Map<string,any>(),allFonts=[...(await ctx.engine.adapter.services.fonts.list({page_size:100})).results,...await userFonts()];
+ const scene:any={width,height,background:ctx.options.transparent||page.background.type==='gradient'?null:page.background.type==='image'?'#ffffffff':color(page.background.color),objects:[],fonts:[],groups:[]},fontRows=new Map<string,any>(),allFonts=[...(await ctx.engine.adapter.services.fonts.list({page_size:100})).results,...await userFonts()];
  const objects=await deserializeObjects(stillObjects(structuredClone(page.objects)),ctx.engine.loadContext);
  let embedded=0;
  const fontFor=async(o:any)=>{
@@ -60,7 +60,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
   const matrix=o.calcTransformMatrix().map((v:number)=>v*scale),node:any={matrix,opacity:o.opacity??1,blend,...designDecorations(o,scale,pathData)};
   if(o.type==='image'){
    if(o.filters?.length)unsupported('image filters outside Photo');
-   const photo=o.canvasPhoto,original=photo?.original||o,src=original.src;const resolved=await resolveSrc(src),blob=await localBytes(resolved,ctx.signal);if(!['image/png','image/jpeg','image/webp'].includes(blob.type))unsupported('image format '+blob.type);
+   const photo=o.canvasPhoto,original=photo?.original||o,src=original.src||o.docSrc||o.getSrc();const resolved=await resolveSrc(src),blob=await localBytes(resolved,ctx.signal);if(!['image/png','image/jpeg','image/webp'].includes(blob.type))unsupported('image format '+blob.type);
    const source='data:'+blob.type+';base64,'+await base64(blob);node.kind='image';node.graph=photo?{...structuredClone(photo.graph),source}:{source};
    if(photo){const frameWidth=Math.round(photo.graph.crop?.w||photo.graph.nativeWidth),frameHeight=Math.round(photo.graph.crop?.h||photo.graph.nativeHeight),resized=outputResample(photo.graph),pixelWidth=resized?.width||frameWidth,pixelHeight=resized?.height||frameHeight;if(o.cropX||o.cropY||o.width!==pixelWidth||o.height!==pixelHeight)unsupported('additional cropping of a Photo preview');matrix[0]*=pixelWidth/frameWidth;matrix[1]*=pixelWidth/frameWidth;matrix[2]*=pixelHeight/frameHeight;matrix[3]*=pixelHeight/frameHeight;}
    if(!photo){const natural=o.getOriginalSize();if(o.cropX||o.cropY||o.width!==natural.width||o.height!==natural.height)node.graph.crop={x:o.cropX||0,y:o.cropY||0,w:o.width,h:o.height};}
@@ -87,9 +87,10 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
 
    }else unsupported('object type '+o.type);
   }
+  for(const paint of [node.fill,node.stroke?.color])if(paint?.kind==='pattern'){const resolved=await resolveSrc(paint.source),blob=await localBytes(resolved,ctx.signal);if(!['image/png','image/jpeg','image/webp'].includes(blob.type))unsupported('pattern image format '+blob.type);paint.graph={source:'data:'+blob.type+';base64,'+await base64(blob)};delete paint.source;embedded+=JSON.stringify(paint.graph).length;}
   if(embedded>60*1024*1024)throw Error('Export fewer embedded sources per PNG page; this page exceeds sixty MiB.');scene.objects.push(node);
  };
- try{if(!ctx.options.transparent&&page.background.type==='gradient'){const fill=buildFill({type:'gradient',kind:page.background.kind,angle:page.background.angle??90,stops:page.background.stops}),o={width:size.width,height:size.height,calcTransformMatrix:()=>[1,0,0,1,size.width/2,size.height/2]};scene.objects.push({kind:'rect',width:size.width,height:size.height,matrix:[scale,0,0,scale,size.width/2*scale,size.height/2*scale],opacity:1,fill:designPaint(fill,o,scale,color)});}for(const object of objects)await visit(object);scene.fonts=[...fontRows.values()];return scene;}finally{for(const object of objects)object.dispose();}
+ try{if(!ctx.options.transparent&&page.background.type==='image'){const resolved=await resolveSrc(page.background.src),blob=await localBytes(resolved,ctx.signal);if(!['image/png','image/jpeg','image/webp'].includes(blob.type))unsupported('background image format '+blob.type);const built=await buildBackground(page.background,size.width,size.height,async()=>resolved);(built.object as any).docSrc=page.background.src;objects.unshift(built.object);}if(!ctx.options.transparent&&page.background.type==='gradient'){const fill=buildFill({type:'gradient',kind:page.background.kind,angle:page.background.angle??90,stops:page.background.stops}),o={width:size.width,height:size.height,calcTransformMatrix:()=>[1,0,0,1,size.width/2,size.height/2]};scene.objects.push({kind:'rect',width:size.width,height:size.height,matrix:[scale,0,0,scale,size.width/2*scale,size.height/2*scale],opacity:1,fill:designPaint(fill,o,scale,color)});}for(const object of objects)await visit(object);scene.fonts=[...fontRows.values()];return scene;}finally{for(const object of objects)object.dispose();}
 }
 export async function prepareViewportScene(engine:any,document:any,page:any,signal:AbortSignal){
  return prepare({engine,document,signal,options:{transparent:false,pngColors:'full',optimize:false}} as ExportContext,page,pageSize(document,page),1);

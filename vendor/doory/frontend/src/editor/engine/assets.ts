@@ -1,3 +1,4 @@
+import { embeddedDataBlob } from '../../../../../../src/local-bytes.mjs'
 /**
  * Image/asset plumbing between the canvas and `EditorAdapter`: `src` resolution (cached), upload with
  * validation, and the safety net that turns `data:` / `blob:` srcs into durable assets before saving.
@@ -61,8 +62,7 @@ export class AssetManager {
   private async uploadInline(src: string): Promise<AssetRef> {
     let p = this.uploaded.get(src)
     if (!p) {
-      p = fetch(src)
-        .then((r) => r.blob())
+      p = (src.startsWith('data:') ? Promise.resolve().then(() => embeddedDataBlob(src, MAX_UPLOAD_BYTES, 'image')) : fetch(src).then((r) => { if (!r.ok) throw new UploadError('The local image could not be read. Reimport it before saving.'); return r.blob() }))
         .then((blob) => this.upload(blob))
       this.uploaded.set(src, p)
       p.catch(() => this.uploaded.delete(src))
@@ -78,6 +78,7 @@ export class AssetManager {
     const inline = new Set<string>()
     const collect = (o: DocObject): void => {
       if (typeof o.src === 'string' && isInlineSrc(o.src)) inline.add(o.src)
+      for (const key of ['fill', 'stroke']) { const paint = o[key] as Record<string, unknown> | undefined; if (paint?.type === 'pattern' && typeof paint.source === 'string' && isInlineSrc(paint.source)) inline.add(paint.source) }
     }
     for (const page of doc.pages) {
       walkObjects(page.objects, collect)
@@ -95,6 +96,7 @@ export class AssetManager {
           next.assetId = ref.id
         }
       }
+      for (const key of ['fill', 'stroke']) { const paint = o[key] as Record<string, unknown> | undefined; if (paint?.type === 'pattern' && typeof paint.source === 'string') { const ref = refs.get(paint.source); if (ref) next[key] = { ...paint, source: ref.url } } }
       if (Array.isArray(o.objects)) next.objects = (o.objects as DocObject[]).map(rewrite)
       return next
     }

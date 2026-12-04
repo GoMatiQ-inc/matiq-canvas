@@ -47,7 +47,7 @@ export function collectLocalAssetIds(doc: DoryDocument): string[] {
       return
     }
     for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
-      if (typeof v === 'string' && (key === 'src' || key === 'url')) {
+      if (typeof v === 'string' && (key === 'src' || key === 'url' || key === 'source' && (value as Record<string, unknown>).type === 'pattern')) {
         const m = LOCAL_SRC.exec(v)
         if (m) found.add(m[1].toLowerCase())
       } else visit(v, depth + 1)
@@ -66,7 +66,7 @@ export function rewriteLocalAssetSrcs(doc: DoryDocument, map: ReadonlyMap<string
     const src = value as Record<string, unknown>
     const out: Record<string, unknown> = {}
     for (const [key, v] of Object.entries(src)) {
-      if (typeof v === 'string' && (key === 'src' || key === 'url')) {
+      if (typeof v === 'string' && (key === 'src' || key === 'url' || key === 'source' && src.type === 'pattern')) {
         const m = LOCAL_SRC.exec(v)
         const hit = m ? map.get(m[1].toLowerCase()) : undefined
         out[key] = hit ? hit.url : v

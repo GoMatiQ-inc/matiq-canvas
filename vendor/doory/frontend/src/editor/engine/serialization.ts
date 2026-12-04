@@ -116,6 +116,7 @@ function dehydrateTree(json: DocObject, obj: FabricObject): DocObject {
   delete out.crossOrigin
   if (!out.id) out.id = ensureId(obj)
 
+  for (const key of ['fill', 'stroke'] as const) { const live = obj[key] as any, paint = out[key] as any; if (live?.type === 'pattern' && live.canvasSource && paint) paint.source = live.canvasSource }
   const kindId = kindOfLive(obj)
   if (kindId === 'image' || kindId === 'video' || kindId === 'qr' || kindId === 'placeholder') {
     if (d.docSrc !== undefined && 'src' in out) {
@@ -201,6 +202,7 @@ async function prepareTree(json: DocObject, ctx: LoadContext): Promise<void> {
   delete json.field
   const kind = objectKinds.list().find((k) => k.id === kindOfDoc(json))
   await kind?.prepare?.(json, ctx)
+  for (const key of ['fill', 'stroke']) { const paint = json[key] as any; if (paint?.type === 'pattern' && typeof paint.source === 'string') paint.source = await ctx.resolveSrc(paint.source) }
   if (Array.isArray(json.objects)) await Promise.all((json.objects as DocObject[]).map((c) => prepareTree(c, ctx)))
 }
 
@@ -211,6 +213,7 @@ async function hydrateTree(obj: FabricObject, json: DocObject, ctx: LoadContext)
   if (field) d.field = field
   const kind = objectKinds.list().find((k) => k.id === kindOfLive(obj))
   await kind?.hydrate?.(obj, json, ctx)
+  for (const key of ['fill', 'stroke'] as const) { const live = obj[key] as any, paint = json[key] as any; if (live?.type === 'pattern' && typeof paint?.source === 'string') live.canvasSource = paint.source }
   applyLock(obj)
   if (obj instanceof Group && Array.isArray(json.objects)) {
     const children = obj.getObjects()

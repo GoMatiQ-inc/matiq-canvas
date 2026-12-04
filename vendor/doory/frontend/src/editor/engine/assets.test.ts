@@ -82,10 +82,13 @@ describe('AssetManager', () => {
       { id: 'a', type: 'image', src },
       { id: 'g', type: 'group', objects: [{ id: 'b', type: 'image', src }] },
       { id: 'k', type: 'image', src: '/media/keep.png' },
+      { id: 'pattern', type: 'rect', fill: { type: 'pattern', source: src, repeat: 'repeat' } },
     ])
     doc.pages[0].background = { type: 'image', src, fit: 'cover' }
     const out = await assets.persistInline(doc)
     expect(fake.uploads).toBe(1)
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect((out.pages[0].objects[3].fill as Record<string, unknown>).source).toBe('/media/a1.png')
     expect(out.pages[0].objects[0].src).toBe('/media/a1.png')
     expect(out.pages[0].objects[0].assetId).toBe('asset-1')
     expect((out.pages[0].objects[1].objects as DocObject[])[0].src).toBe('/media/a1.png')

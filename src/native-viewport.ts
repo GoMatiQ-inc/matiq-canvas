@@ -23,10 +23,10 @@ export function attachNativeViewport(engine:any){
    try{
     const scene=await prepareViewportScene(engine,captured.doc,captured.page,abort.signal);abort.signal.throwIfAborted();if(stopped)break;
     const frame=await bridge.request('design-preview',{id,scene});abort.signal.throwIfAborted();const image=new Image();image.src='data:'+frame.mime+';base64,'+frame.base64;await image.decode();abort.signal.throwIfAborted();
-    const current=snapshot();if(stopped||!visible())break;if(!current||current.key!==captured.key||current.view!==captured.view){pending=true;continue;}
+    const current=snapshot();if(stopped||!visible())break;if(!current||current.key!==captured.key||current.view!==captured.view){lastKey='';pending=true;continue;}
     captured.view.setNativeFrame(image);lastKey=captured.key;lastView=captured.view;state({phase:'ready',revision:token,key:captured.key,error:null,width:frame.width,height:frame.height,rendering:frame.rendering,retained:frame.retained,source:image.src});
    }catch(error){
-    if(!abort.signal.aborted&&!stopped&&visible()){const current=snapshot();if(!current||current.key!==captured.key||current.view!==captured.view){pending=true;continue;}captured.view.setNativeFrame(null);lastKey=captured.key;lastView=captured.view;state({phase:'unavailable',revision:token,error:(error as Error).message});window.postMessage({type:'canvas-native-preview-error',message:'Native preview unavailable: '+(error as Error).message},location.protocol==='file:'?'*':location.origin);}
+    if(!abort.signal.aborted&&!stopped&&visible()){const current=snapshot();if(!current||current.key!==captured.key||current.view!==captured.view){lastKey='';pending=true;continue;}captured.view.setNativeFrame(null);lastKey=captured.key;lastView=captured.view;state({phase:'unavailable',revision:token,error:(error as Error).message});window.postMessage({type:'canvas-native-preview-error',message:'Native preview unavailable: '+(error as Error).message},location.protocol==='file:'?'*':location.origin);}
    }finally{abort.signal.removeEventListener('abort',cancel);await cancellation;if(cancelError&&!stopped)state({phase:'unavailable',error:'Native preview cancellation failed: '+String(cancelError)});if(controller===abort)controller=null;}
   }}finally{running=false;if(stopped)await close();else if(pending&&visible())void flush();}
  }
