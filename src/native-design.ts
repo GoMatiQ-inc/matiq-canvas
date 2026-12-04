@@ -37,7 +37,7 @@ function pathData(o:any){
   else if(command==='Z')sub.closed=true;
   else unsupported('path command '+command);
  }
- if(subpaths.some(s=>s.knots.length<2||!s.closed&&o.fill))unsupported('open filled paths');
+ if(subpaths.some(s=>s.knots.length<2))unsupported('a path without enough measured knots');
  return {subpaths,fillRule:o.fillRule||'nonzero'};
 }
 async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
@@ -77,7 +77,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
     if(o.type==='triangle')points=[[0,-o.height/2],[o.width/2,o.height/2],[-o.width/2,o.height/2]];
     else if(o.type==='line'){const l=o.calcLinePoints();points=[[l.x1,l.y1],[l.x2,l.y2]];}
     else points=o.points.map((p:any)=>[p.x-o.pathOffset.x,p.y-o.pathOffset.y]);
-    if(o.type==='polyline'&&node.fill)unsupported('open filled polylines');if(o.type==='line')node.fill=null;Object.assign(node,{kind:'path',path:{subpaths:[{closed,knots:points.map(anchor=>({anchor}))}]}});
+    if(o.type==='line')node.fill=null;Object.assign(node,{kind:'path',path:{subpaths:[{closed,knots:points.map(anchor=>({anchor}))}]}});
    }else if(['text','i-text','textbox'].includes(o.type)){
     if(!['normal','italic'].includes(o.fontStyle||'normal'))unsupported('synthetic text styles');node.strokeFirst=o.paintFirst==='stroke';if(node.stroke){node.stroke.uniform=!!o.strokeUniform;node.stroke.dashes=o.strokeDashArray?.some((n:number)=>n!==0)?o.strokeDashArray.map((n:number)=>n/o.strokeWidth):[];node.stroke.dashOffset=(o.strokeDashOffset||0)/o.strokeWidth;if(node.stroke.uniform)node.stroke.width*=scale;}
     node.kind='text';node.backgrounds=[];if(o.path){const align=o.textAlign==='right'?'right':o.textAlign==='center'?'center':'left',length=o.path.segmentsInfo?.at(-1)?.length;if(!Number.isFinite(length))unsupported('path text without measured geometry');const path=pathData({...o.path,fill:null});if(path.subpaths.length!==1)unsupported('text across disconnected path subpaths');node.curve={path,start:(o.pathStartOffset||0)+length*(align==='right'?1:align==='center'?.5:0),flip:o.pathSide==='right',align};}node.font=await fontFor(o);node.size=o.fontSize;node.weight=fontWeight(o.fontWeight);node.italic=o.fontStyle==='italic';node.tracking=o.charSpacing||0;node.underline=!!o.underline;node.strikethrough=!!o.linethrough;
