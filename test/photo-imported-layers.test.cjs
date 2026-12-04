@@ -12,3 +12,10 @@ test('Targeted filter/style operations clone only for copied members with indepe
 test('Copy admission fails before editing an oversized tree or an absent source',()=>{
  const graph={importedLayers:Array.from({length:4096},(_,i)=>({id:i+1,name:'Layer',parent:null})),operations:[]},before=structuredClone(graph);assert.throws(()=>duplicateImportedLayer(graph,1),/4096/);assert.deepEqual(graph,before);assert.throws(()=>duplicateImportedLayer(seed(),99),/Select/);
 });
+test('Imported sibling arrangement moves complete copied subtrees and preserves parent boundaries',()=>{
+ const {arrangeImportedLayer}=require('../src/photo-imported-layers.mjs'),graph=seed(),copy=duplicateImportedLayer(graph,1).members[0].id;
+ assert.equal(arrangeImportedLayer(graph,copy,-1),true);assert.deepEqual(retainedImportedLayers(graph).map(l=>l.id),[1,2,3,copy,copy-1,copy-2]);
+ assert.equal(arrangeImportedLayer(graph,copy,-1),false);assert.equal(arrangeImportedLayer(graph,copy,1),true);
+ assert.equal(arrangeImportedLayer(graph,2,1),false);assert.equal(arrangeImportedLayer(graph,2,-1),true);assert.deepEqual(retainedImportedLayers(graph).filter(l=>l.parent===1).map(l=>l.id),[3,2]);
+ graph.nativeEdits.push({kind:'props',layer:1,patch:{locked:true}});assert.throws(()=>arrangeImportedLayer(graph,2,1),/Unlock/);
+});

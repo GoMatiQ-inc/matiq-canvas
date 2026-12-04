@@ -14,6 +14,12 @@ export function retainedImportedLayers(image={}){
    const copies=source.map(layer=>({...layer,id:mapping.get(layer.id),parent:mapping.get(layer.parent)??layer.parent,name:layer.id===action.layer?action.name:layer.name}));
    layers.splice(layers.findIndex(l=>l.id===action.layer),0,...copies);
   }
+  if(action.kind==='move'){
+   const source=layers.find(l=>l.id===action.layer),target=layers.find(l=>l.id===action.target);
+   if(!source||!target||source.id===target.id||source.parent!==target.parent||!['above','below'].includes(action.position))throw Error('Choose two retained sibling layers before arranging them.');
+   const moving=importedSubtree(layers,source.id),ids=new Set(moving.map(l=>l.id));layers=layers.filter(l=>!ids.has(l.id));
+   const index=layers.findIndex(l=>l.id===target.id)+(action.position==='below'?importedSubtree(layers,target.id).length:0);layers.splice(index,0,...moving);
+  }
   if(action.kind==='delete'){const removed=new Set(importedSubtree(layers,action.layer).map(l=>l.id));layers=layers.filter(l=>!removed.has(l.id));}
  }
  for(const change of image.nativeLayerChanges||[]){const layer=layers.find(l=>l.id===change.id);if(layer)Object.assign(layer,change);}
@@ -30,4 +36,17 @@ export function duplicateImportedLayer(image,id){
  const operations=(image.operations||[]).filter(op=>op.target?.kind==='native'&&mapping.has(op.target.id)).map((op,index)=>({...structuredClone(op),id:'copy-'+Math.abs(members[0].id)+'-'+index,target:{kind:'native',id:mapping.get(op.target.id)}}));
  if(operations.length)image.operations.push(...operations);
  image.nativeTarget=members[0].id;delete image.nativeProject;return action;
+}
+
+export function moveImportedLayer(image,id,target,position){
+ const layers=retainedImportedLayers(image),source=layers.find(l=>l.id===id),destination=layers.find(l=>l.id===target);
+ if(!source||!destination||id===target||source.parent!==destination.parent||!['above','below'].includes(position))throw Error('Choose two retained sibling layers before arranging them.');
+ for(let layer=source;layer;layer=layers.find(l=>l.id===layer.parent))if(layer.locked)throw Error('Unlock '+layer.name+' before arranging it.');
+ nativeJournal(image).push({kind:'move',layer:id,target,position});delete image.nativeProject;return true;
+}
+export function arrangeImportedLayer(image,id,direction){
+ if(![-1,1].includes(direction))throw Error('Choose forward or backward for imported layer arrangement.');
+ const layers=retainedImportedLayers(image),source=layers.find(l=>l.id===id);if(!source)throw Error('Select a retained imported layer before arranging it.');
+ const siblings=layers.filter(l=>l.parent===source.parent),target=siblings[siblings.indexOf(source)-direction];
+ if(!target)return false;return moveImportedLayer(image,id,target.id,direction===1?'above':'below');
 }
