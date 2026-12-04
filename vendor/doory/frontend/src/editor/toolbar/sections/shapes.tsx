@@ -26,7 +26,7 @@ const DASHES = [
   { id: 'dotted', label: t.toolbar.dotted },
 ] as const
 
-function DashPicker({ value, onChange }: { value: string; onChange: (dash: 'solid' | 'dashed' | 'dotted') => void }) {
+export function DashPicker({ value, onChange }: { value: string; onChange: (dash: 'solid' | 'dashed' | 'dotted') => void }) {
   return (
     <div className={styles.segment} role="group" aria-label={t.toolbar.dash}>
       {DASHES.map((d) => (

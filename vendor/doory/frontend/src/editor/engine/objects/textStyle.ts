@@ -129,6 +129,7 @@ export interface TextPatch {
   curveAmount?: number
   paintFirst?: 'fill' | 'stroke'
   strokeUniform?: boolean
+  strokeDashOffset?: number
   pathAlign?: 'baseline' | 'center' | 'ascender' | 'descender'
   pathSide?: 'left' | 'right'
   pathStartOffset?: number
@@ -154,6 +155,9 @@ export function sanitizeTextPatch(patch: TextPatch): TextPatch {
   if (!isFiniteNumber(patch.curveAmount)) delete out.curveAmount
   if (!['fill', 'stroke'].includes(patch.paintFirst as string)) delete out.paintFirst
   if (typeof patch.strokeUniform !== 'boolean') delete out.strokeUniform
+  const dashOffset = clampOrUndefined(patch.strokeDashOffset, -10000, 10000)
+  if (dashOffset === undefined) delete out.strokeDashOffset
+  else out.strokeDashOffset = dashOffset
   if (!['baseline', 'center', 'ascender', 'descender'].includes(patch.pathAlign as string)) delete out.pathAlign
   if (!['left', 'right'].includes(patch.pathSide as string)) delete out.pathSide
   const offset = clampOrUndefined(patch.pathStartOffset, -10000, 10000)
@@ -225,6 +229,7 @@ export function applyTextPatch(t: IText, patch: TextPatch): boolean {
   }
   if (patch.paintFirst !== undefined) t.set('paintFirst', patch.paintFirst)
   if (patch.strokeUniform !== undefined) t.set('strokeUniform', patch.strokeUniform)
+  if (patch.strokeDashOffset !== undefined) t.set('strokeDashOffset', patch.strokeDashOffset)
   if (patch.textAlign !== undefined) t.set('textAlign', patch.textAlign)
   if (t.path) {
     if (patch.pathAlign !== undefined) t.set('pathAlign', patch.pathAlign)

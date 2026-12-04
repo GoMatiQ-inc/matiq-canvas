@@ -1,3 +1,5 @@
+import { DashPicker } from './shapes'
+import { dashStyleOf } from '../../engine/api/style'
 import { PilcrowLeft, PilcrowRight } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FontFamily } from '@/types/api'
@@ -313,6 +315,8 @@ export function TextSection() {
       <PopoverTool label="Glyph stroke" trigger={<span className={ed.toolText}>Stroke</span>} width={220} testId="ed-glyph-stroke">
         <ColorTool label="Text stroke color" value={readFill(obj.stroke, 'transparent')} allowNone ring testId="ed-text-stroke-color" onChange={(fill) => { if (fill.type === 'solid') editor.style.setStroke(fill.color === 'transparent' ? { color: null } : { color: fill.color }, 'text-stroke-color') }} />
         <LimitedNumber label="Text stroke width" value={Number(obj.strokeWidth || 0)} limit={STROKE_WIDTH} testId="ed-text-stroke-width" onChange={(width) => editor.style.setStroke({ width }, 'text-stroke-width')} />
+        <DashPicker value={dashStyleOf(Array.isArray(obj.strokeDashArray) ? obj.strokeDashArray as number[] : null)} onChange={(dash) => editor.style.setStroke({ dash }, 'text-stroke-dash')} />
+        <LimitedNumber label="Dash offset" value={Number(obj.strokeDashOffset || 0)} limit={{ min: -10000, max: 10000, step: 1, decimals: 1 }} testId="ed-text-dash-offset" onChange={(strokeDashOffset) => editor.style.text({ strokeDashOffset }, 'Change text dash offset', 'text-dash-offset')} />
         <label className={ed.propLabel}>Paint order
           <select aria-label="Text stroke order" className={ed.select} value={String(obj.paintFirst || 'fill')} onChange={(e) => editor.style.text({ paintFirst: e.target.value as 'fill' | 'stroke' }, 'Change text stroke order')}>
             <option value="fill">Stroke over fill</option><option value="stroke">Fill over stroke</option>

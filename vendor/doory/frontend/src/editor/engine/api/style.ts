@@ -156,7 +156,7 @@ export class StyleApi {
       if (patch.dash !== undefined) {
         o.set({ strokeDashArray: dashArray(patch.dash, o.strokeWidth || 2), strokeLineCap: patch.dash === 'dotted' ? 'round' : o.strokeLineCap })
       }
-      o.set('strokeUniform', true)
+      if (!(o instanceof IText)) o.set('strokeUniform', true)
     }, t.history.changeBorder, key)
   }
 
