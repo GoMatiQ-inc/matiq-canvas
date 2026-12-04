@@ -734,8 +734,26 @@ and reopening. Both actual desktop journey definitions include the same workflow
 their final execution and cross-application fidelity remain deferred.
 
 The upstream single locked-Background TIFF shortcut can discard saved paths.
-TIFF exports containing paths are read back and checked before delivery; loss
-fails visibly and leaves the source checkpoint and retryable PSD/native alternatives
-intact. Preserving path resources through that flat-TIFF shortcut remains unfinished.
+The Canvas worker now writes an explicit Photoshop layer/resource block for that
+RGB Background when needed, using the public pinned PSD-model/TIFF-block/codec
+APIs. It retains the layer name and locks instead of converting the Background to
+an unlocked layer. The existing export read-back check remains active.
+
+The helper is limited to RGB without saved extra channels or Quick Mask, 4096
+pixels per side, a 384 MiB input/512 MiB encoded output, and a 768 MiB decoder
+allocation budget. It reads/writes only through the existing authorized workspace
+and atomically replaces the owned temporary export. Invalid type, dimensions or
+depth and out-of-root files fail before replacement. Wider color/channel and
+large-document work remain unfinished.
+
+Output profile conversion first promotes the temporary document to 32-bit float,
+then restores the selected depth (or its actual initial depth for Keep current
+depth). A reproduced low-bit-depth profile conversion shifted colors in both PSD
+and TIFF; routing through the existing float path preserves the tested round trips.
+Native tests cover 36 Background source-depth/profile/container combinations,
+identity/locks/paths/checkpoint preservation, unsafe-file rejection and unchanged
+file bytes on failure. Final independent color and cross-application qualification
+remain deferred.
+
 Native-project clipping values retain precedence over stale Photoshop resource
 bytes; only PSD/TIFF containers use resource restoration.

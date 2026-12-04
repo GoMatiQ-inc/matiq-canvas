@@ -72,3 +72,11 @@ The PhotoCraft text crate at revision 45066c48292e92229ada3459a83453439514c83d i
 The standalone crate manifest keeps the pinned dependency versions. Its build reuses byte-identical retained DesignCraft fonts and the unchanged upstream SCOWL dictionary with original notices. Provenance and modified file hashes are recorded in `vendor/photocraft-text/UPSTREAM.json`. No upstream application, account, network service or optional model is added.
 
 The renderer keeps the original editable text and path. Native checks compare segmented paths with an unsplit reference, including reverse travel, alignment, RTL, shared endpoints, closed-loop overlap, repeated colors, opacity, tracking and retained transforms. These are development regressions; independent typography/color and final desktop artifact qualification remain required.
+
+
+The Background TIFF path integration in native/engine/src/tiff_paths.rs calls the
+pinned PhotoCraft public document_to_psd_with, ImageSourceData, resource serializer
+and TIFF codec APIs. This preserves Background records and saved paths without an
+upstream IO fork or a new dependency. The existing PhotoCraft MIT OR Apache-2.0
+licenses and attribution apply to those libraries; Canvas-owned glue remains
+under the MatiQ No-Sale License.
