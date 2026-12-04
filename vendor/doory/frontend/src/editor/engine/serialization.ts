@@ -14,7 +14,7 @@
  * Doory-specific props (all optional) are listed in EXTRA_PROPS below and typed in
  * types/document.ts.
  */
-import { classRegistry, type FabricObject, Group, Rect, type StaticCanvas } from 'fabric'
+import { classRegistry, Gradient, type FabricObject, Group, Rect, type StaticCanvas } from 'fabric'
 import { type DocObject, type DocPage } from '@/types/document'
 import './objects/builtinKinds'
 import './objects/complexText'
@@ -117,6 +117,11 @@ function dehydrateTree(json: DocObject, obj: FabricObject): DocObject {
   if (!out.id) out.id = ensureId(obj)
 
   for (const key of ['fill', 'stroke'] as const) { const live = obj[key] as any, paint = out[key] as any; if (live?.type === 'pattern' && live.canvasSource && paint) paint.source = live.canvasSource }
+  if (Array.isArray(out.styles)) out.styles = out.styles.map((run: any) => {
+    const style = { ...run.style }
+    for (const key of ['fill', 'stroke']) if (style[key]?.toObject) style[key] = style[key].toObject()
+    return { ...run, style }
+  })
   const kindId = kindOfLive(obj)
   if (kindId === 'image' || kindId === 'video' || kindId === 'qr' || kindId === 'placeholder') {
     if (d.docSrc !== undefined && 'src' in out) {
@@ -203,6 +208,12 @@ async function prepareTree(json: DocObject, ctx: LoadContext): Promise<void> {
   const kind = objectKinds.list().find((k) => k.id === kindOfDoc(json))
   await kind?.prepare?.(json, ctx)
   for (const key of ['fill', 'stroke']) { const paint = json[key] as any; if (paint?.type === 'pattern' && typeof paint.source === 'string') paint.source = await ctx.resolveSrc(paint.source) }
+  const styles = json.styles as any
+  const declarations: any[] = Array.isArray(styles) ? styles.map((run: any) => run.style) : Object.values(styles || {}).flatMap((row: any) => Object.values(row))
+  for (const style of declarations) for (const key of ['fill', 'stroke']) {
+    const paint = style[key]
+    if (paint && ['linear', 'radial'].includes(paint.type)) style[key] = new Gradient(paint)
+  }
   if (Array.isArray(json.objects)) await Promise.all((json.objects as DocObject[]).map((c) => prepareTree(c, ctx)))
 }
 

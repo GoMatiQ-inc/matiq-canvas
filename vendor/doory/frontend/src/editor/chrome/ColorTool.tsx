@@ -21,7 +21,7 @@ interface ColorToolProps {
   onChange: (fill: FillSpec, key?: string) => void
   /** Offers a "No fill" tile (fills of shapes, borders). */
   allowNone?: boolean
-  /** Offers gradients (fills of shapes and text); borders are solid only. */
+  /** Offers gradients for connected fills and text strokes. */
   allowGradient?: boolean
   /** Draw the swatch as a ring in the colour (a border swatch). */
   ring?: boolean
@@ -46,7 +46,7 @@ export function ColorTool({ label, value, onChange, allowNone, allowGradient, ri
           ref={ref}
           type="button"
           className={`${ed.swatch} ${mixed ? ed.swatchMixed : none ? ed.swatchNone : ''}`}
-          style={mixed ? undefined : ring ? { background: 'transparent', border: `3px solid ${css ?? 'var(--ed-border)'}` } : css ? { background: css } : undefined}
+          style={mixed ? undefined : ring ? value.type === 'gradient' ? { background: `linear-gradient(var(--color-surface, #fff), var(--color-surface, #fff)) padding-box, ${css} border-box`, border: '3px solid transparent' } : { background: 'transparent', border: `3px solid ${css ?? 'var(--ed-border)'}` } : css ? { background: css } : undefined}
           aria-label={mixed ? t.toolbar.mixedColors(label) : label}
           aria-haspopup="dialog"
           aria-expanded={open}
