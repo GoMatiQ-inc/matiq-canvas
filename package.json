@@ -19,7 +19,7 @@
     "tool:pack": "matiq-tool pack --output tool.mqt",
     "tool:pack-app": "matiq-tool pack-app",
     "test:prototype": "node --test test/prototype.test.cjs",
-    "test:model": "node --test test/model.test.mjs test/editing.test.mjs test/design-font-variant.test.mjs",
+    "test:model": "node --test test/model.test.mjs test/editing.test.mjs test/design-font-variant.test.mjs test/design-clips.test.cjs",
     "build:renderer": "python3 scripts/build-catalog.py && vite build",
     "preprototype": "npm run build:renderer",
     "test:depth": "node --test test/depth.test.mjs",

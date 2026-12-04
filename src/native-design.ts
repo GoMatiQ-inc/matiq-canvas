@@ -104,7 +104,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
     if(o.type==='triangle')points=[[0,-o.height/2],[o.width/2,o.height/2],[-o.width/2,o.height/2]];
     else if(o.type==='line'){const l=o.calcLinePoints();points=[[l.x1,l.y1],[l.x2,l.y2]];}
     else points=o.points.map((p:any)=>[p.x-o.pathOffset.x,p.y-o.pathOffset.y]);
-    if(o.type==='line')node.fill=null;Object.assign(node,{kind:'path',path:{subpaths:[{closed,knots:points.map(anchor=>({anchor}))}]}});
+    if(o.type==='line')node.fill=null;Object.assign(node,{kind:'path',path:{subpaths:[{closed,knots:points.map(anchor=>({anchor}))}],fillRule:o.fillRule||'nonzero'}});
    }else if(['text','i-text','textbox'].includes(o.type)){
     if(!['normal','italic'].includes(o.fontStyle||'normal'))unsupported('synthetic text styles');
     node.kind='text';node.backgrounds=[];if(o.path){const align=o.textAlign==='right'?'right':o.textAlign==='center'?'center':'left',length=o.path.segmentsInfo?.at(-1)?.length;if(!Number.isFinite(length))unsupported('path text without measured geometry');const path=pathData({...o.path,fill:null});node.curve={path,start:(o.pathStartOffset||0)+length*(align==='right'?1:align==='center'?.5:0),flip:o.pathSide==='right',align};}Object.assign(node,await fontFor(o));node.size=o.fontSize;node.weight=fontWeight(o.fontWeight);node.italic=o.fontStyle==='italic';node.tracking=o.charSpacing||0;node.underline=!!o.underline;node.strikethrough=!!o.linethrough;
