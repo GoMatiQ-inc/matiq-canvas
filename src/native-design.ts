@@ -63,7 +63,13 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
    if(o.filters?.length)unsupported('image filters outside Photo');
    const photo=o.canvasPhoto,original=photo?.original||o,src=original.src||o.docSrc||o.getSrc();const resolved=await resolveSrc(src),blob=await localBytes(resolved,ctx.signal);if(!['image/png','image/jpeg','image/webp'].includes(blob.type))unsupported('image format '+blob.type);
    const source='data:'+blob.type+';base64,'+await base64(blob);node.kind='image';node.graph=photo?{...structuredClone(photo.graph),source}:{source};
-   if(photo){const frameWidth=Math.round(photo.graph.crop?.w||photo.graph.nativeWidth),frameHeight=Math.round(photo.graph.crop?.h||photo.graph.nativeHeight),resized=outputResample(photo.graph),pixelWidth=resized?.width||frameWidth,pixelHeight=resized?.height||frameHeight;if(o.cropX||o.cropY||o.width!==pixelWidth||o.height!==pixelHeight)unsupported('additional cropping of a Photo preview');matrix[0]*=pixelWidth/frameWidth;matrix[1]*=pixelWidth/frameWidth;matrix[2]*=pixelHeight/frameHeight;matrix[3]*=pixelHeight/frameHeight;}
+   if(photo){const frameWidth=Math.round(photo.graph.crop?.w||photo.graph.nativeWidth),frameHeight=Math.round(photo.graph.crop?.h||photo.graph.nativeHeight),resized=outputResample(photo.graph),pixelWidth=resized?.width||frameWidth,pixelHeight=resized?.height||frameHeight;if(o.cropX||o.cropY||o.width!==pixelWidth||o.height!==pixelHeight){
+     // Crop the retained float result in page coordinates; keep Photo's source graph editable.
+     const w=o.width/2,h=o.height/2,knots=[[-w,-h],[w,-h],[w,h],[-w,h]].map(([x,y])=>({anchor:[matrix[0]*x+matrix[2]*y+matrix[4],matrix[1]*x+matrix[3]*y+matrix[5]]}));
+     (node.clips||=[]).unshift({subpaths:[{closed:true,knots}]});
+     const dx=(pixelWidth-o.width)/2-Math.max(0,o.cropX||0),dy=(pixelHeight-o.height)/2-Math.max(0,o.cropY||0);
+     matrix[4]+=matrix[0]*dx+matrix[2]*dy;matrix[5]+=matrix[1]*dx+matrix[3]*dy;
+    }matrix[0]*=pixelWidth/frameWidth;matrix[1]*=pixelWidth/frameWidth;matrix[2]*=pixelHeight/frameHeight;matrix[3]*=pixelHeight/frameHeight;}
    if(!photo){const natural=o.getOriginalSize();if(o.cropX||o.cropY||o.width!==natural.width||o.height!==natural.height)node.graph.crop={x:o.cropX||0,y:o.cropY||0,w:o.width,h:o.height};}
    embedded+=JSON.stringify(node.graph).length;
   }else{
