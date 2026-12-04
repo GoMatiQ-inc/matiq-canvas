@@ -8,7 +8,8 @@
     "Bundled font build reuses byte-identical retained DesignCraft fonts.",
     "Native multi-warp coverage API retains one color pass across path flow segments.",
     "Retained unchanged upstream dictionary and notices; test asset paths reuse identical retained fonts.",
-    "Preserve upstream Rust/Clippy lint levels and complexity threshold in the standalone manifest."
+    "Preserve upstream Rust/Clippy lint levels and complexity threshold in the standalone manifest.",
+    "Expose the original rigid glyph text frame for Canvas caret paint partitioning; preserve full-line shaping and existing placement."
   ],
   "upstream_sha256": {
     "Cargo.toml": "772a9a6fd339cfea18dbb8c5c0abd74847922e24549780183cfe3ae617259312",

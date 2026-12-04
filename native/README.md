@@ -519,8 +519,8 @@ The renderer journey uses an explicitly imported regular face and exercises
 bold/oblique controls, history, mixed styles on a curve, gradient/stroke/clip
 composition and saved reopening. These are functional integration checks;
 browser/native faux-style pixel equivalence and independent typography
-qualification remain. Divided-ligature paint boundaries remain explicitly guarded
-pending the shared shaped-coverage implementation.
+qualification remain. Divided-ligature stroke boundaries remain explicitly guarded;
+fill boundaries use the shared coverage implementation described below.
 
 
 Local font imports now reject case-insensitive collisions with bundled or
@@ -581,3 +581,39 @@ renderer, native preview/PNG equality, failed-batch preservation and saved
 reopening. These are development checks, not final qualification of either
 Electron shell or all target platforms. Existing licensed test/package fonts and
 the unchanged native worker are reused.
+
+
+### Divided ligature fills
+
+Solid, gradient and pattern fill boundaries can divide an original shaped glyph.
+Full-line shaping, joining and the original rigid path placement remain intact.
+Caret clusters select text-space regions, including RTL and zero-advance glyph
+tails. The pinned text renderer exposes that original glyph frame through a
+small attributed API addition; no substring is reshaped.
+
+Each paint samples the complete glyph and receives fractional pixel area at the
+caret boundary. Paint contributions are then normalized against the original
+whole-line white coverage before one text opacity/clip/effect pass. This avoids
+a split seam and repeated translucent alpha at Arabic glyph joins. Disabled
+regions remain transparent. Temporary paint and coverage layers are removed when
+the shared result is created.
+
+The regression covers Latin fi, Arabic lam-alef/connected words and a combining
+sequence; straight, curved, reversed and disconnected paths; justification with
+underline/strike/overline; solid/null/gradient/pattern paints; fractional opacity,
+clipping and retained/fresh export equality. The shared renderer journey also
+checks history, movement, native PNG equality and saved reopening in the journey
+used by both host forms. These checks do not establish independent Photoshop
+appearance or final actual-shell/platform qualification.
+
+Limits remain explicit: divided glyph strokes and non-rigid glyph deformation
+are not integrated. Caret-cluster regions and coverage-weighted paint mixing are
+the implemented semantics; this is not a claim of independent character-shape
+segmentation or a cross-application pixel match. Existing 4096-side,
+16-megapixel mask and 200000-outline-command budgets remain. A glyph admits at
+most sixty-four paint regions, and shared composition bounds its pixel work.
+No font, model, dependency or tool download is introduced.
+
+The required Clippy run also identified the existing approximate square-root
+literal in vignette normalization. It now uses the standard f32 SQRT_2 constant;
+the affected native filter and renderer checks remain required.

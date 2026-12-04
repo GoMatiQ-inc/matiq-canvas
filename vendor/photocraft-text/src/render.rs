@@ -312,6 +312,19 @@ fn place<'w>(
     }
 }
 
+/// Rigid text-space frame of the original shaped glyph, before the document transform.
+/// Hidden glyphs and non-rigid bends have no rigid caret-partition frame.
+pub fn glyph_text_frame(layout: &TextLayout, glyph: &PlacedGlyph, warp: Option<&Warp>) -> Option<Affine> {
+    let Some(warp) = warp else { return Some(Affine::IDENTITY) };
+    let face = layout.faces.get(glyph.face as usize)?;
+    let font = skrifa::FontRef::from_index(face.font.data.as_ref(), face.font.index).ok()?;
+    let coords: Vec<NormalizedCoord> = face.coords.iter().map(|&c| NormalizedCoord::from_bits(c)).collect();
+    match warp.place_glyph(glyph_center(layout, glyph, &font, face.size_px, &coords)) {
+        Placement::Frame(m) => Some(Affine { m }),
+        Placement::Hidden | Placement::Bend => None,
+    }
+}
+
 /// `glyph` (see [`place`]) for unscaled font units, as colour glyphs paint in.
 fn font_units(font: &skrifa::FontRef, size_px: f32, coords: &[NormalizedCoord], glyph: Xform) -> Xform {
     let upem = font.metrics(Size::unscaled(), LocationRef::new(coords)).units_per_em;

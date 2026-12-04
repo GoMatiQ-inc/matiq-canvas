@@ -167,7 +167,7 @@ test('Mixed native character fills preserve hollow glyphs, independent paints an
  const id=randomUUID();await service.render(id,input,{retain:true});node.matrix=[1.2,0,0,1.1,9,3];const moved=await service.render(id,input,{retain:true}),fresh=await service.render(randomUUID(),input);assert.equal(moved.retained.update,'build');assert.deepEqual(pixels(moved),pixels(fresh));
  line.runs[0].fill=null;const disabled=pixels(await service.render(randomUUID(),input));assert(disabled.every((v,i)=>i%4!==3||i/4%180>=45||v===0),'Disable a selected fill without reviving the inherited gradient.');
  node.stroke={width:4,color:'#ff0000'};node.strokeFirst=false;const front=pixels(await service.render(randomUUID(),input));node.strokeFirst=true;const behind=pixels(await service.render(randomUUID(),input));const greens=data=>data.reduce((n,v,i)=>n+(i%4===1&&v>150&&data[i-1]<10&&data[i+1]<10?1:0),0);assert(greens(behind)>greens(front),'Keep mixed text fill/stroke paint order.');delete node.stroke;node.matrix=[1,0,0,1,0,0];for(const r of line.runs)r.fill=null;assert(pixels(await service.render(randomUUID(),input)).every((v,i)=>i%4!==3||v===0),'Keep fully disabled text fills empty.');
- node.fill=null;line.runs=[{start:0,end:2,font:'exact',size:40,weight:400,italic:false,color:'#ffffff',fill:gradient}];line.text='fi';await service.render(randomUUID(),input);line.runs=[{...line.runs[0],end:1},{...line.runs[0],start:1,end:2,fill:'#00ff00',color:'#00ff00'}];await assert.rejects(service.render(randomUUID(),input),/boundary divides a shaped ligature/);
+ node.fill=null;line.runs=[{start:0,end:2,font:'exact',size:40,weight:400,italic:false,color:'#ffffff',fill:gradient}];line.text='fi';await service.render(randomUUID(),input);line.runs=[{...line.runs[0],end:1},{...line.runs[0],start:1,end:2,fill:'#00ff00',color:'#00ff00'}];await service.render(randomUUID(),input);
 }));
 
 test('Mixed character fill masks retain Arabic joining, justification and path placement',{timeout:15000},()=>fixture(async({service})=>{
@@ -299,4 +299,33 @@ test('Single retained face synthesizes heavier and oblique glyph ink without sub
  assert.throws(()=>validateScene({...input,objects:[{...node,fauxBold:'yes'}]}),/flags/);
  input.fonts[0].base64=(await fs.readFile(path.resolve(__dirname,'../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'))).toString('base64');Object.assign(node,{fill:'#ffffff',weight:400,italic:false,fauxBold:false,fauxItalic:false});const variableRegular=stats(pixels(await service.render(randomUUID(),input)));node.weight=700;const variableBold=stats(pixels(await service.render(randomUUID(),input)));assert(variableBold.alpha>variableRegular.alpha*1.03,'Use the retained variable font weight axis without adding faux bold.');
 
+}));
+
+
+test('Divided ligature fills retain whole shaping, shared alpha and curve placement',{timeout:45000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),gradient={kind:'linear',matrix:[1,0,0,1,0,0],coords:[0,0,180,0],stops:[[0,1,0,0,.6],[1,0,0,1,.6]]},pixels=r=>decode(Buffer.from(r.base64,'base64')).data;
+ for(const [text,direction,split]of [['fi','ltr',1],['لا','rtl',1],['سلام','rtl',2],['á','ltr',1],['fi fi','ltr',1]]){
+  for(const curve of [null,{path:{subpaths:[{closed:false,knots:[{anchor:[15,60],out:[40,10]},{anchor:[155,60],in:[130,10]}]}]},start:0,flip:false,align:'left'},{path:{subpaths:[{closed:false,knots:[{anchor:[15,60],out:[40,10]},{anchor:[155,60],in:[130,10]}]}]},start:0,flip:true,align:'left'},{path:{subpaths:[{closed:false,knots:[{anchor:[15,35]},{anchor:[85,35]}]},{closed:false,knots:[{anchor:[95,65]},{anchor:[165,65]}]}]},start:0,flip:false,align:'left'}]){
+   const node={kind:'text',font:'exact',size:40,weight:400,italic:false,fill:gradient,matrix:[1.1,.15,-.1,1,3,4],opacity:.7,...(curve?{curve}:{}),lines:[{text,direction,x:15,y:55}]},input={width:180,height:100,background:null,fonts:[{id:'exact',family:'Ligature partition fixture',base64:font.toString('base64')}],objects:[node]};
+   if(text==='fi fi'){node.underline=true;node.strikethrough=true;node.lines[0].justifyWidth=130;node.backgrounds=[{decoration:'overline',line:0,start:0,end:5,x:15,y:15,width:130,height:2,fill:gradient}];}
+   const original=pixels(await service.render(randomUUID(),input));
+   node.lines[0].runs=[{start:0,end:split},{start:split,end:[...text].length}].map((r,i)=>({...r,font:'exact',size:40,weight:400,italic:false,color:'#ffffff',fill:i?'#00ff0099':gradient}));
+   const mixed=pixels(await service.render(randomUUID(),input));let max=0,green=0,other=0;
+   for(let i=0;i<mixed.length;i+=4){max=Math.max(max,Math.abs(mixed[i+3]-original[i+3]));if(mixed[i+3]>10){if(mixed[i+1]>mixed[i]&&mixed[i+1]>mixed[i+2])green++;else other++;}}
+   assert(max<=2,text+' '+'fill'+' preserves outer alpha without a split seam: '+max);assert(green>5&&other>5,text+' has both original-shaped paint regions');
+   const retained=randomUUID();const preview=await service.render(retained,input,{retain:true});assert.deepEqual(pixels(preview),mixed);node.matrix[4]+=7;const moved=await service.render(retained,input,{retain:true});assert.deepEqual(pixels(moved),pixels(await service.render(randomUUID(),input)));await service.closePreview();
+  }
+ }
+}));
+
+test('Solid and disabled ligature fills preserve caret ownership and alpha',{timeout:15000},()=>fixture(async({service})=>{
+ const bytes=(await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf'))).toString('base64'),node={kind:'text',font:'exact',size:55,weight:400,italic:false,fill:'#ff000099',matrix:[1,0,0,1,0,0],lines:[{text:'fi',x:15,y:65}]},input={width:100,height:85,background:null,fonts:[{id:'exact',family:'Solid ligature',base64:bytes}],objects:[node]},pixels=r=>decode(Buffer.from(r.base64,'base64')).data;
+ const base=pixels(await service.render(randomUUID(),input));node.lines[0].runs=[{start:0,end:1,font:'exact',size:55,weight:400,color:'#ff000099'},{start:1,end:2,font:'exact',size:55,weight:400,color:'#00ff0099'}];const mixed=pixels(await service.render(randomUUID(),input));for(let i=3;i<base.length;i+=4)assert(Math.abs(base[i]-mixed[i])<=1);
+ const halves=[];for(const disabled of [0,1]){const copy=structuredClone(input);copy.objects[0].lines[0].runs=copy.objects[0].lines[0].runs.map((r,i)=>({...r,fill:i===disabled?null:'#ff000099'}));halves.push(pixels(await service.render(randomUUID(),copy)));}
+ for(let i=3;i<base.length;i+=4)assert(Math.abs(base[i]-halves[0][i]-halves[1][i])<=1,'Complementary disabled regions retain the original ligature edge.');
+}));
+
+test('Divided pattern-filled ligatures keep source alpha through clipping',{timeout:12000},()=>fixture(async({service})=>{
+ const bytes=(await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf'))).toString('base64'),pattern=rgba=>({kind:'pattern',graph:{source:'data:image/png;base64,'+Buffer.from(encode({width:2,height:2,channels:4,data:Uint8Array.from([...rgba,...rgba,...rgba,...rgba])})).toString('base64')},matrix:[1,0,0,1,0,0],repeat:'repeat'}),a=pattern([255,0,0,153]),b=pattern([0,255,0,153]),node={kind:'text',font:'exact',size:40,weight:400,italic:false,fill:a,matrix:[1.1,.1,-.1,1,2,1],opacity:.7,clips:[{subpaths:[{closed:true,knots:[[28,5],[150,5],[150,85],[28,85]].map(anchor=>({anchor}))}]}],lines:[{text:'سلام',direction:'rtl',x:20,y:65}]},input={width:180,height:100,background:null,fonts:[{id:'exact',family:'Pattern ligature',base64:bytes}],objects:[node]},pixels=r=>decode(Buffer.from(r.base64,'base64')).data;
+ const original=pixels(await service.render(randomUUID(),input));node.lines[0].runs=[{start:0,end:2,font:'exact',size:40,weight:400,color:'#ffffff',fill:a},{start:2,end:4,font:'exact',size:40,weight:400,color:'#ffffff',fill:b}];const mixed=pixels(await service.render(randomUUID(),input));assert(!Buffer.from(original).equals(Buffer.from(mixed)));for(let i=3;i<original.length;i+=4)assert(Math.abs(original[i]-mixed[i])<=2,'Apply patterned source alpha and clipping once over shared ligature ink.');
 }));

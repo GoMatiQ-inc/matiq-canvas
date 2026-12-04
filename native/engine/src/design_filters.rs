@@ -26,7 +26,7 @@ fn color(rgb:[f32;3],kind:&str,v:f32,x:f32,y:f32)->[f32;3]{
   "hue"=>{let(c,s)=( (v*std::f32::consts::PI).cos(),(v*std::f32::consts::PI).sin());let a=(1.-c)/3.;let q=s/3_f32.sqrt();[r*(c+a)+g*(a-q)+b*(a+q),r*(a+q)+g*(c+a)+b*(a-q),r*(a-q)+g*(a+q)+b*(c+a)]},
   "grayscale"=>[(r+g+b)/3.;3],
   "sepia"=>[0.393*r+0.769*g+0.189*b,0.349*r+0.686*g+0.168*b,0.272*r+0.534*g+0.131*b],
-  "vignette"=>{let t=((x.hypot(y)*1.4142-0.35)/0.7).clamp(0.,1.);rgb.map(|c|c*(1.-t*t*(3.-2.*t)*v))},
+  "vignette"=>{let t=((x.hypot(y)*std::f32::consts::SQRT_2-0.35)/0.7).clamp(0.,1.);rgb.map(|c|c*(1.-t*t*(3.-2.*t)*v))},
   _=>rgb,
  };
  out.map(|c|c.clamp(0.,1.))

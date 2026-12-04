@@ -75,9 +75,36 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
  let tails:BTreeMap<usize,(usize,bool)>=layout.clusters.iter().filter(|c|c.advance>0.&&t.text.get(c.range.clone()).is_some_and(|s|!s.chars().all(char::is_whitespace))&&{let i=covered.partition_point(|r|r.start<=c.range.start);i==0||covered[i-1].end<=c.range.start}).map(|c|(c.range.start,(c.range.end,c.rtl))).collect();let heads:BTreeMap<usize,(usize,bool)>=tails.iter().map(|(&start,&(end,rtl))|(end,(start,rtl))).collect();
  let mut paths:Vec<Path>=ranges.iter().map(|_|Path::new(Vec::new())).collect();let mut glyphs=vec![Vec::new();ranges.len()];let mut budget=0usize;
  fn finish(knots:&mut Vec<Knot>,path:&mut Path){if knots.len()>1&&knots.first().unwrap().anchor==knots.last().unwrap().anchor{let last=knots.pop().unwrap();knots[0].in_ctrl=last.in_ctrl;}if knots.len()>1{path.subpaths.push(Subpath{closed:true,knots:std::mem::take(knots),op:PathOp::Combine});}else{knots.clear();}}
+ let raw=p["matrix"].as_array().filter(|a|a.len()==6).ok_or("Supply the character paint transform.")?;let values:Result<Vec<_>,_>=raw.iter().map(|v|v.as_f64().filter(|n|n.is_finite()&&n.abs()<=1e6).ok_or("Keep character paint transforms finite and bounded.")).collect();let transform=photocraft_geom::Affine{m:values?.try_into().map_err(|_|"Supply six character paint transform values.")?};
+ let mut partitions:Vec<(LayerContent,Value)>=Vec::new();let mut partition_pixels=0u64;
  for (glyph,span) in layout.glyphs.iter().zip(&layout.glyph_ranges){
   let mut span=span.clone();if directions.get(&span.start)==Some(&true){while let Some(&(start,rtl))=heads.get(&span.start){if !rtl||start>=span.start{break;}span.start=start;}}else{while let Some(&(end,rtl))=tails.get(&span.end){if rtl||end<=span.end{break;}span.end=end;}}
-  let first=ranges.partition_point(|r|r.end<=span.start);let last=ranges.partition_point(|r|r.start<span.end);if first>=last{continue;}if last-first!=1||ranges[first].start>span.start||ranges[first].end<span.end{return Err(if filled{"This fill boundary divides a shaped ligature. Keep the ligature in one fill style or use the preview renderer while preserving the editable text."}else{"This stroke boundary divides a shaped ligature. Keep the ligature in one stroke style or use the preview renderer while preserving the editable text."}.into());}
+  let first=ranges.partition_point(|r|r.end<=span.start);let last=ranges.partition_point(|r|r.start<span.end);if first>=last{continue;}if last-first!=1||ranges[first].start>span.start||ranges[first].end<span.end{
+   if !filled{return Err("This stroke boundary divides a shaped ligature. Keep the ligature in one stroke style or use the preview renderer while preserving the editable text.".into());}
+   let mut clusters:Vec<_>=layout.clusters.iter().filter(|c|c.range.start<span.end&&c.range.end>span.start&&c.advance>0.).collect();clusters.sort_by(|a,b|a.x.total_cmp(&b.x));
+   if clusters.is_empty(){return Err("Restore measured caret clusters before dividing a shaped glyph.".into());}
+   let low=clusters.iter().map(|c|f64::from(c.x)).fold(f64::INFINITY,f64::min);let high=clusters.last().map_or(low,|c|f64::from(c.x)+f64::from(c.advance));
+   let character_at=|byte:usize|offsets.partition_point(|&b|b<byte);
+   let mut parts=Vec::new();
+   for i in first..last{for (ci,c) in clusters.iter().enumerate(){
+    let a=c.range.start.max(span.start).max(ranges[i].start);let b=c.range.end.min(span.end).min(ranges[i].end);if a>=b{continue;}
+    let n=character_at(c.range.end)-character_at(c.range.start);if n==0{continue;}let a=(character_at(a)-character_at(c.range.start)) as f64/n as f64;let b=(character_at(b)-character_at(c.range.start)) as f64/n as f64;
+    let x=f64::from(c.x);let advance=clusters.get(ci+1).map_or(f64::from(c.advance),|next|f64::from(next.x)-x);let (a,b)=if c.rtl{(x+advance*(1.-b),x+advance*(1.-a))}else{(x+advance*a,x+advance*b)};
+    parts.push(json!({"range":group_for[i],"band":[if a<=low+1e-6{-1e9}else{a},if b>=high-1e-6{1e9}else{b}]}));
+   }}
+   if parts.len()>64{return Err("Keep one shaped glyph within sixty-four paint regions.".into());}
+   if warps.iter().any(|w|w.is_some_and(|w|matches!(w.place_glyph(0.),photocraft_text::warp::Placement::Bend))){return Err("Keep divided glyph fills on rigid text paths; non-rigid glyph deformation still needs integration.".into());}
+   let frames:Vec<_>=warps.iter().filter_map(|w|photocraft_text::render::glyph_text_frame(&layout,glyph,*w)).collect();if frames.is_empty(){continue;}if frames.len()!=1{return Err("Give each divided glyph one visible rigid text frame.".into());}
+   let frame=transform.mul(&frames[0]);
+   selected.glyphs=vec![*glyph];selected.glyph_ranges=vec![span.clone()];selected.decorations.clear();
+   let content={
+    for style in &mut selected.styles{style.color=photocraft_color::Color::WHITE;}
+    let bounds=photocraft_text::render::ink_rect_warped_many(&selected,&transform,&warps);partition_pixels=partition_pixels.saturating_add(u64::from(bounds.width())*u64::from(bounds.height()));
+    if bounds.width()>4096||bounds.height()>4096||partition_pixels>16_000_000{return Err("Keep divided glyph masks within the existing native pixel budget.".into());}
+    if bounds.is_empty(){continue;}let rendered=photocraft_text::render::rasterize_warped_many(&selected,&transform,active.doc.pixel_format(),t.antialias,&warps);if rendered.rect.is_empty(){return Err("Reduce this divided glyph to fit native raster memory.".into());}LayerContent::Raster(rendered.surface)
+   };
+   partitions.push((content,json!({"parts":parts,"matrix":frame.m})));continue;
+  }
   if filled{glyphs[first].push((*glyph,span));continue;}
   selected.glyphs.clear();selected.glyphs.push(*glyph);let path=&mut paths[group_for[first]];
   let outlines:Vec<_>=warps.iter().flat_map(|w|glyph_outlines(&selected,&photocraft_geom::Affine::IDENTITY,*w)).collect();if outlines.is_empty()&&warp.is_none()&&photocraft_text::render::ink_bounds(&selected).is_some(){return Err("This font glyph has no vector outline for a native character stroke. Keep its editable text and use the preview renderer or choose an outline font.".into());}
@@ -91,10 +118,9 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
  }
  if filled{
   if layout.lines.len()>1{return Err("Prepare character fill masks one positioned line at a time.".into());}
-  let raw=p["matrix"].as_array().filter(|a|a.len()==6).ok_or("Supply the character fill transform.")?;let values:Result<Vec<_>,_>=raw.iter().map(|v|v.as_f64().filter(|n|n.is_finite()&&n.abs()<=1e6).ok_or("Keep character fill transforms finite and bounded.")).collect();let transform=photocraft_geom::Affine{m:values?.try_into().map_err(|_|"Supply six character fill transform values.")?};
   let overlines=p.get("overlines").and_then(Value::as_array).filter(|a|a.len()<=10000);if p.get("overlines").is_some()&&overlines.is_none(){return Err("Keep native overlines within 10000 spans per line.".into());}
   let mut extra=Vec::new();for line in overlines.into_iter().flatten(){let a=line["start"].as_u64().ok_or("Supply an overline character start.")? as usize;let b=line["end"].as_u64().ok_or("Supply an overline character end.")? as usize;let y=line["y"].as_f64().filter(|v|v.is_finite()&&v.abs()<=100000.).ok_or("Supply a bounded overline baseline.")? as f32;let h=line["height"].as_f64().filter(|v|v.is_finite()&&*v>0.&&*v<=100000.).ok_or("Supply a bounded positive overline height.")? as f32;if a>=b||b>=offsets.len(){return Err("Keep overlines inside their positioned text line.".into());}extra.push((offsets[a]..offsets[b],y,h));}
-  let mut masks=Vec::new();let mut pixels=0u64;for i in 0..ranges.len(){
+  let mut masks=Vec::new();let mut pixels=partition_pixels;for i in 0..ranges.len(){
    if group_for[i]!=i{masks.push(None);continue;}let members:Vec<_>=(0..ranges.len()).filter(|&j|group_for[j]==i).collect();
    selected.glyphs=members.iter().flat_map(|&j|glyphs[j].iter().map(|(g,_)|*g)).collect();selected.glyph_ranges=members.iter().flat_map(|&j|glyphs[j].iter().map(|(_,r)|r.clone())).collect();selected.decorations.clear();
    // Clip native decoration spans to selected visual clusters; the native rasterizer retains path clipping and deformation.
@@ -105,7 +131,13 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
    let bounds=photocraft_text::render::ink_rect_warped_many(&selected,&transform,&warps);let area=u64::from(bounds.width())*u64::from(bounds.height());pixels=pixels.saturating_add(area);if bounds.width()>4096||bounds.height()>4096||pixels>16_000_000{return Err("Keep character fill masks within 4096 pixels per side and 16 megapixels per line.".into());}
    if bounds.is_empty(){masks.push(None);continue;}let rendered=photocraft_text::render::rasterize_warped_many(&selected,&transform,active.doc.pixel_format(),t.antialias,&warps);if rendered.rect.is_empty(){return Err("The native character fill mask exceeded its raster budget. Reduce the text size and retry.".into());}masks.push(Some(rendered.surface));
   }
-  drop(text);let ids=engine.session.edit("Prepare native character fill masks",move|doc,_|Ok(masks.into_iter().map(|mask|mask.map(|surface|{let layer=Layer::new("Character fill mask",LayerContent::Raster(surface));let id=layer.id;doc.layers.push(layer);id.0})).collect::<Vec<_>>())).map_err(|e|e.to_string())?;return Ok(json!({"layers":ids}));
+  let reference=if partitions.is_empty(){None}else{
+   let mut full=layout.clone();for style in &mut full.styles{style.color=photocraft_color::Color::WHITE;}
+   let mut visual:Vec<_>=layout.clusters.iter().collect();visual.sort_by(|a,b|a.x.total_cmp(&b.x));for (span,y,h) in &extra{for (ci,c) in visual.iter().enumerate().filter(|(_,c)|c.range.start<span.end&&c.range.end>span.start){let end=if justified{visual.get(ci+1).map_or(c.x+c.advance,|n|n.x).max(c.x+c.advance)}else{c.x+c.advance};full.decorations.push(photocraft_text::layout::DecorationRect{x0:c.x,y0:*y,x1:end,y1:y+h,style:0});}}
+   let bounds=photocraft_text::render::ink_rect_warped_many(&full,&transform,&warps);pixels=pixels.saturating_add(u64::from(bounds.width())*u64::from(bounds.height()));if bounds.width()>4096||bounds.height()>4096||pixels>16_000_000{return Err("Keep shared glyph paint coverage within the existing native pixel budget.".into());}
+   let rendered=photocraft_text::render::rasterize_warped_many(&full,&transform,active.doc.pixel_format(),t.antialias,&warps);if rendered.rect.is_empty(){return Err("Reduce shared glyph coverage to fit native raster memory.".into());}Some(rendered.surface)
+  };
+  drop(text);let ids=engine.session.edit("Prepare native character fill masks",move|doc,_|{let layers=masks.into_iter().map(|mask|mask.map(|surface|{let layer=Layer::new("Character fill mask",LayerContent::Raster(surface));let id=layer.id;doc.layers.push(layer);id.0})).collect::<Vec<_>>();let partitions=partitions.into_iter().map(|(content,mut meta)|{let layer=Layer::new("Divided glyph paint source",content);meta["layer"]=json!(layer.id.0);doc.layers.push(layer);meta}).collect::<Vec<_>>();let reference=reference.map(|surface|{let layer=Layer::new("Shared glyph paint coverage",LayerContent::Raster(surface));let id=layer.id;doc.layers.push(layer);id.0});Ok(json!({"layers":layers,"partitions":partitions,"reference":reference}))}).map_err(|e|e.to_string())?;return Ok(ids);
  }
  drop(text);for path in &paths{photocraft_vector::flatten::validate_shape(path,None).map_err(str::to_string)?;}
  let ids=engine.session.edit("Prepare positioned styled glyph paths",move|doc,_|{Ok(paths.into_iter().map(|path|if path.subpaths.is_empty(){None}else{let layer=Layer::new("Styled glyph stroke",LayerContent::Shape(ShapeLayer{path,fill:None,..Default::default()}));let id=layer.id;doc.layers.push(layer);Some(id.0)}).collect::<Vec<_>>())}).map_err(|e|e.to_string())?;
