@@ -1,0 +1,14 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),{duplicateImportedLayer,retainedImportedLayers}=require('../src/photo-imported-layers.mjs');
+const seed=()=>({importedLayers:[{id:1,name:'Group',kind:'Group',parent:null,depth:0},{id:2,name:'Ink',kind:'Pixel',parent:1,depth:1,opacity:1,locked:false},{id:3,name:'Type',kind:'Type',parent:1,depth:1}],operations:[]});
+test('Copied hierarchy snapshots properties at duplication and keeps later source changes independent',()=>{
+ const graph=seed();graph.nativeLayerChanges=[{id:2,opacity:.5,locked:true,maskPresent:true,maskEnabled:false}];const action=duplicateImportedLayer(graph,1),copyInk=action.members.find(m=>m.source===2).id;graph.nativeEdits.push({kind:'props',layer:2,patch:{opacity:.2}});graph.nativeLayerChanges.find(l=>l.id===2).opacity=.2;
+ const layers=retainedImportedLayers(graph);assert.equal(layers.find(l=>l.id===copyInk).opacity,.5);assert.equal(layers.find(l=>l.id===copyInk).parent,action.members[0].id);assert.equal(layers.find(l=>l.id===copyInk).maskEnabled,false);assert.equal(layers.find(l=>l.id===2).opacity,.2);
+ graph.nativeEdits.push({kind:'delete',layer:1});assert.equal(retainedImportedLayers(graph).length,3);assert.deepEqual(retainedImportedLayers(null),[]);
+});
+test('Targeted filter/style operations clone only for copied members with independent settings',()=>{
+ const graph=seed();graph.operations=[{id:'filter',target:{kind:'native',id:2},settings:{radius:2}},{id:'other',target:{kind:'pixel',id:'paint'},settings:{radius:4}}];const first=duplicateImportedLayer(graph,1);assert.equal(graph.operations.length,3);assert.equal(graph.operations[2].target.id,first.members.find(m=>m.source===2).id);graph.operations[2].settings.radius=9;assert.equal(graph.operations[0].settings.radius,2);
+ const second=duplicateImportedLayer(graph,first.members[0].id);assert.equal(new Set([...first.members,...second.members].map(m=>m.id)).size,6);
+});
+test('Copy admission fails before editing an oversized tree or an absent source',()=>{
+ const graph={importedLayers:Array.from({length:4096},(_,i)=>({id:i+1,name:'Layer',parent:null})),operations:[]},before=structuredClone(graph);assert.throws(()=>duplicateImportedLayer(graph,1),/4096/);assert.deepEqual(graph,before);assert.throws(()=>duplicateImportedLayer(seed(),99),/Select/);
+});

@@ -12,3 +12,8 @@ export function reconcilePhotoLayerOrder(before,image){
  if(previous.length===next.length&&previous.every(entry=>keys.has(entry.key)))return;
  const old=new Set(previous.map(entry=>entry.key));image.layerOrder=[...previous.filter(entry=>keys.has(entry.key)),...next.filter(entry=>!old.has(entry.key))].map(entry=>entry.key);
 }
+
+export function nativeJournal(image){
+ if((image.nativeEdits?.length||0)>=4096)throw Error('Keep at most 4096 ordered image editing actions.');
+ if(!image.nativeEdits){image.nativeBaselineChanges=structuredClone(image.nativeLayerChanges||[]);image.nativeEdits=[];}return image.nativeEdits;
+}
