@@ -1,3 +1,4 @@
+const {layerBlendsJourney}=require('../fixtures/layer-blends.cjs');
 const {imageOpacityJourney}=require('../fixtures/image-opacity.cjs');
 const {workingProfilesJourney}=require('../fixtures/working-profiles.cjs');
 const {quickMaskJourney}=require('../fixtures/quick-mask.cjs');
@@ -198,6 +199,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await bmpImagesJourney(page,{folder:config.exports,navigation:shell});
    await outputProfilesJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
    await workingProfilesJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell});
+   await layerBlendsJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
    await imageOpacityJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell});
    await quickMaskJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
    await outlineEffectsJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);

@@ -68,7 +68,7 @@ class Refinement{
     const frame=await this.engine.request('canvas.render',{maxSide:channel?256:4096});return {...frame,empty:!selected};
    };
    if(result.output==='selection'){const selected=await coverage();this.pending.set(token,async()=>{});return {output:result.output,token,selection:selected};}
-   const maskState=(await this.engine.request('canvas.layerStates')).find(item=>item.id===resultLayer)?.mask;
+   const resultState=(await this.engine.request('canvas.layerStates')).find(item=>item.id===resultLayer),maskState=resultState?.mask;
    if(result.output.startsWith('newDocument')){
     const file=path.join(stage,'Refined photo.pcraft'),saved=await this.engine.request('doc.save',{path:file,format:'pcraft'});if(saved.warnings?.length)throw Error('Review refined document warnings before applying: '+saved.warnings.join('; '));
     const imported=await this.files.import(file);retained={kind:'imports',record:await this.store.read('imports',imported.nativeSource.id)};if(imported.warnings.length)throw Error('Review refined import warnings before applying: '+imported.warnings.join('; '));
@@ -76,7 +76,7 @@ class Refinement{
    }
    const recordId=randomUUID(),checkpoint=path.join(this.root,'history',recordId+'.pcraft'),saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'});if(saved.warnings?.length)throw Error('Review refinement checkpoint warnings before applying: '+saved.warnings.join('; '));
    const record={schema:1,kind:'history',id:recordId,name:'Refined '+chosen.name,createdAt:new Date().toISOString(),width:resultInfo.width,height:resultInfo.height,depth:resultInfo.depth,sourceHash:rawRecord.sourceHash,checkpoint,layers:{result:resultLayer}};retained={kind:'history',record};await this.store.write('history',record.id,record);
-   const reference={id:record.id,layer:'result'},maskPreview=maskState?await coverage('mask',resultLayer):null;
+   const reference={id:record.id,layer:'result',blend:resultState?.blend},maskPreview=maskState?await coverage('mask',resultLayer):null;
    let preview;if(result.output!=='layerMask'){
     // Read raw pixels from an isolated copy; the retained checkpoint keeps the editable mask.
     await execute('document.activate',{document:destination});const copy=await execute('layer.duplicate',{layer:resultLayer,document:'new'});const index=copy.document??(await this.engine.request('session.list')).active;owned.push(index);const active=(await this.engine.request('doc.inspect')).activeLayer;

@@ -36,7 +36,8 @@ pub fn layer_states(engine: &Headless) -> Result<Value, String> {
     Ok(json!(active.doc.walk().into_iter().map(|(_, _, layer)| {
         let effective = active.doc.effective_locks(layer.id);
         let bounds = photocraft_engine::transform_cmds::transform_bounds(&active.doc, layer);
-        json!({"id":layer.id.0, "bounds":[bounds.x0,bounds.y0,bounds.x1,bounds.y1], "locked":layer.locks.all, "positionLocked":effective.all || effective.position, "pixelsLocked":effective.all || effective.pixels, "mask":layer.mask.as_ref().map(|mask| json!({"enabled":mask.enabled,"linked":mask.linked}))})
+        let blend=format!("{:?}",layer.blend);
+        json!({"id":layer.id.0, "blend":format!("{}{}",&blend[..1].to_ascii_lowercase(),&blend[1..]), "bounds":[bounds.x0,bounds.y0,bounds.x1,bounds.y1], "locked":layer.locks.all, "positionLocked":effective.all || effective.position, "pixelsLocked":effective.all || effective.pixels, "mask":layer.mask.as_ref().map(|mask| json!({"enabled":mask.enabled,"linked":mask.linked}))})
     }).collect::<Vec<_>>()))
 }
 
