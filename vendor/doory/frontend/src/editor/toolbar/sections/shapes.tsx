@@ -48,7 +48,7 @@ function Placeholder({ on }: { on: boolean }) {
 }
 
 /** The "More options" popover of shapes (stroke width, corner radius, opacity) with the extra shape controls under it. */
-function ShapeMore({ stroke }: { stroke: boolean }) {
+export function ShapeMore({ stroke }: { stroke: boolean }) {
   const editor = useEditor()
   const sel = useSelection()
   const o = sel.objects[0] ?? {}

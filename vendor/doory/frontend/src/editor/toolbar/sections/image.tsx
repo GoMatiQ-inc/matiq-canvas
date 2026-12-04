@@ -1,3 +1,6 @@
+import { ShapeMore } from './shapes'
+import { ColorTool } from '../../chrome/ColorTool'
+import { readFill } from '../../engine/objects/fills'
 import { Crop, Frame, Replace } from 'lucide-react'
 import { I } from '../../chrome/icons'
 import { useEditor, useSelection } from '../../context'
@@ -92,11 +95,12 @@ export function AdjustPanel() {
   )
 }
 
-/** Images: crop, upscale, remove background, adjustments, frame and opacity; replace, border and shadow sit under `⋯`. A picture that fills a placeholder offers "Reset to placeholder" in place of crop and frame. */
+/** Images: crop, upscale, remove background, adjustments, frame and opacity; border color is direct; width, dashes and shadow sit under `⋯`. A picture that fills a placeholder offers "Reset to placeholder" in place of crop and frame. */
 export function ImageSection() {
   const editor = useEditor()
   const sel = useSelection()
-  const fillsPlaceholder = sel.objects[0]?.slot !== undefined
+  const o = sel.objects[0] ?? {}
+  const fillsPlaceholder = o.slot !== undefined
   // The in-browser model, or a server option for this user (the list arrives a moment later).
   const removal = useBackgroundRemovalOptions()
   const canRemoveBackground = isBackgroundRemovalAvailable() || removal?.options.some((option) => option.kind === 'server') === true
@@ -135,7 +139,9 @@ export function ImageSection() {
         <AdjustPanel />
       </PopoverTool>
       {fillsPlaceholder ? null : <FrameTool />}
+      <ColorTool label={t.toolbar.stroke} value={Number(o.strokeWidth ?? 0) > 0 ? readFill(o.stroke, 'transparent') : { type: 'solid', color: 'transparent' }} allowNone allowGradient ring testId="ed-image-stroke" onChange={(f) => editor.style.setStroke({ color: f.type === 'solid' && f.color === 'transparent' ? null : f }, 'image-stroke-color')} />
       <OpacityTool />
+      <ShapeMore stroke />
     </>
   )
 }

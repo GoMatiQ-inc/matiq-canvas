@@ -436,3 +436,23 @@ appearance is not claimed; independent visual and performance qualification
 remains required. Amounts are bounded, unknown filters fail visibly, and no new
 runtime dependency or model is introduced. The existing 4096-side/16MP and native
 checkpoint limits remain.
+
+
+### Image frame borders
+
+Image strokes now reuse the native shape-stroke pipeline as a separate frame
+path. The image and border share one appearance group, preserving stroke-first
+or image-first ordering and applying object opacity, blend, clipping and effects
+once. Photo's source-placement and frame-crop transforms remain confined to the
+image; its border follows the visible design frame. Editable Photo graphs remain
+unchanged.
+
+The existing compact stroke color/gradient picker and shape-options panel are
+also available for images, including width, dash/phase and fixed/scaled widths.
+Focused renderer checks compare ordinary bordered images to independent filled
+frame geometry, test grouped opacity/order, and cover transformed clips,
+filters, gradients, shadows, history, PNG parity and reopening. The retained
+Photo crop journey also checks borders on resized/cropped float sources. Actual
+standalone/Solutions and final visual/platform/artifact qualification remain
+deferred until full implementation. No native rebuild or new dependency is
+needed for this integration.
