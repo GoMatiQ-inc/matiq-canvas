@@ -694,3 +694,24 @@ The shared journey covers file insertion, original-byte preservation, native
 Gaussian blur/apply, clipped patterns, tiled background, PNG parity and reopening.
 The native design check compares BMP with an independently generated equivalent
 PNG. This does not add AVIF decoding, animation flattening or new codec dependencies.
+
+
+### RGB Photo export conversion
+
+PSD, TIFF and editable native-project exports offer sRGB, Display P3, Adobe RGB
+compatible and ProPhoto RGB compatible output profiles, 8/16/32-bit or current
+depth, rendering intent and black point compensation. The engine converts a
+temporary opened checkpoint before saving; the editing graph and checkpoint stay
+in their sRGB working space. Output choices persist in the local Photo document.
+The backend accepts only these bundled profile identifiers, never arbitrary ICC
+paths supplied through the export request, and validates options before replay.
+
+TIFF uses the existing layered writer, avoiding the flattening warning that
+previously prevented layered Photo exports. Native tests reopen all four RGB
+profiles at all three depths across PSD/TIFF/native projects, inspect embedded
+profiles and editable paint, and compare colors after conversion back to sRGB.
+The shared renderer journey checks actual export controls, PSD/TIFF metadata,
+source graph preservation and saved presets, and is included in both desktop
+journey definitions. Final actual-shell and independent color/interoperability
+qualification remain deferred. Working-space color models/profiles, custom ICC,
+soft proof, CMYK output and other formats' output color choices remain unfinished.

@@ -17,3 +17,24 @@ test('PSD smart filters and float paint reopen with the same rendered pixels',{t
  const result=await renderer.render({id:'smart-psd',graph:{source,pixelLayers:[{name:'Retouch',strokes:[{tool:'brush',points:[{x:16,y:12}],size:10,color:'#ff0000'}]}],adjustments:[{kind:'Exposure',value:20}],operations:[{label:'Gaussian blur',settings:{radius:1}}]}}),exported=await files.export(result.nativeProject,'psd'),file=path.join(root,'smart.psd');await fs.writeFile(file,exported.bytes);await engine.request('doc.open',{path:file});const info=await engine.request('doc.inspect');assert(info.layers.some(layer=>layer.smartFilters?.length===1));assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,result.base64);await engine.request('doc.close');
  const png=await files.export(result.nativeProject,'png');assert.deepEqual(png.bytes,Buffer.from(result.base64,'base64'));
 }));
+
+
+test('RGB export profiles and depths convert temporary documents while preserving the editing checkpoint',{timeout:60000},()=>fixture(async({root,engine,files,renderer,store})=>{
+ const {encode,decode}=require('fast-png'),data=Uint8Array.from({length:16*12*4},(_,i)=>[64,128,96,255][i%4]),source='data:image/png;base64,'+Buffer.from(encode({width:16,height:12,channels:4,data})).toString('base64');
+ const result=await renderer.render({id:'profile-export-proof',graph:{source,pixelLayers:[{id:'editable-paint',name:'Retained paint',strokes:[{tool:'brush',points:[{x:8,y:6}],size:4,color:'#d05070'}]}]}}),record=await store.read('graphs',result.nativeProject.id),before=await fs.readFile(record.checkpoint),reference=decode(Buffer.from(result.base64,'base64')).data;
+ for(const format of ['psd','tiff','pcraft'])for(const depth of [8,16,32])for(const profile of ['srgb','display-p3','adobe-rgb-compat','prophoto-compat']){
+  const exported=await files.export(result.nativeProject,format,{profile,depth,intent:'relative',bpc:true}),file=path.join(root,'output-'+profile+'.'+format);await fs.writeFile(file,exported.bytes);const opened=await engine.request('doc.open',{path:file});
+  try{
+   const expected=await engine.request('engine.execute',{command:'edit.profileInfo',params:{profile}}),info=await engine.request('engine.execute',{command:'edit.profileInfo',params:{}});assert.equal(info.profile.description,expected.profile.description,format+' must embed '+profile);assert.equal(info.profile.embedded,true);assert.equal((await engine.request('doc.inspect')).depth,depth);assert(nativeLayers((await engine.request('doc.inspect')).layers).some(layer=>layer.name==='Retained paint'),format+' preserves editable paint');
+   await engine.request('engine.execute',{command:'image.mode.bits32'});await engine.request('engine.execute',{command:'edit.convertToProfile',params:{profile:'srgb',intent:'relative',bpc:true}});const actual=decode(Buffer.from((await engine.request('canvas.render',{maxSide:4096})).base64,'base64')).data;
+   let worst=0;for(let i=0;i<actual.length;i++)worst=Math.max(worst,Math.abs(actual[i]-reference[i]));assert(worst<=3,format+' '+profile+' changes displayed colors by '+worst);
+  }finally{await engine.request('doc.close',{index:opened.index});}
+  assert.deepEqual(await fs.readFile(record.checkpoint),before,'Export conversion must preserve the editing checkpoint.');assert.deepEqual((await engine.request('session.list')).documents,[]);
+ }
+ for(const depth of [8,16,32]){
+  const original=await renderer.render({id:'preserve-export-depth-'+depth,graph:{source,operations:[{label:'Image color and depth',settings:{model:'RGB',profile:'sRGB',depth:depth===32?'32-bit float':depth+'-bit'}}]}}),preserved=await files.export(original.nativeProject,'pcraft',{profile:'prophoto-compat',depth:'preserve',intent:'saturation',bpc:false}),file=path.join(root,'preserved-'+depth+'.pcraft');await fs.writeFile(file,preserved.bytes);const opened=await engine.request('doc.open',{path:file});try{assert.equal((await engine.request('doc.inspect')).depth,depth);}finally{await engine.request('doc.close',{index:opened.index});}
+ }
+ const perceptual=await files.export(result.nativeProject,'pcraft',{profile:'display-p3',depth:'preserve',intent:'perceptual',bpc:false});assert(perceptual.bytes.length>0);
+ for(const [format,options]of [['png',{profile:'display-p3'}],['psd',{profile:'../private.icc'}],['psd',{profile:'display-p3',depth:12}],['tiff',{intent:'unknown'}],['pcraft',{bpc:'true'}]])await assert.rejects(files.export(result.nativeProject,format,options),/Choose|Use/);
+ assert.deepEqual(await fs.readFile(record.checkpoint),before);
+}));
