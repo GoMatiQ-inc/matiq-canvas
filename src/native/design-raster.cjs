@@ -106,6 +106,8 @@ function poseDelta(next,old){
  const [a,b,c,d,e,f]=old,det=a*d-b*c;if(Math.abs(det)<1e-12)throw Error('Keep an invertible retained object transform.');
  return multiplyMatrix(next,[d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det]);
 }
+function textMatrix(entry,row){const node=entry.scene.objects[row.object];return JSON.stringify(node.matrix)===JSON.stringify(row.baseMatrix)?row.transform:multiplyMatrix(poseDelta(node.matrix,row.baseMatrix),row.transform);}
+
 class DesignRaster{
  constructor({binary,root,renderer,store}){this.binary=binary;this.root=root;this.renderer=renderer;this.photoRoot=renderer.root;this.photoEngine=renderer.engine;this.store=store;this.active=new Map();this.retained=null;}
  get busy(){return this.active.size>0||!!this.retained?.releaseFailed;}
@@ -117,15 +119,33 @@ class DesignRaster{
   try{await this.cleanup(entry);this.retained=null;return {closed:true};}catch(error){entry.releaseFailed=true;throw Error('Native preview cleanup needs recovery. Keep Canvas open and retry closing its preview: '+error.message);}
  }
  async dispose(){if(this.active.size)throw Error('Finish native design rendering before closing Canvas.');await this.closePreview();}
- async hitText({id,token,target,x,y}){
-  number(x,NaN,-1e6,1e6,'native text pointer X');number(y,NaN,-1e6,1e6,'native text pointer Y');
+ async textGeometry({id,token,target}){
+  const {entry,rows}=this.textSource({id,token,target});this.active.set(entry.id,entry);entry.settled=false;
+  try{
+   const lines=[];let points=0;
+   for(const row of rows){
+    const geometry=await entry.engine.request('engine.execute',{command:'type.geometry',params:{layer:row.layer,matrix:textMatrix(entry,row),...(row.warpBounds?{warpBounds:row.warpBounds}:{})}});
+    if(geometry.indexUnit!=='unicodeScalar'||!Array.isArray(geometry.carets)||!Array.isArray(geometry.bands))throw Error('Restore the native editing geometry response before drawing text selections.');
+    points+=[...geometry.carets,...geometry.bands].reduce((n,item)=>n+item.path.length,0);if(points>1_000_000)throw Error('Keep editing geometry below one million sampled points; split the text into smaller objects.');
+    lines.push({line:row.line,carets:geometry.carets,bands:geometry.bands});
+   }
+   if(entry.canceled||this.retained!==entry||entry.result.textToken!==token)throw Error('The native text preview changed. Request its current editing geometry again.');
+   return {token,target,indexUnit:'unicodeScalar',lines};
+  }finally{entry.settled=true;this.active.delete(entry.id);}
+ }
+ textSource({id,token,target}){
   const entry=this.retained;if(this.busy||!entry||entry.id!==id||entry.canceled||entry.result.textToken!==token)throw Error('Wait for the current native text preview before placing its cursor.');
   const rows=entry.textRows.get(target);if(typeof target!=='string'||!rows?.length)throw Error('Choose a current native text identity before placing its cursor.');
+  return {entry,rows};
+ }
+ async hitText({id,token,target,x,y}){
+  number(x,NaN,-1e6,1e6,'native text pointer X');number(y,NaN,-1e6,1e6,'native text pointer Y');
+  const {entry,rows}=this.textSource({id,token,target});
   this.active.set(entry.id,entry);entry.settled=false;
   try{
    let best;
    for(const row of rows){
-    const node=entry.scene.objects[row.object],matrix=JSON.stringify(node.matrix)===JSON.stringify(row.baseMatrix)?row.transform:multiplyMatrix(poseDelta(node.matrix,row.baseMatrix),row.transform);
+    const matrix=textMatrix(entry,row);
     const hit=await entry.engine.request('engine.execute',{command:'type.hitTest',params:{layer:row.layer,x,y,matrix,...(row.warpBounds?{warpBounds:row.warpBounds}:{})}});
     if(!Number.isInteger(hit.index)||!Number.isFinite(hit.distanceSquared)||hit.distanceSquared<0)throw Error('Restore native text cursor geometry before placing the cursor.');
     if(!best||hit.distanceSquared<best.distanceSquared)best={index:hit.index,line:row.line,distanceSquared:hit.distanceSquared};

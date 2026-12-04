@@ -177,3 +177,28 @@ test('Read-only native text geometry accepts the exact retained paint pose and p
  assert.deepEqual(await execute('type.caret',{layer,index:2}),before,'Never mutate document geometry during retained queries.');
  for(const bad of [{matrix:[1,0,0,1,NaN,0]},{matrix:[1,2]},{warpBounds:[1,2,0,4]},{warpBounds:[0,0,Infinity,4]}])await assert.rejects(execute('type.caret',{layer,index:2,...bad}),/matrix|bounds/i);
 }));
+
+test('Native editing geometry batches shaped caret paths and selection bands with exact query parity',{timeout:30000},()=>fixture(async({engine,root})=>{
+ const font=path.join(root,'geometry.ttf');await fs.copyFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf'),font);await engine.request('canvas.registerFont',{path:font,alias:'GeometryFixture'});
+ const execute=(command,params={})=>engine.request('engine.execute',{command,params});
+ const styles=['arc','arcLower','arcUpper','arch','bulge','shellLower','shellUpper','flag','wave','fish','rise','fisheye','inflate','squeeze','twist'];
+ for(const sample of [{text:'fi á\nBC',direction:'ltr'},{text:'لا א\u05b7ב',direction:'rtl'},{text:'Vertical',vertical:true},{text:'one two three four',box:[0,0,85,300],align:'justifyAll'},{text:''}]){
+  await engine.request('doc.new',{width:600,height:400,mode:'rgb',depth:32,background:'transparent'});
+  const {layer}=await execute('type.create',{...sample,font:'GeometryFixture',size:36,x:0,y:0});if(sample.vertical)await execute('type.orientation.vertical',{layer});
+  for(const style of styles){
+   await execute('type.warpText',{layer,style,bend:45});
+   const params={layer,matrix:[1.1,.2,-.15,.9,180,160]},geometry=await execute('type.geometry',params);
+   assert.equal(geometry.indexUnit,'unicodeScalar');assert(geometry.carets.length);
+   for(const caret of geometry.carets){const one=await execute('type.caret',{...params,index:caret.index});assert.equal(caret.line,one.line);assert.deepEqual(caret.path,one.path,'Batch and individual native caret paths must agree: '+sample.text+' '+style);}
+   for(const band of geometry.bands){assert(band.start<band.end);assert(band.path.length>=5);assert.deepEqual(band.path[0],band.path.at(-1));assert(band.path.flat().every(Number.isFinite));assert.equal(typeof band.visible,'boolean');}
+   assert.equal(geometry.bands.length>0,!!sample.text);
+  }
+ }
+}));
+
+test('Native selection geometry retains reversed advances from negative tracking',{timeout:10000},()=>fixture(async({engine})=>{
+ const execute=(command,params={})=>engine.request('engine.execute',{command,params});await engine.request('doc.new',{width:300,height:180,mode:'rgb',depth:32,background:'transparent'});
+ const {layer}=await execute('type.create',{text:'AB',font:'Inter',size:36,tracking:-1000,x:140,y:100}),geometry=await execute('type.geometry',{layer});
+ assert.equal(geometry.bands.length,2,'Negative advances still have selectable glyph bands.');
+ for(const band of geometry.bands){const p=band.path;let area=0;for(let i=0;i<p.length-1;i++)area+=p[i][0]*p[i+1][1]-p[i+1][0]*p[i][1];assert(area>0,'Keep every selection band in the same orientation before non-zero union.');}
+}));

@@ -474,3 +474,24 @@ test('Canceled retained pointer queries rebuild their native source before accep
  try{await entered;await service.cancel(id);}finally{release();}
  await assert.rejects(pending);const fresh=await service.render(id,input,{retain:true});assert.equal(fresh.retained.update,'build','A canceled native worker cannot supply a retained cache hit.');assert.notEqual(fresh.textToken,first.textToken);
 }));
+
+test('Retained editing geometry preserves shared paragraph pose, native caret parity and source version',{timeout:15000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),node={kind:'text',textId:'geometry-text',font:'geometry-font',size:36,weight:400,italic:false,fill:'#102030',matrix:[1.1,.2,-.15,.9,140,120],warp:{warpStyle:'wave',bend:35},lines:[{text:'fi á',x:0,y:0},{text:'لا אב',x:15,y:55,direction:'rtl'}]},input={width:400,height:300,background:null,fonts:[{id:'geometry-font',family:'Editing geometry fixture',base64:font.toString('base64')}],objects:[node]},id=randomUUID(),first=await service.render(id,input,{retain:true}),geometry=await service.textGeometry({id,token:first.textToken,target:'geometry-text'});
+ assert.equal(geometry.token,first.textToken);assert.equal(geometry.indexUnit,'unicodeScalar');assert.equal(geometry.lines.length,2);
+ for(const line of geometry.lines){
+  const row=service.retained.textRows.get('geometry-text').find(r=>r.line===line.line);assert(row.warpBounds);
+  for(const caret of line.carets){const one=await service.retained.engine.request('engine.execute',{command:'type.caret',params:{layer:row.layer,index:caret.index,matrix:row.transform,warpBounds:row.warpBounds}});assert.deepEqual(caret.path,one.path);}
+  assert(line.bands.length);for(const band of line.bands)assert.deepEqual(band.path[0],band.path.at(-1));
+ }
+ assert.equal((await service.render(id,input,{retain:true})).base64,first.base64,'Editing geometry never paints or modifies history.');
+ node.opacity=.5;const current=await service.render(id,input,{retain:true});assert.notEqual(current.textToken,first.textToken);await assert.rejects(service.textGeometry({id,token:first.textToken,target:'geometry-text'}),/current native text preview/);
+ await service.closePreview(id);await assert.rejects(service.textGeometry({id,token:current.textToken,target:'geometry-text'}),/current native text preview/);
+}));
+
+test('Canceled retained editing-geometry queries release their read and rebuild before reuse',{timeout:15000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),input={width:200,height:140,background:null,fonts:[{id:'cancel-geometry',family:'Cancel geometry fixture',base64:font.toString('base64')}],objects:[{kind:'text',textId:'cancel-geometry',font:'cancel-geometry',size:36,weight:400,italic:false,fill:'#102030',matrix:[1,0,0,1,30,60],warp:{warpStyle:'arc',bend:45},lines:[{text:'Canvas',x:0,y:0}]}]},id=randomUUID(),first=await service.render(id,input,{retain:true}),entry=service.retained,original=entry.engine.request.bind(entry.engine);
+ let release,arrive;const gate=new Promise(resolve=>release=resolve),entered=new Promise(resolve=>arrive=resolve);
+ entry.engine.request=async(method,params)=>{if(method==='engine.execute'&&params.command==='type.geometry'){arrive();await gate;}return original(method,params);};
+ const pending=service.textGeometry({id,token:first.textToken,target:'cancel-geometry'});try{await entered;await service.cancel(id);}finally{release();}await assert.rejects(pending);
+ assert.equal(service.busy,false);const fresh=await service.render(id,input,{retain:true});assert.equal(fresh.retained.update,'build');assert.notEqual(fresh.textToken,first.textToken);
+}));

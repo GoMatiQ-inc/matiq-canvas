@@ -135,6 +135,7 @@ async function activate(host,options={}){
   if(name==='photo')return write(()=>photoAction(value));
   if(name==='design-preview'){if(nativeDirty)throw Error('Save the native Photo session before updating the design preview.');return write(()=>serializePhoto(()=>designRaster.render(value.id,value.scene,{retain:true})));}
   if(name==='design-text-hit')return write(()=>serializePhoto(()=>designRaster.hitText(value)));
+  if(name==='design-text-geometry')return write(()=>serializePhoto(()=>designRaster.textGeometry(value)));
   if(name==='design-raster'){if(nativeDirty)throw Error('Save the open native Photo session before exporting a design.');return write(()=>serializePhoto(()=>designRaster.render(value.id,value.scene)));}
   if(name==='print'){const settings=await setup.read();if(value.input?.standard==='pdfx4'&&settings.values.color!=='fogra39')throw Error('Choose Coated FOGRA39 in Canvas Settings → Color and print before PDF/X-4 export. Ordinary PDF remains available in sRGB.');return write(()=>print.render(value.id,{...value.input,profile:settings.values.color}));}
   if(name==='export-file'){

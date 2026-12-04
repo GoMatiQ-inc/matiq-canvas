@@ -8,6 +8,7 @@ use photocraft_doc::{Affine, Document, LayerContent, LayerId};
 use photocraft_geom::{Point, Rect};
 use photocraft_text::TextLayout;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use crate::commands::CommandSpec;
 use crate::{EngineError, Result, Session};
@@ -244,6 +245,68 @@ fn caret(s: &Session, p: &Value) -> Result<Value> {
     Ok(json!({ "index": index, "line": line, "segment": [path[0], path[path.len() - 1]], "path": path }))
 }
 
+/// One immutable layout supplies every insertion stop and selected-cluster band.
+fn geometry(s: &Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "type.geometry";
+    let id = resolve_layer(s, p, CMD)?;
+    let doc = s.active().ok_or(EngineError::NoDocument)?.doc.clone();
+    let frame = frame(&doc, id, CMD, Some(p))?;
+    let offsets: Vec<usize> = frame.text.char_indices().map(|(byte, _)| byte).chain(std::iter::once(frame.text.len())).collect();
+    let index = |byte: usize| offsets.binary_search(&byte).map_err(|_| bad(CMD, "restore valid shaped character boundaries"));
+    let segment = |line: usize, x: f32| {
+        let l = &frame.layout.lines[line];
+        [frame.layout.to_text(x, l.baseline - l.ascent), frame.layout.to_text(x, l.baseline + l.descent)]
+    };
+    // Match caret(): the first cluster start wins, then its containing line's trailing edge.
+    let mut stops = BTreeMap::new();
+    for c in &frame.layout.clusters {
+        stops.entry(c.range.end).or_insert((c.line, if c.rtl { c.x } else { c.x + c.advance }));
+    }
+    for (line, l) in frame.layout.lines.iter().enumerate() {
+        for byte in [l.range.start, l.range.end] {
+            stops.entry(byte).or_insert((line, l.x1));
+        }
+    }
+    for c in frame.layout.clusters.iter().rev() {
+        stops.insert(c.range.start, (c.line, if c.rtl { c.x + c.advance } else { c.x }));
+    }
+    let mut budget = 0usize;
+    let mut carets = Vec::new();
+    for (byte, (line, x)) in stops {
+        let path = frame.caret_path(segment(line, x), CMD)?;
+        geometry_budget(&mut budget, path.len(), CMD)?;
+        carets.push(json!({"index": index(byte)?, "line": line, "path": path}));
+    }
+    if carets.is_empty() {
+        carets.push(json!({"index": 0, "line": 0, "path": frame.caret_path(frame.layout.caret_segment(0), CMD)?}));
+    }
+    let mut bands = Vec::new();
+    for c in &frame.layout.clusters {
+        if c.advance == 0.0 || c.range.is_empty() { continue; }
+        let end = c.x + c.advance;
+        let a = segment(c.line, c.x.min(end));
+        let b = segment(c.line, c.x.max(end));
+        let corners = [a[0], b[0], b[1], a[1], a[0]];
+        let mut path = Vec::new();
+        for edge in corners.windows(2) {
+            let points = frame.caret_path([edge[0], edge[1]], CMD)?;
+            geometry_budget(&mut budget, points.len(), CMD)?;
+            if path.is_empty() { path.extend(points); } else { path.extend(points.into_iter().skip(1)); }
+        }
+        let visible = !frame.deform.as_ref().is_some_and(|w| matches!(w.place_glyph(f64::from(c.x + c.advance / 2.0)), photocraft_text::warp::Placement::Hidden));
+        bands.push(json!({"start": index(c.range.start)?, "end": index(c.range.end)?, "line": c.line, "rtl": c.rtl, "visible": visible, "path": path}));
+    }
+    Ok(json!({"indexUnit": "unicodeScalar", "carets": carets, "bands": bands}))
+}
+
+fn geometry_budget(budget: &mut usize, points: usize, cmd: &str) -> Result<()> {
+    *budget += points;
+    if *budget > 1_000_000 {
+        return Err(bad(cmd, "keep editing geometry below one million sampled points; split the text into smaller objects"));
+    }
+    Ok(())
+}
+
 fn navigate(s: &Session, p: &Value) -> Result<Value> {
     const CMD: &str = "type.navigate";
     let index = req_index(p, "index", CMD)?;
@@ -293,6 +356,16 @@ pub fn specs() -> Vec<CommandSpec> {
             enabled: has_doc,
             journal: false,
             run: |s, p| caret(s, p),
+        },
+        CommandSpec {
+            id: "type.geometry",
+            label: "Type Editing Geometry",
+            menu: &[],
+            shortcut: None,
+            params: r##"{"layer":id?, "matrix":[a,b,c,d,e,f]?, "warpBounds":[x0,y0,x1,y1]?} → {"indexUnit":"unicodeScalar","carets":[{"index","line","path"}],"bands":[{"start","end","line","rtl","visible","path"}]}. Read-only document-space insertion paths and closed selection bands; at most one million sampled points"##,
+            enabled: has_doc,
+            journal: false,
+            run: |s, p| geometry(s, p),
         },
         CommandSpec {
             id: "type.navigate",
@@ -359,7 +432,7 @@ mod tests {
 
     #[test]
     fn commands_are_registered_queries() {
-        for id in ["type.hitTest", "type.caret", "type.navigate"] {
+        for id in ["type.hitTest", "type.caret", "type.geometry", "type.navigate"] {
             let spec = crate::command_specs().iter().find(|c| c.id == id).unwrap_or_else(|| panic!("missing {id}"));
             assert!(!spec.journal, "{id}");
             assert!(spec.menu.is_empty(), "{id}");
