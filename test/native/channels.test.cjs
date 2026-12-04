@@ -7,7 +7,7 @@ async function coverage(engine,index){
  const execute=(command,params={})=>engine.request('engine.execute',{command,params}),info=await engine.request('doc.inspect');
  for(const layer of info.layers)await execute('layer.setProps',{layer:layer.id,visible:false});
  const created=await execute('layer.new.layer',{name:'Inspect retained channel'}),loaded=await execute('select.loadSelection',{channel:index});
- if(loaded.selected)await execute('edit.fill',{layer:created.layer,contents:'white',opacity:100,mode:'normal'});
+ if(loaded.selected)await execute('edit.fill',{layer:created.layer,target:'pixels',contents:'white',opacity:100,mode:'normal'});
  const result=decode(Buffer.from((await engine.request('canvas.render',{maxSide:4096})).base64,'base64'));
  return (x,y)=>result.data[(y*result.width+x)*4+3];
 }
@@ -96,4 +96,15 @@ test('TIFF composite transparency stays distinct from saved alpha and spot plane
  const planes=[];for(const channel of [0,1])planes.push(decode(Buffer.from((await engine.request('canvas.alphaPreview',{channel})).base64,'base64')).data);
  const file=path.join(root,'transparency-and-channels.tiff'),saved=await engine.request('doc.save',{path:file,format:'tiff',tiffLayers:true,tiffTransparency:true});assert.deepEqual(saved.warnings||[],[]);assert.equal((await engine.request('canvas.preserveTiffPaths',{path:file})).changed,true);await engine.request('doc.close');const imported=await files.import(file);assert.deepEqual(imported.channels.map(c=>c.name),['Opaque alpha']);assert.deepEqual(imported.spotChannels.map(c=>c.name),['Proof ink']);assert.deepEqual(imported.paths.map(p=>p.name),['Cut']);
  const opened=await engine.request('doc.open',{path:file});try{assert.equal((await engine.request('doc.inspect')).channels.alpha.length,2,'Merged transparency must not become a third saved plane.');for(const channel of [0,1])assert.deepEqual(decode(Buffer.from((await engine.request('canvas.alphaPreview',{channel})).base64,'base64')).data,planes[channel]);}finally{await engine.request('doc.close',{index:opened.index});}
+}));
+
+test('Background TIFF paths retain Quick Mask separately from saved alpha and spot planes',{timeout:30000},()=>fixture(async({root,engine})=>{
+ const execute=(command,params={})=>engine.request('engine.execute',{command,params});
+ for(const depth of [8,16,32])for(const transparency of [false,true]){
+  await engine.request('doc.new',{width,height,mode:'rgb',depth,background:'white'});await engine.request('canvas.syncSavedPaths',{expectedNames:[],paths:[{name:'Mask cut',path:{subpaths:[{closed:true,knots:[{anchor:[4,4]},{anchor:[60,4]},{anchor:[32,44]}]}]}}]});
+  await execute('channel.new',{name:'Saved alpha',fill:'gray'});await execute('channel.newSpot',{name:'Saved ink',color:'#ff6600',solidity:40,fromSelection:false});await execute('select.editInQuickMaskMode',{on:true});await execute('edit.fill',{target:'quickMask',contents:'gray',opacity:100,mode:'normal'});await execute('channel.target',{channel:'composite'});
+  const file=path.join(root,'quick-'+depth+'-'+transparency+'.tiff'),saved=await engine.request('doc.save',{path:file,format:'tiff',tiffLayers:true,tiffTransparency:transparency});assert.deepEqual(saved.warnings||[],[]);assert.equal((await engine.request('canvas.preserveTiffPaths',{path:file})).changed,true);const originalMask=await coverage(engine,'quickMask'),expected=originalMask(16,16);assert(expected>0&&expected<255,'The source Quick Mask must have partial coverage.');await engine.request('doc.close');
+  const opened=await engine.request('doc.open',{path:file});try{const info=await engine.request('doc.inspect');assert.equal(info.quickMask,true);assert.equal(info.depth,depth);assert.deepEqual(info.channels.alpha.map(c=>c.name),['Saved alpha','Saved ink']);assert.deepEqual((await engine.request('canvas.savedPaths')).paths.map(p=>p.name),['Mask cut']);await execute('channel.target',{channel:'composite'});const mask=await coverage(engine,'quickMask');assert.equal(mask(16,16),expected,'Quick Mask selection coverage survives beside saved planes at '+depth+' bits, transparency '+transparency);}finally{await engine.request('doc.close',{index:opened.index});}
+ }
+ assert.deepEqual((await engine.request('session.list')).documents,[]);
 }));
