@@ -1,12 +1,24 @@
 // Native hit areas supplement Fabric's logical text boxes without changing document geometry.
 export function attachNativeHitAreas(canvas){
- const original=canvas._checkTarget,own=Object.hasOwn(canvas,'_checkTarget');let regions=new Map();
+ const original=canvas._checkTarget,own=Object.hasOwn(canvas,'_checkTarget'),collect=canvas.collectObjects,ownCollect=Object.hasOwn(canvas,'collectObjects');let regions=new Map();
  const wrapped=function(object,point){
   if(original.call(this,object,point))return true;
   const bounds=regions.get(object);
   return !!(bounds&&object.visible&&object.evented&&!object.isEditing&&!this.perPixelTargetFind&&!object.perPixelTargetFind&&point.x>=bounds[0]&&point.x<=bounds[2]&&point.y>=bounds[1]&&point.y<=bounds[3]);
  };
- canvas._checkTarget=wrapped;
+ const collectWrapped=function(box,options={}){
+  const selected=new Set(collect.call(this,box,options));if(!regions.size)return [...selected];
+  const right=box.left+box.width,bottom=box.top+box.height,intersecting=options.includeIntersecting!==false;
+  return this.getObjects().slice().reverse().filter(object=>{
+   const native=regions.get(object);if(!native||object.isEditing)return selected.has(object);
+   if(!object.selectable||!object.visible)return false;
+   let [left,top,x1,y1]=native;
+   // A group's other children must remain part of full-containment selection.
+   if(object.getObjects){const b=object.getBoundingRect();left=Math.min(left,b.left);top=Math.min(top,b.top);x1=Math.max(x1,b.left+b.width);y1=Math.max(y1,b.top+b.height);}
+   return intersecting?left<=right&&x1>=box.left&&top<=bottom&&y1>=box.top:left>=box.left&&top>=box.top&&x1<=right&&y1<=bottom;
+  });
+ };
+ canvas._checkTarget=wrapped;canvas.collectObjects=collectWrapped;
  return {
   clear(){regions.clear();},
   set(rows){
@@ -15,6 +27,6 @@ export function attachNativeHitAreas(canvas){
    visit(canvas.getObjects());const next=new Map();
    for(const row of rows){const object=objects.get(row.id);if(object)next.set(object,[...row.bounds]);}regions=next;
   },
-  dispose(){regions.clear();if(canvas._checkTarget===wrapped){if(own)canvas._checkTarget=original;else delete canvas._checkTarget;}}
+  dispose(){regions.clear();if(canvas._checkTarget===wrapped){if(own)canvas._checkTarget=original;else delete canvas._checkTarget;}if(canvas.collectObjects===collectWrapped){if(ownCollect)canvas.collectObjects=collect;else delete canvas.collectObjects;}}
  };
 }
