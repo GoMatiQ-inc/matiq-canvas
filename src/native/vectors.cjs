@@ -12,7 +12,7 @@ function nativeVector(layer,{depth=32,colors=nativeColor}={}){
  const strokeWidth=n('strokeWidth',0,0,2000);if(strokeWidth)params.stroke={width:strokeWidth,color:color(layer.stroke,layer.fill||'#243d2d'),cap:'butt',join:'miter'};
  if(layer.type==='text'){
   if(typeof layer.text!=='string'||layer.text.length>100000)throw Error('Keep native editable text below 100000 characters.');
-  if(layer.typeMask)throw Error('Type masks need a qualified native selection path; keep the requested mask retained.');
+  if(layer.typeMask!==undefined&&typeof layer.typeMask!=='boolean')throw Error('Choose an explicit Type Mask editing state.');
   const size=n('size',24,0.1,1296),{layout,align,direction,lineHeight,tracking}=photoTextLayout(layer),leading=size*lineHeight,anchor=layout==='point'?(align==='center'?w/2:align==='right'?w:0):0,baseline=layout==='paragraph'?[transform[4],transform[5]]:[transform[4]+c*anchor-s*size,transform[5]+s*anchor+c*size];
   return {text:true,font:layer.font||'Inter',size,leading,params:{text:layer.text,name:layer.name||'Text',x:0,y:0,font:layer.font||'Inter',size,color:color(layer.color,'#243d2d'),leading,tracking,align,direction,...(layout==='paragraph'?{box:[0,0,w,h]}:{}),orientation:layer.vertical?'vertical':'horizontal'},transform:[c,s,-s,c,...baseline],opacity:n('opacity',100,0,100)/100,visible:layer.visible!==false,locked:!!layer.locked};
  }

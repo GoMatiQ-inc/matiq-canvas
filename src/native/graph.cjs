@@ -147,6 +147,7 @@ class GraphRenderer{
   if((historyCapture||samplingCapture||sceneCapture)&&(ephemeral||fillSample))throw Error('Capture a history source through its explicit save operation.');
   if(fillSample&&!ephemeral)throw Error('Prepare a bucket region through the read-only sampling operation.');
   if(typeof id!=='string'||!id)throw Error('Use a stable image-session identity before applying Photo.');validateGraph(graph);
+  if(!ephemeral&&graph.vectorLayers?.some(layer=>layer.typeMask))throw Error('Create the type selection or keep it as a regular text layer before applying or exporting Photo. Your editable text remains saved.');
   const imported=graph.nativeSource?await this.store.read('imports',graph.nativeSource.id):null;if(graph.nativeSource&&(!imported||imported.sourceHash!==graph.nativeSource.sourceHash||!imported.acceptedWarnings))throw Error('Review and accept the retained native import before applying it.');
   const key=createHash('sha256').update(id).digest('hex'),comma=graph.source.indexOf(','),bytes=Buffer.from(graph.source.slice(comma+1),'base64'),sourceHash=imported?imported.rawDecode?.stage==='preview'?createHash('sha256').update(imported.sourceHash+'\0raw-preview').digest('hex'):imported.rawDecode&&imported.rawDecode.demosaic!=='ahd'?createHash('sha256').update(imported.sourceHash+'\0demosaic:'+imported.rawDecode.demosaic).digest('hex'):imported.sourceHash:createHash('sha256').update(bytes).digest('hex'),extension=graph.source.slice(11,comma).split(';')[0],source=path.join(this.root,'originals',sourceHash+'.'+extension);
   if(!imported)await writeAtomicFile(source,bytes);
@@ -325,14 +326,16 @@ class GraphRenderer{
     if(crop.x+crop.w>opened.width||crop.y+crop.h>opened.height)throw Error('Keep the smart selection crop inside the retained original bounds.');
     await clearSelection();let prior;if(smart.existingSource){prior=await placeMask(smart.existingSource);await execute('layer.setProps',{layer:prior,visible:false});}
     const t=smart.target||{},key=t.kind==='base'?'base':['pixel','native','vector'].includes(t.kind)?t.kind+':'+t.id:null,target=resolveLayer(layerIds.get(key));
+    if(smart.kind==='type'){const layer=nativeLayers((await this.engine.request('doc.inspect')).layers).find(layer=>layer.id===target);if(layer?.kind!=='Type')throw Error('Choose an editable native text layer for Type Mask; retain rasterized or grouped content.');}
     if(!smart.sampleAll){const layer=nativeLayers((await this.engine.request('doc.inspect')).layers).find(layer=>layer.id===target);if(!layer||!['Pixel','Background'].includes(layer.kind))throw Error('Select a retained pixel layer, or enable Sample all layers before smart selection.');await execute('layer.select',{layer:target});}
     if(graph.crop)await execute('image.crop',{x:crop.x,y:crop.y,width:crop.w,height:crop.h,deleteCroppedPixels:false});
     const points=smart.points.map(([x,y])=>[x-crop.x,y-crop.y]),params={...smart.params,mode:'replace',sampleAllLayers:smart.sampleAll};
+    if(smart.kind==='type')params.layer=target;
     if(smart.kind==='range'){if(smart.params.color)params.color=workingColor(smart.params.color,depth).slice(0,3);if(points.length)params.points=points;params.mode=smart.mode;}
     if(smart.kind==='object'){if(points.length===1)params.point=points[0];else{const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);params.rect=[Math.min(...xs),Math.min(...ys),Math.max(1,Math.max(...xs)-Math.min(...xs)),Math.max(1,Math.max(...ys)-Math.min(...ys))];}}
     else if(smart.kind==='wand'){params.x=points[0][0];params.y=points[0][1];}else if(['quick','magnetic'].includes(smart.kind))params.points=points;
     const seeded=smart.seedSelection||smart.kind==='range'&&prior?await execute('select.loadSelection',{channel:'transparency',layer:prior}):null;
-    const result=seeded&&!seeded.selected&&(smart.seedSelection||smart.kind==='range'&&smart.mode!=='add')?{changed:false}:await execute(smart.command,params),regionSelected=(await this.engine.request('doc.inspect')).hasSelection,found=smart.kind==='range'||result?.changed!==false&&regionSelected;
+    const result=seeded&&!seeded.selected&&(smart.seedSelection||smart.kind==='range'&&smart.mode!=='add')?{changed:false}:await execute(smart.command,params),regionSelected=(await this.engine.request('doc.inspect')).hasSelection,found=smart.kind==='type'||smart.kind==='range'||result?.changed!==false&&regionSelected;
     if(found&&regionSelected&&smart.feather)await execute('select.modify.feather',{radius:smart.feather});
     if(!found){if(prior)await execute('select.loadSelection',{channel:'transparency',layer:prior});}
     else if(!smart.seedSelection&&smart.kind!=='range'&&smart.mode!=='replace'){
