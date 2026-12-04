@@ -404,8 +404,8 @@ class GraphRenderer{
    const revision=randomUUID(),checkpoint=path.join(this.root,'projects',key,revision+'.pcraft');await fs.mkdir(path.dirname(checkpoint),{recursive:true,mode:0o700});
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'});if(saved.warnings?.length)throw Error('The native checkpoint reported warnings: '+saved.warnings.join('; '));
    const preview=await this.engine.request('canvas.render',{maxSide:4096});
-   await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'saved',revision,checkpoint,profile:'sRGB',depth});
-   return {...preview,layerBounds,layerMasks,vectorMasks,workPathTransforms,transformInputs,importedChannelInventory,importedSpotInventory,spotChannels,...(channelPreview?{channelPreview}:{}),nativeProject:{id:key,revision,depth,profile:'sRGB',sourceHash}};
+   await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'saved',revision,checkpoint,profile:color.profile||'sRGB',depth});
+   return {...preview,layerBounds,layerMasks,vectorMasks,workPathTransforms,transformInputs,importedChannelInventory,importedSpotInventory,spotChannels,...(channelPreview?{channelPreview}:{}),nativeProject:{id:key,revision,depth,profile:color.profile||'sRGB',sourceHash}};
   }catch(error){primaryError=error;throw error;}finally{
    const errors=[];
    if(document!==undefined)try{await this.engine.request('doc.close',{index:document});if(previousSession?.active!==null&&previousSession?.active!==undefined)await this.engine.request('engine.execute',{command:'document.activate',params:{document:previousSession.active}});}catch(error){errors.push(error);}

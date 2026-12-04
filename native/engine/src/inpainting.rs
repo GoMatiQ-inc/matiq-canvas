@@ -8,16 +8,17 @@ use std::{path::Path,sync::Arc};
 
 fn image(engine:&Headless)->Result<&photocraft_doc::Document,String>{
     let doc=&engine.session.active().ok_or("Open an image before local removal.")?.doc;
-    if doc.mode!=ColorMode::Rgb||doc.icc_profile.as_ref().is_some_and(|p|p.as_slice()!=photocraft_cms::Builtin::Srgb.profile().to_bytes().as_slice()){return Err("Use an sRGB image before local removal.".into());}
+    crate::color_profiles::source_profile(doc)?;
     if doc.size.width>4096||doc.size.height>4096||u64::from(doc.size.width)*u64::from(doc.size.height)>16_000_000{return Err("Keep this removal inside the current 4096-side/16-megapixel canvas budget.".into());}
     Ok(doc)
 }
 pub fn input(engine:&Headless,root:&Path,p:&Value)->Result<Value,String>{
     let doc=image(engine)?;let path=p["path"].as_str().ok_or("Choose an owned removal-input file.")?;
     let composite=photocraft_compose::render(doc,doc.bounds());let mut bytes=Vec::with_capacity(composite.px.len()*16);
-    for pixel in &composite.px {for (channel,value) in pixel.iter().enumerate(){
-        if !value.is_finite(){return Err("Keep finite native samples before removal.".into());}
-        let v=if channel<3&&doc.depth==SampleType::F32 {photocraft_color::convert::linear_to_srgb(*value)} else {*value};bytes.extend_from_slice(&v.to_le_bytes());
+    let transform=crate::color_profiles::model_input_transform(doc)?;
+    for pixel in &composite.px {if pixel.iter().any(|v|!v.is_finite()){return Err("Keep finite native samples before removal.".into());}let mut model=*pixel;if let Some(t)=&transform{t.eval(&pixel[..3],&mut model[..3]);crate::color_profiles::model_roundoff(&mut model[..3]);}for (channel,value) in model.iter().enumerate(){
+        if !value.is_finite(){return Err("Keep finite converted model samples before removal.".into());}
+        let v=if transform.is_none()&&channel<3&&doc.depth==SampleType::F32 {photocraft_color::convert::linear_to_srgb(*value)} else {*value};bytes.extend_from_slice(&v.to_le_bytes());
     }}
     AuthorizedWorkspace::new(Some(root),Some(root)).map_err(|e|e.to_string())?.write(path,&bytes).map_err(|e|e.to_string())?;
     Ok(json!({"width":doc.size.width,"height":doc.size.height,"document":doc.id.0,"encoding":"srgb-rgba-f32le"}))
@@ -37,6 +38,7 @@ pub fn output(engine:&mut Headless,root:&Path,p:&Value)->Result<Value,String>{
     let mut pixels=Vec::with_capacity(bytes.len()/4);for b in bytes.chunks_exact(4){let v=f32::from_le_bytes(b.try_into().unwrap());if !v.is_finite()||!(0.0..=1.0).contains(&v){return Err("Keep finite SDR removal-result pixels in [0,1].".into());}pixels.push(v);}
     let coordinate=|key:&str,max:u64|p["roi"][key].as_u64().filter(|v|*v<=max).map(|v|v as usize).ok_or("Restore the bounded model-context coordinates.");
     let x=coordinate("x",4095)?;let y=coordinate("y",4095)?;let side=coordinate("side",4224)?;if side<512{return Err("Restore a model context of at least 512 pixels.".into());}
+    let transform=crate::color_profiles::model_output_transform(&original)?;
     let composite=photocraft_compose::render(&original,original.bounds());let mut data=Vec::with_capacity(composite.px.len()*4);
     for (i,pixel) in composite.px.iter().enumerate(){
         if pixel.iter().any(|v|!v.is_finite())||!(0.0..=1.0).contains(&pixel[3]){return Err("Keep finite original pixels and valid alpha before removal.".into());}
@@ -45,7 +47,9 @@ pub fn output(engine:&mut Headless,root:&Path,p:&Value)->Result<Value,String>{
             let px=i%original.size.width as usize;let py=i/original.size.width as usize;
             if px<x||py<y||px>=x+side||py>=y+side{return Err("Keep the complete selected area inside the captured model context.".into());}
             let u=(px as f32+0.5-x as f32)*512./side as f32-0.5;let v=(py as f32+0.5-y as f32)*512./side as f32-0.5;
-            for c in 0..3{let value=interpolate(&pixels,c,u,v);let value=if original.depth==SampleType::F32{photocraft_color::convert::srgb_to_linear(value)}else{value};result[c]=pixel[c]+(value-pixel[c])*amount;}
+            let encoded=[interpolate(&pixels,0,u,v),interpolate(&pixels,1,u,v),interpolate(&pixels,2,u,v)];let mut native=encoded;
+            if let Some(t)=&transform{t.eval(&encoded,&mut native);}else if original.depth==SampleType::F32{for value in &mut native{*value=photocraft_color::convert::srgb_to_linear(*value);}}
+            for c in 0..3{if !native[c].is_finite(){return Err("Keep the original: removal color conversion returned nonfinite samples.".into());}result[c]=pixel[c]+(native[c]-pixel[c])*amount;}
         }
         data.extend_from_slice(&result);
     }

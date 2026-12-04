@@ -96,3 +96,41 @@ pub fn swatches(engine:&Headless,params:&Value)->Result<Value,String>{
  }
  Ok(json!({"colors":converted,"encoded":encoded}))
 }
+
+
+// Keep the established sRGB model path byte-stable; other RGB spaces convert at the tensor boundary.
+pub(crate) fn model_input_transform(doc:&Document)->Result<Option<Arc<Transform>>,String>{
+ let profile=source_profile(doc)?;
+ if profile.to_bytes().as_slice()==Builtin::Srgb.profile().to_bytes().as_slice(){return Ok(None);}
+ let source=if doc.depth==SampleType::F32{linear(&profile)}else{(*profile).clone()};
+ photocraft_cms::cached(&source,Builtin::Srgb.profile(),TransformOptions::default()).map(Some).map_err(|e|e.to_string())
+}
+pub(crate) fn model_output_transform(doc:&Document)->Result<Option<Arc<Transform>>,String>{
+ let profile=source_profile(doc)?;
+ if profile.to_bytes().as_slice()==Builtin::Srgb.profile().to_bytes().as_slice(){return Ok(None);}
+ swatch_transform(doc,doc.depth).map(Some)
+}
+
+// Only exact bundled profile bytes identify a working-space preset; descriptions are not identity.
+pub fn working_profile(engine:&Headless)->Result<Value,String>{
+ let active=engine.session.active().ok_or("Open an RGB document before reading its working profile.")?;
+ let source=source_profile(&active.doc)?;
+ let profile=[Builtin::Srgb,Builtin::DisplayP3,Builtin::AdobeRgbCompat,Builtin::ProPhotoCompat].into_iter().find(|p|p.profile().to_bytes().as_slice()==source.to_bytes().as_slice()).map(|p|p.id());
+ Ok(json!({"profile":profile}))
+}
+
+// Matrix/TRC round trips can overshoot the SDR endpoints by a few float ulps.
+// Leave real out-of-gamut/HDR samples intact for the model's existing rejection path.
+pub(crate) fn model_roundoff(rgb:&mut[f32]){
+ let epsilon=64.0*f32::EPSILON;
+ for value in rgb{if *value>=-epsilon&&*value<=1.0+epsilon{*value=value.clamp(0.0,1.0);}}
+}
+#[cfg(test)]
+mod model_tests{
+ use super::*;
+ #[test]
+ fn converted_sdr_roundoff_does_not_hide_out_of_gamut_or_hdr(){
+  let mut near=[-0.000005,1.000005,0.5];model_roundoff(&mut near);assert_eq!(near,[0.,1.,0.5]);
+  let mut outside=[-0.0001,1.0001,2.];model_roundoff(&mut outside);assert_eq!(outside,[-0.0001,1.0001,2.]);
+ }
+}
