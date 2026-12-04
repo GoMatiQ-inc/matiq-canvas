@@ -1,0 +1,240 @@
+{
+  "before": {
+    "width": 320,
+    "height": 260,
+    "background": "#00000000",
+    "objects": [
+      {
+        "matrix": [
+          1,
+          0,
+          0,
+          1,
+          197.8947,
+          140
+        ],
+        "opacity": 1,
+        "blend": "normal",
+        "styles": [],
+        "clips": [],
+        "strokeFirst": false,
+        "fill": "#008000FF",
+        "kind": "text",
+        "warp": {
+          "warpStyle": "arc",
+          "bend": 35,
+          "hDistort": 0,
+          "vDistort": 0,
+          "vertical": false
+        },
+        "hitIds": [
+          "side-type"
+        ],
+        "backgrounds": [],
+        "font": "Inter:400:normal",
+        "fauxBold": false,
+        "fauxItalic": false,
+        "size": 24,
+        "weight": 400,
+        "italic": false,
+        "tracking": 0,
+        "underline": false,
+        "strikethrough": false,
+        "lines": [
+          {
+            "text": "One two",
+            "x": -62.5,
+            "y": -23.91984,
+            "direction": "ltr",
+            "runs": [
+              {
+                "start": 0,
+                "end": 7,
+                "font": "Inter:400:normal",
+                "fauxBold": false,
+                "fauxItalic": false,
+                "size": 24,
+                "weight": 400,
+                "italic": false,
+                "color": "#008000FF",
+                "underline": false,
+                "strikethrough": false,
+                "baselineShift": 0
+              }
+            ]
+          },
+          {
+            "text": "three four",
+            "x": -62.5,
+            "y": 7.539359999999995,
+            "direction": "ltr",
+            "runs": [
+              {
+                "start": 0,
+                "end": 10,
+                "font": "Inter:400:normal",
+                "fauxBold": false,
+                "fauxItalic": false,
+                "size": 24,
+                "weight": 400,
+                "italic": false,
+                "color": "#008000FF",
+                "underline": false,
+                "strikethrough": false,
+                "baselineShift": 0
+              }
+            ]
+          },
+          {
+            "text": "five six",
+            "x": -62.5,
+            "y": 38.99855999999999,
+            "direction": "ltr",
+            "runs": [
+              {
+                "start": 0,
+                "end": 8,
+                "font": "Inter:400:normal",
+                "fauxBold": false,
+                "fauxItalic": false,
+                "size": 24,
+                "weight": 400,
+                "italic": false,
+                "color": "#008000FF",
+                "underline": false,
+                "strikethrough": false,
+                "baselineShift": 0
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "fonts": [
+      {
+        "id": "Inter:400:normal",
+        "family": "Inter"
+      }
+    ],
+    "groups": []
+  },
+  "after": {
+    "width": 320,
+    "height": 260,
+    "background": "#00000000",
+    "objects": [
+      {
+        "matrix": [
+          1,
+          0.22346417760024567,
+          0,
+          1,
+          197.8947,
+          162.9932
+        ],
+        "opacity": 1,
+        "blend": "normal",
+        "styles": [],
+        "clips": [],
+        "strokeFirst": false,
+        "fill": "#008000FF",
+        "kind": "text",
+        "warp": {
+          "warpStyle": "arc",
+          "bend": 35,
+          "hDistort": 0,
+          "vDistort": 0,
+          "vertical": false
+        },
+        "hitIds": [
+          "side-type"
+        ],
+        "backgrounds": [],
+        "font": "Inter:400:normal",
+        "fauxBold": false,
+        "fauxItalic": false,
+        "size": 24,
+        "weight": 400,
+        "italic": false,
+        "tracking": 0,
+        "underline": false,
+        "strikethrough": false,
+        "lines": [
+          {
+            "text": "One two",
+            "x": -62.5,
+            "y": -23.91984,
+            "direction": "ltr",
+            "runs": [
+              {
+                "start": 0,
+                "end": 7,
+                "font": "Inter:400:normal",
+                "fauxBold": false,
+                "fauxItalic": false,
+                "size": 24,
+                "weight": 400,
+                "italic": false,
+                "color": "#008000FF",
+                "underline": false,
+                "strikethrough": false,
+                "baselineShift": 0
+              }
+            ]
+          },
+          {
+            "text": "three four",
+            "x": -62.5,
+            "y": 7.539359999999995,
+            "direction": "ltr",
+            "runs": [
+              {
+                "start": 0,
+                "end": 10,
+                "font": "Inter:400:normal",
+                "fauxBold": false,
+                "fauxItalic": false,
+                "size": 24,
+                "weight": 400,
+                "italic": false,
+                "color": "#008000FF",
+                "underline": false,
+                "strikethrough": false,
+                "baselineShift": 0
+              }
+            ]
+          },
+          {
+            "text": "five six",
+            "x": -62.5,
+            "y": 38.99855999999999,
+            "direction": "ltr",
+            "runs": [
+              {
+                "start": 0,
+                "end": 8,
+                "font": "Inter:400:normal",
+                "fauxBold": false,
+                "fauxItalic": false,
+                "size": 24,
+                "weight": 400,
+                "italic": false,
+                "color": "#008000FF",
+                "underline": false,
+                "strikethrough": false,
+                "baselineShift": 0
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "fonts": [
+      {
+        "id": "Inter:400:normal",
+        "family": "Inter"
+      }
+    ],
+    "groups": []
+  }
+}

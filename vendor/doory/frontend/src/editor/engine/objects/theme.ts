@@ -50,8 +50,6 @@ export function selectionStyle(theme: CanvasTheme): Partial<FabricObject> {
     borderOpacityWhenMoving: 0.5,
     // The selection border sits 2 px outside the object (text gets more, see PageCanvas).
     padding: 2,
-    lockSkewingX: true,
-    lockSkewingY: true,
     snapAngle: 15,
     snapThreshold: 4,
   }

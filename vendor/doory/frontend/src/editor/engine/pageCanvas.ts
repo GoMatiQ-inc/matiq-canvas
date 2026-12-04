@@ -716,7 +716,7 @@ export class PageCanvas {
       followFrames(this.frames)
       host.onSelectionLive(pid)
     })
-    on('object:rotating', (e) => {
+    for (const event of ['object:rotating', 'object:skewing'] as const) on(event, (e) => {
       if (!(this.canvas as DocumentCanvas).nativeFrame) this.dragCache.ensure()
       clampSlotImage(e.target)
       followFrames(this.frames)

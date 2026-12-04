@@ -440,3 +440,9 @@ test('Retained warped text hit metadata follows native pose updates and stays ou
  assert.deepEqual((await service.render(id,input,{retain:true})).hitBounds,moved.hitBounds);const exported=await service.render(randomUUID(),input);assert.equal(exported.base64,moved.base64);assert(!Object.hasOwn(exported,'hitBounds'));
  for(const hitIds of [['x'.repeat(201)],[3],Array(66).fill('x')])assert.throws(()=>validateScene({...input,objects:[{...node,hitIds}]}),/hit identities/);assert.deepEqual((await engine.request('session.list')).documents,[]);await service.closePreview(id);
 }));
+
+test('Retained shared paragraph warp stays identical to fresh export through vertical skew',{timeout:20000},()=>fixture(async({service})=>{
+ const data=require('../fixtures/shared-warp-skew.json'),font=(await fs.readFile(path.resolve(__dirname,'../../vendor/designcraft/assets/fonts/Inter-Regular.ttf'))).toString('base64'),make=scene=>({...structuredClone(scene),fonts:scene.fonts.map(row=>({...row,base64:font}))}),before=make(data.before),after=make(data.after),id=randomUUID();
+ const pixels=result=>decode(Buffer.from(result.base64,'base64')).data,same=(a,b)=>{const x=pixels(a),y=pixels(b);let changed=0;for(let i=0;i<x.length;i++)if(x[i]!==y[i])changed++;assert.equal(changed,0,'Match retained paragraph pixels to fresh native composition.');};
+ await service.render(id,before,{retain:true});same(await service.render(id,after,{retain:true}),await service.render(randomUUID(),after));same(await service.render(id,after,{retain:true}),await service.render(randomUUID(),after));after.objects[0].opacity=.5;same(await service.render(id,after,{retain:true}),await service.render(randomUUID(),after));
+}));
