@@ -6,6 +6,7 @@
   "upstream_hashes": "UPSTREAM.sha256",
   "changes": [
     "Standalone manifest resolves unchanged pinned workspace dependencies and retains original lint settings.",
-    "Keep every glyph contour in a shared non-zero path component during text-to-shape/work-path conversion so folds retain native winding coverage."
+    "Keep every glyph contour in a shared non-zero path component during text-to-shape/work-path conversion so folds retain native winding coverage.",
+    "Map type.caret through the renderer's native text deformation and return a bounded sampled path before document affine pose."
   ]
 }

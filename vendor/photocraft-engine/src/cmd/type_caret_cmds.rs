@@ -64,6 +64,7 @@ struct Frame {
     /// Rendered ink in document pixels (empty text has none).
     ink: Option<Rect>,
     layout: TextLayout,
+    deform: Option<photocraft_text::warp::Warp>,
 }
 
 fn frame(doc: &Document, id: LayerId, cmd: &str) -> Result<Frame> {
@@ -79,7 +80,8 @@ fn frame(doc: &Document, id: LayerId, cmd: &str) -> Result<Frame> {
         let mut eng = photocraft_text::shared().lock().unwrap_or_else(|e| e.into_inner());
         eng.layout(t, dpi)
     };
-    Ok(Frame { id, text, transform, ink, layout })
+    let deform = photocraft_text::render::layout_deform(&layout, t);
+    Ok(Frame { id, text, transform, ink, layout, deform })
 }
 
 fn to_text(aff: Affine, x: f64, y: f64) -> (f32, f32) {
@@ -87,10 +89,6 @@ fn to_text(aff: Affine, x: f64, y: f64) -> (f32, f32) {
     (p.x as f32, p.y as f32)
 }
 
-fn doc_point(aff: Affine, x: f32, y: f32, cmd: &str) -> Result<[f64; 2]> {
-    let p = aff.apply(Point::new(f64::from(x), f64::from(y)));
-    if p.x.is_finite() && p.y.is_finite() { Ok([p.x, p.y]) } else { Err(bad(cmd, "the caret is not a finite point")) }
-}
 
 impl Frame {
     /// Same hit as the Type tool, without its zoom slop: the laid-out line boxes or the rendered ink.
@@ -159,10 +157,23 @@ fn caret(s: &Session, p: &Value) -> Result<Value> {
     check_index(&frame.text, index, CMD)?;
     let byte = photocraft_text::byte_index(&frame.text, index);
     let seg = frame.layout.caret_segment(byte);
-    let p0 = doc_point(frame.transform, seg[0].0, seg[0].1, CMD)?;
-    let p1 = doc_point(frame.transform, seg[1].0, seg[1].1, CMD)?;
+    let length = f64::from((seg[1].0 - seg[0].0).hypot(seg[1].1 - seg[0].1));
+    // Match the renderer's subdivision budget; the curve is evaluated before document pose.
+    let steps = frame.deform.as_ref().map_or(1, |w| ((length / w.max_segment()).ceil() as usize).clamp(1, 256));
+    let mut path = Vec::with_capacity(steps + 1);
+    for i in 0..=steps {
+        let t = i as f64 / steps as f64;
+        let x = f64::from(seg[0].0) + f64::from(seg[1].0 - seg[0].0) * t;
+        let y = f64::from(seg[0].1) + f64::from(seg[1].1 - seg[0].1) * t;
+        let (x, y) = frame.deform.as_ref().map_or((x, y), |w| w.apply(x, y));
+        let point = frame.transform.apply(Point::new(x, y));
+        if !point.x.is_finite() || !point.y.is_finite() {
+            return Err(bad(CMD, "the caret is not a finite point"));
+        }
+        path.push([point.x, point.y]);
+    }
     let line = photocraft_text::line_index(&frame.layout, byte);
-    Ok(json!({ "index": index, "line": line, "segment": [p0, p1] }))
+    Ok(json!({ "index": index, "line": line, "segment": [path[0], path[steps]], "path": path }))
 }
 
 fn navigate(s: &Session, p: &Value) -> Result<Value> {
@@ -210,7 +221,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Type Caret",
             menu: &[],
             shortcut: None,
-            params: r##"{"layer":id?, "index":char (0..=length; empty text is 0)} → {"index","line","segment":[[x,y],[x,y]]} caret segment in document pixels, for rotated and vertical type too"##,
+            params: r##"{"layer":id?, "index":char (0..=length; empty text is 0)} → {"index","line","segment":[[x,y],[x,y]],"path":[[x,y],...]} caret endpoints and sampled curve in document pixels, including native text deformation, rotation and vertical type"##,
             enabled: has_doc,
             journal: false,
             run: |s, p| caret(s, p),

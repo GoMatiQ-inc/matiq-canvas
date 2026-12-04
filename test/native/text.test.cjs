@@ -91,3 +91,30 @@ test('Bent outline conversion retains curved edges and counters through native r
   const file=path.join(root,'bent-outline.pcraft');await engine.request('doc.save',{path:file,format:'pcraft'});await engine.request('doc.close',{index:doc.document});const opened=await engine.request('doc.open',{path:file});assert.deepEqual(await render(),after,'Retain deformed contours through native reopening.');if(style==='shellLower'&&bend===-100||style==='wave'&&bend===35){const psd=path.join(root,'bent-outline.psd'),saved=await engine.request('doc.save',{path:psd,format:'psd'});assert.deepEqual(saved.warnings||[],[]);await engine.request('doc.close',{index:opened.index});const restored=await engine.request('doc.open',{path:psd});assert((await engine.request('doc.inspect')).layers.some(l=>l.kind==='Shape'),'Keep joined contours as editable PSD vectors.');const result=await render();let difference=0;for(let i=3;i<result.length;i+=4)difference+=Math.abs(result[i]-after[i]);assert(difference/ink<.01,'Retain folded contour coverage through PSD vector reopening.');await engine.request('doc.close',{index:restored.index});}else await engine.request('doc.close',{index:opened.index});
  }
 }));
+
+test('Native caret queries follow preset deformation and retain affine document coordinates',{timeout:30000},()=>fixture(async({engine})=>{
+ const execute=(command,params={})=>engine.request('engine.execute',{command,params});
+ await engine.request('doc.new',{width:400,height:300,mode:'rgb',depth:32,background:'transparent'});
+ const {layer}=await execute('type.create',{text:'Canvas',font:'Inter',size:48,x:0,y:0});
+ const matrix=[1.1,.2,-.15,.9,80,130];
+ await execute('type.edit',{layer,transform:matrix});
+ const flat=await execute('type.caret',{layer,index:1});
+ for(const style of ['arc','arcLower','arcUpper','arch','bulge','shellLower','shellUpper','flag','wave','fish','rise','fisheye','inflate','squeeze','twist']){
+  await execute('type.warpText',{layer,style,bend:65});
+  const curved=await execute('type.caret',{layer,index:1});
+  assert.notDeepEqual(curved.segment,flat.segment,'Map native caret through '+style+' before the document transform.');
+  assert(curved.path.length>2,'Return sampled native caret curvature for '+style);
+  assert.deepEqual(curved.path[0],curved.segment[0]);assert.deepEqual(curved.path.at(-1),curved.segment[1]);
+  assert(curved.path.every(p=>p.length===2&&p.every(Number.isFinite)));
+  await execute('type.edit',{layer,transform:[1,0,0,1,0,0]});
+  const local=await execute('type.caret',{layer,index:1});
+  for(let i=0;i<curved.path.length;i++){
+   const [x,y]=local.path[i],expected=[matrix[0]*x+matrix[2]*y+matrix[4],matrix[1]*x+matrix[3]*y+matrix[5]];
+   expected.forEach((v,j)=>assert(Math.abs(v-curved.path[i][j])<.0001,'Apply document transform after native deformation.'));
+  }
+  await execute('type.edit',{layer,transform:matrix});
+ }
+ await execute('type.warpText',{layer,style:'none'});
+ const restored=await execute('type.caret',{layer,index:1});
+ assert.deepEqual(restored.segment,flat.segment);assert.deepEqual(restored.path,restored.segment);
+}));
