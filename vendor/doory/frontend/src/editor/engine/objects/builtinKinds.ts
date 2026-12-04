@@ -35,14 +35,14 @@ async function prepareImage(json: DocObject, ctx: { resolveSrc(src: string): Pro
   }
   if (Array.isArray(json.filters)) json.filterSpecs = json.filters
   delete json.filters
-  delete json.clipPath
+  if (json.maskShape || json.slot) delete json.clipPath
 }
 
 function hydrateImage(obj: FabricObject): void {
   const d = asDory(obj)
   const img = obj as FabricImage
   if (d.filterSpecs && d.filterSpecs.length > 0) applyImageFilters(img, d.filterSpecs)
-  applyMask(obj)
+  if (d.maskShape || d.slot) applyMask(obj)
 }
 
 export function registerBuiltinKinds(): void {

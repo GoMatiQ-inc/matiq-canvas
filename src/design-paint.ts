@@ -29,13 +29,13 @@ export function circlePath(radius:number,start=0,end=360,counterClockwise=false)
  }
  return {subpaths:[{closed:false,knots}]};
 }
-export function designDecorations(o:any,scale:number,pathData:(o:any)=>any,textMask?:(clip:any,matrix:number[])=>any){
+export function designDecorations(o:any,scale:number,pathData:(o:any)=>any,maskSource?:(clip:any,matrix:number[])=>any){
  const styles:any[]=[],clips:any[]=[];const shadow=o.shadow;
  if(shadow){const scaling=o.getObjectScaling(),sx=shadow.nonScaling?1:scaling.x,sy=shadow.nonScaling?1:scaling.y,dx=shadow.offsetX*sx*scale,dy=shadow.offsetY*sy*scale;styles.push({kind:'dropShadow',color:rgba(shadow.color),size:shadow.blur*(sx+sy)/2*scale,distance:Math.hypot(dx,dy),angle:Math.atan2(dy,-dx)*180/Math.PI});}
  const outline=o.effects?.outline;if(outline&&!('fontFamily' in o))styles.push({kind:'stroke',color:rgba(outline.color),size:outline.width*scale});
  const visit=(clip:any,parent:any,depth=0)=>{if(depth>16)throw Error('Keep native clip nesting within sixteen levels.');const matrix=clip.absolutePositioned?clip.calcTransformMatrix():util.multiplyTransformMatrices(parent,clip.calcOwnMatrix());let path;
  if(clip.getObjects){const combined:any[]=[];for(const child of clip.getObjects()){combined.push(visit(child,matrix,depth+1));}const tree:any={children:combined,inverted:!!clip.inverted};if(clip.clipPath)tree.clip=visit(clip.clipPath,matrix,depth+1);return tree;}
- if(['text','i-text','textbox'].includes(clip.type)&&textMask){const mask={...textMask(clip,matrix),inverted:!!clip.inverted};if(clip.clipPath)mask.clip=visit(clip.clipPath,matrix,depth+1);return mask;}
+ if(['text','i-text','textbox','image'].includes(clip.type)&&maskSource){const mask={...maskSource(clip,matrix),inverted:!!clip.inverted};if(clip.clipPath)mask.clip=visit(clip.clipPath,matrix,depth+1);return mask;}
  if(clip.type==='path'){path=pathData({...clip,fill:null});for(const sub of path.subpaths)sub.closed=true;}else if(clip.type==='rect')path=roundedRectPath(clip.width,clip.height,clip.rx??0,clip.ry??0);
  else if(clip.type==='circle'){path=circlePath(clip.radius,clip.startAngle,clip.endAngle,clip.counterClockwise)||roundedRectPath(0,0,0,0);for(const sub of path.subpaths)sub.closed=true;}
  else if(clip.type==='ellipse'){const x=clip.width/2,y=clip.height/2,k=.5522847498307936;path={subpaths:[{closed:true,knots:[{anchor:[x,0],in:[x,-k*y],out:[x,k*y]},{anchor:[0,y],in:[k*x,y],out:[-k*x,y]},{anchor:[-x,0],in:[-x,k*y],out:[-x,-k*y]},{anchor:[0,-y],in:[-k*x,-y],out:[k*x,-y]}]}]};}

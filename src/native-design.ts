@@ -59,14 +59,14 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
  };
  const resolveClip=async(clip:any):Promise<any>=>{
   const result={...clip};
-  if(clip.textObject){
-   const copy=await clip.textObject.clone([...getExtraProps(),'path','pathStartOffset','pathSide','pathAlign']);
+  if(clip.sourceObject){
+   const copy=await clip.sourceObject.clone([...getExtraProps(),'path','pathStartOffset','pathSide','pathAlign']);
    try{
-    copy.set({fill:'#ffffff',stroke:null,strokeWidth:0,opacity:1,visible:true,backgroundColor:'',textBackgroundColor:'',shadow:null});copy.effects=undefined;copy.clipPath=undefined;copy.calcTransformMatrix=()=>clip.textMatrix;
+    copy.set({fill:'#ffffff',stroke:null,strokeWidth:0,opacity:1,visible:true,backgroundColor:'',textBackgroundColor:'',shadow:null});copy.effects=undefined;copy.clipPath=undefined;copy.calcTransformMatrix=()=>clip.sourceMatrix;
     copy.styles=Object.fromEntries(Object.entries(copy.styles||{}).map(([line,styles]:[string,any])=>[line,Object.fromEntries(Object.entries(styles).map(([at,style]:[string,any])=>[at,{...style,fill:'#ffffff',stroke:null,strokeWidth:0,textBackgroundColor:''}]))]));
     const start=scene.objects.length,groups=scene.groups.length;await visit(copy);const nodes=scene.objects.splice(start);scene.groups.splice(groups);
-    if(nodes.length!==1||nodes[0].kind!=='text')throw Error('Prepare one retained text source for this clipping mask.');
-    scene.masks||=[];result.source=scene.masks.length;scene.masks.push(nodes[0]);delete result.textObject;delete result.textMatrix;
+    if(nodes.length!==1||!['text','image'].includes(nodes[0].kind))throw Error('Prepare one retained text or image source for this clipping mask.');
+    scene.masks||=[];result.source=scene.masks.length;scene.masks.push(nodes[0]);delete result.sourceObject;delete result.sourceMatrix;
    }finally{copy.dispose();}
   }
   if(clip.children){result.children=[];for(const child of clip.children)result.children.push(await resolveClip(child));}
@@ -75,7 +75,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
  const visit=async(o:any)=>{
   ctx.signal.throwIfAborted();if(o.visible===false||o.opacity===0||o.scaleX===0||o.scaleY===0)return;
   const blend=Object.hasOwn(designBlendNative,o.globalCompositeOperation||'source-over')?designBlendNative[o.globalCompositeOperation||'source-over']:undefined;if(!blend)unsupported('blend mode '+o.globalCompositeOperation);
-  const start=scene.objects.length,decorations=designDecorations(o,scale,pathData,(textObject,textMatrix)=>({textObject,textMatrix}));for(let i=0;i<decorations.clips.length;i++)decorations.clips[i]=await resolveClip(decorations.clips[i]);let backgroundGroup:any;
+  const start=scene.objects.length,decorations=designDecorations(o,scale,pathData,(sourceObject,sourceMatrix)=>({sourceObject,sourceMatrix}));for(let i=0;i<decorations.clips.length;i++)decorations.clips[i]=await resolveClip(decorations.clips[i]);let backgroundGroup:any;
   if(o.backgroundColor){
    const size=o._getNonTransformedDimensions();
    scene.objects.push({kind:'rect',width:size.x,height:size.y,matrix:o.calcTransformMatrix().map((v:number)=>v*scale),fill:color(o.backgroundColor),opacity:1,blend:'normal',styles:decorations.styles.filter(s=>s.kind==='dropShadow')});

@@ -19,3 +19,6 @@ Canvas native PDF integration adds an optional adapter PDF writer and PDF/X-4 st
 Canvas includes fonts used only by nested clipping text in the existing font-discovery path. The same retained local faces are loaded before measurement and included when collecting document font uses. General object traversal remains unchanged.
 
 Canvas applies the existing kind hydration/dehydration hooks to clipping objects as well as visible group children. Derived text curves, font/style metadata and local source identities therefore survive mask save/reopen through the same serializer.
+
+- Prepare nested clip objects through the same local source resolution and image-filter hooks as visible objects before Fabric reconstruction.
+- Retain explicit image clip trees when no declarative frame/slot replaces them; preserve frame/slot regeneration behavior.

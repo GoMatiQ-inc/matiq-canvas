@@ -217,6 +217,7 @@ async function prepareTree(json: DocObject, ctx: LoadContext): Promise<void> {
     if (paint?.type === 'pattern') { if (typeof paint.source !== 'string' || !paint.source) throw new Error('Restore the local image source for this character pattern before opening the design.'); const source = paint.source; const pattern = await Pattern.fromObject({ ...paint, source: await ctx.resolveSrc(source) }); (pattern as any).canvasSource = source; style[key] = pattern }
     else if (paint && ['linear', 'radial'].includes(paint.type)) style[key] = new Gradient(paint)
   }
+  if (json.clipPath && typeof json.clipPath === 'object') await prepareTree(json.clipPath as DocObject, ctx)
   if (Array.isArray(json.objects)) await Promise.all((json.objects as DocObject[]).map((c) => prepareTree(c, ctx)))
 }
 

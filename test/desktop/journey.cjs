@@ -1,3 +1,4 @@
+const {imageClipsJourney}=require('../fixtures/image-clips.cjs');
 const {textClipsJourney}=require('../fixtures/text-clips.cjs');
 const {typeMaskJourney}=require('../fixtures/type-mask.cjs');
 const {photoParagraphsJourney}=require('../fixtures/photo-paragraphs.cjs');
@@ -198,6 +199,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await clipGeometryJourney(page,{folder:config.exports,navigation:shell});
    await circleArcsJourney(page,{folder:config.exports,navigation:shell});
    await textClipsJourney(page,{folder:config.exports,navigation:shell});
+   await imageClipsJourney(page,{folder:config.exports,navigation:shell});
    await photoParagraphsJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell});
    await typeMaskJourney(page,{navigation:shell,folder:config.exports,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
    await pathFlowJourney(page,{folder:config.exports,navigation:shell});
