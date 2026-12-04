@@ -118,3 +118,50 @@ test('Native caret queries follow preset deformation and retain affine document 
  const restored=await execute('type.caret',{layer,index:1});
  assert.deepEqual(restored.segment,flat.segment);assert.deepEqual(restored.path,restored.segment);
 }));
+
+test('Native named-layer hit testing resolves deformed caret paths instead of flat coordinates',{timeout:30000},()=>fixture(async({engine,root})=>{
+ const font=path.join(root,'hit-caret.ttf');await fs.copyFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf'),font);await engine.request('canvas.registerFont',{path:font,alias:'DeformedHitFixture'});
+ const execute=(command,params={})=>engine.request('engine.execute',{command,params});
+ const styles=['arc','arcLower','arcUpper','arch','bulge','shellLower','shellUpper','flag','wave','fish','rise','fisheye','inflate','squeeze','twist'];
+ for(const sample of [{text:'Canvas',direction:'ltr'},{text:'אבגד',direction:'rtl'},{text:'A\nBC',direction:'ltr'},{text:'A\n\nBC',direction:'ltr'},{text:'',direction:'ltr'},{text:'Canvas',direction:'ltr',vertical:true},{text:'A B C',direction:'ltr',box:[0,0,300,400],align:'justifyAll'},{text:'fi',direction:'ltr'},{text:'لا',direction:'rtl'},{text:'a\u0301b',direction:'ltr',stops:[0,2,3]},{text:'א\u05b7ב',direction:'rtl',stops:[0,2,3]}]){
+  await engine.request('doc.new',{width:600,height:400,mode:'rgb',depth:32,background:'transparent'});
+  const {layer}=await execute('type.create',{...sample,font:'DeformedHitFixture',size:48,x:0,y:0});
+  if(sample.vertical)await execute('type.orientation.vertical',{layer});
+  await execute('type.edit',{layer,transform:[1.1,.2,-.15,.9,180,180]});
+  for(const style of styles)for(const bend of [-45,45]){
+   await execute('type.warpText',{layer,style,bend});
+   for(const index of sample.stops??Array.from({length:Array.from(sample.text).length+1},(_,i)=>i)){
+    const caret=await execute('type.caret',{layer,index}),point=caret.path[Math.floor(caret.path.length/2)];
+    const hit=await execute('type.hitTest',{layer,x:point[0],y:point[1]});
+    assert.equal(hit.index,index,sample.text+' '+style+' '+bend+' caret '+index+' resolves on its deformed path.');
+    assert.equal(hit.line,caret.line);
+   }
+  }
+  await execute('type.warpText',{layer,style:'none'});
+  for(const index of sample.stops??Array.from({length:Array.from(sample.text).length+1},(_,i)=>i)){
+   const caret=await execute('type.caret',{layer,index}),a=caret.segment[0],b=caret.segment[1],hit=await execute('type.hitTest',{layer,x:(a[0]+b[0])/2,y:(a[1]+b[1])/2});
+   assert.equal(hit.index,index,'Keep ordinary affine hit testing after warp removal.');
+  }
+ }
+}));
+
+test('Native path-text hits retain a visible boundary at a negative path start',{timeout:10000},()=>fixture(async({engine})=>{
+ const execute=(command,params={})=>engine.request('engine.execute',{command,params});
+ await engine.request('doc.new',{width:400,height:300,mode:'rgb',depth:32,background:'transparent'});
+ const shape=await execute('shape.create',{kind:'path',path:{subpaths:[{closed:false,knots:[{anchor:[150,60]},{anchor:[150,240]}]}]},fill:null});
+ const {layer}=await execute('type.create',{text:'Canvas',font:'Inter',size:48,x:0,y:0});
+ await execute('type.attachToPath',{layer,shape:shape.layer,start:-45});
+ const caret=await execute('type.caret',{layer,index:1}),point=caret.path[Math.floor(caret.path.length/2)];
+ const hit=await execute('type.hitTest',{layer,x:point[0],y:point[1]});
+ assert.equal(hit.index,1,'Resolve the visible boundary on the path instead of using its old horizontal position.');
+ for(const flip of [false,true]){
+  await execute('type.edit',{layer,transform:[1,0,0,1,0,0]});
+  await execute('type.attachToPath',{layer,shape:shape.layer,start:0,flip});
+  await execute('type.edit',{layer,transform:[1.1,.15,-.2,.9,10,15]});
+  for(let index=0;index<=6;index++){
+   const c=await execute('type.caret',{layer,index}),p=c.path[Math.floor(c.path.length/2)],h=await execute('type.hitTest',{layer,x:p[0],y:p[1]});
+   assert.equal(h.index,index,'Retain curved path caret placement with side '+flip+' at '+index);
+  }
+ }
+
+}));

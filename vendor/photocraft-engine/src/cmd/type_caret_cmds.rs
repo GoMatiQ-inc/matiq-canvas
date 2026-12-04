@@ -89,8 +89,62 @@ fn to_text(aff: Affine, x: f64, y: f64) -> (f32, f32) {
     (p.x as f32, p.y as f32)
 }
 
+/// Squared document-space distance to the sampled caret, including zero-height carets.
+fn path_distance_squared(path: &[[f64; 2]], point: [f64; 2]) -> f64 {
+    path.windows(2).map(|pair| {
+        let [a, b] = [pair[0], pair[1]];
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        let length = dx * dx + dy * dy;
+        let t = if length > 0.0 { (((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / length).clamp(0.0, 1.0) } else { 0.0 };
+        (point[0] - a[0] - t * dx).powi(2) + (point[1] - a[1] - t * dy).powi(2)
+    }).fold(f64::INFINITY, f64::min)
+}
 
 impl Frame {
+    fn caret_path(&self, seg: [(f32, f32); 2], cmd: &str) -> Result<Vec<[f64; 2]>> {
+        let length = f64::from((seg[1].0 - seg[0].0).hypot(seg[1].1 - seg[0].1));
+        // Match the renderer's subdivision budget; the curve is evaluated before document pose.
+        let steps = self.deform.as_ref().map_or(1, |w| ((length / w.max_segment()).ceil() as usize).clamp(1, 256));
+        let mut path = Vec::with_capacity(steps + 1);
+        for i in 0..=steps {
+            let t = i as f64 / steps as f64;
+            let x = f64::from(seg[0].0) + (f64::from(seg[1].0) - f64::from(seg[0].0)) * t;
+            let y = f64::from(seg[0].1) + (f64::from(seg[1].1) - f64::from(seg[0].1)) * t;
+            let (x, y) = self.deform.as_ref().map_or((x, y), |w| w.apply(x, y));
+            let point = self.transform.apply(Point::new(x, y));
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return Err(bad(cmd, "the caret is not a finite point"));
+            }
+            path.push([point.x, point.y]);
+        }
+        Ok(path)
+    }
+
+    /// Compare shaped insertion boundaries in document space; folds need no inverse map.
+    fn deformed_hit(&self, x: f64, y: f64) -> Result<(usize, usize)> {
+        let mut best = (f64::INFINITY, 0, 0);
+        let mut consider = |byte: usize, line: usize, column: f32| -> Result<()> {
+            let l = &self.layout.lines[line];
+            let seg = [self.layout.to_text(column, l.baseline - l.ascent), self.layout.to_text(column, l.baseline + l.descent)];
+            let path = self.caret_path(seg, "type.hitTest")?;
+            let distance = path_distance_squared(&path, [x, y]);
+            if distance < best.0 {
+                best = (distance, byte, line);
+            }
+            Ok(())
+        };
+        for c in &self.layout.clusters {
+            let (before, after) = if c.rtl { (c.x + c.advance, c.x) } else { (c.x, c.x + c.advance) };
+            consider(c.range.start, c.line, before)?;
+            consider(c.range.end, c.line, after)?;
+        }
+        for (line, l) in self.layout.lines.iter().enumerate().filter(|(_, l)| l.range.is_empty()) {
+            consider(l.range.start, line, l.x1)?;
+        }
+        Ok((photocraft_text::char_index(&self.text, best.1), best.2))
+    }
+
     /// Same hit as the Type tool, without its zoom slop: the laid-out line boxes or the rendered ink.
     fn contains(&self, x: f64, y: f64) -> bool {
         let (tx, ty) = to_text(self.transform, x, y);
@@ -144,7 +198,11 @@ fn hit_test(s: &Session, p: &Value) -> Result<Value> {
         _ => topmost(&doc, x, y).ok_or_else(|| bad(CMD, "no type layer under the point"))?,
     };
     let (tx, ty) = to_text(frame.transform, x, y);
-    let (index, line) = photocraft_text::hit_char(&frame.layout, &frame.text, tx, ty);
+    let (index, line) = if frame.deform.is_some() {
+        frame.deformed_hit(x, y)?
+    } else {
+        photocraft_text::hit_char(&frame.layout, &frame.text, tx, ty)
+    };
     Ok(json!({ "layer": frame.id.0, "index": index, "line": line, "inside": frame.contains(x, y) }))
 }
 
@@ -157,23 +215,9 @@ fn caret(s: &Session, p: &Value) -> Result<Value> {
     check_index(&frame.text, index, CMD)?;
     let byte = photocraft_text::byte_index(&frame.text, index);
     let seg = frame.layout.caret_segment(byte);
-    let length = f64::from((seg[1].0 - seg[0].0).hypot(seg[1].1 - seg[0].1));
-    // Match the renderer's subdivision budget; the curve is evaluated before document pose.
-    let steps = frame.deform.as_ref().map_or(1, |w| ((length / w.max_segment()).ceil() as usize).clamp(1, 256));
-    let mut path = Vec::with_capacity(steps + 1);
-    for i in 0..=steps {
-        let t = i as f64 / steps as f64;
-        let x = f64::from(seg[0].0) + f64::from(seg[1].0 - seg[0].0) * t;
-        let y = f64::from(seg[0].1) + f64::from(seg[1].1 - seg[0].1) * t;
-        let (x, y) = frame.deform.as_ref().map_or((x, y), |w| w.apply(x, y));
-        let point = frame.transform.apply(Point::new(x, y));
-        if !point.x.is_finite() || !point.y.is_finite() {
-            return Err(bad(CMD, "the caret is not a finite point"));
-        }
-        path.push([point.x, point.y]);
-    }
+    let path = frame.caret_path(seg, CMD)?;
     let line = photocraft_text::line_index(&frame.layout, byte);
-    Ok(json!({ "index": index, "line": line, "segment": [path[0], path[steps]], "path": path }))
+    Ok(json!({ "index": index, "line": line, "segment": [path[0], path[path.len() - 1]], "path": path }))
 }
 
 fn navigate(s: &Session, p: &Value) -> Result<Value> {
@@ -211,7 +255,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Hit-Test Type",
             menu: &[],
             shortcut: None,
-            params: r##"{"layer":id?, "x":px, "y":px} → {"layer","index":char,"line","inside":bool}. No layer: the topmost visible type layer whose laid-out text or rendered pixels contain the point (same order as the Type tool); a miss is an error. With a layer, index is the nearest caret even when inside is false"##,
+            params: r##"{"layer":id?, "x":px, "y":px} → {"layer","index":char,"line","inside":bool}. No layer: the topmost visible type layer whose laid-out text or rendered pixels contain the point (same order as the Type tool); a miss is an error. With a layer, index is the nearest shaped caret, measured along its deformed document-space path when warped, even when inside is false"##,
             enabled: has_doc,
             journal: false,
             run: |s, p| hit_test(s, p),
