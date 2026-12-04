@@ -210,7 +210,7 @@ export function TextSection() {
       <ToolButton label={t.toolbar.bold} shortcut="Mod+B" pressed={isBold(weight)} testId="ed-bold" onClick={() => editor.style.text({ fontWeight: isBold(weight) ? 400 : 700 }, t.history.bold)}>
         {I.bold}
       </ToolButton>
-      <ToolButton label={hasItalic ? t.toolbar.italic : t.ctx.noItalic(family)} shortcut="Mod+I" pressed={italic} disabled={!hasItalic} testId="ed-italic" onClick={() => editor.style.text({ fontStyle: italic ? 'normal' : 'italic' }, t.history.italic)}>
+      <ToolButton label={hasItalic ? t.toolbar.italic : 'Oblique (synthesized)'} shortcut="Mod+I" pressed={italic} testId="ed-italic" onClick={() => editor.style.text({ fontStyle: italic ? 'normal' : 'italic' }, t.history.italic)}>
         {I.italic}
       </ToolButton>
       <ToolButton label={t.toolbar.underline} shortcut="Mod+U" pressed={!!textValue(sel, 'underline')} testId="ed-underline" onClick={() => editor.style.text({ underline: !textValue(sel, 'underline') }, t.history.underline)}>

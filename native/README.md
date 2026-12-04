@@ -495,3 +495,29 @@ Porter–Duff operations such as source-in stay explicit; their stored value is
 shown as unsupported until a user chooses a connected mode. The mixed-page
 fallback fixture now uses that genuinely unsupported operation, preserving its
 notice and complete ZIP behavior. No native rebuild or new dependency is needed.
+
+
+### Retained font weight and oblique styles
+
+Font selection now stays inside the explicitly selected local family while
+matching available style first and CSS weight ordering second. Variable faces
+keep their requested weight axis. Repeated requests that use one retained face
+share one native font alias, rather than registering its bytes once per requested
+weight/style.
+
+When a regular static face must supply a bold request, native scene styles carry
+the renderer's existing faux-bold flag. Missing italic faces use the existing
+12-degree faux-oblique rendering, explicitly labelled synthesized in the toolbar.
+The native request avoids stacking font-matcher skew on that explicit oblique
+flag. Both base styles and per-character runs receive the flags. Exact local
+face/script checks remain; no ambient/system replacement or font download is
+introduced.
+
+Focused checks measure additional bold ink, oblique displacement and native
+fill-mask coverage, plus actual variable-font weight changes without faux bold.
+The renderer journey uses an explicitly imported regular face and exercises
+bold/oblique controls, history, mixed styles on a curve, gradient/stroke/clip
+composition and saved reopening. These are functional integration checks;
+browser/native faux-style pixel equivalence and independent typography
+qualification remain. Divided-ligature paint boundaries remain explicitly guarded
+pending the shared shaped-coverage implementation.

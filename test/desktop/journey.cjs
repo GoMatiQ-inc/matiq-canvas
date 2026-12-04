@@ -1,3 +1,4 @@
+const {fontStylesJourney}=require('../fixtures/font-styles.cjs');
 const {designBlendsJourney}=require('../fixtures/design-blends.cjs');
 const {objectBackgroundsJourney}=require('../fixtures/object-backgrounds.cjs');
 const {imageBordersJourney}=require('../fixtures/image-borders.cjs');
@@ -174,6 +175,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await lamaJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_LAMA_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await depthJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_DEPTH_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await realesrganJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_REALESRGAN_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
+   await fontStylesJourney(page,{folder:config.exports,navigation:shell});
    await designBlendsJourney(page,{folder:config.exports,navigation:shell});
    await objectBackgroundsJourney(page,{folder:config.exports,navigation:shell});
    await imageBordersJourney(page,{folder:config.exports,navigation:shell});
