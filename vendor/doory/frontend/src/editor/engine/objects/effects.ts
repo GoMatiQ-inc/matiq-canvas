@@ -53,6 +53,10 @@ export function applyEffects(obj: FabricObject, effects: ObjectEffects | undefin
   obj.set('dirty', true)
 }
 
-export function effectsOf(obj: FabricObject): ObjectEffects {
-  return asDory(obj).effects ?? {}
+/** Read imported appearance for controls without taking preset ownership of it. */
+export function effectsOf(obj?: { effects?: unknown; shadow?: unknown; textBackgroundColor?: unknown }): ObjectEffects {
+  const effects = { ...((obj?.effects ?? {}) as ObjectEffects) }
+  if (!effects.shadow && !effects.glow && obj?.shadow && typeof obj.shadow === 'object') effects.shadow = { ...(obj.shadow as ShadowSpec) }
+  if (!effects.background && typeof obj?.textBackgroundColor === 'string' && obj.textBackgroundColor) effects.background = { color: obj.textBackgroundColor }
+  return effects
 }

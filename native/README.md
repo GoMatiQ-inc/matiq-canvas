@@ -663,6 +663,13 @@ ownership while retaining other effects, so subsequent effect changes and saved
 reopening do not silently revert the edit. Character-range overrides continue
 to layer over their baseline.
 
+The effects panel also reads imported raw shadows and text highlights when no
+preset supplies them. Reading the controls does not adopt these fields as preset
+metadata. Explicitly switching one off clears that targeted field; history restores
+the complete original shadow, including flags such as non-scaling. Shape shadows
+use the same reader and removal path. Imported-property removal, undo/redo and
+saved reopening are covered by the shared renderer journey.
+
 A narrow Fabric 7.2 compatibility wrapper keeps cache rendering for groups that
 have clip paths. Upstream otherwise disables a group cache when a child has an
 offset shadow, then calls the clip renderer without the cache context it requires.

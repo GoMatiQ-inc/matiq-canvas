@@ -1,5 +1,5 @@
 import { useEditor, useSelection } from '../context'
-import { DEFAULT_GLOW, DEFAULT_HIGHLIGHT, DEFAULT_OUTLINE, DEFAULT_SHADOW } from '../engine/objects/effects'
+import { DEFAULT_GLOW, DEFAULT_HIGHLIGHT, DEFAULT_OUTLINE, DEFAULT_SHADOW, effectsOf } from '../engine/objects/effects'
 import { readFill } from '../engine/objects/fills'
 import { CURVE_MAX } from '../engine/text/curve'
 import { t } from '../strings'
@@ -23,7 +23,7 @@ function EffectBlock({ label, enabled, onToggle, children }: { label: string; en
 export function EffectsPanel({ text }: { text: boolean }) {
   const editor = useEditor()
   const sel = useSelection()
-  const effects = (sel.objects[0]?.effects ?? {}) as ObjectEffects
+  const effects = effectsOf(sel.objects[0])
   const patch = (p: ObjectEffects, key?: string): void => editor.style.setEffects(p, key)
   const curve = typeof sel.objects[0]?.curveAmount === 'number' ? (sel.objects[0].curveAmount as number) : 0
   const fill = readFill(sel.objects[0]?.fill, '#000000')

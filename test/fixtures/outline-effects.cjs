@@ -10,13 +10,37 @@ async function outlineEffectsJourney(page,{folder,navigation=page}){
  await apply(false);await page.evaluate(async()=>{const e=window.canvasDesign.engine(),d=structuredClone(e.getDocument()),o=d.pages[0].objects[0];o.shadow={color:'#00800080',blur:4,offsetX:2,offsetY:3};o.textBackgroundColor='#ffff0080';await e.applyDocument(d,{label:'Keep imported shadow and text background'});});const imported=await compare();await page.evaluate(()=>{const e=window.canvasDesign.engine();e.arrange.selectLayer('outline-proof');e.style.setEffects({outline:{color:'#10408099',width:6}});});const retained=await page.evaluate(()=>{const o=window.canvasDesign.engine().activeView().getById('outline-proof');return {shadow:o.shadow?.color,background:o.textBackgroundColor};});assert.deepEqual(retained,{shadow:'#00800080',background:'#ffff0080'},'Changing an outline must preserve independent imported shadow and highlight data.');assert.deepEqual((await compare()).data,imported.data);
 
 
+ const openImportedEffects=async()=>{await page.getByTestId('ed-overflow').click();const head=page.getByTestId('more-effects').locator(':scope > button');if(await head.getAttribute('aria-expanded')!=='true')await head.click();};
+ await openImportedEffects();
+ assert.equal(await page.getByRole('switch',{name:'Shadow',exact:true}).isChecked(),true,'Show imported raw shadow as enabled.');
+ assert.equal(await page.getByRole('switch',{name:'Highlight',exact:true}).isChecked(),true,'Show imported raw highlight as enabled.');
+ assert.deepEqual(await page.evaluate(()=>{const effects=window.canvasDesign.engine().activeView().getById('outline-proof').effects;return [effects.shadow,effects.background];}),[undefined,undefined],'Reading imported appearance must not take preset ownership.');
+ await page.getByRole('switch',{name:'Shadow',exact:true}).uncheck();await page.keyboard.press('Escape');const withoutShadow=await compare();
+ assert(!Buffer.from(withoutShadow.data).equals(Buffer.from(imported.data)),'Removing the imported shadow changes native pixels.');
+ assert.deepEqual(await page.evaluate(()=>{const o=window.canvasDesign.engine().activeView().getById('outline-proof');return [o.shadow,o.textBackgroundColor,o.strokeWidth];}),[null,'#ffff0080',6],'Remove only the targeted imported appearance.');
+ await page.evaluate(()=>window.canvasDesign.engine().undo());assert.deepEqual((await compare()).data,imported.data);
+ await page.evaluate(()=>window.canvasDesign.engine().redo());assert.deepEqual((await compare()).data,withoutShadow.data);
+ await openImportedEffects();await page.getByRole('switch',{name:'Highlight',exact:true}).uncheck();await page.keyboard.press('Escape');const clearedImported=await compare();
+ assert(!Buffer.from(clearedImported.data).equals(Buffer.from(withoutShadow.data)),'Removing the imported highlight changes native pixels.');
+ assert.equal(await page.evaluate(()=>window.canvasDesign.engine().activeView().getById('outline-proof').textBackgroundColor),'');
+ await page.evaluate(()=>window.canvasDesign.save());await page.reload();await navigation.getByRole('button',{name:'Editor',exact:true}).click();await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Outline effects proof'&&window.canvasDesign.engine()?.activeView());assert.deepEqual((await compare()).data,clearedImported.data);
+ await page.evaluate(()=>window.canvasDesign.engine().arrange.selectLayer('outline-proof'));await openImportedEffects();assert.equal(await page.getByRole('switch',{name:'Shadow',exact:true}).isChecked(),false);assert.equal(await page.getByRole('switch',{name:'Highlight',exact:true}).isChecked(),false);await page.keyboard.press('Escape');
+
+
+ await page.evaluate(async()=>{const e=window.canvasDesign.engine(),d=structuredClone(e.getDocument());d.pages[0].objects=[{id:'imported-shadow-shape',type:'rect',left:30,top:30,width:70,height:50,fill:'#e04020',strokeWidth:0,shadow:{color:'#00800080',blur:4,offsetX:8,offsetY:9,nonScaling:true}}];await e.applyDocument(d,{label:'Imported shape shadow controls'});e.arrange.selectLayer('imported-shadow-shape');});const shadowShape=await compare();
+ await page.evaluate(()=>window.canvasDesign.engine().arrange.selectLayer('imported-shadow-shape'));
+ await page.getByTestId('ed-shape-more').click();const shapeEffects=page.getByTestId('more-effects').locator(':scope > button');if(await shapeEffects.getAttribute('aria-expanded')!=='true')await shapeEffects.click();
+ assert.equal(await page.getByRole('switch',{name:'Shadow',exact:true}).isChecked(),true,'Shapes use the same imported appearance reader.');
+ await page.getByRole('switch',{name:'Shadow',exact:true}).uncheck();await page.keyboard.press('Escape');const cleanShape=await compare();assert(!Buffer.from(cleanShape.data).equals(Buffer.from(shadowShape.data)));
+ assert.equal(await page.evaluate(()=>window.canvasDesign.engine().activeView().getById('imported-shadow-shape').shadow),null);
+ await page.evaluate(()=>window.canvasDesign.engine().undo());assert.deepEqual((await compare()).data,shadowShape.data);assert.equal(await page.evaluate(()=>window.canvasDesign.engine().activeView().getById('imported-shadow-shape').shadow.nonScaling),true,'Undo restores the complete imported shadow, including non-scaling behavior.');
 
  for(const curve of [-150,150]){
   await apply(false);await page.evaluate(async curve=>{const e=window.canvasDesign.engine(),d=structuredClone(e.getDocument()),o=d.pages[0].objects[0];Object.assign(o,{curveAmount:curve,scaleX:1.1,scaleY:.8,angle:7});await e.applyDocument(d,{label:'Curve direct hollow outline'});},curve);const reference=await compare();
   await page.evaluate(async()=>{const e=window.canvasDesign.engine(),d=structuredClone(e.getDocument());d.pages[0].objects[0].effects={outline:{color:'#10408099',width:6}};await e.applyDocument(d,{label:'Curve outline preset'});});assert.deepEqual((await compare()).data,reference.data);
  }
  await apply(false);await page.evaluate(async()=>{const e=window.canvasDesign.engine(),d=structuredClone(e.getDocument());Object.assign(d.pages[0].objects[0],{fill:'#e04020',stroke:null,strokeWidth:0});await e.applyDocument(d,{label:'Effects control baseline'});e.arrange.selectLayer('outline-proof');});const filled=await compare();
- const openEffects=async()=>{await page.getByTestId('ed-overflow').click();const head=page.getByTestId('more-effects').locator(':scope > button');if(await head.getAttribute('aria-expanded')!=='true')await head.click();};
+ const openEffects=async()=>{await page.evaluate(()=>window.canvasDesign.engine().arrange.selectLayer('outline-proof'));await page.getByTestId('ed-overflow').click();const head=page.getByTestId('more-effects').locator(':scope > button');if(await head.getAttribute('aria-expanded')!=='true')await head.click();};
  await openEffects();await page.getByRole('switch',{name:'Hollow',exact:true}).check();await page.keyboard.press('Escape');const hollow=await compare();assert(!Buffer.from(hollow.data).equals(Buffer.from(filled.data)));
  await page.evaluate(()=>window.canvasDesign.engine().undo());assert.deepEqual((await compare()).data,filled.data);await page.evaluate(()=>window.canvasDesign.engine().redo());assert.deepEqual((await compare()).data,hollow.data);
  await openEffects();await page.getByRole('switch',{name:'Outline',exact:true}).uncheck();await page.keyboard.press('Escape');const removed=await compare();assert(removed.data.every((v,i)=>i%4!==3||v===0),'Turning off the outline preset removes its owned stroke.');
@@ -30,7 +54,7 @@ async function outlineEffectsJourney(page,{folder,navigation=page}){
  const jpeg=await page.evaluate(()=>window.canvasDesign.export('jpg')),jpegBytes=await fs.readFile(path.join(folder,jpeg[0].filename));assert.equal(jpegBytes.readUInt16BE(0),0xffd8);
  const raster=await page.evaluate(async bytes=>{const image=new Image();image.src='data:image/jpeg;base64,'+bytes;await image.decode();const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;const context=canvas.getContext('2d');context.drawImage(image,0,0);const pixels=context.getImageData(0,0,canvas.width,canvas.height).data;let colored=0;for(let i=0;i<pixels.length;i+=4)if(Math.max(pixels[i],pixels[i+1],pixels[i+2])-Math.min(pixels[i],pixels[i+1],pixels[i+2])>30)colored++;return {width:image.width,height:image.height,colored};},jpegBytes.toString('base64'));assert.equal(raster.width,260);assert.equal(raster.height,190);assert(raster.colored>100,'The existing preview-renderer JPEG path renders clipped outlined text and child shadows.');
 
- console.log('Outline effects UI: hollow/direct equivalence, independent manual stroke/shadow/highlight preservation, preset ownership, actual Hollow/Outline/Shadow/Glow/Highlight controls, history, both curve signs, nested clipping with offset child shadows, native PNG/preview JPEG and reopening passed.');
+ console.log('Outline effects UI: hollow/direct equivalence, independent manual stroke/shadow/highlight preservation and imported property controls/removal/history, preset ownership, actual Hollow/Outline/Shadow/Glow/Highlight controls, history, both curve signs, nested clipping with offset child shadows, native PNG/preview JPEG and reopening passed.');
 
 }
 module.exports={outlineEffectsJourney};

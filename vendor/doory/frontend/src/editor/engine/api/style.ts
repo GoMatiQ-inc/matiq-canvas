@@ -272,6 +272,9 @@ export class StyleApi {
         else Object.assign(next, { [key]: patch[key] })
       }
     }
+    // Explicit removal also clears an imported property that has no preset owner.
+    if ('shadow' in patch && patch.shadow === undefined) obj.shadow = null
+    if ('background' in patch && patch.background === undefined && obj instanceof IText) obj.set('textBackgroundColor', '')
     applyEffects(obj, next)
     if (obj instanceof IText) {
       if (asDory(obj).fit && !asDory(obj).curveAmount) refitTextbox(obj)
