@@ -1,3 +1,4 @@
+import {designImageFilters} from './design-image-filters.mjs';
 import {designPaint,designDecorations,roundedRectPath,UnsupportedDesign} from './design-paint';
 import {buildBackground} from '@/editor/engine/objects/background';
 import {buildFill} from '@/editor/engine/objects/fills';
@@ -60,7 +61,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
   if(o.getObjects){const start=scene.objects.length;for(const child of o.getObjects())await visit(child);if(scene.objects.length>start)scene.groups.push({start,end:scene.objects.length,opacity:o.opacity??1,blend,...designDecorations(o,scale,pathData)});return;}
   const matrix=o.calcTransformMatrix().map((v:number)=>v*scale),node:any={matrix,opacity:o.opacity??1,blend,...designDecorations(o,scale,pathData)};
   if(o.type==='image'){
-   if(o.filters?.length)unsupported('image filters outside Photo');
+   if(o.filters?.length)node.imageFilters=designImageFilters(o.filters);
    const photo=o.canvasPhoto,original=photo?.original||o,src=original.src||o.docSrc||o.getSrc();const resolved=await resolveSrc(src),blob=await localBytes(resolved,ctx.signal);if(!['image/png','image/jpeg','image/webp'].includes(blob.type))unsupported('image format '+blob.type);
    const source='data:'+blob.type+';base64,'+await base64(blob);node.kind='image';node.graph=photo?{...structuredClone(photo.graph),source}:{source};
    if(photo){const frameWidth=Math.round(photo.graph.crop?.w||photo.graph.nativeWidth),frameHeight=Math.round(photo.graph.crop?.h||photo.graph.nativeHeight),resized=outputResample(photo.graph),pixelWidth=resized?.width||frameWidth,pixelHeight=resized?.height||frameHeight;if(o.cropX||o.cropY||o.width!==pixelWidth||o.height!==pixelHeight){
@@ -70,7 +71,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
      const dx=(pixelWidth-o.width)/2-Math.max(0,o.cropX||0),dy=(pixelHeight-o.height)/2-Math.max(0,o.cropY||0);
      matrix[4]+=matrix[0]*dx+matrix[2]*dy;matrix[5]+=matrix[1]*dx+matrix[3]*dy;
     }matrix[0]*=pixelWidth/frameWidth;matrix[1]*=pixelWidth/frameWidth;matrix[2]*=pixelHeight/frameHeight;matrix[3]*=pixelHeight/frameHeight;}
-   if(!photo){const natural=o.getOriginalSize();if(o.cropX||o.cropY||o.width!==natural.width||o.height!==natural.height)node.graph.crop={x:o.cropX||0,y:o.cropY||0,w:o.width,h:o.height};}
+   if(!photo){const natural=o.getOriginalSize();if(o.cropX||o.cropY||o.width!==natural.width||o.height!==natural.height){const crop={x:o.cropX||0,y:o.cropY||0,w:o.width,h:o.height};if(node.imageFilters?.length)node.imageCrop=crop;else node.graph.crop=crop;}}
    embedded+=JSON.stringify(node.graph).length;
   }else{
    node.strokeFirst=o.paintFirst==='stroke';node.fill=designPaint(o.fill,o,scale,color);if(o.stroke&&o.strokeWidth&&!o.effects?.outline)node.stroke={width:o.strokeWidth,color:designPaint(o.stroke,o,scale,color),cap:o.strokeLineCap||'butt',join:o.strokeLineJoin||'miter',miterLimit:o.strokeMiterLimit||4};

@@ -251,3 +251,35 @@ test('Segmented native path text preserves alignment, reverse travel, RTL and sh
  const curveKnots=[{anchor:[10,70],out:[25,30]},{anchor:[85,70],in:[70,100],out:[100,40]},{anchor:[170,70],in:[155,110]}],curvedFull=make([{closed:false,knots:curveKnots}]),curvedSplit=make([{closed:false,knots:curveKnots.slice(0,2)},{closed:false,knots:curveKnots.slice(1)}]);curvedFull.objects[0].underline=true;curvedSplit.objects[0].underline=true;await compare(curvedFull,curvedSplit,2);
  const invalid=make(Array.from({length:65},()=>sub([0,0],[1,0])));assert.throws(()=>validateScene(invalid),/sixty-four/);await assert.rejects(service.render(randomUUID(),make([sub([0,0],[0,0]),sub([0,1],[1,1])])),/nonzero length/);
 }));
+
+
+test('Design image filters use explicit sRGB control formulas before linear composition',{timeout:30000},()=>fixture(async({service})=>{
+ const cases=[
+  ['brightness',.2,[115,179,147]],['contrast',.2,[33,128,81]],
+  ['saturation',-1,[128,128,128]],['saturation',.5,[32,128,80]],
+  ['hue',1,[128,64,96]],['grayscale',1,[96,96,96]],
+  ['sepia',1,[142,126,98]],['vignette',1,[64,128,96]],
+  ['blur',.25,[64,128,96]]
+ ];
+ for(const [type,value,expected]of cases){const node={...image({source}),imageFilters:[{type,value}]},input=scene([node]);input.background=null;const before=structuredClone(input),result=await service.render(randomUUID(),input),actual=point(result,8,6);for(let c=0;c<3;c++)assert(Math.abs(actual[c]-expected[c])<=1,type+': '+actual+' vs '+expected);assert.equal(actual[3],255);assert.deepEqual(input,before);}
+ const node=image({source});for(const imageFilters of [[{type:'unknown',value:1}],[{type:'brightness',value:2}],[{type:'blur',value:.5}],Array(33).fill({type:'sepia',value:1})])assert.throws(()=>validateScene(scene([{...node,imageFilters}])),/filter/);
+}));
+test('Filtered retained previews invalidate changed amounts and preserve source sessions',{timeout:20000},()=>fixture(async({service,engine})=>{
+ const opened=await engine.request('doc.new',{width:4,height:3,mode:'rgb',depth:32}),before=await engine.request('session.list'),id=randomUUID(),input=scene([{...image({source}),imageFilters:[{type:'brightness',value:.1}]}]);
+ await service.render(id,input,{retain:true});input.objects[0].imageFilters[0].value=.3;const next=await service.render(id,input,{retain:true}),fresh=await service.render(randomUUID(),input);assert.equal(next.retained.update,'build');assert.equal(next.base64,fresh.base64);assert.deepEqual(await engine.request('session.list'),before);
+ await engine.request('doc.close',{index:opened.document});
+}));
+
+test('Spatial design filters precede frame crops and keep alpha-weighted edge colors',{timeout:20000},()=>fixture(async({service})=>{
+ const data=Uint8Array.from({length:40*32*4},(_,i)=>[120,60,180,Math.floor(i/4)%40<20?255:0][i%4]),source='data:image/png;base64,'+Buffer.from(encode({width:40,height:32,channels:4,data})).toString('base64');
+ const input=objects=>({width:48,height:40,background:null,fonts:[],objects});
+ for(const type of ['vignette','blur']){
+  const imageFilters=[{type,value:type==='blur'?.25:1}],full=await service.render(randomUUID(),input([{kind:'image',matrix:[1,0,0,1,20,16],opacity:1,graph:{source},imageFilters}])),cropped=await service.render(randomUUID(),input([{kind:'image',matrix:[1,0,0,1,12,10],opacity:1,graph:{source},imageFilters,imageCrop:{x:7,y:5,w:24,h:20}}]));
+  for(let y=0;y<20;y++)for(let x=0;x<24;x++){const actual=point(cropped,x,y),expected=point(full,x+7,y+5);assert.deepEqual(actual,expected,type+' crop at '+x+','+y);if(type==='blur'&&actual[3]>5)for(const [c,value]of [120,60,180].entries())assert(Math.abs(actual[c]-value)<=1,'Blur must not introduce black halos.');}
+ }
+}));
+
+test('Design filters follow retained Photo adjustments without changing the graph',{timeout:10000},()=>fixture(async({service})=>{
+ const graph={source,adjustments:[{kind:'Exposure',value:100,opacity:100}]},input=scene([{...image(graph),imageFilters:[{type:'brightness',value:.1}]}]),before=structuredClone(input),actual=point(await service.render(randomUUID(),input),8,6),linear=v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4,encoded=v=>v<=.0031308?12.92*v:1.055*v**(1/2.4)-.055;
+ const expected=[64,128,96].map(v=>Math.round(Math.min(1,encoded(2*linear(v/255))+.1)*255));for(let c=0;c<3;c++)assert(Math.abs(actual[c]-expected[c])<=1,'Evaluate Photo exposure before design sRGB brightness: '+actual+' vs '+expected);assert.deepEqual(input,before);
+}));

@@ -415,3 +415,24 @@ qualify changed sources on a native-cache miss. Source/byte receipts retain thos
 checks so unchanged workers can be reused. This remains a development path;
 physical adapter vendors, native OS artifacts, full design viewport/mipmap/cache
 behavior and final release qualification are separate requirements.
+
+
+### Design image filters
+
+Design image brightness, contrast, saturation, hue rotation, blur, vignette,
+grayscale and sepia now evaluate in the native source-preparation path.
+The original serialized filter controls and retained Photo graph stay editable.
+Native evaluation only flattens an owned temporary composite, after Photo's own
+crop/resampling and before a design-frame crop, placement, masks and opacity.
+
+Color controls use continuous encoded-sRGB formulas from the retained Fabric
+renderer's GPU contract, returning linear float samples to the compositor.
+Grayscale uses the existing average mode; sepia and hue use the retained matrices.
+Vignette uses the retained CPU coordinate convention. Blur uses its deterministic
+29-tap separable triangular CPU kernel, alpha-weighted RGB and clamped edge
+coordinates. It deliberately avoids the GPU shader's per-fragment jitter and the
+CPU implementation's out-of-row horizontal edge read. GPU/CPU byte-identical
+appearance is not claimed; independent visual and performance qualification
+remains required. Amounts are bounded, unknown filters fail visibly, and no new
+runtime dependency or model is introduced. The existing 4096-side/16MP and native
+checkpoint limits remain.
