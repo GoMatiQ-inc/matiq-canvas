@@ -1,3 +1,4 @@
+import {getExtraProps} from '../vendor/doory/frontend/src/editor/engine/serialization';
 import {attachNativeHitAreas} from './native-hit-areas.mjs';
 import {bridge} from './local-adapter';
 import {prepareViewportScene} from './native-design';
@@ -12,7 +13,7 @@ export function attachNativeViewport(engine:any){
  const snapshot=()=>{const doc=engine.getDocument(),page=doc.pages.find((p:any)=>p.id===engine.state.activePageId),view=engine.activeView();if(!page||!view||view.isDisposed()||engine.state.loadingPages.includes(page.id))return null;let live=view.serialize(page);const editing=view.canvas.getActiveObject();if(editing?.isEditing&&!editing.path){live=structuredClone(live);const flatten=(objects:any[])=>{for(const object of objects){if(object.id===editing.id){delete object.curveAmount;delete object.path;}if(object.objects)flatten(object.objects);}};flatten(live.objects);}return {doc,page:live,view,key:JSON.stringify([doc.width,doc.height,live])};};
  function schedule(){
   if(stopped||!enabled)return;pending=true;const shown=visible();if(shown&&!wasVisible)lastKey='';wasVisible=shown;
-  for(const view of engine.allViews())if(!bindings.has(view)){const hits=attachNativeHitAreas(view.canvas);hitAreas.set(view,hits);const events=['object:moving','object:scaling','object:rotating','object:resizing','text:changed','text:editing:entered','text:editing:exited'];for(const event of events)view.canvas.on(event,schedule);bindings.set(view,()=>{for(const event of events)view.canvas.off(event,schedule);hits.dispose();hitAreas.delete(view);});}
+  for(const view of engine.allViews())if(!bindings.has(view)){const hits=attachNativeHitAreas(view.canvas,(object:any)=>object.toObject(getExtraProps()));hitAreas.set(view,hits);const events=['object:moving','object:scaling','object:rotating','object:resizing','text:changed','text:editing:entered','text:editing:exited'];for(const event of events)view.canvas.on(event,schedule);bindings.set(view,()=>{for(const event of events)view.canvas.off(event,schedule);hits.dispose();hitAreas.delete(view);});}
   for(const [view,off]of bindings)if(view.isDisposed()){off();bindings.delete(view);}
   if(!visible()){controller?.abort();return;}if(!running)void flush();
  }
@@ -20,7 +21,7 @@ export function attachNativeViewport(engine:any){
   running=true;
   try{while(pending&&!stopped){
    pending=false;if(!visible())break;const captured=snapshot();if(!captured)break;if(captured.key===lastKey&&captured.view===lastView)continue;
-   const token=++revision,abort=new AbortController();controller=abort;hitAreas.get(captured.view)?.clear();state({phase:'rendering',revision:token,error:null});let cancellation=Promise.resolve(),cancelError:unknown;
+   const token=++revision,abort=new AbortController();controller=abort;hitAreas.get(captured.view)?.invalidate();state({phase:'rendering',revision:token,error:null});let cancellation=Promise.resolve(),cancelError:unknown;
    const cancel=()=>{cancellation=bridge.request('design-cancel',{id}).catch(error=>{cancelError=error;});};abort.signal.addEventListener('abort',cancel,{once:true});
    try{
     const scene=await prepareViewportScene(engine,captured.doc,captured.page,abort.signal);abort.signal.throwIfAborted();if(stopped)break;

@@ -138,7 +138,8 @@ export interface ImageGridDropTarget {
 }
 
 export function objectRect(o: FabricObject): Rect {
-  const r = o.getBoundingRect()
+  const native = (o.canvas as unknown as { nativeObjectBounds?: (object: FabricObject) => Rect | undefined } | undefined)?.nativeObjectBounds
+  const r = native?.(o) ?? o.getBoundingRect()
   return { left: r.left, top: r.top, width: r.width, height: r.height }
 }
 
