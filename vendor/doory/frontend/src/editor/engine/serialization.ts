@@ -218,6 +218,17 @@ async function prepareTree(json: DocObject, ctx: LoadContext): Promise<void> {
   if (Array.isArray(json.objects)) await Promise.all((json.objects as DocObject[]).map((c) => prepareTree(c, ctx)))
 }
 
+// Fabric's Rect constructor mirrors a nonzero radius onto a zero axis.
+// Restore explicit document axes after reconstruction, including clip trees.
+function restoreRectRadii(obj: FabricObject, json: DocObject): void {
+  if (obj instanceof Rect && !asDory(obj).rawDoc && Number.isFinite(json.rx) && Number.isFinite(json.ry)) obj.set({ rx: json.rx as number, ry: json.ry as number })
+  if (obj.clipPath && json.clipPath && typeof json.clipPath === 'object') restoreRectRadii(obj.clipPath, json.clipPath as DocObject)
+  if (obj instanceof Group && Array.isArray(json.objects)) {
+    const children = json.objects as DocObject[]
+    obj.getObjects().forEach((child, i) => { if (children[i]) restoreRectRadii(child, children[i]) })
+  }
+}
+
 async function hydrateTree(obj: FabricObject, json: DocObject, ctx: LoadContext): Promise<void> {
   const d = asDory(obj)
   if (!d.id) d.id = typeof json.id === 'string' ? json.id : ensureId(obj)
@@ -274,5 +285,6 @@ export async function deserializeObjects(docs: readonly DocObject[], ctx: LoadCo
     }),
   )
   await Promise.all(instances.map((obj, i) => hydrateTree(obj, docs[i], ctx)))
+  instances.forEach((obj, i) => restoreRectRadii(obj, docs[i]))
   return instances
 }

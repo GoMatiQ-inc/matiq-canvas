@@ -174,12 +174,12 @@ export class StyleApi {
     this.each((o) => o.set('opacity', value), t.history.changeTransparency, 'opacity')
   }
 
-  setCornerRadius(radius: number): void {
+  setCornerRadius(radius: number, axis?: 'x' | 'y'): void {
     const value = clampOrUndefined(radius, 0, CORNER_RADIUS_MAX)
     if (value === undefined) return
     this.each((o) => {
-      if (o instanceof Rect) o.set({ rx: value, ry: value })
-    }, t.history.changeCornerRadius, 'radius')
+      if (o instanceof Rect) o.set(axis === 'x' ? { rx: value } : axis === 'y' ? { ry: value } : { rx: value, ry: value })
+    }, t.history.changeCornerRadius, axis ? `radius-${axis}` : 'radius')
   }
 
   /** Generic drop shadow for shapes and images (text uses `setEffect`). */

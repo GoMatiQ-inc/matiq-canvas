@@ -1,4 +1,4 @@
-import {designPaint,designDecorations,UnsupportedDesign} from './design-paint';
+import {designPaint,designDecorations,roundedRectPath,UnsupportedDesign} from './design-paint';
 import {buildBackground} from '@/editor/engine/objects/background';
 import {buildFill} from '@/editor/engine/objects/fills';
 import {outputResample} from './photo-resample.mjs';
@@ -76,7 +76,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
    node.strokeFirst=o.paintFirst==='stroke';node.fill=designPaint(o.fill,o,scale,color);if(o.stroke&&o.strokeWidth&&!o.effects?.outline)node.stroke={width:o.strokeWidth,color:designPaint(o.stroke,o,scale,color),cap:o.strokeLineCap||'butt',join:o.strokeLineJoin||'miter',miterLimit:o.strokeMiterLimit||4};
    if(node.stroke){node.stroke.uniform=!!o.strokeUniform;node.stroke.dashes=o.strokeDashArray?.some((n:number)=>n!==0)?o.strokeDashArray.map((n:number)=>n/o.strokeWidth):[];node.stroke.dashOffset=(o.strokeDashOffset||0)/o.strokeWidth;if(node.stroke.uniform)node.stroke.width*=scale;}
    if(node.fill===null&&!node.stroke&&!['text','i-text','textbox'].includes(o.type))return;
-   if(o.type==='rect'){if(o.rx!==o.ry)unsupported('elliptical rounded corners');Object.assign(node,{kind:'rect',width:o.width,height:o.height,radius:o.rx||0});}
+   if(o.type==='rect'){if((o.rx??0)!==0||(o.ry??0)!==0)Object.assign(node,{kind:'path',path:roundedRectPath(o.width,o.height,o.rx??0,o.ry??0)});else Object.assign(node,{kind:'rect',width:o.width,height:o.height,radius:0});}
    else if(o.type==='ellipse')Object.assign(node,{kind:'ellipse',width:o.width,height:o.height});
    else if(o.type==='path')Object.assign(node,{kind:'path',path:pathData(o)});
    else if(['polygon','polyline','triangle','line'].includes(o.type)){

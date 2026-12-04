@@ -54,6 +54,7 @@ function ShapeMore({ stroke }: { stroke: boolean }) {
   const o = sel.objects[0] ?? {}
   const kind = typeof o.shapeKind === 'string' ? o.shapeKind : ''
   const width = Math.round(Number(o.strokeWidth ?? 0))
+  const isRect = kind === 'rect' || o.type === 'rect'
   const radius = Math.round(Number(o.rx ?? 0))
   const maxRadius = Math.max(1, Math.round(Math.min(Number(o.width ?? 100), Number(o.height ?? 100)) / 2))
   const dash = dashStyleOf(Array.isArray(o.strokeDashArray) ? (o.strokeDashArray as number[]) : null)
@@ -63,7 +64,7 @@ function ShapeMore({ stroke }: { stroke: boolean }) {
       <div className={ed.overflow}>
         <div className={ed.accordionBody} style={{ paddingTop: 8 }}>
           {stroke ? <LimitedNumber label={t.toolbar.strokeWidth} value={width} limit={STROKE_WIDTH} testId="ed-stroke-width" onChange={(w) => editor.style.setStroke({ width: w }, 'stroke-width')} /> : null}
-          {kind === 'rect' ? <LimitedNumber label={t.toolbar.cornerRadius} value={radius} limit={capLimit(CORNER_RADIUS, maxRadius)} testId="ed-corner-radius" onChange={(v) => editor.style.setCornerRadius(v)} /> : null}
+          {isRect && o.rx === o.ry ? <LimitedNumber label={t.toolbar.cornerRadius} value={radius} limit={capLimit(CORNER_RADIUS, maxRadius)} testId="ed-corner-radius" onChange={(v) => editor.style.setCornerRadius(v)} /> : null}
           <div>
             <div className={`${ed.propLabel} ${ed.propLabelRow}`}>
               <span>{t.toolbar.opacity}</span>
@@ -72,6 +73,10 @@ function ShapeMore({ stroke }: { stroke: boolean }) {
             <input type="range" className={ed.slider} min={0} max={1} step={0.05} value={opacity} aria-label={t.toolbar.opacity} data-testid="ed-shape-opacity" onChange={(e) => editor.style.setOpacity(Number(e.target.value))} />
           </div>
         </div>
+        {isRect ? <Accordion title="Corner radii" testId="more-corner-radii" defaultOpen={o.rx !== o.ry}>
+          <LimitedNumber label="Horizontal radius" value={Number(o.rx ?? 0)} limit={capLimit(CORNER_RADIUS, Number(o.width ?? 100) / 2)} testId="ed-corner-radius-x" onChange={(v) => editor.style.setCornerRadius(v, 'x')} />
+          <LimitedNumber label="Vertical radius" value={Number(o.ry ?? 0)} limit={capLimit(CORNER_RADIUS, Number(o.height ?? 100) / 2)} testId="ed-corner-radius-y" onChange={(v) => editor.style.setCornerRadius(v, 'y')} />
+        </Accordion> : null}
         {stroke ? (
           <Accordion title={t.toolbar.dash} testId="more-dash">
             <DashPicker value={dash} onChange={(d) => editor.style.setStroke({ dash: d })} />
