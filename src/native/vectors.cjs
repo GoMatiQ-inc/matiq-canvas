@@ -1,8 +1,8 @@
 const {nativeColor}=require('./color.cjs');
 const {number}=require('./paint.cjs');
-function vectorColor(value,fallback,depth){value=value??fallback;if(value==='none')return null;if(typeof value!=='string'||!/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value))throw Error('Choose a hexadecimal vector fill or stroke color.');return nativeColor(value,depth);}
-function nativeVector(layer,{depth=32}={}){
- const color=(value,fallback)=>vectorColor(value,fallback,depth);
+function vectorColor(value,fallback,depth,colors){value=value??fallback;if(value==='none')return null;if(typeof value!=='string'||!/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value))throw Error('Choose a hexadecimal vector fill or stroke color.');return colors(value,depth);}
+function nativeVector(layer,{depth=32,colors=nativeColor}={}){
+ const color=(value,fallback)=>vectorColor(value,fallback,depth,colors);
  if(!layer||!['shape','path','text'].includes(layer.type))throw Error('Choose an editable shape, path or text layer before native Apply.');
  const n=(key,fallback,min=-100000,max=100000)=>number(layer[key],fallback,min,max,'vector '+key);
  const x=n('x',0),y=n('y',0),w=n('w',1,0.001),h=n('h',1,0.001),angle=n('rotation',0)*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);

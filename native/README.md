@@ -774,8 +774,8 @@ depth/intent/boolean settings and malformed embedded profiles fail without
 replacing the open document. Source RGB profiles must be valid matrix/TRC profiles;
 other RGB ICC source types are not admitted by this path. The earlier non-RGB
 import route remains separate and is not a claim of accurate custom-CMYK preview.
-Working-profile choices still require profile-aware paint/gradient/effect inputs;
-custom destination ICC and soft proof remain unfinished.
+The four bundled RGB working profiles now use profile-aware paint/gradient/effect
+inputs; custom destination ICC and soft proof remain unfinished.
 
 Focused numeric checks cover an independent linear sRGB-to-P3 matrix, all nine
 input/output-depth combinations with editable fill colors and scalar channels,
@@ -806,3 +806,36 @@ The shared renderer journey imports a real native file, adds blur through the
 actual controls, exports editable mask/alpha/filter state, applies to the design
 and reopens saved work. Both desktop journey definitions use it; final actual
 standalone/Solutions execution and release qualification remain deferred.
+
+
+### RGB working profiles and retained sources
+
+Image → Image color and depth connects sRGB, Display P3, Adobe RGB compatible and
+ProPhoto RGB compatible working spaces at 8/16/32 bits. Existing saved profile
+labels remain accepted. A per-render, deduplicated swatch batch uses the pinned
+CMS; paint, vector/text colors, gradients, styles and bundled patterns receive
+samples in the selected native space. Component edits, masks and saved alpha
+coverage keep their scalar paths.
+
+Gradient Map stops use native samples. Photo Filter tints use the kernel's
+sRGB-curve encoding, including in float documents; its existing warming/cooling/
+sepia presets pass through the same profile-aware resolver. This fixes a
+reproduced float sRGB Gradient Map mismatch (red 188 instead of swatch red 128).
+
+Retained history and retouch sources normalize to the destination RGB profile and
+depth in a temporary document. Copied retained pixel layers normalize before the
+existing layer-copy command. This fixes reproduced Adobe RGB history-depth and
+float-to-8-bit layer-copy shifts. Source checkpoints remain unchanged, and mask
+copies retain their scalar coverage.
+
+Native checks cover display swatches across all profile/depth choices; vector
+color overlays, gradients, patterns, adjustment colors, 48 history profile/depth
+combinations, retained pixel copies, component edits and read-only/bounded swatch
+requests. The shared renderer journey uses actual profile/depth controls,
+undo/redo, profile-preserving export, Apply and saved reopening. Both desktop
+journey definitions include it; final actual-shell execution remains deferred.
+
+Custom working ICC, soft proof and non-RGB working modes remain unfinished.
+LaMa and Real-ESRGAN still require sRGB through their existing native guards;
+their wide-profile model input/output integration remains separate work. Final
+color/interop, performance and release qualification remains deferred.

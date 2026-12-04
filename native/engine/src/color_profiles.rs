@@ -1,6 +1,6 @@
 //! RGB profile/depth conversion using the pinned CMS with explicit linear float semantics.
 use photocraft_automation::Headless;
-use photocraft_cms::{Builtin,ColorSpace,Intent,Profile,curve::Curve};
+use photocraft_cms::{Builtin,ColorSpace,Intent,Profile,Transform,TransformOptions,curve::Curve};
 use photocraft_color::{ColorMode,SampleType};
 use photocraft_doc::{Document,Layer,LayerContent};
 use std::sync::Arc;
@@ -71,4 +71,28 @@ pub fn convert(engine:&mut Headless,params:&Value)->Result<Value,String>{
  let converted=(*staged.session.active().unwrap().doc).clone();
  engine.session.edit("Convert RGB profile",move |doc,_|{*doc=converted;Ok(())}).map_err(|e|e.to_string())?;
  Ok(json!({"profile":builtin.id(),"depth":depth}))
+}
+
+
+pub(crate) fn swatch_transform(doc:&Document,depth:SampleType)->Result<Arc<Transform>,String>{
+ let profile=source_profile(doc)?;let destination=if depth==SampleType::F32{linear(&profile)}else{(*profile).clone()};
+ photocraft_cms::cached(Builtin::Srgb.profile(),&destination,TransformOptions::default()).map_err(|e|e.to_string())
+}
+
+pub fn swatches(engine:&Headless,params:&Value)->Result<Value,String>{
+ if !params.is_object()||params.as_object().unwrap().keys().any(|key|key!="colors"){return Err("Supply only the retained RGB swatch list.".into());}
+ let colors=params["colors"].as_array().filter(|a|!a.is_empty()&&a.len()<=4096).ok_or("Prepare one to 4096 RGB swatches per image.")?;
+ let doc=&engine.session.active().ok_or("Open the image before preparing RGB swatches.")?.doc;
+ let transform=swatch_transform(doc,doc.depth)?;
+ let mut converted=Vec::with_capacity(colors.len());let mut encoded=Vec::with_capacity(colors.len());
+ for value in colors{
+  let value=value.as_str().and_then(|s|s.strip_prefix('#')).filter(|s|matches!(s.len(),6|8)&&s.bytes().all(|c|c.is_ascii_hexdigit())).ok_or("Choose six- or eight-digit hexadecimal RGB swatches.")?;
+  let sample=|start|u8::from_str_radix(&value[start..start+2],16).map(|v|f32::from(v)/255.0).map_err(|_|"Restore the hexadecimal RGB swatch.");
+  let input=[sample(0)?,sample(2)?,sample(4)?];let mut color=[0.0f32;4];
+  transform.eval(&input,&mut color[..3]);for c in &mut color[..3]{if !c.is_finite(){return Err("Keep the image: RGB swatch conversion returned a nonfinite value.".into());}*c=c.clamp(0.0,1.0);}
+  color[3]=if value.len()==8{sample(6)?}else{1.0};converted.push(color);
+  // Photo Filter decodes its tint with the sRGB curve, including in a float document.
+  let mut tint=color;if doc.depth==SampleType::F32{for c in &mut tint[..3]{*c=photocraft_color::convert::linear_to_srgb(*c);}}encoded.push(tint);
+ }
+ Ok(json!({"colors":converted,"encoded":encoded}))
 }

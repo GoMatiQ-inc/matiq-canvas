@@ -1,11 +1,11 @@
-function nativeAdjustment(adjustment){
+function nativeAdjustment(adjustment,{color:mapColor=(value=>value)}={}){
  const settings=adjustment.settings||{};
  if(typeof settings!=='object'||Array.isArray(settings))throw Error('Restore the adjustment settings before applying Photo.');
  const number=(value,fallback,low,high,label)=>{const result=value??fallback;if(!Number.isFinite(result)||result<low||result>high)throw Error('Use '+label+' between '+low+' and '+high+'.');return result;};
  const n=(key,fallback,low,high)=>number(settings[key],fallback,low,high,key);
  const choice=(key,fallback,options)=>{const result=settings[key]??fallback;if(!options.includes(result))throw Error('Choose a supported '+key+' value.');return result;};
  const flag=(key,fallback=false)=>{if(settings[key]!==undefined&&typeof settings[key]!=='boolean')throw Error('Choose an explicit '+key+' setting.');return settings[key]??fallback;};
- const color=value=>{if(typeof value!=='string'||!/^#[0-9a-f]{6}$/i.test(value))throw Error('Choose a six-digit RGB color.');return value;};
+ const color=value=>{if(typeof value!=='string'||!/^#[0-9a-f]{6}$/i.test(value))throw Error('Choose a six-digit RGB color.');return mapColor(value,adjustment.kind==='Photo filter'?'encoded':'native');};
  const value=(low,high)=>number(adjustment.value,0,low,high,adjustment.kind.toLowerCase()+' amount');
  let command,params={},opacity=number(adjustment.opacity,100,0,100,'adjustment opacity')/100;
  switch(adjustment.kind){
@@ -32,7 +32,7 @@ function nativeAdjustment(adjustment){
    const stops=gradient==='custom'?(settings.stops||[[0,'#000000'],[1,'#ffffff']]):presets[gradient];if(!Array.isArray(stops)||stops.length<2||stops.length>64)throw Error('Choose two to sixty-four custom gradient stops.');
    params={stops:stops.map(stop=>[number(stop[0],undefined,0,1,'gradient position'),color(stop[1])]).sort((a,b)=>a[0]-b[0]),reverse:flag('reverse'),dither:flag('dither',true)};break;
   }
-  case 'Photo filter':command='photoFilter';params={density:n('density',25,0,100),preserveLuminosity:flag('luminance',true)};{const filter=choice('filter','warming',['warming','cooling','sepia','custom']);if(filter==='custom')params.color=color(settings.color||'#ec8a00');else params.filter={warming:'warming85',cooling:'cooling80',sepia:'sepia'}[filter];}break;
+  case 'Photo filter':command='photoFilter';params={density:n('density',25,0,100),preserveLuminosity:flag('luminance',true)};{const filter=choice('filter','warming',['warming','cooling','sepia','custom']);params.color=color(filter==='custom'?settings.color||'#ec8a00':{warming:'#ec8a00',cooling:'#006dff',sepia:'#ac7a33'}[filter]);}break;
   case 'Selective color':command='selectiveColor';params={method:choice('method','relative',['relative','absolute']),colors:choice('colors','reds',['reds','yellows','greens','cyans','blues','magentas','whites','neutrals','blacks'])};for(const key of ['cyan','magenta','yellow','black'])params[key]=n(key,0,-100,100);break;
   case 'Color lookup':if(settings.file||settings.data)throw Error('Custom LUT files require explicit local LUT import qualification; keep the source request retained.');command='colorLookup';params={lut:{neutral:'none','warm film':'warm','cool film':'cool','high contrast':'monoContrast'}[choice('lut','neutral',['neutral','warm film','cool film','high contrast'])]};opacity*=n('intensity',100,0,100)/100;break;
   case 'Invert':command='invert';break;

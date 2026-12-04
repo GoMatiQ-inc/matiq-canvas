@@ -16,16 +16,20 @@ pub fn load(engine: &mut Headless, root: &Path, name: &str, target_doc: &photocr
         Err("The history checkpoint reported import warnings; preserve it and choose another source.".to_string())
     } else { (|| {
         let doc = &engine.session.active().ok_or("The history checkpoint is unavailable.")?.doc;
-        if doc.size != target_doc.size || doc.mode != target_doc.mode || doc.icc_profile != target_doc.icc_profile {
-            return Err("The history source has a different canvas size or color space; capture a new source.".to_string());
-        }
-        if doc.depth != target_doc.depth {
-            let command = match target_doc.depth {
-                photocraft_doc::SampleType::U8 => "image.mode.bits8",
-                photocraft_doc::SampleType::U16 => "image.mode.bits16",
-                photocraft_doc::SampleType::F32 => "image.mode.bits32",
-            };
-            engine.session.execute(command, json!({})).map_err(|e| e.to_string())?;
+        if doc.size!=target_doc.size||doc.mode!=target_doc.mode{return Err("The history source has a different canvas size or color mode; capture a new source.".to_string());}
+        let depth_changed=doc.depth!=target_doc.depth;let profile_changed=doc.icc_profile!=target_doc.icc_profile;
+        if depth_changed||profile_changed{
+            if doc.mode==photocraft_doc::ColorMode::Rgb{
+                let target_profile=crate::color_profiles::source_profile(target_doc)?;
+                let profile=[photocraft_cms::Builtin::Srgb,photocraft_cms::Builtin::DisplayP3,photocraft_cms::Builtin::AdobeRgbCompat,photocraft_cms::Builtin::ProPhotoCompat].into_iter()
+                    .find(|p|p.profile().to_bytes().as_slice()==target_profile.to_bytes().as_slice()).ok_or("Choose a bundled RGB target profile before restoring history.")?;
+                crate::color_profiles::convert(engine,&json!({"profile":profile.id(),"depth":target_doc.depth.bits()}))?;
+                if target_doc.icc_profile.is_none(){engine.session.edit("Retain untagged history target",|doc,_|{doc.icc_profile=None;Ok(())}).map_err(|e|e.to_string())?;}
+            }else{
+                if profile_changed{return Err("The history source has a different color profile; capture a matching source.".to_string());}
+                let command=match target_doc.depth{photocraft_doc::SampleType::U8=>"image.mode.bits8",photocraft_doc::SampleType::U16=>"image.mode.bits16",photocraft_doc::SampleType::F32=>"image.mode.bits32"};
+                engine.session.execute(command,json!({})).map_err(|e|e.to_string())?;
+            }
         }
         engine.session.active().map(|s| s.doc.clone()).ok_or("The converted history source is unavailable.".to_string())
     })() };

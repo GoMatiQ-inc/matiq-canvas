@@ -90,3 +90,9 @@ raster content, cached fills/text/shapes/Smart Objects and video frames, excludi
 scalar masks. Original PhotoCraft MIT OR Apache-2.0 terms and licenses remain
 retained; NOTICE identifies the adapted traversal. Canvas-owned integration and
 the combined tool retain the MatiQ No-Sale License. No library or model was added.
+
+RGB working swatches and pattern samples reuse the same pinned PhotoCraft CMS
+transform cache, with explicit native and kernel-encoded tint representations.
+Photo Filter preset RGB triplets match the pinned engine presets. No profiles,
+libraries, fonts, tools or models are downloaded by selecting a working space.
+Original dependency terms and Canvas's root MatiQ No-Sale License are unchanged.
