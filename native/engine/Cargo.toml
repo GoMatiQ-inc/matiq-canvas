@@ -46,3 +46,5 @@ hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65b
 
 [patch."https://github.com/storytold/photocraft"]
 photocraft-text = { path = "../../vendor/photocraft-text" }
+
+photocraft-engine = { path = "../../vendor/photocraft-engine" }

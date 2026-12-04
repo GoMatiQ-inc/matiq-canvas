@@ -831,27 +831,22 @@ pub enum PathEl {
     Close,
 }
 
-/// Records outline commands through a text→document map (and an optional warp).
-struct Recorder<'a> {
+/// Records affine glyph outlines; non-rigid deformation follows whole source curves.
+struct Recorder {
     glyph: Xform,
     post: Xform,
-    warp: Option<&'a Warp>,
     out: Vec<PathEl>,
 }
 
-impl Recorder<'_> {
+impl Recorder {
     fn map(&self, x: f32, y: f32) -> [f64; 2] {
         let (tx, ty) = self.glyph.apply(f64::from(x), f64::from(y));
-        let (tx, ty) = match self.warp {
-            Some(w) => w.apply(tx, ty),
-            None => (tx, ty),
-        };
         let (dx, dy) = self.post.apply(tx, ty);
         [dx, dy]
     }
 }
 
-impl skrifa::outline::OutlinePen for Recorder<'_> {
+impl skrifa::outline::OutlinePen for Recorder {
     fn move_to(&mut self, x: f32, y: f32) {
         let p = self.map(x, y);
         self.out.push(PathEl::MoveTo(p));
@@ -871,6 +866,63 @@ impl skrifa::outline::OutlinePen for Recorder<'_> {
     fn close(&mut self) {
         self.out.push(PathEl::Close);
     }
+}
+
+/// Map complete source contours with the same bounded adaptive mapper used by vector warps.
+fn deform_outline(elements: Vec<PathEl>, warp: &Warp, transform: &Affine) -> Vec<PathEl> {
+    use photocraft_doc::{Knot, Path, PathOp, Subpath};
+    use photocraft_geom::Point;
+    let mut paths = Vec::new();
+    let mut knots: Vec<Knot> = Vec::new();
+    let finish = |knots: &mut Vec<Knot>, paths: &mut Vec<Subpath>| {
+        if knots.len() > 1 && knots[0].anchor == knots.last().unwrap().anchor {
+            let last = knots.pop().unwrap();
+            knots[0].in_ctrl = last.in_ctrl;
+        }
+        if knots.len() > 1 {
+            paths.push(Subpath { closed: true, knots: std::mem::take(knots), op: PathOp::Combine });
+        } else { knots.clear(); }
+    };
+    for element in elements {
+        match element {
+            PathEl::MoveTo(a) => { finish(&mut knots, &mut paths); knots.push(Knot::corner(a[0], a[1])); }
+            PathEl::LineTo(a) => knots.push(Knot::corner(a[0], a[1])),
+            PathEl::QuadTo(c, a) => {
+                if let Some(last) = knots.last_mut() {
+                    last.out_ctrl = Point::new(last.anchor.x + (c[0]-last.anchor.x)*2./3., last.anchor.y + (c[1]-last.anchor.y)*2./3.);
+                    let mut next = Knot::corner(a[0], a[1]);
+                    next.in_ctrl = Point::new(a[0]+(c[0]-a[0])*2./3., a[1]+(c[1]-a[1])*2./3.);
+                    knots.push(next);
+                }
+            }
+            PathEl::CurveTo(c, d, a) => {
+                if let Some(last) = knots.last_mut() {
+                    last.out_ctrl = Point::new(c[0], c[1]);
+                    let mut next = Knot::corner(a[0], a[1]);
+                    next.in_ctrl = Point::new(d[0], d[1]);
+                    knots.push(next);
+                }
+            }
+            PathEl::Close => finish(&mut knots, &mut paths),
+        }
+    }
+    finish(&mut knots, &mut paths);
+    let path = photocraft_vector::map::map_path(&Path::new(paths), |p| {
+        let (x,y) = warp.apply(p.x,p.y);
+        let m = transform.m;
+        Point::new(m[0]*x+m[2]*y+m[4],m[1]*x+m[3]*y+m[5])
+    }, 0.002);
+    let mut out = Vec::new();
+    for subpath in path.subpaths {
+        if let Some(first) = subpath.knots.first() {
+            out.push(PathEl::MoveTo([first.anchor.x,first.anchor.y]));
+            for segment in subpath.segments() {
+                out.push(PathEl::CurveTo([segment[1].x,segment[1].y],[segment[2].x,segment[2].y],[segment[3].x,segment[3].y]));
+            }
+            out.push(PathEl::Close);
+        }
+    }
+    out
 }
 
 /// Positioned glyph outline with its style and character run information.
@@ -905,7 +957,7 @@ pub fn glyph_outlines(layout: &TextLayout, transform: &Affine, warp: Option<&War
                 }
             }
         }
-        let mut rec = Recorder { glyph, post: Xform(transform.m), warp: bend, out: Vec::new() };
+        let mut rec = Recorder { glyph, post: if bend.is_some() { Xform::IDENTITY } else { Xform(transform.m) }, out: Vec::new() };
         let settings = DrawSettings::unhinted(Size::new(face.size_px), LocationRef::new(&coords));
         if is_bold(layout, g) {
             let mut bold = crate::embolden::Outline::default();
@@ -914,7 +966,8 @@ pub fn glyph_outlines(layout: &TextLayout, transform: &Affine, warp: Option<&War
             bold.replay(&mut rec);
         } else if outline.draw(settings, &mut rec).is_err() { continue; }
         if !rec.out.is_empty() {
-            glyphs.push(GlyphOutline { glyph_index: i, style: g.style, elements: rec.out });
+            let elements = if let Some(warp) = bend { deform_outline(rec.out, warp, transform) } else { rec.out };
+            glyphs.push(GlyphOutline { glyph_index: i, style: g.style, elements });
         }
     }
     glyphs
@@ -922,9 +975,8 @@ pub fn glyph_outlines(layout: &TextLayout, transform: &Affine, warp: Option<&War
 
 /// Glyph outlines of `layout` in document space (through `transform`, bent by `warp`), one
 /// element list per glyph, for Type › Create Work Path and Convert to Shape. Faux bold,
-/// faux italic and scaling use the same glyph geometry as visible text. Under a
-/// warp, control points are mapped directly, which is exact for straight segments and a close
-/// approximation for curves.
+/// faux italic and scaling use the same glyph geometry as visible text. Preset warps
+/// adaptively subdivide original contours before mapping curves to document space.
 pub fn outlines(layout: &TextLayout, transform: &Affine, warp: Option<&Warp>) -> Vec<Vec<PathEl>> {
     glyph_outlines(layout, transform, warp).into_iter().map(|g| g.elements).collect()
 }
