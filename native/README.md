@@ -532,3 +532,21 @@ repair message. Existing records are never renamed or deleted automatically.
 The renderer regression verifies rejected imports preserve the library count,
 loaded face count and active document. Metadata interpretation for multi-file
 family uploads and the remaining independent font-identity cases still need work.
+
+
+### Text editing entry
+
+Deferred placeholder selection now stops once input or composition starts. The
+callback also checks that it still owns the current hidden textarea, so a quick
+exit/re-entry cannot let an older callback select text in the new session.
+Normal no-input entry still selects the whole placeholder after Fabric places
+the caret.
+
+A deterministic renderer regression sends the first input before the deferred
+callback and covers ordinary/curved text, same-value replacement, composition
+events and immediate re-entry, then uses real keyboard events for the remaining
+characters. It verifies the complete text, curve preservation, native preview,
+PNG and saved reopening. This fixes a reproduced first-character loss that
+surfaced as a typography editing timeout. The older uninstrumented parallel
+timeout remains recorded; neither native OS IME behavior nor load/performance
+qualification is established by these focused synthetic event cases.
