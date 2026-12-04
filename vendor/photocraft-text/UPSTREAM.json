@@ -12,7 +12,8 @@
     "Expose the original rigid glyph text frame for Canvas caret paint partitioning; preserve full-line shaping and existing placement.",
     "Preserve explicit PSD paragraph reading direction through EngineData import and export.",
     "Measure justified line bounds from aligned clusters and keep physical last-line alignment for RTL paragraphs.",
-    "Keep synthetic bidi direction markers out of emitted glyphs and tracking advances."
+    "Keep synthetic bidi direction markers out of emitted glyphs and tracking advances.",
+    "Clip original shaped glyph contours to logical caret strips before preset deformation, retaining shared line coverage and refusing unconnected colour-glyph raster passes."
   ],
   "upstream_sha256": {
     "Cargo.toml": "772a9a6fd339cfea18dbb8c5c0abd74847922e24549780183cfe3ae617259312",

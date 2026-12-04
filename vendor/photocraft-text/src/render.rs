@@ -292,6 +292,38 @@ fn draw(layout: &TextLayout, transform: &Xform, sink: &mut impl LineSink, only: 
     }
 }
 
+// Clip each complete flattened contour before bending; do not project outside
+// edges onto the boundary, where independent warp subdivision can leave gaps.
+struct CaretSink<'a, S: LineSink> { inner: &'a mut S, band: [f64; 2], points: Vec<(f64,f64)> }
+impl<S: LineSink> LineSink for CaretSink<'_, S> {
+    fn line(&mut self, a: (f64, f64), b: (f64, f64)) {
+        if self.points.is_empty() { self.points.push(a); }
+        self.points.push(b);
+        if Some(&b) != self.points.first() { return; }
+        let mut polygon = std::mem::take(&mut self.points);
+        polygon.pop();
+        for (edge,sign) in [(self.band[0],1.0),(self.band[1],-1.0)] {
+            let mut clipped = Vec::new();
+            for i in 0..polygon.len() {
+                let a=polygon[i];let b=polygon[(i+1)%polygon.len()];
+                let da=sign*(a.0-edge);let db=sign*(b.0-edge);
+                if da>=0.0 { clipped.push(a); }
+                if (da>=0.0)!=(db>=0.0) { let t=da/(da-db);clipped.push((edge,a.1+(b.1-a.1)*t)); }
+            }
+            polygon=clipped;
+            if polygon.is_empty() { return; }
+        }
+        for i in 0..polygon.len() { self.inner.line(polygon[i],polygon[(i+1)%polygon.len()]); }
+    }
+}
+fn draw_caret(layout: &TextLayout, transform: &Xform, sink: &mut impl LineSink, only: Option<&Pass>, warp: Option<&Warp>, band: Option<[f64;2]>) {
+    if let (Some(band), Some(warp)) = (band, warp) {
+        let mut bent = WarpSink { inner: sink, warp, post: *transform };
+        let mut clipped = CaretSink { inner: &mut bent, band, points: Vec::new() };
+        draw(layout, &Xform::IDENTITY, &mut clipped, only, None);
+    } else { draw(layout, transform, sink, only, warp); }
+}
+
 /// Where a placed glyph goes: its outline map (px-scaled font units, y up → text space) and the
 /// warp still to bend it with. `None` when type on a path hides it.
 fn place<'w>(
@@ -623,9 +655,30 @@ pub(crate) fn rasterize_passes(
     rasterize_many_passes(layout, transform, format, antialias, &[warp], per_colour)
 }
 
+/// Rasterize a logical caret strip through the same non-rigid outline deformation.
+/// Callers retain whole-line coverage when joining complementary painted strips.
+pub fn rasterize_warped_caret(layout: &TextLayout, transform: &Affine, format: PixelFormat, antialias: AntiAlias, warp: &Warp, band: [f64;2]) -> Rendered {
+    if !band.iter().all(|v| v.is_finite()) || band[0] >= band[1] || !matches!(warp.place_glyph(0.0), Placement::Bend) { return nothing(format); }
+    // Colour glyph paint uses a separate raster pipeline; never return an uncut bitmap.
+    for g in &layout.glyphs {
+        let face = &layout.faces[g.face as usize];
+        let Ok(font) = skrifa::FontRef::from_index(face.font.data.as_ref(), face.font.index) else { return nothing(format) };
+        let coords: Vec<NormalizedCoord> = face.coords.iter().map(|&c| NormalizedCoord::from_bits(c)).collect();
+        if color_glyph(&font, GlyphId::new(g.id), &coords).is_some() { return nothing(format); }
+    }
+    rasterize_many_caret_passes(layout, transform, format, antialias, &[Some(warp)], true, Some(band))
+}
+
 fn rasterize_many_passes(
     layout: &TextLayout, transform: &Affine, format: PixelFormat, antialias: AntiAlias,
     warps: &[Option<&Warp>], per_colour: bool,
+) -> Rendered {
+    rasterize_many_caret_passes(layout, transform, format, antialias, warps, per_colour, None)
+}
+#[allow(clippy::too_many_arguments)]
+fn rasterize_many_caret_passes(
+    layout: &TextLayout, transform: &Affine, format: PixelFormat, antialias: AntiAlias,
+    warps: &[Option<&Warp>], per_colour: bool, band: Option<[f64;2]>,
 ) -> Rendered {
     let format = PixelFormat { alpha: true, ..format };
     if warps.is_empty() || warps.len() > 64 { return nothing(format); }
@@ -663,7 +716,7 @@ fn rasterize_many_passes(
         // (#8602). Outside its ink a colour's coverage is zero, so the result is the same.
         let sub = if per_colour {
             let mut b = Bounds::default();
-            for warp in warps { draw(layout, &xf, &mut b, Some(pass), *warp); }
+            for warp in warps { draw_caret(layout, &xf, &mut b, Some(pass), *warp, band); }
             b.rect.map(rect_from_bounds).unwrap_or(Rect::EMPTY).intersect(&whole)
         } else {
             whole
@@ -684,7 +737,7 @@ fn rasterize_many_passes(
         let Some(mut cov) = Coverage::try_new(sw, sh) else {
             return nothing(format);
         };
-        for warp in warps { draw(layout, &xf, &mut cov, Some(pass), *warp); }
+        for warp in warps { draw_caret(layout, &xf, &mut cov, Some(pass), *warp, band); }
         let Some(cov) = cov.finish() else {
             return nothing(format);
         };
