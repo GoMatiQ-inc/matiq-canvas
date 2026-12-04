@@ -54,7 +54,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
   const name=primaryFamily(o.fontFamily),weight=fontWeight(o.fontWeight),style=o.fontStyle==='italic'?'italic':'normal';
   const family=selectDesignFontFamily(allFonts,name);if(!family)unsupported('missing exact font '+o.fontFamily);
   const variant=selectDesignFontVariant(family,weight,style);if(!variant)unsupported('missing retained font face for '+o.fontFamily);
-  const id=family.family+':'+variant.weight+':'+variant.style,selected={font:id,fauxBold:!family.is_variable&&weight>=600&&Number(variant.weight)<600,fauxItalic:style==='italic'&&variant.style!=='italic'};if(fontRows.has(id))return selected;
+  const id=family.family+':'+variant.weight+':'+variant.style,selected={font:id,fauxBold:weight>=600&&(variant.weight_range?.[1]??(variant.variable===undefined&&family.is_variable?1000:Number(variant.weight)))<600,fauxItalic:style==='italic'&&variant.style!=='italic'};if(fontRows.has(id))return selected;
   const bytes=await localBytes(variant.url,ctx.signal,true),entry={id,family:name,base64:await base64(bytes)};embedded+=entry.base64.length;fontRows.set(id,entry);return selected;
  };
  const visit=async(o:any)=>{

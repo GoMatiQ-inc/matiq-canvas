@@ -102,7 +102,7 @@ export interface UploadEvents {
 export type UploadFn = (input: UserFontUploadInput, options: UserFontUploadOptions) => Promise<FontFamily>
 
 /**
- * Sends the files one by one. A failure that every file would meet (limits, signed out, offline) stops the run so the
+ * An explicit family groups its faces in one request; otherwise sends files one by one. A failure that every file would meet (limits, signed out, offline) stops the run so the
  * remaining files stay untouched; returns `true` when the run was stopped that way or aborted.
  */
 export async function uploadSequentially(
@@ -112,6 +112,19 @@ export async function uploadSequentially(
   events: UploadEvents,
   signal: AbortSignal,
 ): Promise<boolean> {
+  // An explicit family name imports its selected faces as one atomic local family.
+  if (family && items.length > 1) {
+    if (signal.aborted) return true
+    for (const item of items) events.onStart(item.id)
+    try {
+      const result = await upload({files: items.map(item => item.file), family}, {signal, onProgress: fraction => {for (const item of items) events.onProgress(item.id, fraction)}})
+      for (const item of items) events.onDone(item.id, result)
+    } catch (error) {
+      if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) return true
+      for (const item of items) events.onFail(item.id, describeUploadFailure(error, item.file.name))
+    }
+    return false
+  }
   for (const item of items) {
     if (signal.aborted) return true
     events.onStart(item.id)

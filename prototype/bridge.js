@@ -56,6 +56,7 @@
     if(name==='photo-load')return copy({draft:state.photoDraft||null,saved:state.photoSaved||null,drafts:Object.values(state.photoDrafts||{})});
     if(name==='photo-draft'||name==='photo-save'){if(name==='photo-save'&&state.failSave)throw Error('The photo save failed. Your prototype edits remain open; clear the failure scenario and retry.');const next=copy(state);if(name==='photo-save')next.photoSaved=copy(value);next.photoDraft=copy(value);next.photoDrafts||={};next.photoDrafts[value.id]=copy(value);localStorage.setItem(key,JSON.stringify(next));state=next;return {simulated:true};}
     if (name === 'load') return copy({saved:state.saved,draft:state.draft,modelInstalled:state.modelInstalled,library:state.library||null});
+    if (name === 'font-inspect') return {weight:400,style:'normal',variable:false,simulated:true};
     if (name === 'library') { if(state.failSave)throw Error('The library save failed. Keep your work open, clear the failed-save scenario and retry.');const next=copy(state);next.library=copy(value);localStorage.setItem(key,JSON.stringify(next));state=next;return true; }
     if (name === 'draft') { if(state.draft&&state.draft.schema!==2&&value.schema===2&&!state.legacyDraft)state.legacyDraft=copy(state.draft);state.draft=copy(value);persist();return true; }
     if (name === 'save') {

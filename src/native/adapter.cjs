@@ -9,6 +9,7 @@ const {PhotoEngine}=require('./photo.cjs');
 const {GraphRenderer}=require('./graph.cjs');
 const {PrintService}=require('./print.cjs');
 const {DesignRaster}=require('./design-raster.cjs');
+const {inspectFont}=require('./font-inspection.cjs');
 const {NativeFiles}=require('./files.cjs');
 const {NativeProjectArchive}=require('./project-archive.cjs');
 const {Refinement}=require('./refine.cjs');
@@ -113,6 +114,7 @@ async function activate(host,options={}){
   if(name==='rendering-state')return {mode:rendering,photo:photo.renderInfo,design:designRaster.renderInfo||null};
   if(name==='navigation-changed'){navigationPending=true;refreshNavigation();return {notified:true};}
   if(name==='load')return {library:await store.read('state','library'),draft:await store.read('state','draft'),saved:await store.read('state','saved'),modelInstalled:(await models.state()).installed};
+  if(name==='font-inspect')return write(()=>inspectFont({binary:options.engineBinary||enginePath(host),root:path.join(root,'font-inspection'),base64:value.base64}));
   if(name==='library')return write(()=>store.write('state','library',value));
   if(name==='store'){
    if(!['designs','assets'].includes(value.kind))throw Error('Choose designs or assets.');

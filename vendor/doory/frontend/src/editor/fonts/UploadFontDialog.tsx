@@ -14,7 +14,7 @@ import styles from './UploadFontDialog.module.css'
 
 const ACCEPT = `${FONT_EXTENSIONS.map((e) => `.${e}`).join(',')},font/*`
 
-/** Upload fonts: drop or choose up to five files, see what was detected, send them one by one with their own progress and errors. */
+/** Import individual fonts or group selected faces under an explicit local family name. */
 export function UploadFontDialog() {
   const editor = useEditor()
   const selection = useSelection()
@@ -69,6 +69,7 @@ export function UploadFontDialog() {
   return (
     <Dialog title={t.userFonts.dialog.title} description={t.userFonts.dialog.description} onClose={close} width={560} footer={footer}>
       <div className={styles.stack}>
+      <p>Enter one family name to import regular, bold and italic faces together. Each file is verified locally before the family is saved.</p>
         <button
           type="button"
           className={styles.zone}

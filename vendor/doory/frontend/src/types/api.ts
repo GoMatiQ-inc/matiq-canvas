@@ -458,6 +458,9 @@ export interface ElementQuery {
 
 export type FontCategory = 'sans-serif' | 'serif' | 'display' | 'handwriting' | 'monospace'
 export interface FontVariant {
+  /** Verified imported face metadata; absent for legacy/catalog records. */
+  weight_range?: [number, number]
+  variable?: boolean
   weight: number
   style: 'normal' | 'italic'
   /** The Latin file. */

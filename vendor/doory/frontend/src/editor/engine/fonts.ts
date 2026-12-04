@@ -4,6 +4,7 @@
  * measures against a fallback if the caller awaits `ensure()`, and an unreachable catalog degrades to
  * the built-in system fonts.
  */
+import {selectDesignFontVariant} from '@canvas-font-variant'
 import { cache } from 'fabric'
 import type { FontCategory, FontFamily, FontQuery, FontVariant, Page, PdfFontFile } from '@/types/api'
 import type { FontUse } from './docOps'
@@ -123,10 +124,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 
 /** Picks the catalog variant closest to the requested weight/style. */
 export function pickVariant(variants: readonly FontVariant[], weight: number, style: 'normal' | 'italic'): FontVariant | null {
-  if (variants.length === 0) return null
-  const sameStyle = variants.filter((v) => v.style === style)
-  const pool = sameStyle.length > 0 ? sameStyle : variants
-  return [...pool].sort((a, b) => Math.abs(a.weight - weight) - Math.abs(b.weight - weight))[0] ?? null
+  return selectDesignFontVariant({variants}, weight, style) ?? null
 }
 
 export function weightToNumber(weight: string | number | undefined): number {
@@ -301,14 +299,14 @@ export class FontManager {
     const entry = found as FontFamilyEx
     // A catalog entry without files is a family installed on the device itself.
     if (entry.variants.length === 0) return true
-    const variant = pickVariant(entry.variants, weight, style) as FontVariantEx | null
-    if (!variant) return false
     let added = false
     try {
+      const variant = pickVariant(entry.variants, weight, style) as FontVariantEx | null
+      if (!variant) return false
       for (const file of subsetsToLoad(entry, variant, text)) {
         const key = `${name.toLowerCase()}|${variant.weight}|${variant.style}|${file.url}`
         if (this.registered.has(key)) continue
-        const descriptors: FontFaceDescriptors = { weight: String(variant.weight), style: variant.style }
+        const descriptors: FontFaceDescriptors = { weight: variant.weight_range?.join(' ') ?? String(variant.weight), style: variant.style }
         if (file.range) descriptors.unicodeRange = file.range
         const source = file.url.startsWith('data:') ? Uint8Array.from(atob(file.url.split(',')[1]), c => c.charCodeAt(0)).buffer : `url("${file.url}")`;
         const face = new FontFace(name, source, descriptors)

@@ -81,7 +81,7 @@ describe('uploadSequentially', () => {
   }
   const items = ['a', 'b', 'c'].map((id) => ({ id, file: file(`${id}.ttf`) }))
 
-  it('sends one request per file, in order, with the family override', async () => {
+  it('groups faces into one request when a family name is entered', async () => {
     const { log, events } = recorder()
     const calls: { files: string[]; family?: string }[] = []
     const stopped = await uploadSequentially(
@@ -97,11 +97,9 @@ describe('uploadSequentially', () => {
     )
     expect(stopped).toBe(false)
     expect(calls).toEqual([
-      { files: ['a.ttf'], family: 'Brand Sans' },
-      { files: ['b.ttf'], family: 'Brand Sans' },
-      { files: ['c.ttf'], family: 'Brand Sans' },
+      { files: ['a.ttf', 'b.ttf', 'c.ttf'], family: 'Brand Sans' },
     ])
-    expect(log.filter((l) => l.startsWith('done'))).toEqual(['done a fam-a.ttf', 'done b fam-b.ttf', 'done c fam-c.ttf'])
+    expect(log.filter((l) => l.startsWith('done'))).toEqual(['done a fam-a.ttf', 'done b fam-a.ttf', 'done c fam-a.ttf'])
     expect(log).toContain('progress a 0.5')
   })
 

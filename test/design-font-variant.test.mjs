@@ -23,3 +23,13 @@ test('Equal style/weight descriptors must identify one retained source file',()=
  assert.throws(()=>select({...family(face(400),{...face(400),url:'different-file'}),is_variable:true},700,'normal'),/multiple local files/);
  assert.equal(select(family(face(400),face(400)),700,'normal').url,'400-normal');
 });
+
+test('Imported variable weight ranges and static styles use the same CSS face selection',()=>{
+ const variable={weight:400,style:'normal',url:'variable',variable:true,weight_range:[100,900]},italic={...face(400,'italic'),variable:false};
+ const f={...family(variable,italic),is_variable:true};
+ for(const weight of [100,400,700,900])assert.equal(select(f,weight,'normal').url,'variable');
+ assert.equal(select(f,700,'italic').url,italic.url);
+ assert.throws(()=>select({...f,variants:[variable,{...variable,url:'other'}]},700,'normal'),/multiple local files/);
+ const opsz={...face(400),variable:true};assert.equal(select({...family(opsz,{...face(700),variable:false}),is_variable:true},700,'normal').weight,700);
+ assert.throws(()=>selectDesignFontFamily([{family:'Weight range',...f},{family:'Weight range',...f,variants:[{...variable,weight_range:[200,800]},italic]}],'Weight range'),/multiple local sources/);
+});

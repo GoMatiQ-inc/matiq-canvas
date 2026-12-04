@@ -10,6 +10,24 @@ async function fixture(mode,run,onStart=()=>{}){const root=await fs.mkdtemp(path
  try{const activation=activate(host,{engineBinary:binary});let startupError;try{onStart(host);}catch(error){startupError=error;}instance=await activation;if(startupError)throw startupError;await run({instance,request,root,host,restart});}finally{if(instance){const status=await instance.status();assert.equal(status.busy,false,'The adapter fixture must save its work before cleanup.');await instance.dispose();}const processes=[];for(const entry of await fs.readdir('/proc'))if(/^\d+$/.test(entry)){try{if((await fs.readFile('/proc/'+entry+'/cmdline','utf8')).includes(root))processes.push(entry);}catch(error){if(!['ENOENT','EACCES','ESRCH'].includes(error.code))throw error;}}assert.deepEqual(processes,[]);await fs.rm(root,{recursive:true,force:true});}}
 async function complete(request){const state=await request('setup',{command:'state'});for(const [index,step]of state.steps.entries()){if(step.kind==='check')await request('setup',{command:'check',id:step.id});else if(step.kind==='choice')await request('setup',{command:'review',id:step.id,value:step.options.find(o=>['cpu','later','skip','free','offline'].includes(o[0]))?.[0]||step.options[0][0]});else if(step.kind==='review')await request('setup',{command:'review',id:step.id,value:'reviewed'});if(index<state.steps.length-1)await request('setup',{command:'progress',step:index+1});}await request('setup',{command:'complete'});}
 for(const mode of ['standalone','hosted']){
+ test(mode+': local font metadata is setup-gated, isolated and cleaned after success or failure',{timeout:30000},()=>fixture(mode,async({request,root,instance})=>{
+  const input=async file=>({base64:(await fs.readFile(path.resolve(__dirname,'../..',file))).toString('base64')});
+  const regular=await input('vendor/designcraft/assets/fonts/SourceSans3-Regular.ttf');
+  await assert.rejects(request('font-inspect',regular),/Complete setup/);await complete(request);
+  await request('photo',{action:'new',params:{width:8,height:8,name:'Preserve active Photo'}});
+  const before=await request('photo',{action:'inspect'});
+  try{
+   for(const [file,weight,style]of [['SourceSans3-Regular.ttf',400,'normal'],['SourceSans3-Bold.ttf',700,'normal'],['SourceSans3-It.ttf',400,'italic']]){
+    const info=await request('font-inspect',await input('vendor/designcraft/assets/fonts/'+file));assert.equal(info.weight,weight);assert.equal(info.style,style);assert.equal(info.weight_range,undefined);assert.equal(info.variable,false);
+   }
+   const variable=await request('font-inspect',await input('node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'));assert.equal(variable.variable,true);assert.deepEqual(variable.weight_range,[100,900]);
+   await assert.rejects(request('font-inspect',{base64:Buffer.from('invalid font').toString('base64')}),/font|decode/i);
+   await assert.rejects(request('font-inspect',{base64:'not-base64'}),/font/i);
+   assert.deepEqual(await request('photo',{action:'inspect'}),before);assert.equal((await instance.status()).busy,true,'Font inspection must preserve unsaved Photo state.');
+   assert.deepEqual(await fs.readdir(path.join(root,'canvas','font-inspection')),[]);
+  }finally{await request('photo',{action:'save'});}
+ }));
+
  test(mode+': rendering choice reaches native Photo and design PNG with visible backend state',{timeout:30000},()=>fixture(mode,async({request})=>{
   await complete(request);await request('photo',{action:'new',params:{width:8,height:8,mode:'rgb',depth:32}});
   const cpu=await request('photo',{action:'render'});assert.equal(cpu.rendering.requested,'cpu');assert.equal(cpu.rendering.backend,'cpu');assert.equal(cpu.rendering.initializations,0);await request('photo',{action:'save'});

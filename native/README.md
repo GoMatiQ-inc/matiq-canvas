@@ -530,8 +530,8 @@ duplicate records remain usable; conflicting family sources or multiple distinct
 files describing the same selected weight/style fail with an actionable unique-name
 repair message. Existing records are never renamed or deleted automatically.
 The renderer regression verifies rejected imports preserve the library count,
-loaded face count and active document. Metadata interpretation for multi-file
-family uploads and the remaining independent font-identity cases still need work.
+loaded face count and active document. New family imports now use the native metadata workflow below. Existing records
+are preserved; ambiguous legacy descriptors still need an explicit corrected import.
 
 
 ### Text editing entry
@@ -550,3 +550,34 @@ PNG and saved reopening. This fixes a reproduced first-character loss that
 surfaced as a typography editing timeout. The older uninstrumented parallel
 timeout remains recorded; neither native OS IME behavior nor load/performance
 qualification is established by these focused synthetic event cases.
+
+
+### Verified local font imports
+
+Each explicitly chosen local face is inspected by the existing native font
+decoder in its own bounded worker and owned temporary directory. Inspection is
+behind the production setup gate in both host forms and does not modify active
+Photo documents or their dirty state. A worker must exit before its temporary
+files are removed. Input stays within eight MiB per file and the existing
+decoder's sixteen MiB expansion bound; a family import stays within sixty-four
+MiB. Font collections require separate individual faces.
+
+An explicit family name groups the selected files into one import. Actual
+weight, italic style and variable weight range are retained with the original
+bytes. Browser validation and overlapping-style/range rejection happen before
+saving any family or registering active document faces. The existing font manager
+owns registration and removal after successful persistence. Bundled and existing
+local names still cannot be overwritten.
+
+Imported weight ranges feed the browser FontFace descriptors and the shared CSS
+face-selection function used by native export. Real imported bold and italic
+faces are selected before synthesizing a missing style. Other variation axes use
+their file defaults; this workflow does not add arbitrary axis controls. Legacy
+catalog variable records retain their existing compatibility behavior.
+
+Focused tests exercise setup and session isolation in both adapter host forms,
+four static faces and normal/italic variable WOFF2 imports through the actual
+renderer, native preview/PNG equality, failed-batch preservation and saved
+reopening. These are development checks, not final qualification of either
+Electron shell or all target platforms. Existing licensed test/package fonts and
+the unchanged native worker are reused.
