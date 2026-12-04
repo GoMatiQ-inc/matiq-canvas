@@ -82,3 +82,11 @@ merged-transparency marker convention when saved alpha/spot samples are present.
 The existing PhotoCraft MIT OR Apache-2.0
 licenses and attribution apply to those libraries; Canvas-owned glue remains
 under the MatiQ No-Sale License.
+
+The RGB profile/depth integration in native/engine/src/color_profiles.rs reuses
+PhotoCraft's CMS profile model and public document converter at the same pin.
+Its color-surface traversal follows the upstream engine image_cmds coverage for
+raster content, cached fills/text/shapes/Smart Objects and video frames, excluding
+scalar masks. Original PhotoCraft MIT OR Apache-2.0 terms and licenses remain
+retained; NOTICE identifies the adapted traversal. Canvas-owned integration and
+the combined tool retain the MatiQ No-Sale License. No library or model was added.

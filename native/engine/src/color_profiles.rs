@@ -1,0 +1,74 @@
+//! RGB profile/depth conversion using the pinned CMS with explicit linear float semantics.
+use photocraft_automation::Headless;
+use photocraft_cms::{Builtin,ColorSpace,Intent,Profile,curve::Curve};
+use photocraft_color::{ColorMode,SampleType};
+use photocraft_doc::{Document,Layer,LayerContent};
+use std::sync::Arc;
+use photocraft_raster::Surface;
+use serde_json::{Value,json};
+
+pub(crate) fn source_profile(doc:&Document)->Result<Arc<Profile>,String>{
+ let profile=match &doc.icc_profile{
+  Some(bytes)=>photocraft_engine::color_cmds::profile_from_bytes(bytes).map_err(|e|format!("Restore a valid embedded RGB profile before conversion: {e}"))?,
+  None=>Arc::new(Builtin::Srgb.profile().clone())
+ };
+ if doc.mode!=ColorMode::Rgb||profile.color_space!=ColorSpace::Rgb||!profile.is_matrix_shaper(){return Err("Use an RGB matrix/TRC source profile for this color conversion; preserve the original document.".into());}
+ Ok(profile)
+}
+
+pub(crate) fn linear(profile:&Profile)->Profile{
+ let mut result=profile.clone();result.trc=Some([Curve::Identity,Curve::Identity,Curve::Identity]);
+ result.description=format!("{} (linear float)",profile.description);result.with_encoded_bytes()
+}
+
+// Mirrors the attributed pinned engine's image_cmds color-surface coverage.
+// Masks and saved channels are scalar coverage, so they never receive RGB transfer curves.
+fn color_surfaces(layers:&mut[Layer],f:&mut impl FnMut(&mut Surface)){
+ for layer in layers{
+  if let Some(cache)=&mut layer.fill_cache{f(&mut cache.surface);}
+  if let Some(video)=&mut layer.video{for frame in video.frames.iter_mut().chain(video.original_frames.iter_mut().flatten()){f(frame);}}
+  match &mut layer.content{
+   LayerContent::Raster(surface)=>f(surface),
+   LayerContent::Text(text)=>{if let Some(cache)=&mut text.cache{f(cache);}},
+   LayerContent::Shape(shape)=>{if let Some(cache)=&mut shape.cache{f(cache);}},
+   LayerContent::Smart(smart)=>{if let Some(cache)=&mut smart.cache{f(cache);}},
+   LayerContent::Group(group)=>color_surfaces(&mut group.children,f),
+   _=>{}
+  }
+ }
+}
+
+pub fn convert(engine:&mut Headless,params:&Value)->Result<Value,String>{
+ if !params.is_object()||params.as_object().unwrap().keys().any(|k|!matches!(k.as_str(),"profile"|"depth"|"intent"|"bpc")){return Err("Use only RGB profile, depth, intent and black point compensation settings.".into());}
+ let builtin=match params["profile"].as_str(){
+  Some("srgb")=>Builtin::Srgb,Some("display-p3")=>Builtin::DisplayP3,
+  Some("adobe-rgb-compat")=>Builtin::AdobeRgbCompat,Some("prophoto-compat")=>Builtin::ProPhotoCompat,
+  _=>return Err("Choose a bundled RGB destination profile.".into())
+ };
+ let active=engine.session.active().ok_or("Open the RGB document before converting its profile.")?;
+ let source=source_profile(&active.doc)?;
+ let depth=params.get("depth").map_or(Ok(active.doc.depth.bits()),|v|v.as_u64().and_then(|n|u32::try_from(n).ok()).ok_or("Choose an RGB output depth of 8, 16 or 32 bits."))?;
+ if !matches!(depth,8|16|32){return Err("Choose an RGB output depth of 8, 16 or 32 bits.".into());}
+ let intent=match params.get("intent"){None=>Intent::RelativeColorimetric,Some(v)=>v.as_str().and_then(Intent::parse).ok_or("Choose a supported RGB rendering intent.")?};
+ let bpc=match params.get("bpc"){None=>true,Some(v)=>v.as_bool().ok_or("Choose an explicit black point compensation setting.")?};
+ if active.doc.depth.bits()==depth&&active.doc.icc_profile.as_ref().is_some_and(|p|p.as_slice()==builtin.profile().to_bytes().as_slice()){return Ok(json!({"profile":builtin.id(),"depth":depth}));}
+ let original=(*active.doc).clone();
+ // Stage on an isolated session so a failed transform never partially edits the open document.
+ let mut staged=Headless::new();staged.session.add_document(original,None);
+ let was_float=staged.session.active().unwrap().doc.depth==SampleType::F32;
+ staged.session.execute("image.mode.bits32",json!({})).map_err(|e|e.to_string())?;
+ let dst=builtin.profile();
+ staged.session.edit("Convert RGB profile",|doc,_|{
+  if was_float{doc.icc_profile=Some(linear(&source).to_bytes());}
+  else{color_surfaces(&mut doc.layers,&mut |surface|surface.map_color(photocraft_color::convert::linear_to_srgb));}
+  let destination=if depth==32{linear(dst)}else{dst.clone()};
+  photocraft_engine::color_cmds::convert_document(doc,&destination,intent,bpc)?;
+  doc.icc_profile=Some(dst.to_bytes());
+  if depth!=32{color_surfaces(&mut doc.layers,&mut |surface|surface.map_color(photocraft_color::convert::srgb_to_linear));}
+  Ok(())
+ }).map_err(|e|e.to_string())?;
+ if depth!=32{staged.session.execute(&format!("image.mode.bits{depth}"),json!({})).map_err(|e|e.to_string())?;}
+ let converted=(*staged.session.active().unwrap().doc).clone();
+ engine.session.edit("Convert RGB profile",move |doc,_|{*doc=converted;Ok(())}).map_err(|e|e.to_string())?;
+ Ok(json!({"profile":builtin.id(),"depth":depth}))
+}

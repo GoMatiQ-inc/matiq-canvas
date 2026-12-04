@@ -754,10 +754,35 @@ Transparency both off and on. Focused native tests cover both transparency confi
 shared renderer workflow exports a Background with a path and both saved plane
 types, applies it to the design and reopens the saved project.
 
-Output profile conversion first promotes the temporary document to 32-bit float,
-then restores the selected depth (or its actual initial depth for Keep current
-depth). A reproduced low-bit-depth profile conversion shifted colors in both PSD
-and TIFF; routing through the existing float path preserves the tested round trips.
+RGB output conversion now stages an isolated document through the pinned CMS,
+with explicit transfer semantics: integer channels enter the CMS as encoded
+profile samples, while float RGB enters and leaves through linearized profile
+primaries. Integer outputs receive encoded destination samples before depth
+quantization. This corrects a reproduced float error that survived round-trip
+checks: the red component of a linear [0.25, 0.5, 0.75] patch converted to Display P3
+was 0.3130 instead of approximately 0.2944. The independent primary-matrix reference
+is [W3C CSS Color 4](https://www.w3.org/TR/css-color-4/#color-conversion-code).
+
+The same helper serves RGB native import previews, Photo graph normalization and
+explicit output-profile exports. Matrix/TRC RGB previews transform to sRGB before
+PNG quantization. Alpha, Quick Mask, masks and saved channel coverage do not
+receive RGB transfer curves. Editable colors and cached color surfaces follow
+the profile transform; retained Smart Object sources stay editable.
+
+Destination profiles remain the four bundled RGB choices. Invalid profile IDs,
+depth/intent/boolean settings and malformed embedded profiles fail without
+replacing the open document. Source RGB profiles must be valid matrix/TRC profiles;
+other RGB ICC source types are not admitted by this path. The earlier non-RGB
+import route remains separate and is not a claim of accurate custom-CMYK preview.
+Working-profile choices still require profile-aware paint/gradient/effect inputs;
+custom destination ICC and soft proof remain unfinished.
+
+Focused numeric checks cover an independent linear sRGB-to-P3 matrix, all nine
+input/output-depth combinations with editable fill colors and scalar channels,
+sRGB display conversion before quantization, and unchanged document state after
+invalid requests. The first low-depth output regression and all failure receipts
+remain preserved. Final independent color and cross-application qualification
+remain deferred.
 Native tests cover 36 Background source-depth/profile/container combinations,
 identity/locks/paths/checkpoint preservation, unsafe-file rejection and unchanged
 file bytes on failure. Final independent color and cross-application qualification
