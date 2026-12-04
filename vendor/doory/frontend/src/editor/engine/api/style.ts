@@ -1,3 +1,4 @@
+import { designBlendNative } from '@canvas-blends'
 /**
  * Property edits on the current selection: fill, stroke, opacity, text styling, effects, shape parameters,
  * image adjustments, masks, upscaling, recolouring, links and QR content. Continuous controls (sliders, colour
@@ -172,6 +173,11 @@ export class StyleApi {
     const value = color ? normalizeColor(color) : ''
     if (value) this.engine.rememberColor(value)
     this.each((o) => o.set('backgroundColor', value), 'Change object background', 'object-background')
+  }
+
+  setBlend(mode: string): void {
+    if (!Object.hasOwn(designBlendNative, mode)) throw Error('Choose a supported design blend mode.')
+    this.each((o) => o.set('globalCompositeOperation', mode as GlobalCompositeOperation), 'Change blend mode')
   }
 
   setOpacity(opacity: number): void {

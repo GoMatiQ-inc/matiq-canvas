@@ -1,3 +1,4 @@
+import {designBlendNative} from './design-blends.mjs';
 import {designImageFilters} from './design-image-filters.mjs';
 import {designPaint,designDecorations,roundedRectPath,UnsupportedDesign} from './design-paint';
 import {buildBackground} from '@/editor/engine/objects/background';
@@ -56,7 +57,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
  };
  const visit=async(o:any)=>{
   ctx.signal.throwIfAborted();if(o.visible===false||o.opacity===0||o.scaleX===0||o.scaleY===0)return;
-  const blend=({'source-over':'normal',multiply:'multiply',screen:'screen',overlay:'overlay',darken:'darken',lighten:'lighten',difference:'difference',exclusion:'exclusion'} as any)[o.globalCompositeOperation||'source-over'];if(!blend)unsupported('blend mode '+o.globalCompositeOperation);
+  const blend=Object.hasOwn(designBlendNative,o.globalCompositeOperation||'source-over')?designBlendNative[o.globalCompositeOperation||'source-over']:undefined;if(!blend)unsupported('blend mode '+o.globalCompositeOperation);
   const start=scene.objects.length,decorations=designDecorations(o,scale,pathData);let backgroundGroup:any;
   if(o.backgroundColor){
    const size=o._getNonTransformedDimensions();

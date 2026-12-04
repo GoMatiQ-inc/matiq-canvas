@@ -474,3 +474,24 @@ background and shadow placement to a separate rectangle reference, verify
 single group opacity numerically, and cover nested image/text clips, history,
 native preview/PNG parity and saved reopening. Actual platform and both-shell
 release qualification remain deferred. The existing worker is reused.
+
+
+### Design blend modes
+
+One packaged mapping now connects sixteen design blend choices to the native
+compositor: Normal, Multiply, Screen, Overlay, Darken, Lighten, Difference,
+Exclusion, Color Dodge, Color Burn, Hard Light, Soft Light, Hue, Saturation,
+Color and Luminosity. The same contract supplies renderer controls and backend
+validation. The existing opacity/options popovers expose the selector without
+adding another top-bar button. Each discrete mode choice keeps an undo step.
+
+Composition continues in linear float working space, including the existing
+native HDR/gamut behavior. Numerical checks use separate RGB and source-over
+formulas on bounded sample colors at two opacity levels; they do not claim
+general encoded-sRGB browser or Photoshop pixel equivalence. The renderer
+journey covers all selector choices, nested groups/images/text with backgrounds,
+borders, filters and clips, PNG parity and saved reopening. Unsupported
+Porter–Duff operations such as source-in stay explicit; their stored value is
+shown as unsupported until a user chooses a connected mode. The mixed-page
+fallback fixture now uses that genuinely unsupported operation, preserving its
+notice and complete ZIP behavior. No native rebuild or new dependency is needed.

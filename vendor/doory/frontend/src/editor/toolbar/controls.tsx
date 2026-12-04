@@ -1,3 +1,4 @@
+import { designBlendModes } from '@canvas-blends'
 import { type ReactNode, useCallback, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { I } from '../chrome/icons'
@@ -196,6 +197,19 @@ export function DeleteTool() {
 }
 
 /** `Opacity` popover with the percentage on the label row (a slider). */
+export function BlendModeControl() {
+  const editor = useEditor()
+  const sel = useSelection()
+  const mode = String(sel.objects[0]?.globalCompositeOperation || 'source-over')
+  const supported = designBlendModes.some(([canvas]) => canvas === mode)
+  return <label className={ed.propLabel}>Blend mode
+    <select aria-label="Blend mode" data-testid="ed-blend-mode" className={ed.select} value={mode} onChange={(event) => editor.style.setBlend(event.target.value)}>
+      {!supported ? <option value={mode}>Unsupported: {mode}</option> : null}
+      {designBlendModes.map(([canvas, , label]) => <option key={canvas} value={canvas}>{label}</option>)}
+    </select>
+  </label>
+}
+
 export function OpacityTool({ testId = 'ed-opacity' }: { testId?: string }) {
   const editor = useEditor()
   const sel = useSelection()
@@ -207,6 +221,7 @@ export function OpacityTool({ testId = 'ed-opacity' }: { testId?: string }) {
         <span>{Math.round(opacity * 100)}%</span>
       </div>
       <input type="range" className={ed.slider} min={0} max={1} step={0.05} value={opacity} aria-label={t.toolbar.opacity} data-testid={`${testId}-range`} onChange={(e) => editor.style.setOpacity(Number(e.target.value))} />
+      <BlendModeControl />
     </PopoverTool>
   )
 }

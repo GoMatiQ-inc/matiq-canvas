@@ -1,9 +1,10 @@
+const {nativeDesignBlendModes}=require('../design-blends.mjs');
 const {validateDesignFilters}=require('../design-image-filters.mjs');
 const {outputResample}=require('../photo-resample.mjs');
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash}=require('node:crypto');
 const {PhotoEngine}=require('./photo.cjs'),{writeAtomicFile}=require('./atomic-file.cjs'),{nativeColor}=require('./color.cjs'),{number}=require('./paint.cjs'),{validateGraph}=require('./graph.cjs');
 const paint=value=>value&&typeof value==='object'?'#ffffffff':value;
-const kinds=['rect','ellipse','path','text','image'],blends=['normal','multiply','screen','overlay','darken','lighten','difference','exclusion'];
+const kinds=['rect','ellipse','path','text','image'],blends=nativeDesignBlendModes;
 function validateClip(clip,depth=0,budget={nodes:0}){
  if(!clip||depth>16||++budget.nodes>1000)throw Error('Keep native clip trees within sixteen levels and one thousand nodes.');
  if(clip.children!==undefined){if(!Array.isArray(clip.children))throw Error('Supply a native clip child list.');for(const child of clip.children)validateClip(child,depth+1,budget);}else validateScene({width:1,height:1,background:null,fonts:[],objects:[{kind:'path',matrix:[1,0,0,1,0,0],opacity:1,fill:null,path:clip}]});
