@@ -8,7 +8,8 @@ use serde_json::{Value,json};
 // Exact unit-pixel area between two parallel caret boundaries. The original glyph's
 // outer antialias coverage is applied once; complementary regions add to one.
 fn band_area(inv:&[f64;6],x:f64,y:f64,lo:f64,hi:f64)->f32{
- let offset=inv[0]*x+inv[2]*y+inv[4];
+ let offset=inv[0]*x+inv[2]*y+inv[4];let min=offset+inv[0].min(0.)+inv[2].min(0.);let max=offset+inv[0].max(0.)+inv[2].max(0.);
+ if max<=lo||min>=hi{return 0.;}if min>=lo&&max<=hi{return 1.;}
  let mut polygon=vec![[0.,0.],[1.,0.],[1.,1.],[0.,1.]];
  for (edge,sign) in [(lo,1.),(hi,-1.)]{
   let side=|p:[f64;2]|sign*(inv[0]*p[0]+inv[2]*p[1]+offset-edge);
@@ -20,7 +21,7 @@ fn band_area(inv:&[f64;6],x:f64,y:f64,lo:f64,hi:f64)->f32{
  area.clamp(0.,1.) as f32
 }
 pub fn merge(engine:&mut Headless,p:&Value)->Result<Value,String>{
- if p.get("reference").is_some(){return join_fills(engine,p);}
+ if p.get("reference").is_some()||p["stroke"]==true{return join_paints(engine,p);}
  let raw=p["matrix"].as_array().filter(|a|a.len()==6).ok_or("Supply the divided glyph frame.")?;
  let m:Result<Vec<_>,_>=raw.iter().map(|v|v.as_f64().filter(|v|v.is_finite()&&v.abs()<=1e6).ok_or("Keep the divided glyph frame finite and bounded.")).collect();
  let frame=Affine{m:m?.try_into().map_err(|_|"Supply six glyph frame coordinates.")?};let inverse=frame.inverse().ok_or("Keep the divided glyph frame invertible.")?;
@@ -53,26 +54,70 @@ fn normalize_fill(mut pixel:[f32;4],coverage:f32,reference:f32)->[f32;4]{
  let alpha=pixel[3];if alpha<=0.||coverage<=0.{return [0.;4];}
  for c in &mut pixel[..3]{*c/=alpha;}pixel[3]=(alpha/coverage*reference).clamp(0.,1.);pixel
 }
-fn join_fills(engine:&mut Headless,p:&Value)->Result<Value,String>{
- let reference=LayerId(p["reference"].as_u64().ok_or("Supply original shaped-line coverage.")?);
- let parts=p["parts"].as_array().filter(|a|!a.is_empty()&&a.len()<=1000).ok_or("Supply bounded native fill contributions.")?;
- let doc=&engine.session.active().ok_or("Open the native design before joining fill contributions.")?.doc;
+type CaretRegion=(Affine,f64,f64);
+fn caret_region(part:&Value)->Result<Option<CaretRegion>,String>{
+ let Some(band)=part.get("band")else{return Ok(None)};
+ let band=band.as_array().filter(|a|a.len()==2).ok_or("Supply two caret boundaries.")?;
+ let a=band[0].as_f64().filter(|n|n.is_finite()&&n.abs()<=1e9).ok_or("Keep caret boundaries finite and bounded.")?;let b=band[1].as_f64().filter(|n|n.is_finite()&&n.abs()<=1e9).ok_or("Keep caret boundaries finite and bounded.")?;
+ if a>=b{return Err("Order each caret interval from left to right.".into());}
+ let raw=part["matrix"].as_array().filter(|m|m.len()==6).ok_or("Supply the original glyph frame.")?;let m:Result<Vec<_>,_>=raw.iter().map(|v|v.as_f64().filter(|v|v.is_finite()&&v.abs()<=1e6).ok_or("Keep the glyph frame finite and bounded.")).collect();
+ let frame=Affine{m:m?.try_into().map_err(|_|"Supply six glyph frame coordinates.")?};Ok(Some((frame.inverse().ok_or("Keep the glyph frame invertible.")?,a,b)))
+}
+fn clip_polygon(mut polygon:Vec<(f64,f64)>,region:&CaretRegion)->Vec<(f64,f64)>{
+ let (inv,lo,hi)=region;
+ for (edge,sign) in [(*lo,1.),(*hi,-1.)]{
+  let side=|p:(f64,f64)|sign*(inv.m[0]*p.0+inv.m[2]*p.1+inv.m[4]-edge);let mut clipped=Vec::new();
+  for i in 0..polygon.len(){let a=polygon[i];let b=polygon[(i+1)%polygon.len()];let da=side(a);let db=side(b);if da>=0.{clipped.push(a);}
+   if (da>=0.)!=(db>=0.){let t=da/(da-db);clipped.push((a.0+(b.0-a.0)*t,a.1+(b.1-a.1)*t));}
+  }
+  polygon=clipped;if polygon.is_empty(){break;}
+ }
+ polygon
+}
+fn stroke_reference(doc:&photocraft_doc::Document,layers:&[(LayerId,LayerId,Option<CaretRegion>)])->Result<Vec<f32>,String>{
+ use photocraft_doc::{Path,PathOp,vector::{Knot,Subpath}};
+ let mut path=Path::new(Vec::new());let mut points=0;let mut processed=0;
+ for (_,mask,region) in layers{
+  let LayerContent::Shape(shape)=&doc.layer(*mask).ok_or("Retain each original stroke shape.")?.content else{return Err("Keep stroke coverage as expanded vector geometry before painting.".into());};
+  photocraft_vector::flatten::validate_shape(&shape.path,None).map_err(str::to_string)?;let mut first=true;
+  for line in photocraft_vector::flatten_path(&shape.path,photocraft_vector::DEFAULT_TOLERANCE){
+   processed+=line.pts.len();if processed>200_000{return Err("Keep shared stroke processing within 200000 outline points.".into());}
+   let polygon=match region{Some(region)=>clip_polygon(line.pts,region),None=>line.pts};if polygon.len()<3{continue;}
+   points+=polygon.len();if points>200_000{return Err("Keep shared stroke coverage within 200000 outline points.".into());}
+   path.subpaths.push(Subpath{closed:true,knots:polygon.into_iter().map(|(x,y)|Knot::corner(x,y)).collect(),op:if first{PathOp::Combine}else{PathOp::Join}});first=false;
+  }
+ }
+ Ok(photocraft_vector::path_coverage(&path,doc.bounds()))
+}
+fn join_paints(engine:&mut Headless,p:&Value)->Result<Value,String>{
+ let stroke=p["stroke"]==true;let reference=if stroke{None}else{Some(LayerId(p["reference"].as_u64().ok_or("Supply original shaped-line coverage.")?))};
+ let parts=p["parts"].as_array().filter(|a|!a.is_empty()&&a.len()<=1000).ok_or("Supply bounded native paint contributions.")?;
+ let doc=&engine.session.active().ok_or("Open the native design before joining paints.")?.doc;
  let area=u64::from(doc.size.width)*u64::from(doc.size.height);
- if doc.mode!=ColorMode::Rgb||doc.depth!=SampleType::F32||doc.size.width>4096||doc.size.height>4096||area>16_000_000||area*parts.len() as u64>64_000_000{return Err("Keep shared glyph fills within the native float RGB pixel and work budgets.".into());}
- let mut ids=std::collections::BTreeSet::from([reference]);let mut layers=Vec::new();
- for part in parts{let paint=LayerId(part["layer"].as_u64().ok_or("Supply a painted glyph contribution.")?);let coverage=LayerId(part["coverage"].as_u64().ok_or("Supply its original coverage.")?);if !ids.insert(paint)||!ids.insert(coverage){return Err("Keep shared glyph paint and coverage layers distinct.".into());}layers.push((paint,coverage));}
+ if doc.mode!=ColorMode::Rgb||doc.depth!=SampleType::F32||doc.size.width>4096||doc.size.height>4096||area>16_000_000||area*parts.len() as u64>64_000_000{return Err("Keep shared glyph paints within the native float RGB pixel and work budgets.".into());}
+ let mut ids=std::collections::BTreeSet::new();if let Some(reference)=reference{ids.insert(reference);}let mut layers=Vec::new();
+ for part in parts{let paint=LayerId(part["layer"].as_u64().ok_or("Supply a painted glyph contribution.")?);let coverage=LayerId(part["coverage"].as_u64().ok_or("Supply its original coverage.")?);if !ids.insert(paint)||!ids.insert(coverage){return Err("Keep shared glyph paint and coverage layers distinct.".into());}let region=caret_region(part)?;if !stroke&&region.is_some(){return Err("Use original line coverage for fill contributions.".into());}layers.push((paint,coverage,region));}
  if ids.iter().any(|id|!doc.layers.iter().any(|l|l.id==*id)){return Err("Retain every owned root glyph contribution before joining paints.".into());}
  let render=|id:LayerId|{let mut isolated=(**doc).clone();let mut layer=doc.layer(id).unwrap().clone();layer.opacity=1.;layer.blend=BlendMode::Normal;layer.visible=true;isolated.layers=vec![layer];photocraft_compose::render(&isolated,doc.bounds())};
+ let reference=if let Some(reference)=reference{render(reference).px.iter().map(|p|p[3]).collect()}else{stroke_reference(doc,&layers)?};
  let mut acc=vec![[0f32;4];area as usize];let mut coverage=vec![0f32;area as usize];
- for (paint,mask) in layers{let color=render(paint);let mask=render(mask);for (((out,total),pixel),mask) in acc.iter_mut().zip(&mut coverage).zip(color.px.iter()).zip(mask.px.iter()){*total+=mask[3];for c in 0..3{out[c]+=pixel[c]*pixel[3];}out[3]+=pixel[3];}}
- let reference=render(reference);let mut data=Vec::with_capacity(area as usize*4);for ((pixel,coverage),reference) in acc.into_iter().zip(coverage).zip(reference.px.iter()){data.extend_from_slice(&normalize_fill(pixel,coverage,reference[3]));}
+ for (paint,mask,region) in layers{let color=render(paint);let mask=render(mask);for (i,(((out,total),pixel),mask)) in acc.iter_mut().zip(&mut coverage).zip(color.px.iter()).zip(mask.px.iter()).enumerate(){if mask[3]<=0.&&pixel[3]<=0.{continue;}let weight=region.as_ref().map_or(1.,|(inv,a,b)|band_area(&inv.m,(i%doc.size.width as usize) as f64,(i/doc.size.width as usize) as f64,*a,*b));*total+=mask[3]*weight;for c in 0..3{out[c]+=pixel[c]*pixel[3]*weight;}out[3]+=pixel[3]*weight;}}
+ let mut data=Vec::with_capacity(area as usize*4);for ((pixel,coverage),reference) in acc.into_iter().zip(coverage).zip(reference){data.extend_from_slice(&normalize_fill(pixel,coverage,reference));}
  let mut surface=Surface::new(PixelFormat::new(ColorMode::Rgb,SampleType::F32,true));surface.write_region(doc.bounds(),&data);surface.prune();
- let layer=engine.session.edit("Join original shaped-line fill coverage",move|doc,_|{doc.layers.retain(|l|!ids.contains(&l.id));let layer=Layer::new("Shared shaped-line fill",LayerContent::Raster(surface));let id=layer.id;doc.layers.push(layer);Ok(id.0)}).map_err(|e|e.to_string())?;
+ let layer=engine.session.edit("Join original shaped-line paint coverage",move|doc,_|{doc.layers.retain(|l|!ids.contains(&l.id));let layer=Layer::new("Shared shaped-line paint",LayerContent::Raster(surface));let id=layer.id;doc.layers.push(layer);Ok(id.0)}).map_err(|e|e.to_string())?;
  Ok(json!({"layer":layer}))
 }
+
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]fn clipped_stroke_geometry_keeps_original_edges(){
+  let region=(Affine::IDENTITY,1.,3.);let rectangle=vec![(0.,0.),(4.,0.),(4.,2.),(0.,2.)];
+  let area=|p:&[(f64,f64)]|(0..p.len()).map(|i|{let a=p[i];let b=p[(i+1)%p.len()];a.0*b.1-a.1*b.0}).sum::<f64>().abs()/2.;
+  let clipped=clip_polygon(rectangle.clone(),&region);assert!((area(&clipped)-4.).abs()<1e-9);assert!(clipped.iter().all(|p|p.0>=1.&&p.0<=3.));
+  let triangle=clip_polygon(rectangle,&(Affine{m:[1.,0.,1.,1.,0.,0.]},-1e9,1.));assert!((area(&triangle)-0.5).abs()<1e-9);
+ }
+
  #[test]fn joined_translucent_fills_preserve_original_union_alpha(){
   let actual=normalize_fill([0.42,0.48,0.,0.9],1.5,0.9);assert!((actual[3]-0.54).abs()<1e-6);assert!((actual[0]-0.42/0.9).abs()<1e-6);assert_eq!(normalize_fill([0.;4],1.,1.),[0.;4]);assert_eq!(normalize_fill([1.;4],0.,1.),[0.;4]);
  }

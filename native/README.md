@@ -519,8 +519,8 @@ The renderer journey uses an explicitly imported regular face and exercises
 bold/oblique controls, history, mixed styles on a curve, gradient/stroke/clip
 composition and saved reopening. These are functional integration checks;
 browser/native faux-style pixel equivalence and independent typography
-qualification remain. Divided-ligature stroke boundaries remain explicitly guarded;
-fill boundaries use the shared coverage implementation described below.
+qualification remain. Divided-ligature fills and strokes use the shared coverage implementations
+described below.
 
 
 Local font imports now reject case-insensitive collisions with bundled or
@@ -606,8 +606,7 @@ checks history, movement, native PNG equality and saved reopening in the journey
 used by both host forms. These checks do not establish independent Photoshop
 appearance or final actual-shell/platform qualification.
 
-Limits remain explicit: divided glyph strokes and non-rigid glyph deformation
-are not integrated. Caret-cluster regions and coverage-weighted paint mixing are
+Limits remain explicit: non-rigid glyph deformation is not integrated. Caret-cluster regions and coverage-weighted paint mixing are
 the implemented semantics; this is not a claim of independent character-shape
 segmentation or a cross-application pixel match. Existing 4096-side,
 16-megapixel mask and 200000-outline-command budgets remain. A glyph admits at
@@ -617,3 +616,34 @@ No font, model, dependency or tool download is introduced.
 The required Clippy run also identified the existing approximate square-root
 literal in vignette normalization. It now uses the standard f32 SQRT_2 constant;
 the affected native filter and renderer checks remain required.
+
+
+### Divided ligature strokes
+
+Stroke paints can now change inside the same original shaped glyph. The full
+outline is expanded with each requested width, cap/join and dash/phase before
+caret regions divide its paint; the cut never becomes a newly stroked contour.
+Fixed and scaled widths retain their existing transformation order.
+
+Shared stroke coverage is the geometric union of the expanded outlines after
+clipping them to their caret regions. The existing vector area rasterizer
+antialiases that union once. Paint contributions use their unpainted coverage and
+fractional caret weights, preserving translucent alpha across Arabic joins
+without assuming every region has the same width or dash settings. The final
+line receives its fill/stroke order, opacity, clip and effects once. Owned
+temporary paint/coverage layers are removed after composition.
+
+Selected-character width and dash controls keep the original editable text.
+Geometry edits rebuild character-stroke coverage instead of resampling a cached
+raster. Focused references compare different widths/dashes against whole-glyph
+strokes away from their caret transition; complementary disabled halves must
+recreate the original contour. Tests also cover native gradient/pattern alpha,
+RTL, curves, reverse/compound paths, clipping, history and saved reopening.
+The old divided-ligature preview fallback is removed; other unsupported-format
+fallbacks retain their existing behavior.
+
+The native 200000-outline-point bound covers both input processing and emitted
+clipped geometry. Pixel/work bounds remain unchanged, and empty contributions
+are skipped before fractional-area evaluation. Non-rigid glyph deformation,
+fonts without usable vector outlines, independent cross-application appearance
+and final desktop/platform qualification remain explicit limits.

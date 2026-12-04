@@ -75,12 +75,21 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
  let tails:BTreeMap<usize,(usize,bool)>=layout.clusters.iter().filter(|c|c.advance>0.&&t.text.get(c.range.clone()).is_some_and(|s|!s.chars().all(char::is_whitespace))&&{let i=covered.partition_point(|r|r.start<=c.range.start);i==0||covered[i-1].end<=c.range.start}).map(|c|(c.range.start,(c.range.end,c.rtl))).collect();let heads:BTreeMap<usize,(usize,bool)>=tails.iter().map(|(&start,&(end,rtl))|(end,(start,rtl))).collect();
  let mut paths:Vec<Path>=ranges.iter().map(|_|Path::new(Vec::new())).collect();let mut glyphs=vec![Vec::new();ranges.len()];let mut budget=0usize;
  fn finish(knots:&mut Vec<Knot>,path:&mut Path){if knots.len()>1&&knots.first().unwrap().anchor==knots.last().unwrap().anchor{let last=knots.pop().unwrap();knots[0].in_ctrl=last.in_ctrl;}if knots.len()>1{path.subpaths.push(Subpath{closed:true,knots:std::mem::take(knots),op:PathOp::Combine});}else{knots.clear();}}
+ fn append_outlines(outlines:Vec<photocraft_text::render::GlyphOutline>,path:&mut Path,budget:&mut usize)->Result<(),String>{
+  for glyph in outlines{let mut knots=Vec::new();for el in glyph.elements{*budget+=1;if *budget>200_000{return Err("Reduce styled glyph outlines below 200000 commands per line.".into());}match el{
+   PathEl::MoveTo(a)=>{finish(&mut knots,path);knots.push(Knot::corner(a[0],a[1]));},
+   PathEl::LineTo(a)=>knots.push(Knot::corner(a[0],a[1])),
+   PathEl::QuadTo(c,a)=>{let previous=knots.last_mut().ok_or("Restore a valid glyph contour.")?;previous.out_ctrl=photocraft_geom::Point::new(previous.anchor.x+(c[0]-previous.anchor.x)*2./3.,previous.anchor.y+(c[1]-previous.anchor.y)*2./3.);let mut next=Knot::corner(a[0],a[1]);next.in_ctrl=photocraft_geom::Point::new(a[0]+(c[0]-a[0])*2./3.,a[1]+(c[1]-a[1])*2./3.);knots.push(next);},
+   PathEl::CurveTo(c,d,a)=>{knots.last_mut().ok_or("Restore a valid glyph contour.")?.out_ctrl=photocraft_geom::Point::new(c[0],c[1]);let mut next=Knot::corner(a[0],a[1]);next.in_ctrl=photocraft_geom::Point::new(d[0],d[1]);knots.push(next);},
+   PathEl::Close=>finish(&mut knots,path)
+  }}finish(&mut knots,path);}
+  Ok(())
+ }
  let raw=p["matrix"].as_array().filter(|a|a.len()==6).ok_or("Supply the character paint transform.")?;let values:Result<Vec<_>,_>=raw.iter().map(|v|v.as_f64().filter(|n|n.is_finite()&&n.abs()<=1e6).ok_or("Keep character paint transforms finite and bounded.")).collect();let transform=photocraft_geom::Affine{m:values?.try_into().map_err(|_|"Supply six character paint transform values.")?};
  let mut partitions:Vec<(LayerContent,Value)>=Vec::new();let mut partition_pixels=0u64;
  for (glyph,span) in layout.glyphs.iter().zip(&layout.glyph_ranges){
   let mut span=span.clone();if directions.get(&span.start)==Some(&true){while let Some(&(start,rtl))=heads.get(&span.start){if !rtl||start>=span.start{break;}span.start=start;}}else{while let Some(&(end,rtl))=tails.get(&span.end){if rtl||end<=span.end{break;}span.end=end;}}
   let first=ranges.partition_point(|r|r.end<=span.start);let last=ranges.partition_point(|r|r.start<span.end);if first>=last{continue;}if last-first!=1||ranges[first].start>span.start||ranges[first].end<span.end{
-   if !filled{return Err("This stroke boundary divides a shaped ligature. Keep the ligature in one stroke style or use the preview renderer while preserving the editable text.".into());}
    let mut clusters:Vec<_>=layout.clusters.iter().filter(|c|c.range.start<span.end&&c.range.end>span.start&&c.advance>0.).collect();clusters.sort_by(|a,b|a.x.total_cmp(&b.x));
    if clusters.is_empty(){return Err("Restore measured caret clusters before dividing a shaped glyph.".into());}
    let low=clusters.iter().map(|c|f64::from(c.x)).fold(f64::INFINITY,f64::min);let high=clusters.last().map_or(low,|c|f64::from(c.x)+f64::from(c.advance));
@@ -93,28 +102,24 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
     parts.push(json!({"range":group_for[i],"band":[if a<=low+1e-6{-1e9}else{a},if b>=high-1e-6{1e9}else{b}]}));
    }}
    if parts.len()>64{return Err("Keep one shaped glyph within sixty-four paint regions.".into());}
-   if warps.iter().any(|w|w.is_some_and(|w|matches!(w.place_glyph(0.),photocraft_text::warp::Placement::Bend))){return Err("Keep divided glyph fills on rigid text paths; non-rigid glyph deformation still needs integration.".into());}
+   if warps.iter().any(|w|w.is_some_and(|w|matches!(w.place_glyph(0.),photocraft_text::warp::Placement::Bend))){return Err("Keep divided glyph paints on rigid text paths; non-rigid glyph deformation still needs integration.".into());}
    let frames:Vec<_>=warps.iter().filter_map(|w|photocraft_text::render::glyph_text_frame(&layout,glyph,*w)).collect();if frames.is_empty(){continue;}if frames.len()!=1{return Err("Give each divided glyph one visible rigid text frame.".into());}
    let frame=transform.mul(&frames[0]);
    selected.glyphs=vec![*glyph];selected.glyph_ranges=vec![span.clone()];selected.decorations.clear();
-   let content={
+   let content=if filled{
     for style in &mut selected.styles{style.color=photocraft_color::Color::WHITE;}
     let bounds=photocraft_text::render::ink_rect_warped_many(&selected,&transform,&warps);partition_pixels=partition_pixels.saturating_add(u64::from(bounds.width())*u64::from(bounds.height()));
     if bounds.width()>4096||bounds.height()>4096||partition_pixels>16_000_000{return Err("Keep divided glyph masks within the existing native pixel budget.".into());}
     if bounds.is_empty(){continue;}let rendered=photocraft_text::render::rasterize_warped_many(&selected,&transform,active.doc.pixel_format(),t.antialias,&warps);if rendered.rect.is_empty(){return Err("Reduce this divided glyph to fit native raster memory.".into());}LayerContent::Raster(rendered.surface)
+   }else{
+    let outlines:Vec<_>=warps.iter().flat_map(|w|glyph_outlines(&selected,&photocraft_geom::Affine::IDENTITY,*w)).collect();let mut path=Path::new(Vec::new());append_outlines(outlines,&mut path,&mut budget)?;if path.subpaths.is_empty(){return Err("Choose an outline font before dividing a glyph stroke.".into());}photocraft_vector::flatten::validate_shape(&path,None).map_err(str::to_string)?;LayerContent::Shape(ShapeLayer{path,fill:None,..Default::default()})
    };
    partitions.push((content,json!({"parts":parts,"matrix":frame.m})));continue;
   }
   if filled{glyphs[first].push((*glyph,span));continue;}
   selected.glyphs.clear();selected.glyphs.push(*glyph);let path=&mut paths[group_for[first]];
   let outlines:Vec<_>=warps.iter().flat_map(|w|glyph_outlines(&selected,&photocraft_geom::Affine::IDENTITY,*w)).collect();if outlines.is_empty()&&warp.is_none()&&photocraft_text::render::ink_bounds(&selected).is_some(){return Err("This font glyph has no vector outline for a native character stroke. Keep its editable text and use the preview renderer or choose an outline font.".into());}
-  for glyph in outlines{let mut knots=Vec::new();for el in glyph.elements{budget+=1;if budget>200_000{return Err("Reduce styled glyph outlines below 200000 commands per line.".into());}match el{
-   PathEl::MoveTo(a)=>{finish(&mut knots,path);knots.push(Knot::corner(a[0],a[1]));},
-   PathEl::LineTo(a)=>knots.push(Knot::corner(a[0],a[1])),
-   PathEl::QuadTo(c,a)=>{let previous=knots.last_mut().ok_or("Restore a valid glyph contour.")?;previous.out_ctrl=photocraft_geom::Point::new(previous.anchor.x+(c[0]-previous.anchor.x)*2./3.,previous.anchor.y+(c[1]-previous.anchor.y)*2./3.);let mut next=Knot::corner(a[0],a[1]);next.in_ctrl=photocraft_geom::Point::new(a[0]+(c[0]-a[0])*2./3.,a[1]+(c[1]-a[1])*2./3.);knots.push(next);},
-   PathEl::CurveTo(c,d,a)=>{knots.last_mut().ok_or("Restore a valid glyph contour.")?.out_ctrl=photocraft_geom::Point::new(c[0],c[1]);let mut next=Knot::corner(a[0],a[1]);next.in_ctrl=photocraft_geom::Point::new(d[0],d[1]);knots.push(next);},
-   PathEl::Close=>finish(&mut knots,path)
-  }}finish(&mut knots,path);}
+  append_outlines(outlines,path,&mut budget)?;
  }
  if filled{
   if layout.lines.len()>1{return Err("Prepare character fill masks one positioned line at a time.".into());}
@@ -140,8 +145,11 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
   drop(text);let ids=engine.session.edit("Prepare native character fill masks",move|doc,_|{let layers=masks.into_iter().map(|mask|mask.map(|surface|{let layer=Layer::new("Character fill mask",LayerContent::Raster(surface));let id=layer.id;doc.layers.push(layer);id.0})).collect::<Vec<_>>();let partitions=partitions.into_iter().map(|(content,mut meta)|{let layer=Layer::new("Divided glyph paint source",content);meta["layer"]=json!(layer.id.0);doc.layers.push(layer);meta}).collect::<Vec<_>>();let reference=reference.map(|surface|{let layer=Layer::new("Shared glyph paint coverage",LayerContent::Raster(surface));let id=layer.id;doc.layers.push(layer);id.0});Ok(json!({"layers":layers,"partitions":partitions,"reference":reference}))}).map_err(|e|e.to_string())?;return Ok(ids);
  }
  drop(text);for path in &paths{photocraft_vector::flatten::validate_shape(path,None).map_err(str::to_string)?;}
- let ids=engine.session.edit("Prepare positioned styled glyph paths",move|doc,_|{Ok(paths.into_iter().map(|path|if path.subpaths.is_empty(){None}else{let layer=Layer::new("Styled glyph stroke",LayerContent::Shape(ShapeLayer{path,fill:None,..Default::default()}));let id=layer.id;doc.layers.push(layer);Some(id.0)}).collect::<Vec<_>>())}).map_err(|e|e.to_string())?;
- Ok(json!({"layers":ids}))
+ let result=engine.session.edit("Prepare positioned styled glyph paths",move|doc,_|{
+  let layers=paths.into_iter().map(|path|if path.subpaths.is_empty(){None}else{let layer=Layer::new("Styled glyph stroke",LayerContent::Shape(ShapeLayer{path,fill:None,..Default::default()}));let id=layer.id;doc.layers.push(layer);Some(id.0)}).collect::<Vec<_>>();
+  let partitions=partitions.into_iter().map(|(content,mut meta)|{let layer=Layer::new("Divided glyph stroke source",content);meta["layer"]=json!(layer.id.0);doc.layers.push(layer);meta}).collect::<Vec<_>>();
+  Ok(json!({"layers":layers,"partitions":partitions}))
+ }).map_err(|e|e.to_string())?;Ok(result)
 }
 
 /// Measure all flow segments with the same sampler that places native path text.
