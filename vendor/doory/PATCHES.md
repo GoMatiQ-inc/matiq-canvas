@@ -15,3 +15,7 @@ Preserve Canvas layout/constraint metadata alongside Photo/component metadata. T
 Production integration adds a `native` local-store mode so the existing repository crosses Canvas’s scoped bridge instead of IndexedDB. Persistence/quota helpers do not report browser storage for that mode. The exporter accepts a host file-delivery callback, and its existing download dialog awaits it so native cancellation or disk failure cannot report a successful export. File generation remains upstream code.
 
 Canvas native PDF integration adds an optional adapter PDF writer and PDF/X-4 standard to the existing export path. The Download print section describes the bundled local writer, selectable text, vector graphics and managed RGB/output-intent policy when that adapter is active; simulated prototype export keeps the browser description. The native writer and font identity mappings live outside this vendor directory.
+
+Canvas includes fonts used only by nested clipping text in the existing font-discovery path. The same retained local faces are loaded before measurement and included when collecting document font uses. General object traversal remains unchanged.
+
+Canvas applies the existing kind hydration/dehydration hooks to clipping objects as well as visible group children. Derived text curves, font/style metadata and local source identities therefore survive mask save/reopen through the same serializer.

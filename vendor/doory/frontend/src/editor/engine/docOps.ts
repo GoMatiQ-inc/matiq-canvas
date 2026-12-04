@@ -193,7 +193,7 @@ export function fontsInObjects(objects: readonly DocObject[]): FontUse[] {
     }
     for (const ch of text.slice(0, 20_000)) entry.charSet.add(ch)
   }
-  walkObjects(objects, (o) => {
+  const visit = (o: DocObject): void => {
     if (typeof o.type !== 'string' || !/text/i.test(o.type)) return
     const text = typeof o.text === 'string' ? o.text : ''
     add(o.fontFamily, o.fontWeight, o.fontStyle, text)
@@ -206,7 +206,16 @@ export function fontsInObjects(objects: readonly DocObject[]): FontUse[] {
         }
       }
     }
-  })
+  }
+  const walkFonts = (nodes: readonly DocObject[], depth = 0): void => {
+    if (depth > 32) return
+    for (const node of nodes) {
+      visit(node)
+      walkFonts(childrenOf(node), depth + 1)
+      if (node.clipPath && typeof node.clipPath === 'object') walkFonts([node.clipPath as DocObject], depth + 1)
+    }
+  }
+  walkFonts(objects)
   return [...seen.values()].map(({ charSet, ...use }) => ({ ...use, chars: [...charSet].join('') }))
 }
 

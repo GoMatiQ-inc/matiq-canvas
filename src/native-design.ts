@@ -8,7 +8,7 @@ import {outputResample} from './photo-resample.mjs';
 import {primaryFamily} from '@/editor/engine/text/fontStack';
 import {embeddedDataBlob} from './local-bytes.mjs';
 import {Color,util} from 'fabric';
-import {deserializeObjects} from '@/editor/engine/serialization';
+import {deserializeObjects,getExtraProps} from '@/editor/engine/serialization';
 import {pageSize} from '@/editor/engine/docOps';
 import {stillObjects} from '@/editor/engine/render';
 import {pageMultiplier} from '@/editor/engine/export/formats';
@@ -57,10 +57,25 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
   const id=family.family+':'+variant.weight+':'+variant.style,selected={font:id,fauxBold:weight>=600&&(variant.weight_range?.[1]??(variant.variable===undefined&&family.is_variable?1000:Number(variant.weight)))<600,fauxItalic:style==='italic'&&variant.style!=='italic'};if(fontRows.has(id))return selected;
   const bytes=await localBytes(variant.url,ctx.signal,true),entry={id,family:name,base64:await base64(bytes)};embedded+=entry.base64.length;fontRows.set(id,entry);return selected;
  };
+ const resolveClip=async(clip:any):Promise<any>=>{
+  const result={...clip};
+  if(clip.textObject){
+   const copy=await clip.textObject.clone([...getExtraProps(),'path','pathStartOffset','pathSide','pathAlign']);
+   try{
+    copy.set({fill:'#ffffff',stroke:null,strokeWidth:0,opacity:1,visible:true,backgroundColor:'',textBackgroundColor:'',shadow:null});copy.effects=undefined;copy.clipPath=undefined;copy.calcTransformMatrix=()=>clip.textMatrix;
+    copy.styles=Object.fromEntries(Object.entries(copy.styles||{}).map(([line,styles]:[string,any])=>[line,Object.fromEntries(Object.entries(styles).map(([at,style]:[string,any])=>[at,{...style,fill:'#ffffff',stroke:null,strokeWidth:0,textBackgroundColor:''}]))]));
+    const start=scene.objects.length,groups=scene.groups.length;await visit(copy);const nodes=scene.objects.splice(start);scene.groups.splice(groups);
+    if(nodes.length!==1||nodes[0].kind!=='text')throw Error('Prepare one retained text source for this clipping mask.');
+    scene.masks||=[];result.source=scene.masks.length;scene.masks.push(nodes[0]);delete result.textObject;delete result.textMatrix;
+   }finally{copy.dispose();}
+  }
+  if(clip.children){result.children=[];for(const child of clip.children)result.children.push(await resolveClip(child));}
+  if(clip.clip)result.clip=await resolveClip(clip.clip);return result;
+ };
  const visit=async(o:any)=>{
   ctx.signal.throwIfAborted();if(o.visible===false||o.opacity===0||o.scaleX===0||o.scaleY===0)return;
   const blend=Object.hasOwn(designBlendNative,o.globalCompositeOperation||'source-over')?designBlendNative[o.globalCompositeOperation||'source-over']:undefined;if(!blend)unsupported('blend mode '+o.globalCompositeOperation);
-  const start=scene.objects.length,decorations=designDecorations(o,scale,pathData);let backgroundGroup:any;
+  const start=scene.objects.length,decorations=designDecorations(o,scale,pathData,(textObject,textMatrix)=>({textObject,textMatrix}));for(let i=0;i<decorations.clips.length;i++)decorations.clips[i]=await resolveClip(decorations.clips[i]);let backgroundGroup:any;
   if(o.backgroundColor){
    const size=o._getNonTransformedDimensions();
    scene.objects.push({kind:'rect',width:size.x,height:size.y,matrix:o.calcTransformMatrix().map((v:number)=>v*scale),fill:color(o.backgroundColor),opacity:1,blend:'normal',styles:decorations.styles.filter(s=>s.kind==='dropShadow')});

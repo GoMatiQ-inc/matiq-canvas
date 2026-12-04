@@ -143,6 +143,8 @@ function dehydrateTree(json: DocObject, obj: FabricObject): DocObject {
     out.objects = jsonChildren.map((child, i) => (children[i] ? dehydrateTree(child, children[i]) : child))
   }
 
+  if (obj.clipPath && out.clipPath && typeof out.clipPath === 'object') out.clipPath = dehydrateTree(out.clipPath as DocObject, obj.clipPath)
+
   const kind = objectKinds.list().find((k) => k.id === kindId)
   kind?.dehydrate?.(out, obj)
   stripUndefined(out)
@@ -236,6 +238,7 @@ async function hydrateTree(obj: FabricObject, json: DocObject, ctx: LoadContext)
   if (field) d.field = field
   const kind = objectKinds.list().find((k) => k.id === kindOfLive(obj))
   await kind?.hydrate?.(obj, json, ctx)
+  if (obj.clipPath && json.clipPath && typeof json.clipPath === 'object') await hydrateTree(obj.clipPath, json.clipPath as DocObject, ctx)
   for (const key of ['fill', 'stroke'] as const) { const live = obj[key] as any, paint = json[key] as any; if (live?.type === 'pattern' && typeof paint?.source === 'string') live.canvasSource = paint.source }
   applyLock(obj)
   if (obj instanceof Group && Array.isArray(json.objects)) {
