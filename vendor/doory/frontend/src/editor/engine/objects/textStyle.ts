@@ -121,6 +121,8 @@ export interface TextPatch {
   underline?: boolean
   linethrough?: boolean
   fill?: FillSpec
+  stroke?: FillSpec
+  strokeWidth?: number
   textAlign?: 'left' | 'center' | 'right' | 'justify'
   lineHeight?: number
   charSpacing?: number
@@ -152,6 +154,9 @@ export function sanitizeTextPatch(patch: TextPatch): TextPatch {
   else out.lineHeight = lineHeight
   if (spacing === undefined) delete out.charSpacing
   else out.charSpacing = spacing
+  const strokeWidth = clampOrUndefined(patch.strokeWidth, 0, 2000)
+  if (strokeWidth === undefined) delete out.strokeWidth
+  else out.strokeWidth = strokeWidth
   if (!isFiniteNumber(patch.curveAmount)) delete out.curveAmount
   if (!['fill', 'stroke'].includes(patch.paintFirst as string)) delete out.paintFirst
   if (typeof patch.strokeUniform !== 'boolean') delete out.strokeUniform
@@ -172,7 +177,7 @@ export function sanitizeTextPatch(patch: TextPatch): TextPatch {
   return out
 }
 
-const CHAR_LEVEL = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'underline', 'linethrough', 'fill'] as const
+const CHAR_LEVEL = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'underline', 'linethrough', 'fill', 'stroke', 'strokeWidth'] as const
 type CharKey = (typeof CHAR_LEVEL)[number]
 
 /** A partial selection while editing. Selecting the whole text counts as styling the whole object. */
@@ -208,6 +213,8 @@ export function applyTextPatch(t: IText, patch: TextPatch): boolean {
   for (const key of CHAR_LEVEL) {
     if (key === 'fill') {
       if (patch.fill) charPatch.fill = buildFill(patch.fill)
+    } else if (key === 'stroke') {
+      if (patch.stroke) charPatch.stroke = patch.stroke.type === 'solid' && patch.stroke.color === 'transparent' ? null : buildFill(patch.stroke)
     } else if (patch[key] !== undefined) {
       charPatch[key] = patch[key]
     }

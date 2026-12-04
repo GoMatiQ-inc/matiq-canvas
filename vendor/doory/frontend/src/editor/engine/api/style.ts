@@ -195,6 +195,7 @@ export class StyleApi {
     const patch = sanitizeTextPatch(input)
     if (Object.keys(patch).length === 0) return
     if (patch.fill?.type === 'solid') this.engine.rememberColor(normalizeColor(patch.fill.color))
+    if (patch.stroke?.type === 'solid' && patch.stroke.color !== 'transparent') this.engine.rememberColor(normalizeColor(patch.stroke.color))
     if (patch.fontFamily) this.engine.rememberFont(patch.fontFamily)
     const objs = this.targets().filter((o): o is IText => o instanceof IText)
     if (objs.length === 0) return

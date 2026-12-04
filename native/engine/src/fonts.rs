@@ -44,3 +44,36 @@ pub fn design_info(engine:&photocraft_automation::Headless,p:&Value)->Result<Val
  let at=|n:usize|t.text[..n.min(t.text.len())].chars().count();
  Ok(json!({"lines":layout.lines.iter().map(|l|json!({"baseline":l.baseline,"x0":l.x0,"x1":l.x1})).collect::<Vec<_>>(),"clusters":layout.clusters.iter().map(|c|json!({"start":at(c.range.start),"end":at(c.range.end),"x":c.x,"advance":c.advance,"line":c.line,"rtl":c.rtl,"frame":warp.as_ref().and_then(|w|match w.place_glyph(f64::from(c.x+c.advance/2.)){photocraft_text::warp::Placement::Frame(m)=>Some(m),_=>None}),"visible":!warp.as_ref().is_some_and(|w|matches!(w.place_glyph(f64::from(c.x+c.advance/2.)),photocraft_text::warp::Placement::Hidden))})).collect::<Vec<_>>()}))
 }
+
+
+pub fn glyph_strokes(engine:&mut photocraft_automation::Headless,p:&Value)->Result<Value,String>{
+ use photocraft_doc::{Layer,LayerContent,LayerId,ShapeLayer,Path,PathOp,vector::{Knot,Subpath}};
+ use photocraft_text::render::{glyph_outlines,PathEl};
+ let active=engine.session.active().ok_or("Open the design before styled glyph strokes.")?;
+ let LayerContent::Text(t)=&active.doc.layer(LayerId(p["layer"].as_u64().ok_or("Choose a native text layer.")?)).ok_or("Restore the native text layer.")?.content else{return Err("Choose editable native text for glyph strokes.".into());};
+ let offsets:Vec<_>=t.text.char_indices().map(|(i,_)|i).chain(std::iter::once(t.text.len())).collect();
+ let input=p["ranges"].as_array().filter(|r|r.len()<=1000).ok_or("Keep styled glyph strokes within 1000 contiguous ranges per line.")?;
+ let mut ranges=Vec::new();let mut end=0;for range in input{let a=range["start"].as_u64().ok_or("Supply a character stroke start.")? as usize;let b=range["end"].as_u64().ok_or("Supply a character stroke end.")? as usize;if a<end||a>=b||b>=offsets.len(){return Err("Supply ordered nonoverlapping character stroke ranges.".into());}ranges.push(offsets[a]..offsets[b]);end=b;}
+ let mut text=photocraft_text::shared().lock().map_err(|_|"Reopen the native text engine.")?;let layout=text.layout(t,active.doc.resolution_dpi);let warp=photocraft_text::render::layout_deform(&layout,t);let mut selected=layout.clone();selected.glyphs.clear();selected.glyph_ranges.clear();selected.decorations.clear();
+ let mut represented=layout.glyph_ranges.clone();represented.sort_by_key(|r|(r.start,r.end));let mut covered:Vec<std::ops::Range<usize>>=Vec::new();for r in represented{if let Some(previous)=covered.last_mut().filter(|p|p.end>=r.start){previous.end=previous.end.max(r.end);}else{covered.push(r);}}
+ let directions:BTreeMap<usize,bool>=layout.clusters.iter().map(|c|(c.range.start,c.rtl)).collect();
+ let tails:BTreeMap<usize,(usize,bool)>=layout.clusters.iter().filter(|c|c.advance>0.&&t.text.get(c.range.clone()).is_some_and(|s|!s.chars().all(char::is_whitespace))&&{let i=covered.partition_point(|r|r.start<=c.range.start);i==0||covered[i-1].end<=c.range.start}).map(|c|(c.range.start,(c.range.end,c.rtl))).collect();let heads:BTreeMap<usize,(usize,bool)>=tails.iter().map(|(&start,&(end,rtl))|(end,(start,rtl))).collect();
+ let mut paths:Vec<Path>=ranges.iter().map(|_|Path::new(Vec::new())).collect();let mut budget=0usize;
+ fn finish(knots:&mut Vec<Knot>,path:&mut Path){if knots.len()>1&&knots.first().unwrap().anchor==knots.last().unwrap().anchor{let last=knots.pop().unwrap();knots[0].in_ctrl=last.in_ctrl;}if knots.len()>1{path.subpaths.push(Subpath{closed:true,knots:std::mem::take(knots),op:PathOp::Combine});}else{knots.clear();}}
+ for (glyph,span) in layout.glyphs.iter().zip(&layout.glyph_ranges){
+  let mut span=span.clone();if directions.get(&span.start)==Some(&true){while let Some(&(start,rtl))=heads.get(&span.start){if !rtl||start>=span.start{break;}span.start=start;}}else{while let Some(&(end,rtl))=tails.get(&span.end){if rtl||end<=span.end{break;}span.end=end;}}
+  let first=ranges.partition_point(|r|r.end<=span.start);let last=ranges.partition_point(|r|r.start<span.end);if first>=last{continue;}if last-first!=1||ranges[first].start>span.start||ranges[first].end<span.end{return Err("This stroke boundary divides a shaped ligature. Keep the ligature in one stroke style or use the preview renderer while preserving the editable text.".into());}
+  selected.glyphs.clear();selected.glyphs.push(*glyph);let path=&mut paths[first];
+  let outlines=glyph_outlines(&selected,&photocraft_geom::Affine::IDENTITY,warp.as_ref());if outlines.is_empty()&&warp.is_none()&&photocraft_text::render::ink_bounds(&selected).is_some(){return Err("This font glyph has no vector outline for a native character stroke. Keep its editable text and use the preview renderer or choose an outline font.".into());}
+  for glyph in outlines{let mut knots=Vec::new();for el in glyph.elements{budget+=1;if budget>200_000{return Err("Reduce styled glyph outlines below 200000 commands per line.".into());}match el{
+   PathEl::MoveTo(a)=>{finish(&mut knots,path);knots.push(Knot::corner(a[0],a[1]));},
+   PathEl::LineTo(a)=>knots.push(Knot::corner(a[0],a[1])),
+   PathEl::QuadTo(c,a)=>{let previous=knots.last_mut().ok_or("Restore a valid glyph contour.")?;previous.out_ctrl=photocraft_geom::Point::new(previous.anchor.x+(c[0]-previous.anchor.x)*2./3.,previous.anchor.y+(c[1]-previous.anchor.y)*2./3.);let mut next=Knot::corner(a[0],a[1]);next.in_ctrl=photocraft_geom::Point::new(a[0]+(c[0]-a[0])*2./3.,a[1]+(c[1]-a[1])*2./3.);knots.push(next);},
+   PathEl::CurveTo(c,d,a)=>{knots.last_mut().ok_or("Restore a valid glyph contour.")?.out_ctrl=photocraft_geom::Point::new(c[0],c[1]);let mut next=Knot::corner(a[0],a[1]);next.in_ctrl=photocraft_geom::Point::new(d[0],d[1]);knots.push(next);},
+   PathEl::Close=>finish(&mut knots,path)
+  }}finish(&mut knots,path);}
+ }
+ drop(text);for path in &paths{photocraft_vector::flatten::validate_shape(path,None).map_err(str::to_string)?;}
+ let ids=engine.session.edit("Prepare positioned styled glyph strokes",move|doc,_|{Ok(paths.into_iter().map(|path|if path.subpaths.is_empty(){None}else{let layer=Layer::new("Styled glyph stroke",LayerContent::Shape(ShapeLayer{path,fill:None,..Default::default()}));let id=layer.id;doc.layers.push(layer);Some(id.0)}).collect::<Vec<_>>())}).map_err(|e|e.to_string())?;
+ Ok(json!({"layers":ids}))
+}
