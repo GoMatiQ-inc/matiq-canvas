@@ -58,6 +58,13 @@ fn justify_decorations(text:&mut photocraft_text::TextEngine,t:&photocraft_doc::
  justified
 }
 
+fn overline_spans(p:&Value,text:&str)->Result<Vec<(std::ops::Range<usize>,f32,f32)>,String>{
+  let overlines=p.get("overlines").and_then(Value::as_array).filter(|a|a.len()<=10000);if p.get("overlines").is_some()&&overlines.is_none(){return Err("Keep native overlines within 10000 spans per line.".into());}
+ let offsets:Vec<_>=text.char_indices().map(|(i,_)|i).chain(std::iter::once(text.len())).collect();
+ let mut extra=Vec::new();for line in overlines.into_iter().flatten(){let a=line["start"].as_u64().ok_or("Supply an overline character start.")? as usize;let b=line["end"].as_u64().ok_or("Supply an overline character end.")? as usize;let y=line["y"].as_f64().filter(|v|v.is_finite()&&v.abs()<=100000.).ok_or("Supply a bounded overline baseline.")? as f32;let h=line["height"].as_f64().filter(|v|v.is_finite()&&*v>0.&&*v<=100000.).ok_or("Supply a bounded positive overline height.")? as f32;if a>=b||b>=offsets.len(){return Err("Keep overlines inside their positioned text line.".into());}extra.push((offsets[a]..offsets[b],y,h));}
+ Ok(extra)
+}
+
 pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:bool)->Result<Value,String>{
  use photocraft_doc::{Layer,LayerContent,LayerId,ShapeLayer,Path,PathOp,vector::{Knot,Subpath}};
  use photocraft_text::render::{glyph_outlines,PathEl};
@@ -152,8 +159,7 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
  }
  if filled{
   if layout.lines.len()>1{return Err("Prepare character fill masks one positioned line at a time.".into());}
-  let overlines=p.get("overlines").and_then(Value::as_array).filter(|a|a.len()<=10000);if p.get("overlines").is_some()&&overlines.is_none(){return Err("Keep native overlines within 10000 spans per line.".into());}
-  let mut extra=Vec::new();for line in overlines.into_iter().flatten(){let a=line["start"].as_u64().ok_or("Supply an overline character start.")? as usize;let b=line["end"].as_u64().ok_or("Supply an overline character end.")? as usize;let y=line["y"].as_f64().filter(|v|v.is_finite()&&v.abs()<=100000.).ok_or("Supply a bounded overline baseline.")? as f32;let h=line["height"].as_f64().filter(|v|v.is_finite()&&*v>0.&&*v<=100000.).ok_or("Supply a bounded positive overline height.")? as f32;if a>=b||b>=offsets.len(){return Err("Keep overlines inside their positioned text line.".into());}extra.push((offsets[a]..offsets[b],y,h));}
+  let extra=overline_spans(p,&t.text)?;
   let mut masks=Vec::new();let mut pixels=partition_pixels;for i in 0..ranges.len(){
    if group_for[i]!=i{masks.push(None);continue;}let members:Vec<_>=(0..ranges.len()).filter(|&j|group_for[j]==i).collect();
    selected.glyphs=members.iter().flat_map(|&j|glyphs[j].iter().map(|(g,_)|*g)).collect();selected.glyph_ranges=members.iter().flat_map(|&j|glyphs[j].iter().map(|(_,r)|r.clone())).collect();selected.decorations.clear();
@@ -222,7 +228,8 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
  let values=p["matrix"].as_array().filter(|v|v.len()==6).ok_or("Supply the complete SVG glyph transform.")?;
  let mut m=[0.;6];for(i,v)in values.iter().enumerate(){m[i]=v.as_f64().filter(|v|v.is_finite()&&v.abs()<=1_000_000.).ok_or("Keep the SVG glyph transform finite and bounded.")?;}
  if (m[0]*m[3]-m[1]*m[2]).abs()<1e-12{return Err("Keep an invertible SVG glyph transform.".into());}
- let mut text=photocraft_text::shared().lock().map_err(|_|"Reopen the native text engine.")?;let mut layout=text.layout(t,active.doc.resolution_dpi);justify_decorations(&mut text,t,active.doc.resolution_dpi,&mut layout);
+ let mut text=photocraft_text::shared().lock().map_err(|_|"Reopen the native text engine.")?;let mut layout=text.layout(t,active.doc.resolution_dpi);let justified=justify_decorations(&mut text,t,active.doc.resolution_dpi,&mut layout);
+
  if layout.decorations.len()>10000{return Err("Keep SVG text decorations within ten thousand spans.".into());}
  if !photocraft_text::render::supports_caret_masks(&layout){return Err("Choose outline-font glyphs before native SVG export; bitmap or color glyph fallback is unavailable.".into());}
  let warp=if let Some(value)=p.get("warpBounds"){
@@ -231,6 +238,17 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
   if b[0]>=b[2]||b[1]>=b[3]{return Err("Keep paragraph warp bounds positive.".into());}
   t.warp.as_ref().and_then(|w|photocraft_text::warp::Warp::new(w,b))
  }else{photocraft_text::render::layout_deform(&layout,t)};
+ // Keep the glyph warp frame independent of extra overline ink, as in glyph_paths.
+ let extra=overline_spans(p,&t.text)?;if !extra.is_empty(){
+  if layout.lines.len()>1{return Err("Prepare exported overlines one positioned line at a time.".into());}
+  let mut visual:Vec<_>=layout.clusters.iter().collect();visual.sort_by(|a,b|a.x.total_cmp(&b.x));let mut overlines=Vec::new();
+  for (span,y,h) in &extra{for (ci,c) in visual.iter().enumerate().filter(|(_,c)|c.range.start<span.end&&c.range.end>span.start){let end=if justified{visual.get(ci+1).map_or(c.x+c.advance,|n|n.x).max(c.x+c.advance)}else{c.x+c.advance};if layout.decorations.len()+overlines.len()>=10000{return Err("Keep SVG text decorations within ten thousand spans.".into());}overlines.push(photocraft_text::layout::DecorationRect{x0:c.x,y0:*y,x1:end,y1:y+h,style:0});}}
+  // Join touching spans before deformation so alpha masks have no per-character seams.
+  overlines.sort_by(|a,b|a.y0.total_cmp(&b.y0).then(a.y1.total_cmp(&b.y1)).then(a.x0.total_cmp(&b.x0)));
+  let mut merged:Vec<photocraft_text::layout::DecorationRect>=Vec::new();for d in overlines{if let Some(last)=merged.last_mut(){if last.y0==d.y0&&last.y1==d.y1&&d.x0<=last.x1{last.x1=last.x1.max(d.x1);continue;}}merged.push(d);}
+  layout.decorations.extend(merged);
+ }
+
  let mut paths=Vec::new();let mut count=0;
  for outline in photocraft_text::render::painted_outlines(&layout,&photocraft_geom::Affine{m},warp.as_ref()){
   let mut path=String::new();
@@ -241,5 +259,5 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
   }
   if !path.is_empty(){paths.push(path);}
  }
- Ok(json!({"paths":paths,"commands":count,"space":"document","paintContours":true}))
+ Ok(json!({"paths":paths,"commands":count,"space":"document","paintContours":true,"overlineContours":true}))
 }
