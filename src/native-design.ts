@@ -1,3 +1,4 @@
+import {nativePathD} from './photo-path-data.mjs';
 import {normalizeTextWarp,hasTextWarp} from './design-text-warp.mjs';
 import {selectDesignFontFamily,selectDesignFontVariant} from './design-font-variant.mjs';
 import {designBlendNative} from './design-blends.mjs';
@@ -33,7 +34,7 @@ function pathData(o:any){
  const subpaths:any[]=[],offset=o.pathOffset||{x:0,y:0},xy=(x:number,y:number)=>[x-offset.x,y-offset.y];let sub:any=null,last:number[]|null=null;
  for(const segment of util.makePathSimpler(o.path)){
   const [command,...v]=segment as any;
-  if(command==='M'){sub={closed:false,knots:[{anchor:xy(v[0],v[1])}]};subpaths.push(sub);last=sub.knots[0].anchor;}
+  if(command==='M'){sub={closed:false,op:subpaths.length?'join':'combine',knots:[{anchor:xy(v[0],v[1])}]};subpaths.push(sub);last=sub.knots[0].anchor;}
   else if(!sub)unsupported('a path without its starting point');
   else if(command==='L'){last=xy(v[0],v[1]);sub.knots.push({anchor:last});}
   else if(command==='C'){sub.knots.at(-1).out=xy(v[0],v[1]);last=xy(v[4],v[5]);sub.knots.push({anchor:last,in:xy(v[2],v[3])});}
@@ -160,6 +161,12 @@ function vectorGlyphPaint(paths:string[],fill:any,opacity:number,union=false){
   return '<defs>'+color.markup+maskMarkup+(union?'<clipPath id="'+clip+'" clipPathUnits="userSpaceOnUse">'+shapes+'</clipPath>':'')+'</defs><g opacity="'+opacity*(uniform?stops[0][4]:1)+'"'+(alpha?' mask="url(#'+mask+')"':'')+'>'+artwork+'</g>';
  }finally{dummy.dispose();}
 }
+const geometricClip=(clip:any):boolean=>!!clip&&clip.source===undefined&&!clip.children&&!clip.inverted&&Array.isArray(clip.subpaths)&&(!clip.clip||geometricClip(clip.clip));
+function vectorGeometricClips(markup:string,clips:any[]){
+ // designDecorations has already resolved clip coordinates into document space.
+ for(const clip of clips){const id='canvas-clip-'+crypto.randomUUID(),d=nativePathD(clip);markup='<defs><clipPath id="'+id+'" clipPathUnits="userSpaceOnUse"><path d="'+d+'" clip-rule="'+(clip.fillRule||'nonzero')+'"/></clipPath></defs><g clip-path="url(#'+id+')">'+markup+'</g>';if(clip.clip)markup=vectorGeometricClips(markup,[clip.clip]);}
+ return markup;
+}
 async function nativeVector(ctx:ExportContext,format:ExportFormat){
  if(format.extension==='pdf'&&!ctx.engine.adapter.exportPdf)throw Error('Restore the local print worker before exporting warped text to PDF.');
  await bridge.request('design-cancel');
@@ -171,14 +178,14 @@ async function nativeVector(ctx:ExportContext,format:ExportFormat){
   const refused=(reason:string)=>{throw Error('Warped text SVG/PDF needs '+reason+'. Choose PNG for this appearance while vector support is completed.');};
   if(scene.masks?.some((n:any)=>n.warp&&n.warp.warpStyle!=='none'&&(n.warp.bend||n.warp.hDistort||n.warp.vDistort)))refused('unwarped clipping sources');
   if(!nodes.length)refused('a visible text object rather than a warped clipping source');
-  for(const n of nodes){const i=scene.objects.indexOf(n);if(!n.textId||!(typeof n.fill==='string'||['linear','radial'].includes(n.fill?.kind))||n.stroke?.width&&!(typeof n.stroke.color==='string'||['linear','radial'].includes(n.stroke.color?.kind))||n.styles?.length||n.clips?.length||n.backgrounds?.length||n.underline||n.strikethrough||n.blend!=='normal'||n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined||r.stroke!==undefined||typeof n.fill==='string'&&r.color!==n.fill||r.underline||r.strikethrough)))refused('solid or gradient paints without character overrides, effects or masks');if(scene.groups.some((g:any)=>g.start<=i&&i<g.end&&(!g.hitId||g.clips?.length||g.styles?.length||g.blend&&g.blend!=='normal')))refused('ancestor groups without effects, masks or object backgrounds');}
+  for(const n of nodes){const i=scene.objects.indexOf(n);if(!n.textId||!(typeof n.fill==='string'||['linear','radial'].includes(n.fill?.kind))||n.stroke?.width&&!(typeof n.stroke.color==='string'||['linear','radial'].includes(n.stroke.color?.kind))||n.styles?.length||n.clips?.some((c:any)=>!geometricClip(c))||n.backgrounds?.length||n.underline||n.strikethrough||n.blend!=='normal'||n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined||r.stroke!==undefined||typeof n.fill==='string'&&r.color!==n.fill||r.underline||r.strikethrough)))refused('solid or gradient paints without character overrides, effects or unsupported masks');if(scene.groups.some((g:any)=>g.start<=i&&i<g.end&&(!g.hitId||g.clips?.length||g.styles?.length||g.blend&&g.blend!=='normal')))refused('ancestor groups without effects, masks or object backgrounds');}
   if(format.extension==='pdf')for(const n of nodes){const i=scene.objects.indexOf(n);if(n.opacity<1||[n.fill,...(n.stroke?.width?[n.stroke.color]:[])].some(paint=>typeof paint==='string'?new Color(paint).getSource()[3]<1:paint.stops.some((s:number[])=>s[4]<1))||scene.groups.some((g:any)=>g.start<=i&&i<g.end&&g.opacity<1))refused('opaque text and ancestor groups until print transparency blending is connected');}
   const id=crypto.randomUUID();ctx.signal.throwIfAborted();let cancellation=Promise.resolve(),cancelError:Error|undefined;const cancel=()=>{cancellation=bridge.request('design-cancel',{id}).catch((error:Error)=>{cancelError=error;});};ctx.signal.addEventListener('abort',cancel,{once:true});
   try{
    const result=await bridge.request('design-raster',{id,scene,outlineTargets:nodes.map((n:any)=>n.textId)});ctx.signal.throwIfAborted();
    if(!Array.isArray(result.outlines)||result.outlines.length!==nodes.length)throw Error('Update the native vector worker before exporting deformed text.');
    const nativeText=new Map<string,string>();
-   for(const n of nodes){const row=result.outlines.find((r:any)=>r.target===n.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native vector glyph paths before exporting.');const fill=vectorGlyphPaint(row.paths,n.fill,1);let stroke='';if(n.stroke?.width){if(!Array.isArray(row.strokePaths)||row.paths.length&&!row.strokePaths.length||row.strokePaths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native expanded stroke contours before vector export.');stroke=vectorGlyphPaint(row.strokePaths,n.stroke.color,1,true);}nativeText.set(n.textId,'<g opacity="'+n.opacity+'">'+(n.strokeFirst?stroke+fill:fill+stroke)+'</g>');}
+   for(const n of nodes){const row=result.outlines.find((r:any)=>r.target===n.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native vector glyph paths before exporting.');const fill=vectorGlyphPaint(row.paths,n.fill,1);let stroke='';if(n.stroke?.width){if(!Array.isArray(row.strokePaths)||row.paths.length&&!row.strokePaths.length||row.strokePaths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native expanded stroke contours before vector export.');stroke=vectorGlyphPaint(row.strokePaths,n.stroke.color,1,true);}nativeText.set(n.textId,vectorGeometricClips('<g opacity="'+n.opacity+'">'+(n.strokeFirst?stroke+fill:fill+stroke)+'</g>',n.clips||[]));}
    nativeTextPages.set(page.id,nativeText);ctx.onProgress((position+1)/ctx.pages.length*.4,'rendering');
   }catch(error){if(ctx.signal.aborted)throw new DOMException('Vector export canceled. Your design remains open.','AbortError');throw error;}finally{ctx.signal.removeEventListener('abort',cancel);await cancellation;try{await bridge.request('design-cancel',{id});cancelError=undefined;}catch(error){cancelError=error as Error;}if(cancelError)throw Error('Vector export cleanup needs recovery. Keep Canvas open and retry: '+cancelError.message);}
  }
