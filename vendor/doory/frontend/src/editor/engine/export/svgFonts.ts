@@ -24,7 +24,7 @@ export async function embedFontFaces(svg: string, objects: DocObject[], lookup: 
         const res = await fetch(v.url, { credentials: 'same-origin' })
         if (!res.ok) continue
         const data = await blobToDataUrl(await res.blob())
-        rules.push(`@font-face{font-family:"${entry.family}";font-weight:${v.weight};font-style:${v.style};src:url(${data});}`)
+        rules.push(`@font-face{font-family:"${entry.family}";font-weight:${v.weight_range?.join(' ') ?? v.weight};font-style:${v.style};src:url(${data});}`)
       } catch {
         /* an unreachable font file only costs fidelity, not the export */
       }

@@ -87,7 +87,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
    backgroundGroup={start,opacity:o.opacity??1,blend,...decorations};
   }
   if(o.getObjects){for(const child of o.getObjects())await visit(child,hitIds,ancestorClip||decorations.clips.length>0);if(scene.objects.length>start)scene.groups.push({start,end:scene.objects.length,opacity:o.opacity??1,blend,...decorations,...(typeof o.id==='string'?{hitId:o.id}:{})});return;}
-  const matrix=o.calcTransformMatrix().map((v:number)=>v*scale),node:any={matrix,opacity:o.opacity??1,blend,...decorations};
+  const matrix=o.calcTransformMatrix().map((v:number)=>v*scale),node:any={matrix,opacity:o.opacity??1,blend,...decorations,...(typeof o.id==='string'?{objectId:o.id}:{})};
   if(backgroundGroup)Object.assign(node,{opacity:1,blend:'normal',styles:[],clips:[]});
   let imageBorder:any,imageAppearance:any;
   node.strokeFirst=o.paintFirst==='stroke';if(o.stroke&&o.strokeWidth&&(!o.effects?.outline||'fontFamily' in o))node.stroke={width:o.strokeWidth,color:designPaint(o.stroke,o,scale,color),cap:o.strokeLineCap||'butt',join:o.strokeLineJoin||'miter',miterLimit:o.strokeMiterLimit||4};
@@ -164,8 +164,8 @@ function vectorGlyphPaint(paths:string[],fill:any,opacity:number,union=false){
 const geometricClip=(clip:any,masks:any[]=[]):boolean=>!!clip&&(clip.source!==undefined?!!masks[clip.source]:Array.isArray(clip.children)?clip.children.every((c:any)=>geometricClip(c,masks)):Array.isArray(clip.subpaths))&&(!clip.clip||geometricClip(clip.clip,masks));
 function vectorClipWrapper(clips:any[],frame:{x:number;y:number;width:number;height:number},sources:Map<number,string[]>=new Map()){
  const paths=(clip:any)=>clip.source===undefined?[nativePathD(clip)]:sources.get(clip.source)!;
- const inverted=(clip:any):boolean=>!!clip.inverted||!!clip.children?.some(inverted)||!!clip.clip&&inverted(clip.clip);
- if(clips.some(inverted)){
+ const needsMask=(clip:any):boolean=>!!clip.inverted||clip.source!==undefined||!!clip.children?.some(needsMask)||!!clip.clip&&needsMask(clip.clip);
+ if(clips.some(needsMask)){
   let defs='';const bounds=Object.entries(frame).map(([k,v])=>k+'="'+v+'"').join(' '),rectangle=(fill:string,mask?:string)=>'<rect '+bounds+' fill="'+fill+'"'+(mask?' mask="url(#'+mask+')"':'')+'/>';
   const make=(clip:any):string=>{
    const children=clip.children?.map(make),nested=clip.clip?make(clip.clip):undefined,id='canvas-mask-'+crypto.randomUUID();
@@ -204,9 +204,17 @@ async function nativeVector(ctx:ExportContext,format:ExportFormat){
    if(n.kind!=='text'||n.styles?.length||n.backgrounds?.length||n.underline||n.strikethrough||n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.underline||r.strikethrough)))return undefined;
    n.textId='canvas-export-mask-'+crypto.randomUUID();return {node:n,index};
   }),maskNodes=textMasks.filter(Boolean).map((m:any)=>m.node);
-  if(!nodes.length)refused('a visible text object rather than a warped clipping source');
+  const warpedMask=(clip:any):boolean=>clip.source!==undefined&&hasTextWarp([{canvasTextWarp:scene.masks[clip.source]?.warp||{warpStyle:'none'}}])||!!clip.children?.some(warpedMask)||!!clip.clip&&warpedMask(clip.clip);
+  const warpedGroups=scene.groups.filter((g:any)=>g.clips?.some(warpedMask));
+  for(const [i,n]of scene.objects.entries())if(n.kind==='text'&&!nodes.includes(n)&&(n.clips?.some(warpedMask)||warpedGroups.some((g:any)=>g.start<=i&&i<g.end)))nodes.push(n);
+  const clippedGroups=scene.groups.filter((g:any)=>g.clips?.length&&(g.clips.some(warpedMask)||nodes.some((n:any)=>{const i=scene.objects.indexOf(n);return g.start<=i&&i<g.end;})));
+  const clippedObjects=scene.objects.filter((n:any)=>!nodes.includes(n)&&n.clips?.some(warpedMask));
+  if(!nodes.length&&!maskNodes.some((n:any)=>n.warp&&hasTextWarp([{canvasTextWarp:n.warp}])))refused('a retained outline-font text object or clipping source');
+  for(const n of clippedObjects)if(!n.objectId||n.styles?.length||n.clips.some((c:any)=>!geometricClip(c,textMasks)))refused('identified objects without effects or unsupported masks');
+  for(const g of clippedGroups)if(!g.hitId||g.styles?.length||g.blend&&g.blend!=='normal'||g.clips.some((c:any)=>!geometricClip(c,textMasks)))refused('ancestor groups without effects or unsupported masks');
   for(const n of nodes){const i=scene.objects.indexOf(n);if(!n.textId||!(typeof n.fill==='string'||['linear','radial'].includes(n.fill?.kind))||n.stroke?.width&&!(typeof n.stroke.color==='string'||['linear','radial'].includes(n.stroke.color?.kind))||n.styles?.length||n.clips?.some((c:any)=>!geometricClip(c,textMasks))||n.backgrounds?.length||n.underline||n.strikethrough||n.blend!=='normal'||n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined||r.stroke!==undefined||typeof n.fill==='string'&&r.color!==n.fill||r.underline||r.strikethrough)))refused('solid or gradient paints without character overrides, effects or unsupported masks');if(scene.groups.some((g:any)=>g.start<=i&&i<g.end&&(!g.hitId||g.clips?.some((c:any)=>!geometricClip(c,textMasks))||g.styles?.length||g.blend&&g.blend!=='normal')))refused('ancestor groups without effects, masks or object backgrounds');}
-  if(format.extension==='pdf')for(const n of nodes){const i=scene.objects.indexOf(n);if(n.opacity<1||[n.fill,...(n.stroke?.width?[n.stroke.color]:[])].some(paint=>typeof paint==='string'?new Color(paint).getSource()[3]<1:paint.stops.some((s:number[])=>s[4]<1))||scene.groups.some((g:any)=>g.start<=i&&i<g.end&&g.opacity<1))refused('opaque text and ancestor groups until print transparency blending is connected');}
+  if(format.extension==='pdf')for(const n of [...nodes,...clippedObjects]){const i=scene.objects.indexOf(n);if(n.opacity<1||[n.fill,...(n.stroke?.width?[n.stroke.color]:[])].filter(Boolean).some(paint=>typeof paint==='string'?new Color(paint).getSource()[3]<1:paint.stops.some((s:number[])=>s[4]<1))||scene.groups.some((g:any)=>g.start<=i&&i<g.end&&g.opacity<1))refused('opaque text and ancestor groups until print transparency blending is connected');}
+  if(format.extension==='pdf'&&clippedGroups.some((g:any)=>g.opacity<1))refused('opaque ancestor groups until print transparency blending is connected');
   const id=crypto.randomUUID();ctx.signal.throwIfAborted();let cancellation=Promise.resolve(),cancelError:Error|undefined;const cancel=()=>{cancellation=bridge.request('design-cancel',{id}).catch((error:Error)=>{cancelError=error;});};ctx.signal.addEventListener('abort',cancel,{once:true});
   try{
    const result=await bridge.request('design-raster',{id,scene,outlineTargets:[...nodes,...maskNodes].map((n:any)=>n.textId)});ctx.signal.throwIfAborted();
@@ -214,7 +222,7 @@ async function nativeVector(ctx:ExportContext,format:ExportFormat){
    const sourcePaths=new Map<number,string[]>();for(const mask of textMasks)if(mask){const row=result.outlines.find((r:any)=>r.target===mask.node.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native text mask contours before vector export.');sourcePaths.set(mask.index,row.paths);}
    const nativeText=new Map<string,string>();
    for(const n of nodes){const row=result.outlines.find((r:any)=>r.target===n.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native vector glyph paths before exporting.');const fill=vectorGlyphPaint(row.paths,n.fill,1);let stroke='';if(n.stroke?.width){if(!Array.isArray(row.strokePaths)||row.paths.length&&!row.strokePaths.length||row.strokePaths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native expanded stroke contours before vector export.');stroke=vectorGlyphPaint(row.strokePaths,n.stroke.color,1,true);}const ownClip=vectorClipWrapper(n.clips||[],clipFrame,sourcePaths);nativeText.set(n.textId,ownClip.before+'<g opacity="'+n.opacity+'">'+(n.strokeFirst?stroke+fill:fill+stroke)+'</g>'+ownClip.after);}
-   const groupClips=new Map<string,{before:string;after:string}>();for(const g of scene.groups)if(g.hitId&&g.clips?.length&&nodes.some((n:any)=>{const i=scene.objects.indexOf(n);return g.start<=i&&i<g.end;}))groupClips.set(g.hitId,vectorClipWrapper(g.clips,clipFrame,sourcePaths));if(groupClips.size)nativeGroupClipPages.set(page.id,groupClips);
+   const groupClips=new Map<string,{before:string;after:string}>();for(const g of clippedGroups)groupClips.set(g.hitId,vectorClipWrapper(g.clips,clipFrame,sourcePaths));for(const n of clippedObjects)groupClips.set(n.objectId,vectorClipWrapper(n.clips,clipFrame,sourcePaths));if(groupClips.size)nativeGroupClipPages.set(page.id,groupClips);
    nativeTextPages.set(page.id,nativeText);ctx.onProgress((position+1)/ctx.pages.length*.4,'rendering');
   }catch(error){if(ctx.signal.aborted)throw new DOMException('Vector export canceled. Your design remains open.','AbortError');throw error;}finally{ctx.signal.removeEventListener('abort',cancel);await cancellation;try{await bridge.request('design-cancel',{id});cancelError=undefined;}catch(error){cancelError=error as Error;}if(cancelError)throw Error('Vector export cleanup needs recovery. Keep Canvas open and retry: '+cancelError.message);}
  }
