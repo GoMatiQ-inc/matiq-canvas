@@ -1228,3 +1228,24 @@ filter on Smart Object targets. No automation permissions or filesystem
 authority were widened. PSD Perspective Warp interoperability, imported sparse
 content fuzzing, large-document performance and cross-platform rendering remain
 to be qualified.
+
+
+### Perspective Warp PSD settings
+
+The existing scoped PSD prepare/restore helpers now retain Perspective Warp
+interpolation and original straightening/layout settings in a bounded 128 KiB
+Canvas descriptor field. Native PSD geometry still uses the upstream writer:
+straightening is baked into standard plane vertices. On import, validated
+Perspective filters normalize to the existing permitted Edit command so later
+edits can re-render without the prohibited Smart Objects automation alias.
+A matching geometry round trip restores the original layout/straightening;
+when another editor changes geometry, the actual file's planes win and stale
+straightening is dropped. Interpolation stays explicit. Unknown descriptor keys
+remain in the upstream template. Metadata excludes nested templates, so repeated
+exports replace one flat settings record instead of growing recursive copies.
+
+Malformed/unknown-version retained settings fail atomically. External PSDs
+without Canvas metadata use native geometry and default bicubic interpolation.
+Tests force a filter edit/re-render after import rather than trusting PSD
+appearance caches. Photoshop/other external-application rendering remains an
+independent qualification requirement; same-engine round trips do not prove it.

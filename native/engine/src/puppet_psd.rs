@@ -9,11 +9,11 @@ const TEMPLATE: &str = "__puppetPsd";
 const SETTINGS: &str = "canvasPuppetSettings";
 
 fn bad(message: impl Into<String>) -> EngineError { EngineError::Other(message.into()) }
-fn unhex(text: &str) -> Result<Vec<u8>, EngineError> {
-    if text.len()>8*1024*1024 || !text.len().is_multiple_of(2) {return Err(bad("Keep Puppet Warp PSD metadata within the native data budget."));}
+fn unhex(text: &str,label:&str) -> Result<Vec<u8>, EngineError> {
+    if text.len()>8*1024*1024 || !text.len().is_multiple_of(2) {return Err(bad(format!("Keep {label} PSD metadata within the native data budget.")));}
     text.as_bytes().chunks_exact(2).map(|pair| {
         let digit=|v:u8| match v {b'0'..=b'9'=>Some(v-b'0'),b'a'..=b'f'=>Some(v-b'a'+10),b'A'..=b'F'=>Some(v-b'A'+10),_=>None};
-        Ok(digit(pair[0]).ok_or_else(|| bad("Restore valid Puppet Warp PSD metadata."))?*16+digit(pair[1]).ok_or_else(|| bad("Restore valid Puppet Warp PSD metadata."))?)
+        Ok(digit(pair[0]).ok_or_else(|| bad(format!("Restore valid {label} PSD metadata.")))?*16+digit(pair[1]).ok_or_else(|| bad(format!("Restore valid {label} PSD metadata.")))?)
     }).collect()
 }
 fn clean(params: &Value) -> Result<Value, EngineError> {
@@ -26,6 +26,50 @@ fn clean(params: &Value) -> Result<Value, EngineError> {
     let mut value=serde_json::to_value(warp).map_err(|error| bad(error.to_string()))?;
     value["interpolation"]=json!(interpolation);Ok(value)
 }
+const PERSPECTIVE_TEMPLATE:&str="__perspectiveWarpPsd";
+const PERSPECTIVE_SETTINGS:&str="canvasPerspectiveSettings";
+fn perspective_clean(params:&Value)->Result<Value,EngineError>{
+    photocraft_engine::distort_cmds::perspective_params("edit.perspectiveWarp",params)?;
+    let interpolation=params["interpolation"].as_str().unwrap_or("bicubic");
+    if !["nearest","bilinear","bicubic"].contains(&interpolation){return Err(bad("Choose a supported Perspective Warp interpolation."));}
+    let mut value=json!({"planes":params["planes"],"interpolation":interpolation});
+    if let Some(mode)=params["straighten"].as_str(){value["straighten"]=json!(mode);}
+    Ok(value)
+}
+fn perspective_prepare(filter:&photocraft_doc::SmartFilter)->Result<Value,EngineError>{
+    let params=perspective_clean(&filter.params)?;
+    let bytes=serde_json::to_vec(&json!({"version":1,"params":params})).map_err(|e|bad(e.to_string()))?;
+    if bytes.len()>128*1024{return Err(bad("Keep retained Perspective Warp settings within 128 KiB."));}
+    let mut descriptor=photocraft_io::smart_map::item_for_filter(filter).map_err(bad)?;
+    descriptor.items.retain(|(key,_)|!key.is(PERSPECTIVE_SETTINGS));
+    descriptor=descriptor.with(PERSPECTIVE_SETTINGS,D::RawData(bytes));
+    let canonical=photocraft_io::smart_map::filter_from_item(&descriptor);
+    if canonical.command!="layer.smartObjects.perspectiveWarp"{return Err(bad("The PSD writer could not retain editable Perspective Warp geometry."));}
+    Ok(canonical.params)
+}
+fn perspective_restore(params:&Value)->Result<Value,EngineError>{
+    let mut restored=perspective_clean(params)?;
+    if let Some(text)=params[PERSPECTIVE_TEMPLATE].as_str(){
+        let descriptor=Descriptor::from_bytes(&unhex(text,"Perspective Warp")?).map_err(|e|bad(e.to_string()))?;
+        if !descriptor.class_id.is("filterFX")||!matches!(descriptor.get("Fltr"),Some(D::Descriptor(f)) if f.class_id.is("perspectiveWarpTransform")){return Err(bad("Restore a valid Perspective Warp descriptor before applying Canvas settings."));}
+        if let Some(value)=descriptor.get(PERSPECTIVE_SETTINGS){
+            let D::RawData(bytes)=value else{return Err(bad("Restore valid retained Perspective Warp settings."));};
+            if bytes.len()>128*1024{return Err(bad("Keep retained Perspective Warp settings within 128 KiB."));}
+            let metadata:Value=serde_json::from_slice(bytes).map_err(|e|bad(e.to_string()))?;
+            if metadata["version"]!=1{return Err(bad("Update Canvas before opening these Perspective Warp settings."));}
+            let original=perspective_clean(&metadata["params"])?;
+            let original_planes=photocraft_engine::distort_cmds::perspective_params("edit.perspectiveWarp",&original)?;
+            let actual_planes=photocraft_engine::distort_cmds::perspective_params("edit.perspectiveWarp",params)?;
+            if original_planes==actual_planes{restored=original;}else{
+                // External geometry wins over stale Canvas layout/straightening metadata.
+                restored["interpolation"]=original["interpolation"].clone();
+            }
+        }
+        restored[PERSPECTIVE_TEMPLATE]=json!(text);
+    }
+    Ok(restored)
+}
+
 fn doubles(values: impl IntoIterator<Item=f64>) -> D {D::List(values.into_iter().map(D::Double).collect())}
 
 fn item(doc: &Document, smart: &SmartObject, index: usize) -> Result<Value, EngineError> {
@@ -128,13 +172,14 @@ fn prepare_document(doc:&mut Document,depth:u32,remaining:&mut u64) -> Result<us
     for (_,_,layer) in snapshot.walk() {
         let LayerContent::Smart(smart)=&layer.content else {continue};
         for (index,filter) in smart.smart_filters.iter().enumerate() {
-            if filter.command=="edit.puppetWarp" {updates.push((layer.id,index,item(&snapshot,smart,index)?));}
+            if filter.command=="edit.puppetWarp" {updates.push((layer.id,index,"layer.smartObjects.puppetWarp",item(&snapshot,smart,index)?));}
+            if matches!(filter.command.as_str(),"edit.perspectiveWarp"|"layer.smartObjects.perspectiveWarp"){updates.push((layer.id,index,"layer.smartObjects.perspectiveWarp",perspective_prepare(filter)?));}
         }
     }
     let count=updates.len()+rewrite_sources(doc,depth,remaining,prepare_document)?;
-    for (id,index,params) in updates {
+    for (id,index,command,params) in updates {
         let LayerContent::Smart(smart)=&mut doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?.content else {return Err(bad("Restore the Smart Object before exporting its filters."))};
-        smart.smart_filters[index].command="layer.smartObjects.puppetWarp".into();smart.smart_filters[index].params=params;
+        smart.smart_filters[index].command=command.into();smart.smart_filters[index].params=params;
     }
     Ok(count)
 }
@@ -144,28 +189,29 @@ fn restore_document(doc:&mut Document,depth:u32,remaining:&mut u64) -> Result<us
     for (_,_,layer) in doc.walk() {
         let LayerContent::Smart(smart)=&layer.content else {continue};
         for (index,filter) in smart.smart_filters.iter().enumerate() {
+            if matches!(filter.command.as_str(),"edit.perspectiveWarp"|"layer.smartObjects.perspectiveWarp"){updates.push((layer.id,index,"edit.perspectiveWarp",perspective_restore(&filter.params)?));continue;}
             if filter.command!="layer.smartObjects.puppetWarp" {continue;}
             let Some(text)=filter.params[TEMPLATE].as_str() else {continue};
-            let descriptor=Descriptor::from_bytes(&unhex(text)?).map_err(|error| bad(error.to_string()))?;
+            let descriptor=Descriptor::from_bytes(&unhex(text,"Puppet Warp")?).map_err(|error| bad(error.to_string()))?;
             let Some(D::RawData(bytes))=descriptor.get(SETTINGS) else {continue};
             if !descriptor.class_id.is("filterFX") || !matches!(descriptor.get("Fltr"),Some(D::Descriptor(filter)) if filter.class_id.is("rigidTransform")) {return Err(bad("Restore a valid Puppet Warp descriptor before applying Canvas settings."));}
             if bytes.len()>128*1024 {return Err(bad("Keep retained Puppet Warp settings within 128 KiB."));}
             let metadata:Value=serde_json::from_slice(bytes).map_err(|error| bad(error.to_string()))?;
             if metadata["version"]!=1 {return Err(bad("Update Canvas before opening these Puppet Warp settings."));}
-            updates.push((layer.id,index,clean(&metadata["params"])?));
+            updates.push((layer.id,index,"edit.puppetWarp",clean(&metadata["params"])?));
         }
     }
     let count=updates.len()+rewrite_sources(doc,depth,remaining,restore_document)?;
-    for (id,index,params) in updates {
+    for (id,index,command,params) in updates {
         let LayerContent::Smart(smart)=&mut doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?.content else {return Err(bad("Restore the imported Smart Object."))};
-        smart.smart_filters[index].command="edit.puppetWarp".into();smart.smart_filters[index].params=params;
+        smart.smart_filters[index].command=command.into();smart.smart_filters[index].params=params;
     }
     Ok(count)
 }
 
 pub fn prepare(engine:&mut Headless) -> Result<Value,String> {
     let mut count=0;
-    engine.session.edit("Prepare editable Puppet Warp PSD filters",|doc,_| {
+    engine.session.edit("Prepare editable warp PSD filters",|doc,_| {
         count=prepare_document(doc,0,&mut (512*1024*1024))?;Ok(())
     }).map_err(|error| error.to_string())?;
     Ok(json!({"filters":count}))
@@ -173,7 +219,7 @@ pub fn prepare(engine:&mut Headless) -> Result<Value,String> {
 
 pub fn restore(engine:&mut Headless) -> Result<Value,String> {
     let mut count=0;
-    engine.session.edit("Restore Canvas Puppet Warp settings",|doc,_| {
+    engine.session.edit("Restore editable Canvas warp settings",|doc,_| {
         count=restore_document(doc,0,&mut (512*1024*1024))?;Ok(())
     }).map_err(|error| error.to_string())?;
     Ok(json!({"filters":count}))
@@ -197,7 +243,7 @@ mod tests {
     fn change_template(engine:&mut Headless,id:photocraft_doc::LayerId,edit:impl FnOnce(&mut Descriptor)) {
         engine.session.edit("Edit PSD test metadata",|doc,_| {
             let LayerContent::Smart(smart)=&mut doc.layer_mut(id).unwrap().content else {panic!("Retain the Smart Object")};
-            let mut descriptor=Descriptor::from_bytes(&unhex(smart.smart_filters[0].params[TEMPLATE].as_str().unwrap()).unwrap()).unwrap();edit(&mut descriptor);smart.smart_filters[0].params[TEMPLATE]=json!(encoded(&descriptor));Ok(())
+            let mut descriptor=Descriptor::from_bytes(&unhex(smart.smart_filters[0].params[TEMPLATE].as_str().unwrap(),"Puppet Warp").unwrap()).unwrap();edit(&mut descriptor);smart.smart_filters[0].params[TEMPLATE]=json!(encoded(&descriptor));Ok(())
         }).unwrap();
     }
 
@@ -228,4 +274,35 @@ mod tests {
         engine.session.edit("Linked test source",|doc,_| {let LayerContent::Smart(smart)=&mut doc.layer_mut(id).unwrap().content else {panic!("Retain the Smart Object")};smart.source=SmartSource::Linked{path:path.to_string_lossy().into_owned()};Ok(())}).unwrap();
         let prior=engine.session.active().unwrap().doc.clone();let result=prepare(&mut engine);let unchanged=Arc::ptr_eq(&prior,&engine.session.active().unwrap().doc);std::fs::remove_file(path).unwrap();assert!(result.is_err());assert!(unchanged);
     }
+    #[test]
+    fn perspective_metadata_is_flat_and_preserves_rendering_settings() {
+        let params=json!({"planes":[{"src":[[0.,0.],[32.,0.],[32.,24.],[0.,24.]],"dst":[[0.,0.],[30.,2.],[32.,24.],[0.,24.]]}],"interpolation":"nearest","straighten":"vertical"});
+        let mut filter=photocraft_doc::SmartFilter{command:"edit.perspectiveWarp".into(),params:params.clone(),blend:photocraft_color::BlendMode::Normal,opacity:1.,visible:true};
+        let mut sizes=Vec::new();
+        for _ in 0..3 {
+            let encoded=perspective_prepare(&filter).unwrap();
+            let descriptor=Descriptor::from_bytes(&unhex(encoded[PERSPECTIVE_TEMPLATE].as_str().unwrap(),"Perspective Warp").unwrap()).unwrap();
+            assert_eq!(descriptor.items.iter().filter(|(key,_)|key.is(PERSPECTIVE_SETTINGS)).count(),1);
+            let restored=perspective_restore(&encoded).unwrap();
+            assert_eq!(restored["planes"],params["planes"]);assert_eq!(restored["straighten"],"vertical");assert_eq!(restored["interpolation"],"nearest");
+            sizes.push(encoded[PERSPECTIVE_TEMPLATE].as_str().unwrap().len());filter.params=restored;
+        }
+        assert_eq!(sizes[0],sizes[1]);assert_eq!(sizes[1],sizes[2]);
+    }
+
+    #[test]
+    fn perspective_external_geometry_wins_and_invalid_metadata_is_atomic() {
+        let params=json!({"planes":[{"src":[[0.,0.],[32.,0.],[32.,24.],[0.,24.]],"dst":[[0.,0.],[30.,2.],[32.,24.],[0.,24.]]}],"interpolation":"bilinear","straighten":"vertical"});
+        let mut filter=photocraft_doc::SmartFilter{command:"edit.perspectiveWarp".into(),params,blend:photocraft_color::BlendMode::Normal,opacity:1.,visible:true};
+        let canonical=perspective_prepare(&filter).unwrap();let mut changed=canonical.clone();changed["planes"][0]["dst"][0][0]=json!(1.);
+        let restored=perspective_restore(&changed).unwrap();assert_eq!(restored["planes"],changed["planes"]);assert!(restored.get("straighten").is_none());assert_eq!(restored["interpolation"],"bilinear");
+        let mut descriptor=Descriptor::from_bytes(&unhex(canonical[PERSPECTIVE_TEMPLATE].as_str().unwrap(),"Perspective Warp").unwrap()).unwrap();
+        descriptor.items.retain(|(key,_)|!key.is(PERSPECTIVE_SETTINGS));
+        let foreign=photocraft_io::smart_map::filter_from_item(&descriptor);assert_eq!(perspective_restore(&foreign.params).unwrap()["interpolation"],"bicubic");
+        descriptor=descriptor.with(PERSPECTIVE_SETTINGS,D::RawData(br#"{"version":2,"params":{}}"#.to_vec()));
+        filter.params=canonical;filter.params[PERSPECTIVE_TEMPLATE]=json!(encoded(&descriptor));filter.command="layer.smartObjects.perspectiveWarp".into();
+        let (mut engine,id)=fixture();engine.session.edit("Set synthetic Perspective filter",|doc,_|{let LayerContent::Smart(smart)=&mut doc.layer_mut(id).unwrap().content else{panic!("Retain test smart layer")};smart.smart_filters=vec![filter.clone()];Ok(())}).unwrap();
+        let prior=engine.session.active().unwrap().doc.clone();assert!(restore(&mut engine).unwrap_err().contains("Update Canvas"));assert!(Arc::ptr_eq(&prior,&engine.session.active().unwrap().doc));
+    }
+
 }
