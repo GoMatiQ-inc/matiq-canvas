@@ -43,6 +43,7 @@ function validateScene(scene){
  for(const [nodeIndex,node] of [...masks,...scene.objects].entries()){
   if(!node||!kinds.includes(node.kind)||!Array.isArray(node.matrix)||node.matrix.length!==6||node.matrix.some(v=>!Number.isFinite(v)||Math.abs(v)>1e6)||Math.abs(node.matrix[0]*node.matrix[3]-node.matrix[1]*node.matrix[2])<1e-12)throw Error('Export finite native design geometry with an invertible transform.');
   if(node.textId!==undefined){if(node.kind!=='text'||typeof node.textId!=='string'||!node.textId.length||node.textId.length>200||nodeIndex>=masks.length&&textIds.has(node.textId))throw Error('Supply a unique bounded native text identity.');if(nodeIndex>=masks.length)textIds.add(node.textId);}
+  if(node.hitIds!==undefined&&(!Array.isArray(node.hitIds)||node.hitIds.length>65||node.hitIds.some(id=>typeof id!=='string'||!id.length||id.length>200)))throw Error('Supply bounded native design hit identities.');
   for(const fill of [node.fill,node.stroke?.color])validatePattern(fill);
   validateAppearance(node,Math.min(nodeIndex,masks.length));
   number(node.opacity,1,0,1,'object opacity');if(!blends.includes(node.blend||'normal'))throw Error('Choose a connected native design blend mode.');
@@ -55,7 +56,6 @@ function validateScene(scene){
    let count=0;for(const sub of node.path.subpaths){if(typeof sub.closed!=='boolean'||!Array.isArray(sub.knots)||sub.knots.length<2)throw Error('Restore native path knots and closure.');count+=sub.knots.length;for(const knot of sub.knots)for(const key of ['anchor','in','out'])if(key==='anchor'||knot[key]!==undefined){if(!Array.isArray(knot[key])||knot[key].length!==2||knot[key].some(v=>!Number.isFinite(v)||Math.abs(v)>100000))throw Error('Restore finite native Bézier anchors and handles.');}}if(count>10000)throw Error('Export at most ten thousand native path knots.');
   }else if(node.kind==='text'){
    if(node.warp!==undefined){textWarpParams(node.warp);if(node.curve)throw Error('Choose a preset warp or a text path for this native text object.');}
-   if(node.hitIds!==undefined&&(!Array.isArray(node.hitIds)||node.hitIds.length>65||node.hitIds.some(id=>typeof id!=='string'||!id.length||id.length>200)))throw Error('Supply bounded native text hit identities.');
    validateSynthesis(node);
    if(!fonts.has(node.font)||!Array.isArray(node.lines)||node.lines.length>1000||node.lines.some(l=>typeof l.text!=='string'||l.text.length>100000||![l.x,l.y].every(Number.isFinite)))throw Error('Supply exact local fonts and bounded positioned text lines.');
    if(node.warp&&node.lines.reduce((n,l)=>n+[...l.text].length,0)>200000)throw Error('Keep paragraph warp below 200000 shaped characters per object.');
@@ -159,9 +159,9 @@ class DesignRaster{
   }finally{entry.settled=true;this.active.delete(entry.id);}
  }
  async hitBounds(entry,scene){
-  const targets=scene.objects.flatMap((node,i)=>node.kind==='text'&&node.hitIds?.length?[[i,node.hitIds]]:[]);if(!targets.length)return [];
+  const targets=scene.objects.flatMap((node,i)=>node.hitIds?.length?[[i,node.hitIds]]:[]);if(!targets.length)return [];
   const grouped=new Map();for(const [i,ids]of targets)for(const id of ids){if(!grouped.has(id))grouped.set(id,new Set());for(const layer of entry.layers.get(i)||[])grouped.get(id).add(layer);}
-  if(grouped.size>2000)throw Error('Keep native text hit groups within two thousand identities.');
+  if(grouped.size>2000)throw Error('Keep native design hit groups within two thousand identities.');
   for(const [i,group]of (scene.groups||[]).entries())if(group.hitId&&grouped.has(group.hitId))grouped.set(group.hitId,new Set([entry.groups[i]]));
   const requests=[...grouped].filter(([,layers])=>layers.size),regions=await entry.engine.request('canvas.designHitRegions',{targets:requests.map(([,layers])=>({layers:[...layers]}))});
   if(!Array.isArray(regions)||regions.length!==requests.length||regions.some(row=>!Array.isArray(row.spans)))throw Error('Restore native hit coverage before selecting deformed text.');

@@ -604,3 +604,12 @@ test('Export collects hidden text mask outlines without adding editing targets',
  const exported=await service.render(randomUUID(),input,{outlineTargets:['export-mask']});assert.deepEqual(input,snapshot);assert.equal(exported.outlines.length,1);assert.equal(exported.outlines[0].target,'export-mask');assert(exported.outlines[0].paths.length>0);assert.deepEqual(decode(Buffer.from(exported.base64,'base64')).data,decode(Buffer.from(preview.base64,'base64')).data);
  const empty=structuredClone(input);empty.masks[0].lines[0].text='';const blank=await service.render(randomUUID(),empty,{outlineTargets:['export-mask']});assert.deepEqual(blank.outlines[0].paths,[]);assert(decode(Buffer.from(blank.base64,'base64')).data.every((v,i)=>i%4!==3||v===0),'An empty text mask must remain empty rather than reveal artwork.');
 }));
+
+
+test('Clipped shapes and images expose native pixel hit coverage and bounded identities',{timeout:15000},()=>fixture(async({service})=>{
+ for(const object of [{kind:'rect',width:32,height:24,fill:'#ffffff',matrix:[1,0,0,1,16,12]},image({source})]){
+ const input={...scene([{...object,hitIds:['clipped-object'],clips:[{subpaths:[{closed:true,knots:[[0,0],[8,0],[8,24],[0,24]].map(anchor=>({anchor}))}],fillRule:'nonzero'}]}]),background:null},id=randomUUID(),left=object.matrix[4];
+ for(const shift of [0,3]){input.objects[0].matrix[4]=left+shift;const result=await service.render(id,input,{retain:true}),coverage=result.hitBounds.find(row=>row.id==='clipped-object');assert(coverage?.spans.length);for(let y=0;y<24;y++)for(let x=0;x<32;x++)assert.equal(coverage.spans.some(([row,start,end])=>row===y&&x>=start&&x<end),point(result,x,y)[3]>0,'Hit coverage must follow actual clipped object pixels after a retained pose.');}
+ for(const hitIds of [Array(66).fill('x'),[''],['x'.repeat(201)],[1]])assert.throws(()=>validateScene({...input,objects:[{...input.objects[0],hitIds}]}),/hit identities/);
+ }
+}));
