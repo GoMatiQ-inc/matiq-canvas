@@ -2,16 +2,17 @@ const {number}=require('./paint.cjs'),{nativeColor}=require('./color.cjs');
 function nativeFilter(operation,{depth=32,colors=nativeColor}={}){
  const target=operation.target;if(target!==undefined&&(!target||!['base','pixel','vector','native'].includes(target.kind)||target.kind==='native'&&!Number.isSafeInteger(target.id)||['pixel','vector'].includes(target.kind)&&typeof target.id!=='string'))throw Error('Choose a retained drawable target layer or All layers for this smart filter.');
  const s=operation.settings||{},n=(key,fallback,min,max)=>number(s[key],fallback,min,max,key),choice=(key,fallback,values)=>{const value=s[key]??fallback;if(!values.includes(value))throw Error('Choose a supported '+operation.label+' '+key+'.');return value;};
+ const flag=(key,fallback=false)=>{if(s[key]!==undefined&&typeof s[key]!=='boolean')throw Error('Choose an explicit '+operation.label+' '+key+' setting.');return s[key]??fallback;};
  let id,params={};
  switch(operation.label){
   case 'Gaussian blur':id='blur.gaussianBlur';params={radius:n('radius',4,.1,1000)};break;
   case 'Motion blur':id='blur.motionBlur';params={angle:n('angle',0,-180,180),distance:n('distance',20,1,2000)};break;
   case 'Radial blur':id='blur.radialBlur';params={amount:n('amount',50,1,100),method:choice('method','spin',['spin','zoom']),quality:choice('quality','best',['draft','good','best'])};break;
   case 'Surface blur':id='blur.surfaceBlur';params={radius:n('radius',4,1,100),threshold:n('threshold',15,2,255)};break;
-  case 'Lens blur':id='blur.lensBlur';params={radius:n('radius',4,0,100),shape:choice('iris','hexagon',['triangle','square','pentagon','hexagon','octagon']),brightness:n('brightness',0,0,100)};break;
+  case 'Lens blur':id='blur.lensBlur';params={radius:n('radius',4,0,100),shape:choice('iris','hexagon',['triangle','square','pentagon','hexagon','heptagon','octagon']),bladeCurvature:n('curvature',0,0,100),rotation:n('rotation',0,0,360),brightness:n('brightness',0,0,100),threshold:n('threshold',255,0,255),noise:n('noise',0,0,100),distribution:choice('distribution','uniform',['uniform','gaussian']),monochromatic:flag('monochromatic'),depthMap:choice('depth','none',['none','transparency']),focalDistance:n('focal',0,0,255),invert:flag('invert'),seed:0};break;
   case 'Average':id='blur.average';break;
   case 'Unsharp mask':id='sharpen.unsharpMask';params={amount:n('amount',50,1,500),radius:n('radius',4,.1,1000),threshold:n('threshold',0,0,255)};break;
-  case 'Smart sharpen':if(s.remove&&s.remove!=='lens blur')throw Error('The pinned native Smart sharpen does not expose a blur-removal model. Choose its default lens blur setting.');id='sharpen.smartSharpen';params={amount:n('amount',50,1,500),radius:n('radius',4,.1,64)};break;
+  case 'Smart sharpen':if(s.remove&&s.remove!=='lens blur')throw Error('The pinned native Smart sharpen does not expose a blur-removal model. Choose its default lens blur setting.');id='sharpen.smartSharpen';params={amount:n('amount',50,1,500),radius:n('radius',4,.1,64),reduceNoise:n('reduceNoise',10,0,100)};break;
   case 'High pass':id='other.highPass';params={radius:n('radius',4,.1,1000)};break;
   case 'Add noise':id='noise.addNoise';params={amount:n('amount',50,.1,400),distribution:choice('distribution','gaussian',['uniform','gaussian']),monochromatic:!!s.monochromatic,seed:0};break;
   case 'Reduce noise':id='noise.reduceNoise';params={strength:n('strength',5,0,10),preserveDetails:n('details',50,0,100),reduceColorNoise:n('colorNoise',25,0,100)};break;

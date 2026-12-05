@@ -900,3 +900,25 @@ independent layers and invalid-input preservation of another open document.
 The shared renderer/desktop journey exercises editing, undo/redo, reopening,
 Apply to design and actual PNG export. Final platform/release qualification is
 still pending.
+
+
+## Advanced Lens blur and Smart sharpen controls
+
+Lens blur retains six iris shapes, blade curvature, iris rotation, highlight
+brightness/threshold, uniform or Gaussian noise, monochromatic noise and optional
+transparency depth with focal distance/inversion. Its deterministic seed, editable
+settings, targets, selection masks and opacity use the existing native smart-filter
+path. Radius is bounded to the native command's 0–100 range. Named-channel and
+layer-mask depth sources are not connected.
+
+Smart sharpen now retains noise reduction (0–100, default 10) alongside amount
+and radius. Gaussian/motion blur-removal models remain unsupported and fail
+explicitly; the pinned command does not expose those models. No new engine, model
+or dependency is required.
+
+Native checks verify changed pixels for iris/highlight/noise/depth controls,
+pixel-identical neutral blur, exact saved replay, deterministic noise, actual
+sharpen noise reduction and rejection of invalid settings. The shared journey
+checks editing, undo/redo, reopening, native Apply and PNG export for both desktop
+shells' future qualification. Renderer preflight is development evidence; it
+does not qualify an Electron shell or establish Adobe pixel equivalence.

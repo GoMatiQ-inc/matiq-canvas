@@ -440,3 +440,31 @@ test('Lens correction respects target, selection mask and opacity without touchi
  const active=await engine.request('doc.new',{width:4,height:4,mode:'rgb',depth:32}),before=await engine.request('session.list');
  await assert.rejects(renderer.render({id:'lens-invalid-active',graph:{source,operations:[{label:'Lens correction',settings:{distortion:101}}]}}),/Use distortion/);assert.deepEqual(await engine.request('session.list'),before);await engine.request('doc.close',{index:active.document});
 }));
+
+
+test('Lens blur retains iris, highlight, noise and transparency-depth settings in native replay',{timeout:30000},()=>fixture(async({renderer,store,engine,source})=>{
+ const settings={radius:8,iris:'heptagon',curvature:35,rotation:45,brightness:30,threshold:120,noise:5,distribution:'gaussian',monochromatic:true,depth:'transparency',focal:180,invert:true},graph={source,strokes:[stroke('pencil')],operations:[{label:'Lens blur',settings}]},snapshot=structuredClone(graph),result=await renderer.render({id:'lens-blur-settings',graph}),record=await store.read('graphs',result.nativeProject.id);assert.deepEqual(graph,snapshot);
+ await engine.request('doc.open',{path:record.checkpoint});const filter=(await engine.request('doc.inspect')).layers.find(l=>l.kind==='Smart Object').smartFilters[0];assert.equal(filter.command,'filter.blur.lensBlur');
+ for(const [key,value]of Object.entries({radius:8,shape:'heptagon',bladeCurvature:35,rotation:45,brightness:30,threshold:120,noise:5,distribution:'gaussian',monochromatic:true,depthMap:'transparency',focalDistance:180,invert:true,seed:0}))assert.equal(filter.params[key],value,'Retain '+key+' as native parameters.');
+ assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,result.base64);await engine.request('doc.close');
+ const repeated=await renderer.render({id:'lens-blur-repeat',graph});assert.equal(repeated.base64,result.base64,'Keep the chosen noise seed deterministic.');
+ const neutral=await renderer.render({id:'lens-blur-neutral',graph:{source,strokes:[stroke('pencil')],operations:[{label:'Lens blur',settings:{radius:0}}]}}),plain=await renderer.render({id:'lens-blur-plain',graph:{source,strokes:[stroke('pencil')]}});assert.deepEqual(decode(Buffer.from(neutral.base64,'base64')).data,decode(Buffer.from(plain.base64,'base64')).data);
+}));
+
+
+test('Lens blur iris, highlight, noise and transparency depth controls change actual pixels',{timeout:30000},()=>fixture(async({renderer,source})=>{
+ const base={source,strokes:[stroke('pencil',{color:'#ffffff',size:8})]},render=async(id,settings,graph=base)=>decode(Buffer.from((await renderer.render({id,graph:{...graph,operations:[{label:'Lens blur',settings}]}})).base64,'base64')).data,plain=await render('optics-plain',{radius:8,iris:'triangle'});
+ for(const [id,settings]of [['rotation',{radius:8,iris:'triangle',rotation:45}],['curvature',{radius:8,iris:'triangle',curvature:100}],['highlights',{radius:8,iris:'triangle',brightness:60,threshold:80}],['noise',{radius:8,iris:'triangle',noise:8,distribution:'gaussian',monochromatic:true}]])assert.notDeepEqual(await render('optics-'+id,settings),plain,'Connect '+id+' to native pixels.');
+ const pixels=new Uint8Array(64*48*4);for(let y=0;y<48;y++)for(let x=0;x<64;x++)pixels.set([(x%8<4)?255:0,(y%8<4)?255:0,80,Math.round(255*x/63)],(y*64+x)*4);const graph={source:'data:image/png;base64,'+Buffer.from(encode({width:64,height:48,data:pixels,channels:4})).toString('base64')},depth={radius:8,depth:'transparency',focal:40};
+ assert.notDeepEqual(await render('optics-depth',depth,graph),await render('optics-depth-invert',{...depth,invert:true},graph),'Read actual source transparency as the depth signal.');
+ const {nativeFilter}=require('../../src/native/smart.cjs');for(const settings of [{curvature:101},{rotation:-1},{threshold:256},{noise:101},{depth:'channel'},{depth:'layerMask'},{invert:'false'},{monochromatic:0}])assert.throws(()=>nativeFilter({label:'Lens blur',settings}),/Choose|Use/);
+}));
+
+test('Smart sharpen noise reduction changes pixels and preserves the legacy default',{timeout:30000},()=>fixture(async({renderer,store,engine,source})=>{
+ const render=async(id,settings)=>renderer.render({id,graph:{source,operations:[{label:'Add noise',settings:{amount:35,distribution:'uniform',monochromatic:true}},{label:'Smart sharpen',settings:{amount:150,radius:2,...settings}}]}}),low=await render('sharpen-noise-low',{reduceNoise:0}),high=await render('sharpen-noise-high',{reduceNoise:100});
+ const a=decode(Buffer.from(low.base64,'base64')),b=decode(Buffer.from(high.base64,'base64'));assert.notDeepEqual(a.data,b.data,'Apply the native reduction setting instead of ignoring it.');
+ const energy=png=>{let sum=0;for(let y=0;y<png.height;y++)for(let x=1;x<png.width;x++)for(let c=0;c<3;c++)sum+=Math.abs(png.data[(y*png.width+x)*4+c]-png.data[(y*png.width+x-1)*4+c]);return sum;};assert(energy(b)<=energy(a),'Higher reduction must not increase flat-field noise energy.');
+ const record=await store.read('graphs',high.nativeProject.id);await engine.request('doc.open',{path:record.checkpoint});const filter=(await engine.request('doc.inspect')).layers.find(l=>l.kind==='Smart Object').smartFilters.at(-1);assert.equal(filter.params.reduceNoise,100);assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,high.base64);await engine.request('doc.close');
+ assert.equal((await render('sharpen-legacy',{})).base64,(await render('sharpen-explicit-default',{reduceNoise:10})).base64);
+ const {nativeFilter}=require('../../src/native/smart.cjs');for(const reduceNoise of [-1,101,NaN])assert.throws(()=>nativeFilter({label:'Smart sharpen',settings:{reduceNoise}}),/Use reduceNoise/);
+}));
