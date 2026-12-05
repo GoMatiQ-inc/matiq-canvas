@@ -1,3 +1,4 @@
+const {warpPdfJourney}=require('./warp-pdf.cjs');
 const {warpVectorJourney}=require('./warp-vector.cjs');
 const {textHitCoverageJourney}=require('./text-hit-coverage.cjs');
 const {warpRasterJourney}=require('./warp-raster.cjs');
@@ -7,8 +8,10 @@ const {warpEditingJourney,enterNativeTextAtPixel,assertNativeEditingPixels}=requ
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{decode}=require('fast-png'),{readyNativeDesign:ready}=require('./backgrounds.cjs');
 async function textEntryJourney(page,{folder,navigation=page}){
  await page.evaluate(async()=>{await window.canvasDesktop.photo.save();await window.canvasDesign.create('Text entry proof',260,140);});await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Text entry proof'&&window.canvasDesign.engine()?.activeView());await navigation.getByRole('button',{name:'Editor',exact:true}).click();
+ if(process.env.CANVAS_UI_PDF_ONLY==='1'){await warpPdfJourney(page,{folder});return;}
  if(process.env.CANVAS_UI_VECTOR_ONLY==='1'){await warpVectorJourney(page,{folder});return;}
  await warpVectorJourney(page,{folder});
+ await warpPdfJourney(page,{folder});
  await warpRasterJourney(page,{folder});
  await textHitCoverageJourney(page);
  if(process.env.CANVAS_UI_RASTER_ONLY==='1')return;

@@ -15,7 +15,7 @@ import {
 } from './registry'
 import { type RasterFormat, browserEncodes, hasAlpha, serverConverts } from './raster'
 import { MAX_SCALE, MIN_SCALE, sizeScale } from './size'
-import { embedFontFaces } from './svgFonts'
+import { embedFontFaces, svgFontObjects } from './svgFonts'
 import { t } from '../../strings'
 
 const PDF_DPI = 300
@@ -66,8 +66,9 @@ async function svgFiles(ctx: ExportContext): Promise<ExportFile[]> {
     throwIfAborted(ctx.signal)
     const { page, index } = ctx.pages[i]
     const size = pageSize(ctx.document, page)
-    const svg = await renderPageToSvg(page, size, ctx.engine.loadContext)
-    const withFonts = await embedFontFaces(svg, page.objects, (family) => ctx.engine.fonts.lookup(family))
+    const nativeText = ctx.nativeTextPages?.get(page.id)
+    const svg = await renderPageToSvg(page, size, ctx.engine.loadContext, { nativeText })
+    const withFonts = await embedFontFaces(svg, svgFontObjects(page.objects, nativeText), (family) => ctx.engine.fonts.lookup(family))
     files.push({ blob: new Blob([withFonts], { type: 'image/svg+xml' }), filename: exportFilename(ctx, pageFilename(ctx.title, 'svg', index + 1, total, ctx.document.pages.length), 'svg', size, index) })
     ctx.onProgress((i + 1) / total)
   }
@@ -155,13 +156,13 @@ export async function serverPdfFile(ctx: ExportContext, standard: 'pdf'|'pdfx4'=
     throwIfAborted(ctx.signal)
     const { page } = ctx.pages[i]
     // The SVG shows the bleed around the page (its viewBox starts at -bleed), so the server places it 1:1.
-    svgPages.push(await renderPageToSvg(page, pageSize(ctx.document, page), ctx.engine.loadContext, { bleed: bleedPx, links: true, bare: true }))
+    svgPages.push(await renderPageToSvg(page, pageSize(ctx.document, page), ctx.engine.loadContext, { bleed: bleedPx, links: true, bare: true, nativeText: ctx.nativeTextPages?.get(page.id) }))
     ctx.onProgress(((i + 1) / total) * 0.5, 'rendering')
   }
   // The first page's size is for servers that predate `sizes`; every page is also listed with its own.
   const sizes = ctx.pages.map(({ page }) => pageSize(ctx.document, page))
   const size = sizes[0]
-  const fonts = await ctx.engine.fonts.filesFor(ctx.pages.flatMap((p) => fontsInObjects(p.page.objects)))
+  const fonts = await ctx.engine.fonts.filesFor(ctx.pages.flatMap((p) => fontsInObjects(svgFontObjects(p.page.objects, ctx.nativeTextPages?.get(p.page.id)))))
   throwIfAborted(ctx.signal)
   ctx.onProgress(0.5, 'printing')
   const blob = await exportPdf({

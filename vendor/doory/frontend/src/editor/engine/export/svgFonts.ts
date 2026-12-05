@@ -34,3 +34,10 @@ export async function embedFontFaces(svg: string, objects: DocObject[], lookup: 
   const style = `<style type="text/css"><![CDATA[${rules.join('')}]]></style>`
   return svg.includes('<defs>') ? svg.replace('<defs>', `<defs>${style}`) : svg.replace(/(<svg[^>]*>)/, `$1<defs>${style}</defs>`)
 }
+
+
+/** Outlined text no longer needs a font embedded in SVG or PDF. */
+export function svgFontObjects(objects: DocObject[], nativeText?: ReadonlyMap<string, string>): DocObject[] {
+  if (!nativeText?.size) return objects
+  return objects.filter((o) => typeof o.id !== 'string' || !nativeText.has(o.id)).map((o) => Array.isArray(o.objects) ? { ...o, objects: svgFontObjects(o.objects, nativeText) } : o)
+}

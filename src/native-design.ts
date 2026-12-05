@@ -11,8 +11,7 @@ import {embeddedDataBlob} from './local-bytes.mjs';
 import {Color,util} from 'fabric';
 import {deserializeObjects,getExtraProps} from '@/editor/engine/serialization';
 import {pageSize} from '@/editor/engine/docOps';
-import {renderPageToSvg,stillObjects} from '@/editor/engine/render';
-import {embedFontFaces} from '@/editor/engine/export/svgFonts';
+import {stillObjects} from '@/editor/engine/render';
 import {pageMultiplier} from '@/editor/engine/export/formats';
 import {exportFormats,exportFilename,pageFilename,type ExportContext,type ExportFormat} from '@/editor/engine/export/registry';
 import {bridge,userFonts,resolveSrc} from './local-adapter';
@@ -146,27 +145,29 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
 export async function prepareViewportScene(engine:any,document:any,page:any,signal:AbortSignal){
  return prepare({engine,document,signal,options:{transparent:false,pngColors:'full',optimize:false}} as ExportContext,page,pageSize(document,page),1);
 }
-async function nativeSvg(ctx:ExportContext,format:ExportFormat){
+async function nativeVector(ctx:ExportContext,format:ExportFormat){
+ if(format.extension==='pdf'&&!ctx.engine.adapter.exportPdf)throw Error('Restore the local print worker before exporting warped text to PDF.');
  await bridge.request('design-cancel');
- const files=[];
- for(const {page,index}of ctx.pages){
-  if(!hasTextWarp(page.objects)){const completed=files.length;const fallback=await format.run({...ctx,pages:[{page,index}],onProgress:(fraction,stage)=>ctx.onProgress((completed+fraction)/ctx.pages.length,stage)});const size=pageSize(ctx.document,page);for(const file of fallback)files.push({...file,filename:exportFilename(ctx,pageFilename(ctx.title,'svg',index+1,ctx.pages.length,ctx.document.pages.length),'svg',size,index)});continue;}
+ const nativeTextPages=new Map<string,ReadonlyMap<string,string>>();
+ for(const [position,{page}]of ctx.pages.entries()){
+  if(!hasTextWarp(page.objects))continue;
   const size=pageSize(ctx.document,page),scene=await prepare({...ctx,options:{...ctx.options,pngColors:'full',optimize:false}} as ExportContext,page,size,1);
   const nodes=scene.objects.filter((n:any)=>n.kind==='text'&&n.warp&&n.warp.warpStyle!=='none'&&(n.warp.bend||n.warp.hDistort||n.warp.vDistort));
-  const refused=(reason:string)=>{throw Error('Warped text SVG needs '+reason+'. Choose PNG for this appearance while vector support is completed.');};
+  const refused=(reason:string)=>{throw Error('Warped text SVG/PDF needs '+reason+'. Choose PNG for this appearance while vector support is completed.');};
   if(scene.masks?.some((n:any)=>n.warp&&n.warp.warpStyle!=='none'&&(n.warp.bend||n.warp.hDistort||n.warp.vDistort)))refused('unwarped clipping sources');
   if(!nodes.length)refused('a visible text object rather than a warped clipping source');
   for(const n of nodes){const i=scene.objects.indexOf(n);if(!n.textId||typeof n.fill!=='string'||n.stroke?.width||n.styles?.length||n.clips?.length||n.backgrounds?.length||n.underline||n.strikethrough||n.blend!=='normal'||n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined||r.color!==n.fill||r.underline||r.strikethrough)))refused('solid fill without character paints, strokes, effects or masks');if(scene.groups.some((g:any)=>g.start<=i&&i<g.end&&(!g.hitId||g.clips?.length||g.styles?.length||g.blend&&g.blend!=='normal')))refused('ancestor groups without effects, masks or object backgrounds');}
+  if(format.extension==='pdf')for(const n of nodes){const i=scene.objects.indexOf(n);if(n.opacity<1||new Color(n.fill).getSource()[3]<1||scene.groups.some((g:any)=>g.start<=i&&i<g.end&&g.opacity<1))refused('opaque text and ancestor groups until print transparency blending is connected');}
   const id=crypto.randomUUID();ctx.signal.throwIfAborted();let cancellation=Promise.resolve(),cancelError:Error|undefined;const cancel=()=>{cancellation=bridge.request('design-cancel',{id}).catch((error:Error)=>{cancelError=error;});};ctx.signal.addEventListener('abort',cancel,{once:true});
   try{
    const result=await bridge.request('design-raster',{id,scene,outlineTargets:nodes.map((n:any)=>n.textId)});ctx.signal.throwIfAborted();
-   if(!Array.isArray(result.outlines)||result.outlines.length!==nodes.length)throw Error('Update the native SVG worker before exporting deformed text.');
+   if(!Array.isArray(result.outlines)||result.outlines.length!==nodes.length)throw Error('Update the native vector worker before exporting deformed text.');
    const nativeText=new Map<string,string>();
-   for(const n of nodes){const row=result.outlines.find((r:any)=>r.target===n.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native SVG glyph paths before exporting.');const [r,g,b,a]=new Color(n.fill).getSource();nativeText.set(n.textId,'<g fill="rgb('+[r,g,b].join(',')+')" opacity="'+a*n.opacity+'" fill-rule="nonzero">'+row.paths.map((d:string)=>'<path d="'+d+'"/>').join('')+'</g>');}
-   const fontObjects=(objects:any[]):any[]=>objects.filter(o=>!nativeText.has(o.id)).map(o=>o.objects?{...o,objects:fontObjects(o.objects)}:o);const svg=await embedFontFaces(await renderPageToSvg(page,size,ctx.engine.loadContext,{nativeText}),fontObjects(page.objects),family=>ctx.engine.fonts.lookup(family));ctx.signal.throwIfAborted();files.push({blob:new Blob([svg],{type:'image/svg+xml'}),filename:exportFilename(ctx,pageFilename(ctx.title,'svg',index+1,ctx.pages.length,ctx.document.pages.length),'svg',size,index)});ctx.onProgress(files.length/ctx.pages.length);
-  }catch(error){if(ctx.signal.aborted)throw new DOMException('SVG export canceled. Your design remains open.','AbortError');throw error;}finally{ctx.signal.removeEventListener('abort',cancel);await cancellation;try{await bridge.request('design-cancel',{id});cancelError=undefined;}catch(error){cancelError=error as Error;}if(cancelError)throw Error('SVG export cleanup needs recovery. Keep Canvas open and retry: '+cancelError.message);}
+   for(const n of nodes){const row=result.outlines.find((r:any)=>r.target===n.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native vector glyph paths before exporting.');const [r,g,b,a]=new Color(n.fill).getSource();nativeText.set(n.textId,'<g fill="rgb('+[r,g,b].join(',')+')" opacity="'+a*n.opacity+'" fill-rule="nonzero">'+row.paths.map((d:string)=>'<path d="'+d+'"/>').join('')+'</g>');}
+   nativeTextPages.set(page.id,nativeText);ctx.onProgress((position+1)/ctx.pages.length*.4,'rendering');
+  }catch(error){if(ctx.signal.aborted)throw new DOMException('Vector export canceled. Your design remains open.','AbortError');throw error;}finally{ctx.signal.removeEventListener('abort',cancel);await cancellation;try{await bridge.request('design-cancel',{id});cancelError=undefined;}catch(error){cancelError=error as Error;}if(cancelError)throw Error('Vector export cleanup needs recovery. Keep Canvas open and retry: '+cancelError.message);}
  }
- return files;
+ return format.run({...ctx,nativeTextPages,onProgress:(fraction,stage)=>ctx.onProgress(.4+fraction*.6,stage)});
 }
 let configured=false;
 export async function configureNativeDesign(){
@@ -192,7 +193,7 @@ export async function configureNativeDesign(){
   return files;
  }
  for(const format of exportFormats.list())if(format.id!=='png')exportFormats.register({...format,...(format.id==='avif'?{available:()=>true,description:'Local AVIF export with native compositing, quality and transparency.'}:{}),...(format.id==='jpg'?{controls:{...format.controls,progressive:true}}:{}),run:async ctx=>{
-  if(format.id==='svg'&&ctx.pages.some(({page})=>hasTextWarp(page.objects)))return nativeSvg(ctx,format);
+  if(['svg','pdf','pdf-server','pdfx4'].includes(format.id)&&ctx.pages.some(({page})=>hasTextWarp(page.objects)))return nativeVector(ctx,format);
   if(format.id==='avif'||(format.id==='jpg'&&ctx.options.progressive))return raster(ctx,format);
   if(ctx.pages.some(({page})=>hasTextWarp(page.objects))){
    if(format.id==='jpg'||format.id==='webp')return raster(ctx,format);
