@@ -1,3 +1,4 @@
+const {rawColorArray,rawGrade,rawGradeKeys}=require('../photo-raw-color.mjs');
 const {rawCurve,rawCurveKeys,rawSplits}=require('../photo-raw-curve.mjs');
 const {perspectiveSettings}=require('./perspective.cjs');
 const {displacementMap}=require('./displacement.cjs');
@@ -52,6 +53,9 @@ function nativeFilter(operation,{depth=32,colors=nativeColor,origin=[0,0],mapDoc
    for(const [key,fallback,min,max]of [['sharpenAmount',0,0,150],['sharpenRadius',1,.5,3],['sharpenDetail',25,0,100],['sharpenMasking',0,0,100],['noiseLuminanceDetail',50,0,100],['noiseColor',0,0,100],['noiseColorDetail',50,0,100],['grainAmount',0,0,100],['grainSize',25,0,100],['grainRoughness',50,0,100],['vignetteAmount',0,-100,100],['vignetteMidpoint',50,0,100],['vignetteRoundness',0,-100,100],['vignetteFeather',50,0,100],['vignetteHighlights',0,0,100]])params[key]=n(key,fallback,min,max);
    for(const key of ['curveHighlights','curveLights','curveDarks','curveShadows'])params[key]=n(key,0,-100,100);
    params.curveSplits=rawSplits(s.curveSplits);for(const key of rawCurveKeys)params[key]=rawCurve(s[key]);
+   for(const key of ['hslHue','hslSat','hslLum'])params[key]=rawColorArray(s[key],8);
+   for(const key of rawGradeKeys)params[key]=rawGrade(s[key]);params.gradeBlending=n('gradeBlending',50,0,100);params.gradeBalance=n('gradeBalance',0,-100,100);
+   params.shadowTint=n('shadowTint',0,-100,100);for(const key of ['calibrationHue','calibrationSat'])params[key]=rawColorArray(s[key],3);
    params.vignetteStyle=choice('vignetteStyle','highlightPriority',['highlightPriority','colorPriority','paintOverlay']);params.seed=0;break;
   default:throw Error('The '+operation.label+' smart operation is not connected yet. Its exact settings remain retained.');
  }
