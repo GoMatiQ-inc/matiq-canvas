@@ -35,7 +35,7 @@ function nativeFilter(operation,{depth=32,colors=nativeColor,origin=[0,0],mapDoc
     return result;
    });id='liquify';params.meshSize=4;break;
   }
-  case 'Lens correction':id='lensCorrection';params={profile:'none',distortion:n('distortion',0,-100,100),vignetteAmount:n('vignette',0,-100,100),vertical:n('vertical',0,-100,100),horizontal:n('horizontal',0,-100,100),edge:'transparency'};break;
+  case 'Lens correction':id='lensCorrection';params={profile:'none',distortion:n('distortion',0,-100,100),redCyan:n('redCyan',0,-100,100),blueYellow:n('blueYellow',0,-100,100),vignetteAmount:n('vignette',0,-100,100),vignetteMidpoint:n('midpoint',50,0,100),vertical:n('vertical',0,-100,100),horizontal:n('horizontal',0,-100,100),angle:n('angle',0,-180,180),scale:n('scale',100,50,150),autoScale:flag('autoScale'),edge:choice('edge','transparency',['transparency','edgeExtension','black','white'])};break;
   case 'Displace':displacementMap(s.mapSource);id='distort.displace';params={horizontal:n('horizontal',10,-999,999),vertical:n('vertical',10,-999,999),fit:choice('fit','stretch',['stretch','tile']),undefinedAreas:choice('edges','repeat',['repeat','wrap']),...(mapDocument===undefined?{}:{mapDocument})};break;
   case 'Perspective warp':params=perspectiveSettings(s,{origin});break;
   case 'Ripple':id='distort.ripple';params={amount:n('amount',50,-999,999),size:choice('size','medium',['small','medium','large'])};break;

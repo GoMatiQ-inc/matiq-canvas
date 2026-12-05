@@ -40,3 +40,5 @@ The vendored PhotoCraft engine contains a scoped Lens Blur depth-snapshot extens
 Canvas extends the vendored PhotoCraft Perspective Warp command with bounded plane/mesh admission and fallible replay; the retained MIT OR Apache-2.0 terms continue to apply to that component.
 
 Canvas connects the retained PhotoCraft pattern stroke model/compositor/PSD support through scoped stroke-parameter adaptation and document pattern resolution/embedding; vendored component terms remain MIT OR Apache-2.0.
+
+Canvas adapts PhotoCraft Lens Correction parameter replay to retain bounded Auto Scale results above the manual control limit. The modified engine component retains its original MIT OR Apache-2.0 terms.

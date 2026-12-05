@@ -1291,3 +1291,5 @@ Both desktop journey sources share the actual renderer chooser/history/export
 case; final actual desktop/platform and independent external PSD/rendering
 qualification remain pending. No new upstream crates or paint implementation
 were copied: the pinned document/compositor/writer already contained this type.
+
+Lens Correction connects manual distortion, red/cyan and blue/yellow fringe correction, vignette amount/midpoint, perspective, rotation, manual scale, automatic edge coverage and four edge modes through the same editable native filter. Existing documents retain neutral defaults for added controls. Manual scale remains 50–150%; native replay accepts bounded resolved scales up to 500% because Auto Scale may exceed the manual limit. Native checkpoints and focused renderer journeys are development evidence; independent application interoperability and both installed desktop shells remain final qualification gates.

@@ -433,6 +433,33 @@ test('Manual Lens correction retains all four settings and exact native checkpoi
 }));
 
 
+test('Expanded Lens correction controls affect pixels and retain resolved native settings',{timeout:30000},()=>fixture(async({renderer,store,engine,source})=>{
+ const plain=await renderer.render({id:'lens-expanded-plain',graph:{source,strokes:[stroke('pencil')]}});
+ const cases=[{redCyan:80},{blueYellow:-80},{vignette:-50,midpoint:10},{angle:18},{scale:80},{angle:18,edge:'edgeExtension'},{angle:18,edge:'black'},{angle:18,edge:'white'},{angle:18,autoScale:true},{angle:45,autoScale:true}];
+ for(const [i,settings]of cases.entries()){
+  const graph={source,strokes:[stroke('pencil')],operations:[{label:'Lens correction',settings}]},original=structuredClone(graph),result=await renderer.render({id:'lens-expanded-'+i,graph}),record=await store.read('graphs',result.nativeProject.id);
+  assert.deepEqual(graph,original);assert.notDeepEqual(decode(Buffer.from(result.base64,'base64')).data,decode(Buffer.from(plain.base64,'base64')).data,'Apply the requested optical correction to pixels.');if(settings.autoScale)for(const [x,y]of [[0,0],[63,0],[0,47],[63,47]])assert(pixel(result,x,y)[3]>0,'Auto scale must cover every corner after a steep correction.');
+  await engine.request('doc.open',{path:record.checkpoint});const smart=(await engine.request('doc.inspect')).layers.find(l=>l.kind==='Smart Object'),params=smart.smartFilters[0].params;
+  for(const [key,value]of Object.entries(settings))if(key==='autoScale')assert(params.scale>100);else assert.equal(params[key==='vignette'?'vignetteAmount':key==='midpoint'?'vignetteMidpoint':key],value);
+  assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,result.base64);await engine.request('doc.close');
+ }
+ const {nativeFilter}=require('../../src/native/smart.cjs');
+ for(const [key,min,max]of [['redCyan',-100,100],['blueYellow',-100,100],['midpoint',0,100],['angle',-180,180],['scale',50,150]])for(const value of [min-1,max+1,NaN])assert.throws(()=>nativeFilter({label:'Lens correction',settings:{[key]:value}}),new RegExp('Use '+key+' between'));
+ assert.throws(()=>nativeFilter({label:'Lens correction',settings:{autoScale:'yes'}}),/explicit/);assert.throws(()=>nativeFilter({label:'Lens correction',settings:{edge:'mirror'}}),/supported/);
+}));
+
+test('Expanded Lens correction replays in a fresh worker at every working depth',{timeout:30000},()=>fixture(async({root,renderer,store,source})=>{
+ for(const depth of [8,16,32]){
+  const settings={angle:45,autoScale:true,redCyan:35,blueYellow:-25,vignette:-20,midpoint:30,edge:'transparency'},graph={source,strokes:[stroke('pencil')],operations:[{label:'Image color and depth',settings:{model:'RGB',profile:'sRGB',depth:depth===32?'32-bit float':depth+'-bit'}},{label:'Lens correction',settings}]},out=await renderer.render({id:'lens-expanded-depth-'+depth,graph}),record=await store.read('graphs',out.nativeProject.id),fresh=new PhotoEngine({binary,root});
+  try{
+   await fresh.request('doc.open',{path:record.checkpoint});const smart=(await fresh.request('doc.inspect')).layers.find(l=>l.kind==='Smart Object'),params=smart.smartFilters[0].params;assert(params.scale>150&&params.scale<=500);assert.equal(params.autoScale,undefined);
+   await fresh.request('engine.execute',{command:'layer.smartFilter.setParams',params:{layer:smart.id,index:0,params:{angle:45}}});
+   const replay=await fresh.request('canvas.render',{maxSide:4096});assert.equal(replay.base64,out.base64,'Rebuild the filter from retained source pixels, outside the original worker cache.');
+   for(const [x,y]of [[0,0],[63,0],[0,47],[63,47]])assert(pixel(replay,x,y)[3]>0,'Retain automatically covered corners after reopen.');
+  }finally{const pid=fresh.child?.pid;await fresh.dispose();if(pid)assert.throws(()=>process.kill(pid,0),e=>e.code==='ESRCH');}
+ }
+}));
+
 test('Lens correction respects target, selection mask and opacity without touching independent layers',{timeout:30000},()=>fixture(async({renderer,engine,source})=>{
  const data=new Uint8Array(64*48*4);for(let y=0;y<48;y++)for(let x=0;x<32;x++)data.set([255,255,255,255],(y*64+x)*4);const mask='data:image/png;base64,'+Buffer.from(encode({width:64,height:48,data,channels:4})).toString('base64'),shape={id:'lens-sibling',type:'shape',shape:'rect',name:'Independent green',x:40,y:8,w:16,h:32,fill:'#00ff00'},base={source,vectorLayers:[shape]},plain=await renderer.render({id:'lens-target-plain',graph:base}),filter={label:'Lens correction',target:{kind:'base'},selection:{source:mask},settings:{vignette:-50,useSelection:true}},full=await renderer.render({id:'lens-target-full',graph:{...base,operations:[filter]}}),half=await renderer.render({id:'lens-target-half',graph:{...base,operations:[{...filter,opacity:50}]}});
  assert(pixel(full,0,0)[0]<pixel(half,0,0)[0]&&pixel(half,0,0)[0]<pixel(plain,0,0)[0],'Blend filter opacity only inside the saved selection.');
