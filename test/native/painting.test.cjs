@@ -417,3 +417,26 @@ test('Halftone palettes respect bit depth and bundled working profiles and rejec
  const {nativeFilter}=require('../../src/native/smart.cjs');
  for(const settings of [{radius:0},{radius:13},{contrast:51},{pattern:'unknown'},{foreground:'not a color'},{background:'#gg0000'},{foreground:'#40806080'}])assert.throws(()=>nativeFilter({label:'Halftone',settings}),/Choose|radius|contrast/);
 }));
+
+
+test('Manual Lens correction retains all four settings and exact native checkpoint replay',{timeout:30000},()=>fixture(async({renderer,store,engine,source})=>{
+ const plain=await renderer.render({id:'lens-plain',graph:{source,strokes:[stroke('pencil')]}}),neutral=await renderer.render({id:'lens-neutral',graph:{source,strokes:[stroke('pencil')],operations:[{label:'Lens correction',settings:{distortion:0,vignette:0,vertical:0,horizontal:0}}]}});
+ assert.deepEqual(decode(Buffer.from(neutral.base64,'base64')).data,decode(Buffer.from(plain.base64,'base64')).data,'Neutral correction must preserve source pixels.');
+ for(const settings of [{distortion:40},{vignette:-50},{vertical:25},{horizontal:-25},{distortion:25,vignette:-20,vertical:10,horizontal:-8}]){
+  const graph={source,strokes:[stroke('pencil')],operations:[{label:'Lens correction',settings}]},snapshot=structuredClone(graph),result=await renderer.render({id:'lens-'+JSON.stringify(settings),graph}),record=await store.read('graphs',result.nativeProject.id);
+  assert.deepEqual(graph,snapshot);assert.notDeepEqual(decode(Buffer.from(result.base64,'base64')).data,decode(Buffer.from(plain.base64,'base64')).data,'Apply the chosen manual correction to actual pixels.');await engine.request('doc.open',{path:record.checkpoint});const smart=(await engine.request('doc.inspect')).layers.find(l=>l.kind==='Smart Object'),filter=smart.smartFilters[0];assert.equal(filter.command,'filter.lensCorrection');assert.equal(filter.params.profile,'none');
+  for(const [key,actual]of [['distortion','distortion'],['vignette','vignetteAmount'],['vertical','vertical'],['horizontal','horizontal']])assert.equal(filter.params[actual],settings[key]||0);
+  assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,result.base64);await engine.request('doc.close');
+  if(settings.vignette===-50)assert(pixel(result,0,0)[0]<pixel(plain,0,0)[0],'Negative vignette darkens the original corner.');
+ }
+ const {nativeFilter}=require('../../src/native/smart.cjs');for(const key of ['distortion','vignette','vertical','horizontal'])for(const value of [-101,101,NaN])assert.throws(()=>nativeFilter({label:'Lens correction',settings:{[key]:value}}),new RegExp('Use '+key+' between'));
+}));
+
+
+test('Lens correction respects target, selection mask and opacity without touching independent layers',{timeout:30000},()=>fixture(async({renderer,engine,source})=>{
+ const data=new Uint8Array(64*48*4);for(let y=0;y<48;y++)for(let x=0;x<32;x++)data.set([255,255,255,255],(y*64+x)*4);const mask='data:image/png;base64,'+Buffer.from(encode({width:64,height:48,data,channels:4})).toString('base64'),shape={id:'lens-sibling',type:'shape',shape:'rect',name:'Independent green',x:40,y:8,w:16,h:32,fill:'#00ff00'},base={source,vectorLayers:[shape]},plain=await renderer.render({id:'lens-target-plain',graph:base}),filter={label:'Lens correction',target:{kind:'base'},selection:{source:mask},settings:{vignette:-50,useSelection:true}},full=await renderer.render({id:'lens-target-full',graph:{...base,operations:[filter]}}),half=await renderer.render({id:'lens-target-half',graph:{...base,operations:[{...filter,opacity:50}]}});
+ assert(pixel(full,0,0)[0]<pixel(half,0,0)[0]&&pixel(half,0,0)[0]<pixel(plain,0,0)[0],'Blend filter opacity only inside the saved selection.');
+ assert.deepEqual(pixel(full,63,0),pixel(plain,63,0));assert.deepEqual(pixel(full,48,24),[0,255,0,255]);
+ const active=await engine.request('doc.new',{width:4,height:4,mode:'rgb',depth:32}),before=await engine.request('session.list');
+ await assert.rejects(renderer.render({id:'lens-invalid-active',graph:{source,operations:[{label:'Lens correction',settings:{distortion:101}}]}}),/Use distortion/);assert.deepEqual(await engine.request('session.list'),before);await engine.request('doc.close',{index:active.document});
+}));

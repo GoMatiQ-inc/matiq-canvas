@@ -884,3 +884,19 @@ Native development checks cover three distinct patterns, exact checkpoint
 reopening/replay and palette preservation at 8-bit, 16-bit and float sRGB plus
 float Display P3. The upstream gallery implements its own approximations;
 this does not claim pixel equivalence with Adobe's filters.
+
+
+## Manual Lens correction
+
+Photo's existing Lens correction dialog now applies its four manual settings
+through the pinned native lens smart filter: distortion, vignette amount and
+vertical/horizontal perspective (each −100 to 100). It uses manual mode with
+transparent edges and retains editable settings, target, selection mask and
+opacity. Camera-profile auto correction is not enabled by this workflow.
+
+Native checks verify pixel-identical neutral settings, individual/combined
+corrections, exact saved checkpoint replay, vignette direction, masked opacity,
+independent layers and invalid-input preservation of another open document.
+The shared renderer/desktop journey exercises editing, undo/redo, reopening,
+Apply to design and actual PNG export. Final platform/release qualification is
+still pending.

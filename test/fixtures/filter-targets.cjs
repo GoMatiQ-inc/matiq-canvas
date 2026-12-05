@@ -1,16 +1,30 @@
 const fs=require('node:fs/promises'),path=require('node:path'),{decode}=require('fast-png'),assert=require('node:assert/strict'),{createHash}=require('node:crypto'),{expect}=require('playwright/test');
 const hash=value=>createHash('sha256').update(value).digest('hex');
-async function filterTargetsJourney(page,{navigation=page,halftoneOnly=false,folder}={}){
- await page.evaluate(async()=>{await window.canvasDesktop.photo.save();await window.canvasDesign.save();await window.canvasDesign.create('Layer filter integration',120,80);});
- await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Layer filter integration'&&window.canvasDesign.engine()?.activeView());
+async function filterTargetsJourney(page,{navigation=page,halftoneOnly=false,lensOnly=false,folder}={}){
+ const previousPage=await page.evaluate(async()=>{const previous=window.canvasDesign.getDocument()?.pages[0]?.id;await window.canvasDesktop.photo.save();await window.canvasDesign.save();await window.canvasDesign.create('Layer filter integration',120,80);return previous;});
  await navigation.getByRole('button',{name:'Editor',exact:true}).click();
- await page.evaluate(async()=>{const c=document.createElement('canvas');c.width=120;c.height=80;const x=c.getContext('2d');x.fillStyle='#408060';x.fillRect(0,0,120,80);const blob=await new Promise(resolve=>c.toBlob(resolve));await window.canvasDesign.insertFiles([new File([blob],'Layer filter.png',{type:'image/png'})]);await window.canvasDesign.save();});
+ await page.waitForFunction(previous=>{const e=window.canvasDesign?.engine(),id=window.canvasDesign?.getDocument()?.pages[0]?.id;return id&&id!==previous&&e?.activeView()?.pageId===id;},previousPage);
+ const imageId=await page.evaluate(async()=>{const c=document.createElement('canvas');c.width=120;c.height=80;const x=c.getContext('2d');x.fillStyle='#408060';x.fillRect(0,0,120,80);const blob=await new Promise(resolve=>c.toBlob(resolve));await window.canvasDesign.insertFiles([new File([blob],'Layer filter.png',{type:'image/png'})]);await window.canvasDesign.save();return window.canvasDesign.getDocument().pages[0].objects.find(o=>o.type==='image').id;});
+ await page.waitForFunction(id=>!!window.canvasDesign.engine()?.activeView()?.getById(id),imageId);
  await page.locator('#root').getByRole('button',{name:'Edit in Photo',exact:true}).click();await expect(page.locator('#page-photo')).toBeVisible();
- await page.waitForFunction(()=>window.canvasDesktop.photo.editor.activeImage()?.nativeWidth===120);
+ await page.waitForFunction(id=>{const p=window.canvasDesktop.photo;return p.state.doc.link?.objectId===id&&!p.state.previewing&&p.state.nativePreview?.graph===JSON.stringify(p.editor.activeImage())&&p.editor.activeImage()?.nativeWidth===120;},imageId);
  await page.evaluate(()=>{const p=window.canvasDesktop.photo,n=p.editor.activeImage();n.pixelLayers=[{id:'filter-paint',name:'Filter paint',strokes:[{tool:'pencil',points:[{x:24,y:40}],size:24,color:'#ff0000',opacity:100,settings:{hardness:100}}]}];n.vectorLayers=[{id:'unaffected-shape',type:'shape',shape:'rect',name:'Unaffected shape',x:70,y:16,w:32,h:48,fill:'#00ff00'}];n.layerOrder=['pixel:filter-paint','vector:unaffected-shape'];n.operations=[];p.state.selectedPixel='filter-paint';p.state.selectedVector=null;p.state.selectedAdjustment=null;p.state.dirty=true;p.editor.render();});
  await page.getByRole('button',{name:'Preview native result',exact:true}).click();
  const ready=()=>page.waitForFunction(()=>{const p=window.canvasDesktop.photo;return !p.state.previewing&&p.state.nativePreview?.graph===JSON.stringify(p.editor.activeImage());}),frame=()=>page.evaluate(()=>window.canvasDesktop.photo.state.nativePreview.source),pixel=(x,y)=>page.evaluate(async({x,y})=>{const i=new Image();i.src=window.canvasDesktop.photo.state.nativePreview.source;await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const ctx=c.getContext('2d');ctx.drawImage(i,0,0);return [...ctx.getImageData(x,y,1,1).data];},{x,y});
- await ready();
+ await ready();await page.locator('#page-photo .inspector-tabs').getByRole('button',{name:'Layers',exact:true}).click();
+ if(lensOnly){
+  const before=hash(await frame()),corner=await pixel(5,5),edge=await pixel(70,40);
+  await page.locator('.photo-depth-menu').getByRole('button',{name:'Filter',exact:true}).click();await page.locator('#dialog-content').getByRole('button',{name:'Lens correction',exact:true}).click();await page.getByRole('combobox',{name:'Filter target',exact:true}).selectOption('base');await page.getByRole('spinbutton',{name:'Vignette',exact:true}).fill('-40');await page.getByRole('button',{name:'Add editable operation',exact:true}).click();await ready();
+  const vignette=hash(await frame());assert.notEqual(vignette,before);assert((await pixel(5,5))[0]<corner[0]);assert.deepEqual(await pixel(70,40),edge);
+  await page.locator('#layer-list .photo-operation-row').getByRole('button',{name:'Lens correction',exact:true}).click();await page.getByRole('spinbutton',{name:'Remove distortion',exact:true}).fill('25');await page.getByRole('spinbutton',{name:'Vertical perspective',exact:true}).fill('10');await page.getByRole('spinbutton',{name:'Horizontal perspective',exact:true}).fill('-8');await page.getByRole('button',{name:'Update operation',exact:true}).click();await ready();const corrected=hash(await frame());assert.notEqual(corrected,vignette);assert.deepEqual(await pixel(70,40),edge);
+  await page.locator('#undo').click();await ready();assert.equal(hash(await frame()),vignette);await page.locator('#redo').click();await ready();assert.equal(hash(await frame()),corrected);
+  await page.evaluate(()=>window.canvasDesktop.photo.save());await page.reload();await navigation.getByRole('button',{name:'Photo',exact:true}).click();await ready();assert.equal(hash(await frame()),corrected);
+  const operation=await page.evaluate(()=>window.canvasDesktop.photo.editor.activeImage().operations.at(-1));assert.deepEqual(operation.target,{kind:'base'});for(const [key,value]of Object.entries({distortion:25,vignette:-40,vertical:10,horizontal:-8}))assert.equal(operation.settings[key],value);
+  await page.getByRole('button',{name:'Apply preview to design',exact:true}).click();await page.waitForFunction(()=>!window.canvasDesktop.photo.state.applying);await expect(page.locator('#page-editor')).toBeVisible();await page.evaluate(()=>window.canvasDesign.save());
+  assert(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects.some(o=>o.canvasPhoto?.graph?.operations.some(p=>p.label==='Lens correction'&&p.settings.distortion===25))));
+  const files=await page.evaluate(()=>window.canvasDesign.export('png',{transparent:true})),png=decode(await fs.readFile(path.join(folder,files[0].filename)));assert.equal(png.width,120);assert.equal(png.height,80);let green=0;for(let i=0;i<png.data.length;i+=4)if(png.data[i]<10&&png.data[i+1]>240&&png.data[i+2]<10)green++;assert(green>30,'Keep the independent green layer in the actual corrected design PNG.');
+  console.log('Lens correction UI: all four settings, base target, preserved sibling, edit/undo/redo, real reload, native Apply and actual PNG export passed.');return corrected;
+ }
  if(halftoneOnly){
   const before=hash(await frame()),edge=await pixel(70,40),frames=[];
   for(const pattern of ['dot','line','circle']){

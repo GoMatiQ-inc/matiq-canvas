@@ -17,6 +17,7 @@ function nativeFilter(operation,{depth=32,colors=nativeColor}={}){
   case 'Reduce noise':id='noise.reduceNoise';params={strength:n('strength',5,0,10),preserveDetails:n('details',50,0,100),reduceColorNoise:n('colorNoise',25,0,100)};break;
   case 'Dust and scratches':id='noise.dustAndScratches';params={radius:n('radius',4,1,500),threshold:n('threshold',0,0,255)};break;
   case 'Median':id='noise.median';params={radius:n('radius',4,1,500)};break;
+  case 'Lens correction':id='lensCorrection';params={profile:'none',distortion:n('distortion',0,-100,100),vignetteAmount:n('vignette',0,-100,100),vertical:n('vertical',0,-100,100),horizontal:n('horizontal',0,-100,100),edge:'transparency'};break;
   case 'Ripple':id='distort.ripple';params={amount:n('amount',50,-999,999),size:choice('size','medium',['small','medium','large'])};break;
   case 'Wave':id='distort.wave';params={generators:n('generators',5,1,999),wavelengthMin:1,wavelengthMax:n('wavelength',120,2,999),amplitudeMin:1,amplitudeMax:n('amplitude',35,2,999),type:choice('type','sine',['sine','triangle','square']),seed:0};break;
   case 'Twirl':id='distort.twirl';params={angle:n('angle',0,-180,180)};break;
