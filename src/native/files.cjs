@@ -3,15 +3,21 @@ const {readSavedPaths,restoreImportedClipping,photoshopPathContainer}=require('.
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
 const {writeAtomicFile}=require('./atomic-file.cjs');
 function nativeLayers(layers,parent=null,depth=0){return layers.flatMap(layer=>[{...layer,parent,depth},...nativeLayers(layer.children||[],layer.id,depth+1)]);}
+function appendedDocument(previous,opened){if(!opened||!Number.isSafeInteger(opened.index)||opened.index!==previous.documents.length)throw Error('Preserve the open documents: native file processing did not append its owned document.');}
+async function closeFileDocument(engine,opened,previous,primaryError){
+ if(!opened)return;
+ try{appendedDocument(previous,opened);const current=await engine.request('session.list');if(current.documents.length!==opened.index+1)throw Error('Preserve the open documents: the temporary file document is no longer the session tail.');await engine.request('doc.close',{index:opened.index});if(previous.active!==null&&previous.active!==undefined)await engine.request('engine.execute',{command:'document.activate',params:{document:previous.active}});}
+ catch(error){throw new AggregateError([...(primaryError?[primaryError]:[]),error],'Native file cleanup failed. Keep the retained source and open documents; restore the session before retrying: '+[primaryError,error].filter(Boolean).map(e=>e.message).join('; '));}
+}
 class NativeFiles{
  constructor({engine,root,store}){this.engine=engine;this.root=root;this.store=store;}
  async import(source,{demosaic='ahd',displayName,expectedSourceHash}={}){
   if(!['ahd','mhc','bilinear'].includes(demosaic))throw Error('Choose AHD, MHC or bilinear RAW decoding.');
   const stat=await fs.stat(source);if(!stat.isFile()||stat.size>128*1024*1024)throw Error('Choose a regular native image/project below 128 MiB for this workflow.');
   const bytes=await fs.readFile(source),sourceHash=createHash('sha256').update(bytes).digest('hex');if(expectedSourceHash&&sourceHash!==expectedSourceHash)throw Error('The retained RAW original has changed. Preserve its backup before decoding again.');const id=randomUUID(),directory=path.join(this.root,'imports',id),original=path.join(directory,'original'+path.extname(source).toLowerCase()),checkpoint=path.join(directory,'checkpoint.pcraft');await writeAtomicFile(original,bytes);
-  let opened;
+  const previous=await this.engine.request('session.list');let opened,primaryError;
   try{
-   opened=await this.engine.request('canvas.openImage',{path:original,demosaic});if(Math.max(opened.width,opened.height)>4096)throw Error('This linked native workflow currently supports originals up to 4096 pixels per side. Your imported original remains retained.');
+   opened=await this.engine.request('canvas.openImage',{path:original,demosaic});appendedDocument(previous,opened);if(Math.max(opened.width,opened.height)>4096)throw Error('This linked native workflow currently supports originals up to 4096 pixels per side. Your imported original remains retained.');
    if(photoshopPathContainer(bytes))await this.engine.request('canvas.clippingMetadata',{action:'restore-psd'});
    await this.engine.request('canvas.restorePuppetPsd');const info=await this.engine.request('doc.inspect'),layerStates=await this.engine.request('canvas.layerStates'),paths=await readSavedPaths(this.engine,sourceHash);
    const workingProfile=info.mode==='Rgb'?(await this.engine.request('canvas.rgbWorkingProfile')).profile:null;
@@ -20,7 +26,7 @@ class NativeFiles{
    const preview=await this.engine.request('canvas.render',{maxSide:4096});
    const record={id,original,checkpoint,sourceHash,name:displayName||path.basename(source),...(opened.rawDecode?{rawDecode:opened.rawDecode}:{}),width:opened.width,height:opened.height,depth:info.depth,workingProfile,layers:info.layers,layerStates,clippingRestored:true,paths:paths.map(({nativePath,...reference})=>reference),warnings,acceptedWarnings:!warnings.length};await this.store.write('imports',id,record);
    return {...(record.rawDecode?{rawDecode:record.rawDecode}:{}),paths,nativePathsManaged:true,channels:(info.channels?.alpha||[]).filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),spotChannels:(info.channels?.alpha||[]).filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot})),nativeSource:{id,sourceHash},name:record.name,width:record.width,height:record.height,depth:record.depth,workingProfile:record.workingProfile,layers:nativeLayers(record.layers).map(layer=>({depth:layer.depth,parent:layer.parent,id:layer.id,name:layer.name,kind:layer.kind,blend:layerStates.find(state=>state.id===layer.id)?.blend,hasMask:layer.hasMask,...(layerStates.find(state=>state.id===layer.id)?.mask?{maskEnabled:layerStates.find(state=>state.id===layer.id).mask.enabled,maskLinked:layerStates.find(state=>state.id===layer.id).mask.linked}:{}),visible:layer.visible,locked:layerStates.find(state=>state.id===layer.id)?.locked,opacity:layer.opacity,bounds:layer.bounds})),warnings,preview};
-  }finally{if(opened)await this.engine.request('doc.close',{index:opened.index});}
+  }catch(error){primaryError=error;throw error;}finally{await closeFileDocument(this.engine,opened,previous,primaryError);}
  }
  async redecode(id,demosaic){
   if(!['ahd','mhc','bilinear'].includes(demosaic))throw Error('Choose AHD, MHC or bilinear RAW decoding.');
@@ -32,19 +38,19 @@ class NativeFiles{
   const output=photoOutputOptions(format,settings);
   if(!['pcraft','psd','png','tiff','ora','exr'].includes(format))throw Error('Choose a connected native photo format.');
   const record=await this.store.read('graphs',project?.id);if(!record||record.status!=='saved'||record.revision!==project?.revision)throw Error('Apply the current Photo graph to save a native checkpoint before exporting.');
-  const directory=path.join(this.root,'exports',randomUUID()),file=path.join(directory,'photo.'+format);await fs.mkdir(directory,{recursive:true,mode:0o700});let opened;
+  const previous=await this.engine.request('session.list'),directory=path.join(this.root,'exports',randomUUID()),file=path.join(directory,'photo.'+format);await fs.mkdir(directory,{recursive:true,mode:0o700});let opened,primaryError;
   // Convert profiles in float, then restore the selected or actual original depth.
-  try{opened=await this.engine.request('doc.open',{path:record.checkpoint});if(output){const depth=output.depth==='preserve'?(await this.engine.request('doc.inspect')).depth:output.depth;await this.engine.request('canvas.convertRgbProfile',{profile:output.profile,depth,intent:output.intent,bpc:output.bpc});}if(['psd','tiff'].includes(format)){await restoreImportedClipping(this.engine,record.graph.nativeSource?await this.store.read('imports',record.graph.nativeSource.id):null);const names=(await this.engine.request('canvas.savedPaths',{includeGeometry:false})).paths.map(p=>p.name);if(names.some(name=>/[^ -~]/.test(name)||name.length>255))throw Error('PSD/TIFF saved-path name encoding is not qualified for these names. Use up to 255 ASCII characters, or save an editable native project to retain the names.');await this.engine.request('canvas.clippingMetadata',{action:'prepare-psd'});await this.engine.request('canvas.preparePuppetPsd');}const savedPaths=format==='tiff'?await this.engine.request('canvas.savedPaths',{includeGeometry:false}):null;if(format==='png'){const preview=await this.engine.request('canvas.render',{maxSide:4096});return {bytes:Buffer.from(preview.base64,'base64'),name:'Photo.png'};}const saved=await this.engine.request('doc.save',{path:file,format,...(format==='tiff'?{tiffLayers:true}:{})});if(saved.warnings?.length)throw Error('Native export requires review: '+saved.warnings.join('; '));
+  try{opened=await this.engine.request('doc.open',{path:record.checkpoint});appendedDocument(previous,opened);if(output){const depth=output.depth==='preserve'?(await this.engine.request('doc.inspect')).depth:output.depth;await this.engine.request('canvas.convertRgbProfile',{profile:output.profile,depth,intent:output.intent,bpc:output.bpc});}if(['psd','tiff'].includes(format)){await restoreImportedClipping(this.engine,record.graph.nativeSource?await this.store.read('imports',record.graph.nativeSource.id):null);const names=(await this.engine.request('canvas.savedPaths',{includeGeometry:false})).paths.map(p=>p.name);if(names.some(name=>/[^ -~]/.test(name)||name.length>255))throw Error('PSD/TIFF saved-path name encoding is not qualified for these names. Use up to 255 ASCII characters, or save an editable native project to retain the names.');await this.engine.request('canvas.clippingMetadata',{action:'prepare-psd'});await this.engine.request('canvas.preparePuppetPsd');}const savedPaths=format==='tiff'?await this.engine.request('canvas.savedPaths',{includeGeometry:false}):null;if(format==='png'){const preview=await this.engine.request('canvas.render',{maxSide:4096});return {bytes:Buffer.from(preview.base64,'base64'),name:'Photo.png'};}const saved=await this.engine.request('doc.save',{path:file,format,...(format==='tiff'?{tiffLayers:true}:{})});if(saved.warnings?.length)throw Error('Native export requires review: '+saved.warnings.join('; '));
    if(savedPaths?.paths.length)await this.engine.request('canvas.preserveTiffPaths',{path:file});
    if(savedPaths?.paths.length){
-    let verified;
+    const verificationSession=await this.engine.request('session.list');let verified,verificationError;
     try{
-     verified=await this.engine.request('doc.open',{path:file});await this.engine.request('canvas.clippingMetadata',{action:'restore-psd'});const actual=await this.engine.request('canvas.savedPaths',{includeGeometry:false}),expectedClip=savedPaths.clippingPath,actualClip=actual.clippingPath;
+     verified=await this.engine.request('doc.open',{path:file});appendedDocument(verificationSession,verified);await this.engine.request('canvas.clippingMetadata',{action:'restore-psd'});const actual=await this.engine.request('canvas.savedPaths',{includeGeometry:false}),expectedClip=savedPaths.clippingPath,actualClip=actual.clippingPath;
      if(JSON.stringify(actual.paths.map(p=>p.name))!==JSON.stringify(savedPaths.paths.map(p=>p.name))||(actualClip?.name??null)!==(expectedClip?.name??null)||expectedClip&&Math.abs(actualClip.flatness-expectedClip.flatness)>1/65536)throw Error('TIFF could not retain the saved paths or clipping settings. Save an editable native project or PSD to preserve them.');
-    }finally{if(verified)await this.engine.request('doc.close',{index:verified.index});}
+    }catch(error){verificationError=error;throw error;}finally{await closeFileDocument(this.engine,verified,verificationSession,verificationError);}
    }
    return {bytes:await fs.readFile(file),name:'Photo.'+format};}
-  finally{try{if(opened)await this.engine.request('doc.close',{index:opened.index});}finally{await fs.rm(directory,{recursive:true,force:true});}}
+  catch(error){primaryError=error;throw error;}finally{await closeFileDocument(this.engine,opened,previous,primaryError);try{await fs.rm(directory,{recursive:true,force:true});}catch(error){throw new AggregateError([...(primaryError?[primaryError]:[]),error],'Native export cleanup failed. The temporary export directory remains retained; restore local storage before retrying: '+[primaryError,error].filter(Boolean).map(e=>e.message).join('; '));}}
  }
 }
 module.exports={NativeFiles,nativeLayers};

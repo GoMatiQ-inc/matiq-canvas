@@ -1136,3 +1136,21 @@ stamp/bucket gestures, missing-tile rejection, retained preferences/strokes,
 native region coverage, history/reopening after deleting the source file,
 continued painting, Apply and PNG. Both desktop journey sources include it;
 final actual desktop/platform qualification remains pending.
+
+
+## Native file session ownership
+
+Native imports and exports now restore the document that was active before the
+operation, including rejected-size imports and failed exports. Closing a newly
+opened temporary document alone could select the last existing document instead.
+Import/export and nested TIFF path verification use the same ownership checks:
+the temporary document must append at the expected index and remain the session
+tail before cleanup closes it.
+
+If another document appears, cleanup fails visibly and preserves the open
+documents. Export directories remain retained when document cleanup cannot be
+verified. Original operation and cleanup errors remain available together, and
+their messages remain visible to callers. Focused native tests cover multiple
+open documents, PNG/PSD/native/TIFF export, success/failure restoration and
+controlled real-engine interleaving. Existing RAW/PSD and saved-path regressions
+remain required; final actual standalone/Solutions qualification is deferred.
