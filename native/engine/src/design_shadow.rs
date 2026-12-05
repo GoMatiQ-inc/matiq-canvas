@@ -43,7 +43,7 @@ pub fn sample(engine:&Headless,p:&Value)->Result<Value,String>{
  let empty=x1==0;if empty{x0=0;y0=0;x1=1;y1=1;}
  let(mut pixels,cw,ch)=(Vec::new(),x1-x0,y1-y0);
  for row in y0..y1{pixels.extend_from_slice(&rgba.pixels[(row*w as usize+x0)*4..(row*w as usize+x1)*4]);}
- let image=Image::from_u8(cw as u32,ch as u32,ChannelLayout::Rgba,pixels).map_err(|e|e.to_string())?.with_icc(Some(srgb));
+ let image=Image::from_u8(cw as u32,ch as u32,ChannelLayout::Rgba,pixels).map_err(|e|e.to_string())?.with_icc(Some(srgb.as_slice().to_vec()));
  let bytes=photocraft_codecs::encode(&image,Format::Png,&Default::default()).map_err(|e|e.to_string())?;
  Ok(json!({"mime":"image/png","x":x+x0 as i64,"y":y+y0 as i64,"width":cw,"height":ch,"empty":empty,"base64":base64::engine::general_purpose::STANDARD.encode(bytes)}))
 }

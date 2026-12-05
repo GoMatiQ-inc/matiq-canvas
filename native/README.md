@@ -993,7 +993,7 @@ Native development checks cover parameter persistence, changed pixels, all ten
 effects, exact checkpoint/PSD replay and all 12 bounded contour presets. The
 shared actual-renderer journey exercises dynamic fields, legacy-document updates,
 independent layers, editing/history/reopening, Apply and actual PNG export. Final
-actual desktop/platform qualification remains pending. Custom contour editing and custom pattern-file controls remain unconnected;
+actual desktop/platform qualification remains pending. Custom pattern-file controls remain unconnected;
 this slice does not claim all Photoshop layer-style capabilities.
 
 
@@ -1013,4 +1013,29 @@ in native/PSD checkpoints. Development checks exercise real color/transparency
 pixels, sorted stop data, checkpoint/PSD replay, 8/16/float sRGB and float Display
 P3, plus the shared UI workflow through cancellation, mode changes, history,
 reopening, Apply and PNG export. Final actual desktop/platform and broader
+interoperability qualification remain pending.
+
+
+## Custom effect and gloss contours
+
+Custom contours now retain two to sixteen input/output points, per-point smooth
+or corner flags and a name in the saved operation. Shadows, glows and Satin use
+the effect contour; bevel/emboss uses the gloss contour. Edit a bounded bundled
+preset as custom, add/remove/reset points, drag handles, or use numeric inputs
+and arrow keys (Shift increases the step). Escape cancels an active drag without
+closing the operation dialog. Cancel preserves the saved operation.
+
+The read-only canvas.contourCurve extension returns 256 bounded samples from the
+same pinned compositor LUT used to render styles. The editor waits for that
+native graph before applying; invalid displayed values and unfinished drags
+block submission. Prototype exports explicitly simulate this preview. Native
+requests validate point count, order, range and corner flags and do not mutate
+the open document. New custom curves follow the existing PSD writer's 16-point
+budget; imported native contours are not silently reduced.
+
+Focused development checks cover actual native pixels, exact native/PSD replay,
+smooth-versus-corner rendering, invalid requests, unchanged open sessions, and
+the shared renderer's drag/cancel/keyboard, preset editing, history/reopening,
+independent siblings, Apply and actual PNG export. Both desktop journey sources
+include the same workflow. Final actual desktop/platform and broader
 interoperability qualification remain pending.
