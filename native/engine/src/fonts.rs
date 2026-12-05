@@ -88,6 +88,13 @@ fn glyph_paint_bands(layout:&photocraft_text::TextLayout,span:&std::ops::Range<u
  }}Ok(parts)
 }
 
+fn paint_decorations(layout:&photocraft_text::TextLayout,ranges:&[std::ops::Range<usize>],members:&[usize],extra:&[(std::ops::Range<usize>,f32,f32)],justified:bool)->Result<Vec<photocraft_text::layout::DecorationRect>,String>{
+ let mut decorations=Vec::new();
+   let mut visual:Vec<_>=layout.clusters.iter().collect();visual.sort_by(|a,b|a.x.total_cmp(&b.x));for d in &layout.decorations{for (ci,c) in visual.iter().enumerate().filter(|(_,c)|members.iter().any(|&j|c.range.start<ranges[j].end&&c.range.end>ranges[j].start)){let end=if justified{visual.get(ci+1).map_or(c.x+c.advance,|n|n.x).max(c.x+c.advance)}else{c.x+c.advance};let x0=d.x0.max(c.x);let x1=d.x1.min(end);if x1>x0{let mut part=*d;part.x0=x0;part.x1=x1;if decorations.len()>=10000{return Err("Keep selected text decorations within 10000 spans per line.".into());}decorations.push(part);}}}
+   for (span,y,h) in extra{for (ci,c) in visual.iter().enumerate().filter(|(_,c)|members.iter().any(|&j|c.range.start<ranges[j].end&&c.range.end>ranges[j].start)&&c.range.start<span.end&&c.range.end>span.start){let end=if justified{visual.get(ci+1).map_or(c.x+c.advance,|n|n.x).max(c.x+c.advance)}else{c.x+c.advance};if decorations.len()>=10000{return Err("Keep selected text decorations within 10000 spans per line.".into());}decorations.push(photocraft_text::layout::DecorationRect{x0:c.x,y0:*y,x1:end,y1:y+h,style:0});}}
+ Ok(decorations)
+}
+
 pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:bool)->Result<Value,String>{
  use photocraft_doc::{Layer,LayerContent,LayerId,ShapeLayer,Path,PathOp,vector::{Knot,Subpath}};
  use photocraft_text::render::{glyph_outlines,PathEl};
@@ -173,10 +180,7 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
   let mut masks=Vec::new();let mut pixels=partition_pixels;for i in 0..ranges.len(){
    if group_for[i]!=i{masks.push(None);continue;}let members:Vec<_>=(0..ranges.len()).filter(|&j|group_for[j]==i).collect();
    selected.glyphs=members.iter().flat_map(|&j|glyphs[j].iter().map(|(g,_)|*g)).collect();selected.glyph_ranges=members.iter().flat_map(|&j|glyphs[j].iter().map(|(_,r)|r.clone())).collect();selected.decorations.clear();
-   // Clip native decoration spans to selected visual clusters; the native rasterizer retains path clipping and deformation.
-   let mut visual:Vec<_>=layout.clusters.iter().collect();visual.sort_by(|a,b|a.x.total_cmp(&b.x));for d in &layout.decorations{for (ci,c) in visual.iter().enumerate().filter(|(_,c)|members.iter().any(|&j|c.range.start<ranges[j].end&&c.range.end>ranges[j].start)){let end=if justified{visual.get(ci+1).map_or(c.x+c.advance,|n|n.x).max(c.x+c.advance)}else{c.x+c.advance};let x0=d.x0.max(c.x);let x1=d.x1.min(end);if x1>x0{let mut part=*d;part.x0=x0;part.x1=x1;selected.decorations.push(part);}}}
-   for (span,y,h) in &extra{for (ci,c) in visual.iter().enumerate().filter(|(_,c)|members.iter().any(|&j|c.range.start<ranges[j].end&&c.range.end>ranges[j].start)&&c.range.start<span.end&&c.range.end>span.start){let end=if justified{visual.get(ci+1).map_or(c.x+c.advance,|n|n.x).max(c.x+c.advance)}else{c.x+c.advance};selected.decorations.push(photocraft_text::layout::DecorationRect{x0:c.x,y0:*y,x1:end,y1:y+h,style:0});}}
-   if selected.decorations.len()>10000{return Err("Keep selected text decorations within 10000 spans per line.".into());}
+   selected.decorations=paint_decorations(&layout,&ranges,&members,&extra,justified)?;
    for style in &mut selected.styles{style.color=photocraft_color::Color::WHITE;}
    let bounds=photocraft_text::render::ink_rect_warped_many(&selected,&transform,&warps);let area=u64::from(bounds.width())*u64::from(bounds.height());pixels=pixels.saturating_add(area);if bounds.width()>4096||bounds.height()>4096||pixels>16_000_000{return Err("Keep character fill masks within 4096 pixels per side and 16 megapixels per line.".into());}
    if bounds.is_empty(){masks.push(None);continue;}let rendered=photocraft_text::render::rasterize_warped_many(&selected,&transform,active.doc.pixel_format(),t.antialias,&warps);if rendered.rect.is_empty(){return Err("The native character fill mask exceeded its raster budget. Reduce the text size and retry.".into());}masks.push(Some(rendered.surface));
@@ -249,7 +253,7 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
   t.warp.as_ref().and_then(|w|photocraft_text::warp::Warp::new(w,b))
  }else{photocraft_text::render::layout_deform(&layout,t)};
  // Keep the glyph warp frame independent of extra overline ink, as in glyph_paths.
- let extra=overline_spans(p,&t.text)?;if !extra.is_empty(){
+ let extra=overline_spans(p,&t.text)?;if !extra.is_empty()&&p.get("paintRanges").is_none(){
   if layout.lines.len()>1{return Err("Prepare exported overlines one positioned line at a time.".into());}
   let mut visual:Vec<_>=layout.clusters.iter().collect();visual.sort_by(|a,b|a.x.total_cmp(&b.x));let mut overlines=Vec::new();
   for (span,y,h) in &extra{for (ci,c) in visual.iter().enumerate().filter(|(_,c)|c.range.start<span.end&&c.range.end>span.start){let end=if justified{visual.get(ci+1).map_or(c.x+c.advance,|n|n.x).max(c.x+c.advance)}else{c.x+c.advance};if layout.decorations.len()+overlines.len()>=10000{return Err("Keep SVG text decorations within ten thousand spans.".into());}overlines.push(photocraft_text::layout::DecorationRect{x0:c.x,y0:*y,x1:end,y1:y+h,style:0});}}
@@ -261,7 +265,6 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
 
  let mut fill_paths:Option<Vec<Vec<usize>>>=None;
  let outlines:Vec<_>=if let Some(value)=p.get("paintRanges"){
-  if !layout.decorations.is_empty(){return Err("Export solid character fills without text decorations until their vector range ownership is connected.".into());}
   let input=value.as_array().filter(|r|r.len()<=1000).ok_or("Keep vector character paints within 1000 ordered ranges per line.")?;
   let offsets:Vec<_>=t.text.char_indices().map(|(i,_)|i).chain(std::iter::once(t.text.len())).collect();let mut ranges=Vec::new();let mut end=0;
   for r in input{let a=r["start"].as_u64().ok_or("Supply a vector paint character start.")? as usize;let b=r["end"].as_u64().ok_or("Supply a vector paint character end.")? as usize;if a<end||a>=b||b>=offsets.len(){return Err("Keep vector paint ranges ordered, nonoverlapping and inside their text line.".into());}ranges.push(offsets[a]..offsets[b]);end=b;}
@@ -275,6 +278,13 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
      if !elements.is_empty(){outlines.push((elements,Some(range)));}
     }
    }else{outlines.push((glyph.elements,Some(first)));}
+  }
+  for range in 0..ranges.len(){
+   let mut selected=layout.clone();selected.glyphs.clear();selected.glyph_ranges.clear();selected.decorations=paint_decorations(&layout,&ranges,&[range],&extra,justified)?;
+   // Join touching equal-height spans before bending to avoid same-paint seams.
+   selected.decorations.sort_by(|a,b|a.y0.total_cmp(&b.y0).then(a.y1.total_cmp(&b.y1)).then(a.x0.total_cmp(&b.x0)));
+   let mut merged:Vec<photocraft_text::layout::DecorationRect>=Vec::new();for d in selected.decorations{if let Some(last)=merged.last_mut(){if last.y0==d.y0&&last.y1==d.y1&&d.x0<=last.x1{last.x1=last.x1.max(d.x1);continue;}}merged.push(d);}selected.decorations=merged;
+   outlines.extend(photocraft_text::render::painted_outlines(&selected,&photocraft_geom::Affine{m},warp.as_ref()).into_iter().map(|path|(path,Some(range))));
   }outlines
  }else{photocraft_text::render::painted_outlines(&layout,&photocraft_geom::Affine{m},warp.as_ref()).into_iter().map(|path|(path,None)).collect()};
  let mut paths=Vec::new();let mut count=0;
@@ -287,5 +297,5 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
   }
   if !path.is_empty(){if let Some(range)=range{fill_paths.as_mut().unwrap()[range].push(paths.len());}paths.push(path);}
  }
- Ok(json!({"paths":paths,"commands":count,"space":"document","paintContours":true,"overlineContours":true,"fillContours":fill_paths.is_some(),"fills":fill_paths}))
+ Ok(json!({"paths":paths,"commands":count,"space":"document","paintContours":true,"overlineContours":true,"fillContours":fill_paths.is_some(),"rangedDecorationContours":true,"fills":fill_paths}))
 }
