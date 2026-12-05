@@ -993,8 +993,8 @@ Native development checks cover parameter persistence, changed pixels, all ten
 effects, exact checkpoint/PSD replay and all 12 bounded contour presets. The
 shared actual-renderer journey exercises dynamic fields, legacy-document updates,
 independent layers, editing/history/reopening, Apply and actual PNG export. Final
-actual desktop/platform qualification remains pending. Custom pattern-file controls remain unconnected;
-this slice does not claim all Photoshop layer-style capabilities.
+actual desktop/platform qualification remains pending; this does not claim all
+Photoshop layer-style capabilities.
 
 
 ## Multi-stop effect gradients
@@ -1039,3 +1039,28 @@ the shared renderer's drag/cancel/keyboard, preset editing, history/reopening,
 independent siblings, Apply and actual PNG export. Both desktop journey sources
 include the same workflow. Final actual desktop/platform and broader
 interoperability qualification remain pending.
+
+
+## Custom pattern overlays
+
+Pattern overlay can now use a local PNG tile alongside the bundled patterns.
+The chooser identifies the actual host application. Tiles retain their PNG bytes
+in the editable operation, including transparency and embedded profile metadata;
+they do not depend on the original file path. Limits are 8 MiB, one megapixel,
+4096 pixels per side and four distinct active custom tiles per photo.
+
+Replay opens an owned tile document, uses the existing RGB/depth/profile
+conversion path, defines a native pattern and embeds it in the styled document.
+Grayscale uses the existing grayscale-to-RGB conversion path. Unsupported source
+profiles and import warnings fail visibly. Temporary tile documents and library
+definitions are removed, with the previous session restored. This reuses the
+existing native worker and dependencies.
+
+The dialog retains a chosen tile when switching bundled/custom modes. Missing
+tiles block submission; Cancel preserves the saved operation. Scale, angle,
+phase, link, opacity and blend continue through the native style path. The shared
+renderer workflow checks real chosen-file pixels, editing, history/reopening
+after original-file deletion, independent siblings, Apply, PNG and portable
+project import. Native checks cover transparency, actual tile colors, malformed
+input, unchanged sessions and exact native/PSD replay in 8/16/float sRGB and
+float Display P3. Final desktop/platform qualification remains pending.

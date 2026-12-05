@@ -567,3 +567,28 @@ test('Native contour samples are bounded renderer values and preserve the open s
  const identity=await engine.request('canvas.contourCurve',{curve:{points:[[0,0],[1,1]]}});identity.samples.forEach(([x,y])=>assert(Math.abs(x-y)<1e-6));assert.deepEqual(await engine.request('doc.inspect'),before);assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,pixels.base64);
  for(const bad of [{points:[]},{points:Array(17).fill([0,0])},{points:[[0,0],[0,1]]},{points:[[1,0],[0,1]]},{points:[[0,0],[1,2]]},{points:[[0,0],[1,1]],corners:[true]},{points:[[0,0],[1,1]],corners:[0,1]},{points:[[0,0],[1,1]],name:'bad\u0000name'}]){assert.throws(()=>contourCurve(bad),/contour|point|corner|smooth/);await assert.rejects(engine.request('canvas.contourCurve',{curve:bad}),/contour|point|corner|inputs|outputs|visible/i);}assert.deepEqual(await engine.request('doc.inspect'),before);await engine.request('doc.close');
 }));
+
+test('Custom pattern tiles retain transparency, color depth and exact native/PSD replay',{timeout:45000},()=>fixture(async({renderer,source,engine,store,root})=>{
+ const data=new Uint8Array(4*4*4);for(let y=0;y<4;y++)for(let x=0;x<4;x++)data.set(x<2?[20,200,240,255]:[230,30,180,y<2?100:0],(y*4+x)*4);
+ const tile='data:image/png;base64,'+Buffer.from(encode({width:4,height:4,channels:4,data})).toString('base64'),shape={id:'pattern-target',type:'shape',shape:'rect',name:'Pattern target',x:8,y:8,w:40,h:32,fill:'#ff7700'},other={id:'pattern-sibling',type:'shape',shape:'rect',x:52,y:8,w:8,h:32,fill:'#00ff00'};
+ const patternsBefore=await engine.request('engine.execute',{command:'pattern.list',params:{}});
+ for(const [depth,profile]of [['8-bit','sRGB'],['16-bit','sRGB'],['32-bit float','sRGB'],['32-bit float','Display P3']]){
+  const graph={source,vectorLayers:[shape,other],operations:[{label:'Image color and depth',settings:{model:'RGB',depth,profile}},{label:'Layer styles',target:{kind:'vector',id:shape.id},settings:{effect:'pattern overlay',pattern:'custom',patternSource:tile,patternName:'Chosen tile.png',scale:150,angle:30,phaseX:2,phaseY:3,link:false,opacity:100}}]},before=JSON.stringify(graph),out=await renderer.render({id:'custom-pattern-'+depth+profile,graph});assert.equal(JSON.stringify(graph),before);const image=decode(Buffer.from(out.base64,'base64'));let cyan=0;for(let i=0;i<image.data.length;i+=4)if(image.data[i]<80&&image.data[i+1]>160&&image.data[i+2]>180)cyan++;assert(cyan>10,'Render the actual cyan tile pixels, not a bundled fallback.');assert.deepEqual(pixel(out,55,20),[0,255,0,255]);const record=await store.read('graphs',out.nativeProject.id);assert.equal(record.graph.operations.at(-1).settings.patternSource,tile);
+  await engine.request('doc.open',{path:record.checkpoint});assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,out.base64);const file=path.join(root,'custom-pattern.psd');assert.deepEqual((await engine.request('doc.save',{path:file,format:'psd'})).warnings||[],[]);await engine.request('doc.close');await engine.request('doc.open',{path:file});assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,out.base64,'Custom pattern '+depth+profile+' PSD');await engine.request('doc.close');
+  const noStyle=await renderer.render({id:'no-pattern-'+depth+profile,graph:{...graph,operations:graph.operations.slice(0,1)}});assert.notEqual(out.base64,noStyle.base64,'Custom tile must change rendered pixels.');
+ }
+ assert.deepEqual(await engine.request('engine.execute',{command:'pattern.list',params:{}}),patternsBefore,'Temporary pattern definitions must not accumulate in the engine library.');
+}));
+test('Custom pattern tiles reject malformed and oversized input before mutating the open session',{timeout:15000},()=>fixture(async({renderer,engine,source})=>{
+ const {patternTile}=require('../../src/native/pattern-tile.cjs');await engine.request('doc.new',{width:8,height:8});const before=await engine.request('doc.inspect');
+ for(const patternSource of [undefined,'file:///tmp/pattern.png','data:image/png;base64,AAAA',source+'!',source.slice(0,-12)]){
+  assert.throws(()=>patternTile(patternSource));await assert.rejects(()=>renderer.render({id:'bad-pattern',graph:{source,operations:[{label:'Layer styles',settings:{effect:'pattern overlay',pattern:'custom',patternSource}}]}}));
+ }
+ const tooBig=Buffer.from(source.slice(22),'base64');tooBig.writeUInt32BE(4097,16);assert.throws(()=>patternTile('data:image/png;base64,'+tooBig.toString('base64')),/one megapixel/);assert.deepEqual(await engine.request('doc.inspect'),before);await engine.request('doc.close');
+}));
+
+test('Custom grayscale pattern tiles convert without disturbing the open session',{timeout:15000},()=>fixture(async({renderer,source,engine})=>{
+ const tile='data:image/png;base64,'+Buffer.from(encode({width:2,height:2,channels:1,data:new Uint8Array([20,230,230,20])})).toString('base64');
+ await engine.request('doc.new',{width:8,height:8});const before=await engine.request('doc.inspect');
+ const out=await renderer.render({id:'gray-pattern',graph:{source,operations:[{label:'Layer styles',settings:{effect:'pattern overlay',pattern:'custom',patternSource:tile,opacity:100,angle:0,scale:100}}]}});assert.notDeepEqual(pixel(out),[64,128,96,255]);assert.deepEqual(await engine.request('doc.inspect'),before);await engine.request('doc.close');
+}));

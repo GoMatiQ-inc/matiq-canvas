@@ -1,3 +1,4 @@
+const {patternTile}=require('./pattern-tile.cjs');
 const {contourCurve}=require('../photo-contour.mjs');
 const {displacementMap}=require('./displacement.cjs');
 const {photoOutputOptions}=require('../photo-output.mjs');
@@ -60,6 +61,7 @@ async function activate(host,options={}){
  async function photoAction(value){return serializePhoto(async()=>{
   switch(value.action){
    case 'contour-curve':return photo.request('canvas.contourCurve',{curve:contourCurve(value.curve)});
+   case 'import-pattern-tile':{const chosen=await dialogs().showOpenDialog(host.window,{title:'Choose pattern tile — '+hostName,properties:['openFile'],filters:[{name:'Local PNG pattern',extensions:['png']}]});if(chosen.canceled)return {canceled:true};const file=chosen.filePaths[0],stat=await fs.stat(file);if(!stat.isFile()||stat.size>8*1024*1024)throw Error('Choose a regular pattern PNG below 8 MiB.');const source='data:image/png;base64,'+(await fs.readFile(file)).toString('base64'),tile=patternTile(source);return {source,name:path.basename(file),width:tile.width,height:tile.height};}
    case 'import-displacement-map':{const chosen=await dialogs().showOpenDialog(host.window,{title:'Choose displacement map — '+hostName,properties:['openFile'],filters:[{name:'Opaque 8-bit PNG map',extensions:['png']}]});if(chosen.canceled)return {canceled:true};const file=chosen.filePaths[0],stat=await fs.stat(file);if(!stat.isFile()||stat.size>8*1024*1024)throw Error('Choose a regular displacement-map PNG below 8 MiB.');const source='data:image/png;base64,'+(await fs.readFile(file)).toString('base64'),map=displacementMap(source);return {source,name:path.basename(file),width:map.width,height:map.height};}
    case 'import-file':{if(nativeDirty)throw Error('Save the open native session before importing another image.');const chosen=await dialogs().showOpenDialog(host.window,{title:'Import PSD or RAW — '+hostName,properties:['openFile'],filters:[{name:'Local images and projects',extensions:['psd','psb','pcraft','ora','dng','cr2','cr3','nef','arw','raf','orf','rw2','tif','tiff','png','jpg','jpeg','webp','bmp']}]});if(chosen.canceled)return {canceled:true};return nativeFiles.import(chosen.filePaths[0]);}
    case 'redecode-raw':{if(nativeDirty)throw Error('Save the open native session before decoding RAW again.');return nativeFiles.redecode(value.id,value.demosaic);}
