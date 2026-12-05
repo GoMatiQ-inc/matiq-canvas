@@ -549,3 +549,11 @@ test('Native progressive JPEG preserves frame scans, quality and bounded output'
  const pixels=[];for(const [i,result]of [baseline,progressive].entries()){const file=path.join(root,'progressive-'+i+'.jpg');await fs.writeFile(file,Buffer.from(result.base64,'base64'));const opened=await engine.request('doc.open',{path:file});pixels.push(decode(Buffer.from((await engine.request('canvas.render')).base64,'base64')).data);await engine.request('doc.close',{index:opened.index});}for(let i=0;i<pixels[0].length;i++)assert(Math.abs(pixels[0][i]-pixels[1][i])<=2,'Progressive scans must retain baseline color samples.');
  await assert.rejects(encode(95,true,1),/budget/);await assert.rejects(encode(101,true),/quality/);await assert.rejects(service.render(randomUUID(),input,{retain:true,matte:'white',jpeg:{quality:95,progressive:true}}),/non-retained/);assert.deepEqual(input,snapshot);
 }));
+
+test('Native AVIF exports use local encoding with quality and bounded output',{timeout:60000},()=>fixture(async({service,root})=>{
+ const input={...scene([{kind:'rect',width:17,height:15,fill:'#1463af',opacity:.55,matrix:[1,0,0,1,16,12]}]),background:null},snapshot=structuredClone(input),encode=async(quality,maxBytes)=>service.render(randomUUID(),input,{avif:{quality,...(maxBytes?{maxBytes}:{})}});
+ const high=await encode(95),bytes=Buffer.from(high.base64,'base64');assert.equal(high.mime,'image/avif');assert.equal(high.width,32);assert.equal(high.height,24);assert.equal(bytes.toString('ascii',4,8),'ftyp');assert(bytes.subarray(8,40).includes(Buffer.from('avif')));
+ const low=Buffer.from((await encode(25)).base64,'base64');assert(low.length<bytes.length);const budget=Math.ceil((low.length+bytes.length)/2);assert(Buffer.from((await encode(95,budget)).base64,'base64').length<=budget);
+ await assert.rejects(encode(95,1),/budget/);await assert.rejects(encode(101),/quality/);await assert.rejects(service.render(randomUUID(),input,{retain:true,avif:{quality:80}}),/non-retained/);await assert.rejects(service.render(randomUUID(),input,{matte:'white',jpeg:{quality:80},avif:{quality:80}}),/one encoder/);
+ assert.deepEqual(input,snapshot);assert.deepEqual(await fs.readdir(path.join(root,'design-jobs')),[]);
+}));

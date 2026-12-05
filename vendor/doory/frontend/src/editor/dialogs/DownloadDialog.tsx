@@ -244,7 +244,7 @@ export function DownloadDialog({ props }: { props?: Record<string, unknown> } = 
     if (video) return note(t.dialog.downloadVideoNext, '', 'download-format-note')
     // Catalogues write JPG as `jpg` or `jpeg`.
     if (raster && preset?.formats && !preset.formats.some((f) => (f === 'jpeg' ? 'jpg' : f) === raster)) return note(t.dialog.downloadNotAccepted(platform, preset.formats.map((f) => f.toUpperCase()).join(', ')), 'warn')
-    if (raster === 'avif') return note(t.dialog.downloadAvifNote, 'warn', 'download-format-note')
+    if (raster === 'avif') return serverConverts(editor.adapter, 'avif') ? note(t.dialog.downloadAvifNote, 'warn', 'download-format-note') : note(format.description ?? '', '', 'download-format-note')
     if (raster && preset?.maxBytes && perPage !== undefined) {
       const limit = formatBytes(preset.maxBytes)
       return perPage <= preset.maxBytes ? note(t.dialog.downloadFits(platform, format.label, formatBytes(perPage), limit), 'ok') : note(t.dialog.downloadTooBig(platform, formatBytes(perPage), limit), 'warn')

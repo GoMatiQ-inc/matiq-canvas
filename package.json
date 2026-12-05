@@ -19,7 +19,7 @@
     "tool:pack": "matiq-tool pack --output tool.mqt",
     "tool:pack-app": "matiq-tool pack-app",
     "test:prototype": "node --test test/prototype.test.cjs",
-    "test:model": "node --test test/model.test.mjs test/editing.test.mjs test/design-font-variant.test.mjs test/design-clips.test.cjs test/design-clip-fonts.test.cjs test/design-text-warp.test.cjs test/native-hit-areas.test.mjs test/native-controls.test.mjs test/native-visible-bounds.test.mjs test/native-text-pointer.test.mjs test/native-text-editing.test.mjs",
+    "test:model": "node --test test/model.test.mjs test/editing.test.mjs test/design-font-variant.test.mjs test/design-clips.test.cjs test/design-clip-fonts.test.cjs test/design-text-warp.test.cjs test/native-hit-areas.test.mjs test/native-controls.test.mjs test/native-visible-bounds.test.mjs test/native-text-pointer.test.mjs test/native-text-editing.test.mjs test/native-notices.test.cjs",
     "build:renderer": "python3 scripts/build-catalog.py && vite build",
     "preprototype": "npm run build:renderer",
     "test:depth": "node --test test/depth.test.mjs",

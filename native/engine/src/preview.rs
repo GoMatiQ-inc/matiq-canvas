@@ -5,7 +5,7 @@ use photocraft_color::{ColorMode, SampleType};
 use photocraft_cms::{Builtin,Intent,Transform};
 use serde_json::{Value, json};
 
-/// Convert document RGB to display sRGB before PNG quantization; float samples are linear.
+/// Convert document RGB to display sRGB before raster encoding; float samples are linear.
 pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Renderer) -> Result<Value, String> {
     let side = params.get("maxSide").and_then(Value::as_u64).unwrap_or(2048);
     if !(1..=4096).contains(&side) { return Err("Choose a native preview side from 1 to 4096 pixels.".into()); }
@@ -18,6 +18,15 @@ pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Rend
             let progressive=match value.get("progressive"){None=>false,Some(Value::Bool(v))=>*v,_=>return Err("Choose a boolean progressive JPEG option.".into())};
             let max_bytes=match value.get("maxBytes"){None|Some(Value::Null)=>None,Some(v)=>Some(v.as_u64().filter(|n|(1..=67_108_864).contains(n)).ok_or("Choose a JPEG byte budget from 1 to 64 MiB.")? as usize)};
             Some((quality,progressive,max_bytes))
+        }
+    };
+    let avif=match params.get("avif"){
+        None|Some(Value::Null)=>None,
+        Some(value)=>{
+            if jpeg.is_some(){return Err("Choose one native raster encoder per export.".into());}
+            let quality=value["quality"].as_u64().filter(|q|(1..=100).contains(q)).ok_or("Choose AVIF quality from 1 to 100.")? as u8;
+            let max_bytes=match value.get("maxBytes"){None|Some(Value::Null)=>None,Some(v)=>Some(v.as_u64().filter(|n|(1..=67_108_864).contains(n)).ok_or("Choose an AVIF byte budget from 1 to 64 MiB.")? as usize)};
+            Some((quality,max_bytes))
         }
     };
     let active = engine.session.active().ok_or("Open an image before rendering.")?;
@@ -43,18 +52,25 @@ pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Rend
         if u64::from(image.width)*u64::from(image.height)>16_000_000{return Err("Keep JPEG output within sixteen megapixels.".into());}
         let rgb:Vec<u8>=image.pixels.chunks_exact(4).flat_map(|p|p[..3].iter().copied()).collect();
         let encode=|q|photocraft_codecs::web::encode_jpeg_rgb8(image.width,image.height,&rgb,q,progressive,false,Some(&srgb),None,None,None).map_err(|e|e.to_string());
-        let mut bytes=encode(quality)?;
-        if let Some(limit)=max_bytes.filter(|limit|bytes.len()>*limit){
-            let(mut lo,mut hi)=(1i16,i16::from(quality)-1);let mut best=None;
-            while lo<=hi{let q=(lo+hi)/2;let candidate=encode(q as u8)?;if candidate.len()<=limit{best=Some(candidate);lo=q+1;}else{hi=q-1;}}
-            bytes=best.ok_or("The JPEG cannot fit this byte budget. Increase the budget or reduce output dimensions.")?;
-        }
-        ("image/jpeg",bytes)
+        ("image/jpeg",fit_raster(quality,max_bytes,"JPEG",encode)?)
+    }else if let Some((quality,max_bytes))=avif{
+        if u64::from(image.width)*u64::from(image.height)>16_000_000{return Err("Keep AVIF output within sixteen megapixels.".into());}
+        let pixels:Vec<ravif::RGBA8>=image.pixels.chunks_exact(4).map(|p|ravif::RGBA8::new(p[0],p[1],p[2],p[3])).collect();
+        let encode=|q|ravif::Encoder::new().with_quality(f32::from(q)).with_alpha_quality(100.).with_speed(8).with_bit_depth(ravif::BitDepth::Eight).with_num_threads(Some(2)).encode_rgba(ravif::Img::new(pixels.as_slice(),image.width as usize,image.height as usize)).map(|encoded|encoded.avif_file).map_err(|e|e.to_string());
+        ("image/avif",fit_raster(quality,max_bytes,"AVIF",encode)?)
     }else{
         let encoded=Image::from_u8(image.width,image.height,ChannelLayout::Rgba,image.pixels).map_err(|e|e.to_string())?.with_icc(Some(srgb.to_vec()));
         ("image/png",photocraft_codecs::encode(&encoded,Format::Png,&Default::default()).map_err(|e|e.to_string())?)
     };
     Ok(json!({"mime":mime,"width":image.width,"height":image.height,"profile":"sRGB","progressive":jpeg.map(|(_,progressive,_)|progressive),"rendering":rendering,"base64":base64::engine::general_purpose::STANDARD.encode(bytes)}))
+}
+
+fn fit_raster(quality:u8,max_bytes:Option<usize>,format:&str,encode:impl Fn(u8)->Result<Vec<u8>,String>)->Result<Vec<u8>,String>{
+    let bytes=encode(quality)?;
+    let Some(limit)=max_bytes.filter(|limit|bytes.len()>*limit) else{return Ok(bytes)};
+    let(mut lo,mut hi)=(1i16,i16::from(quality)-1);let mut best=None;
+    while lo<=hi{let q=(lo+hi)/2;let candidate=encode(q as u8)?;if candidate.len()<=limit{best=Some(candidate);lo=q+1;}else{hi=q-1;}}
+    best.ok_or_else(||format!("The {format} cannot fit this byte budget. Increase the budget or reduce output dimensions."))
 }
 
 

@@ -28,6 +28,8 @@ photocraft-vector = { git = "https://github.com/storytold/photocraft", rev = "45
 serde_json = "1"
 base64 = "0.23"
 wuff = "=0.2.10"
+# The existing AV1 encoder with independent maximum-quality alpha for design exports.
+ravif = { version = "=0.13.0", default-features = false }
 
 [profile.dev]
 debug = 0

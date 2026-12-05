@@ -163,7 +163,8 @@
     },
     {
       "packages": [
-        "profiling@1.0.18"
+        "profiling@1.0.18",
+        "profiling-procmacros@1.0.18"
       ],
       "revision": "8271551172eb6fa4cba47369aedd93790c623df9",
       "files": [
@@ -191,6 +192,14 @@
           "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
         }
       ]
+    }
+  ],
+  "encodings": [
+    {
+      "package": "rav1e@0.8.1",
+      "name": "PATENTS",
+      "encoding": "windows-1252",
+      "sha256": "7b14a70c194b19dbd0625e7eac839a63200f67484521ce5e8d8244b127e8907a"
     }
   ]
 }
