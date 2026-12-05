@@ -48,3 +48,15 @@ test('A selection drag begun before geometry arrives retains its native anchor, 
 test('Ordinary native text uses the same geometry pipeline without a warp',async()=>{
  const f=fixture();try{delete f.object.canvasTextWarp;f.controller.sync();await tick();assert(f.object.canvasNativeTextEditing);f.pending[0].resolve(geometry());await tick();f.calls.length=0;f.object.renderCursorOrSelection();assert(f.calls.some(c=>c[0]==='stroke'));assert(!f.calls.some(c=>c[0]==='flat cursor'));}finally{f.controller.dispose();}
 });
+
+
+test('Pointer affinity retains the clicked subpath when a boundary has two visual carets',async()=>{
+ for(const delayed of [false,true]){
+  const f=fixture();try{
+   const g=geometry();g.lines=[{line:0,carets:[{index:0,path:path(10)},{index:2,path:path(30)}],bands:[band(0,2,10,30)]},{line:0,carets:[{index:2,path:path(130)},{index:3,path:path(150)}],bands:[band(2,3,130,150)]}];
+   f.controller.sync();await tick();if(delayed)f.object.getSelectionStartFromPointer({point:{x:130,y:15}});f.pending[0].resolve(g);await tick();
+   const at=delayed?f.object.selectionStart:f.object.getSelectionStartFromPointer({point:{x:130,y:15}});assert.equal(at,1);f.object.selectionStart=f.object.selectionEnd=at;f.calls.length=0;f.object.renderCursorOrSelection();assert(f.calls.some(c=>c[0]==='move'&&c[1]===130),'Keep the selected visual boundary instead of taking its first source row.');
+   f.document.dispatchEvent(new Event('keydown'));f.calls.length=0;f.object.renderCursorOrSelection();assert(f.calls.some(c=>c[0]==='move'&&c[1]===30),'Keyboard navigation clears pointer affinity.');
+  }finally{f.controller.dispose();}
+ }
+});

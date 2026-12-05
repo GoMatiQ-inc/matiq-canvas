@@ -28,7 +28,7 @@ export function attachNativeTextEditing(canvas,{frame,request,active,notify}){
  const ready=r=>enabled(r)&&valid(r);
  const clear=()=>{const ctx=canvas.contextTop;if(ctx){ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);ctx.restore();}};
  const nativeIndex=(o,start,end=start)=>o.inCompositionMode?o.fromStringToGraphemeSelection(start,end,o.hiddenTextarea?.value??o.text):{selectionStart:start,selectionEnd:end};
- const caretAt=(r,index)=>{const list=r.table.carets.get(index);if(!list?.length)return;const line=r.affinity?.index===index?r.affinity.line:r.object.get2DCursorLocation(index).lineIndex;return list.find(c=>c.line===line&&c.visible)||list.find(c=>c.visible)||list.find(c=>c.line===line)||list.at(-1);};
+ const caretAt=(r,index)=>{const list=r.table.carets.get(index);if(!list?.length)return;const exact=r.affinity?.index===index&&list.find(c=>c.path===r.affinity.path);if(exact)return exact;const line=r.affinity?.index===index?r.affinity.line:r.object.get2DCursorLocation(index).lineIndex;return list.find(c=>c.line===line&&c.visible)||list.find(c=>c.visible)||list.find(c=>c.line===line)||list.at(-1);};
  const world=(r,ctx,draw)=>{ctx.save();ctx.transform(...util.invertTransform(r.object.calcTransformMatrix()));try{draw();}finally{ctx.restore();}};
  const trace=(ctx,path,close=false)=>{ctx.moveTo(...path[0]);for(let i=1;i<path.length;i++)ctx.lineTo(...path[i]);if(close)ctx.closePath();};
  const zoom=()=>Math.hypot(canvas.viewportTransform[0],canvas.viewportTransform[1])||1;
@@ -83,7 +83,7 @@ export function attachNativeTextEditing(canvas,{frame,request,active,notify}){
   hook('getSelectionStartFromPointer',function(original,args){
    const point=canvas.getScenePoint(args[0]);
    if(!valid(r)){if(active()&&canvas.getActiveObject()===this)r.pendingPoint={point,anchor:r.gesture?.point??point,dragged:!!r.gesture&&Math.hypot(point.x-r.gesture.point.x,point.y-r.gesture.point.y)>1,interaction:r.interaction,shift:!!args[0].shiftKey,start:r.gesture?.start??this.selectionStart,end:r.gesture?.end??this.selectionEnd};return original.apply(this,args);}
-   const hit=nearestEditingCaret(r.table,point);if(!hit)return original.apply(this,args);r.affinity={index:hit.index,line:hit.line};return hit.index;
+   const hit=nearestEditingCaret(r.table,point);if(!hit)return original.apply(this,args);r.affinity={index:hit.index,line:hit.line,path:hit.path};return hit.index;
   });
   hook('updateTextareaPosition',function(original,args){
    if(!enabled(r))return original.apply(this,args);if(!this.hiddenTextarea)return;
@@ -107,7 +107,7 @@ export function attachNativeTextEditing(canvas,{frame,request,active,notify}){
     if(geometry.token!==task.source.token)throw Error('The editing geometry belongs to an older preview.');
     r.table=nativeEditingTable(r.object,geometry);r.token=task.source.token;r.text=task.text;
     const point=r.pendingPoint;r.pendingPoint=null;
-    if(point&&point.interaction===r.interaction&&canvas.getActiveObject()===r.object){const hit=nearestEditingCaret(r.table,point.point);if(hit){r.affinity={index:hit.index,line:hit.line};const first=point.dragged?nearestEditingCaret(r.table,point.anchor):hit;if(point.shift)r.object.setSelectionStartEndWithShift(point.start,point.end,hit.index);else{r.object.selectionStart=Math.min(first.index,hit.index);r.object.selectionEnd=Math.max(first.index,hit.index);}r.object.__selectionStartOnMouseDown=first.index;if(r.object.isEditing){r.object._fireSelectionChanged();r.object._updateTextarea();}}}
+    if(point&&point.interaction===r.interaction&&canvas.getActiveObject()===r.object){const hit=nearestEditingCaret(r.table,point.point);if(hit){r.affinity={index:hit.index,line:hit.line,path:hit.path};const first=point.dragged?nearestEditingCaret(r.table,point.anchor):hit;if(point.shift)r.object.setSelectionStartEndWithShift(point.start,point.end,hit.index);else{r.object.selectionStart=Math.min(first.index,hit.index);r.object.selectionEnd=Math.max(first.index,hit.index);}r.object.__selectionStartOnMouseDown=first.index;if(r.object.isEditing){r.object._fireSelectionChanged();r.object._updateTextarea();}}}
     notify({phase:'ready',target:r.object.id,token:r.token,caretCount:r.table.carets.size,bandCount:r.table.bands.length});if(r.object.isEditing){r.object.updateTextareaPosition();r.object.renderCursorOrSelection();}
    }catch(error){if(!stopped&&task.generation===generation&&frame()?.token===task.source.token){task.r.requested=null;notify({phase:'unavailable',target:task.r.object.id,error:error.message});}}
   }}finally{running=false;if(pending&&!stopped)void flush();}

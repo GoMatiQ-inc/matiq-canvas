@@ -1,3 +1,4 @@
+const {pathAffinityJourney}=require('./path-affinity.cjs');
 const {textEditingClipsJourney}=require('./text-editing-clips.cjs');
 const {warpEditingJourney,enterNativeTextAtPixel,assertNativeEditingPixels}=require('./warp-editing.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{decode}=require('fast-png'),{readyNativeDesign:ready}=require('./backgrounds.cjs');
@@ -34,6 +35,7 @@ async function textEntryJourney(page,{folder,navigation=page}){
  }
  console.log('Blank text UI: empty straight/warped objects and leading/interior/trailing blank lines retain visible caret, IME anchor, input, save and PNG parity.');
  await textEditingClipsJourney(page);
+ await pathAffinityJourney(page,{folder,navigation});
  await warpEditingJourney(page,{folder,navigation});
 }
 module.exports={textEntryJourney};
