@@ -147,7 +147,7 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
 export async function prepareViewportScene(engine:any,document:any,page:any,signal:AbortSignal){
  return prepare({engine,document,signal,options:{transparent:false,pngColors:'full',optimize:false}} as ExportContext,page,pageSize(document,page),1);
 }
-function vectorGlyphPaint(paths:string[],fill:any,opacity:number,union=false,tiles=new Map<string,any>(),images=new Map<string,string>()){
+function vectorGlyphPaint(paths:string[],fill:any,opacity:number,union=false,tiles=new Map<string,any>(),images=new Map<string,string>(),reservePatternUses?:(count:number)=>void){
  const shapes=(union?[paths.join(' ')]:paths).map(d=>'<path d="'+d+'" clip-rule="nonzero"/>').join('');
  if(typeof fill==='string'){const [r,g,b,a]=new Color(fill).getSource();if(!union)return '<g fill="rgb('+[r,g,b].join(',')+')" opacity="'+a*opacity+'" fill-rule="nonzero">'+shapes+'</g>';fill={kind:'linear',coords:[0,0,1,0],matrix:[1,0,0,1,0,0],stops:[[0,r/255,g/255,b/255,a]]};}
  if(!paths.length)return '<g/>';
@@ -157,6 +157,20 @@ function vectorGlyphPaint(paths:string[],fill:any,opacity:number,union=false,til
   const prefix='canvas-pattern-'+crypto.randomUUID(),clip=prefix+'-clip',pattern=prefix+'-paint';let image=images.get(tile.id),definition='';
   if(!image){image=prefix+'-image';images.set(tile.id,image);definition='<image id="'+image+'" x="0" y="0" width="'+tile.width+'" height="'+tile.height+'" href="data:image/png;base64,'+tile.base64+'"/>';}
   const cell={x:0,y:0,width:tile.width,height:tile.height};
+  // Explicit image placements avoid PDF tiling-cell seams without rasterizing the glyphs.
+  if(reservePatternUses){
+   if(tile.alphaMin!==255)throw Error('Print opaque pattern tiles until linear pattern transparency blending is connected. Choose PNG to retain this appearance.');
+   const [a,b,c,d,e,f]=fill.matrix,det=a*d-b*c;if(Math.abs(det)<1e-12)throw Error('Keep an invertible pattern transform before vector export.');
+   const corners=[bounds.x,bounds.x+bounds.width].flatMap(x=>[bounds.y,bounds.y+bounds.height].map(y=>[(d*(x-e)-c*(y-f))/det,(-b*(x-e)+a*(y-f))/det]));
+   if(corners.flat().some(v=>!Number.isFinite(v)||Math.abs(v)>1e9))throw Error('Reduce the pattern transform or move it closer to the text before PDF export.');
+   const ranges=[tile.width,tile.height].map((extent,index)=>{
+    const values=corners.map(p=>p[index]),lo=Math.min(...values),hi=Math.max(...values),repeat=fill.repeat==='repeat'||fill.repeat===(index?'repeat-y':'repeat-x');
+    return repeat?[Math.floor(lo/extent)-1,Math.ceil(hi/extent)+1]:hi<=0||lo>=extent?[0,0]:[0,1];
+   });
+   const count=(ranges[0][1]-ranges[0][0])*(ranges[1][1]-ranges[1][0]);reservePatternUses(count);
+   const uses=[];if(count)for(let y=ranges[1][0];y<ranges[1][1];y++)for(let x=ranges[0][0];x<ranges[0][1];x++)uses.push('<use x="'+x*tile.width+'" y="'+y*tile.height+'" href="#'+image+'"/>');
+   return '<defs>'+definition+'<clipPath id="'+clip+'" clipPathUnits="userSpaceOnUse"><path d="'+paths.join(' ')+'" clip-rule="nonzero"/></clipPath></defs><g opacity="'+opacity+'" clip-path="url(#'+clip+')"><g transform="matrix('+fill.matrix.join(' ')+')">'+uses.join('')+'</g></g>';
+  }
   if(fill.repeat!=='repeat'){
    const [a,b,c,d,e,f]=fill.matrix,det=a*d-b*c;if(Math.abs(det)<1e-12)throw Error('Keep an invertible pattern transform before vector export.');
    const corners=[bounds.x,bounds.x+bounds.width].flatMap(x=>[bounds.y,bounds.y+bounds.height].map(y=>[(d*(x-e)-c*(y-f))/det,(-b*(x-e)+a*(y-f))/det]));
@@ -209,27 +223,31 @@ function vectorClipWrapper(clips:any[],frame:{x:number;y:number;width:number;hei
  };
  const ids=clips.map(clip=>define(clip));return {before:(defs?'<defs>'+defs+'</defs>':'')+ids.map(id=>'<g clip-path="url(#'+id+')">').join(''),after:'</g>'.repeat(ids.length)};
 }
-function hasNativePathPaints(objects:any[],depth=0):boolean{
+function hasNativePathPaints(objects:any[],depth=0,patterns=false):boolean{
  if(depth>64)throw Error('Keep native path-stroke groups within sixty-four levels.');
- return objects.some(o=>!!o.path&&['text','i-text','textbox'].includes(o.type)&&(!!o.shadow||!!o.backgroundColor||!!o.textBackgroundColor||Object.values<any>(o.styles||{}).some(line=>Object.values<any>(line||{}).some(style=>!!style?.textBackgroundColor))||Object.values<any>(o.styles||{}).some(line=>Object.values<any>(line||{}).some(style=>style.stroke!==undefined&&style.stroke!==(o.stroke??null)||style.strokeWidth!==undefined&&style.strokeWidth!==(o.strokeWidth??1))))||Array.isArray(o.objects)&&hasNativePathPaints(o.objects,depth+1));
+ return objects.some(o=>patterns&&['text','i-text','textbox'].includes(o.type)&&[o.fill,o.stroke,...(Array.isArray(o.styles)?o.styles.map((r:any)=>r.style):Object.values<any>(o.styles||{}).flatMap(line=>Object.values<any>(line||{}))).flatMap((style:any)=>[style?.fill,style?.stroke])].some(p=>p?.type==='pattern')||!!o.path&&['text','i-text','textbox'].includes(o.type)&&(!!o.shadow||!!o.backgroundColor||!!o.textBackgroundColor||Object.values<any>(o.styles||{}).some(line=>Object.values<any>(line||{}).some(style=>!!style?.textBackgroundColor))||Object.values<any>(o.styles||{}).some(line=>Object.values<any>(line||{}).some(style=>style.stroke!==undefined&&style.stroke!==(o.stroke??null)||style.strokeWidth!==undefined&&style.strokeWidth!==(o.strokeWidth??1))))||Array.isArray(o.objects)&&hasNativePathPaints(o.objects,depth+1,patterns));
 }
 async function nativeVector(ctx:ExportContext,format:ExportFormat){
  if(format.extension==='pdf'&&!ctx.engine.adapter.exportPdf)throw Error('Restore the local print worker before exporting warped text to PDF.');
  await bridge.request('design-cancel');
  const nativeTextPages=new Map<string,ReadonlyMap<string,string>>(),nativeGroupClipPages=new Map<string,ReadonlyMap<string,{before:string;after:string}>>();
  for(const [position,{page}]of ctx.pages.entries()){
-  if(!hasTextWarp(page.objects)&&!hasNativePathPaints(page.objects))continue;
+  if(!hasTextWarp(page.objects)&&!hasNativePathPaints(page.objects,0,format.extension==='pdf'))continue;
   const size=pageSize(ctx.document,page),scene=await prepare({...ctx,options:{...ctx.options,pngColors:'full',optimize:false}} as ExportContext,page,size,1);
   const bleed=(ctx.options.bleedMm||0)*96/25.4,clipFrame={x:-bleed,y:-bleed,width:size.width+2*bleed,height:size.height+2*bleed};
   const characterStrokes=(n:any)=>n.kind==='text'&&n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.stroke!==undefined));
-  const nodes=scene.objects.filter((n:any)=>n.kind==='text'&&(n.curve&&(n.styles?.length||characterStrokes(n)||(n.backgrounds||[]).some((b:any)=>!b.decoration)||scene.groups.some((g:any)=>g.backgroundFor===n.textId))||n.warp&&n.warp.warpStyle!=='none'&&(n.warp.bend||n.warp.hDistort||n.warp.vDistort)));
+  // Patterned PDF text needs native contours; ordinary SVG retains its existing font route.
+  const patternText=(n:any)=>[n.fill,n.stroke?.color,...n.lines.flatMap((l:any)=>(l.runs||[]).flatMap((r:any)=>[r.fill,r.stroke?.color]))].some(p=>p?.kind==='pattern');
+  const nodes=scene.objects.filter((n:any)=>n.kind==='text'&&(format.extension==='pdf'&&patternText(n)||n.curve&&(n.styles?.length||characterStrokes(n)||(n.backgrounds||[]).some((b:any)=>!b.decoration)||scene.groups.some((g:any)=>g.backgroundFor===n.textId))||n.warp&&n.warp.warpStyle!=='none'&&(n.warp.bend||n.warp.hDistort||n.warp.vDistort)));
   for(const n of nodes)if(n.styles?.length)n.styles=n.styles.filter((style:any)=>style.kind!=='dropShadow'||style.color[3]!==0);
   const refused=(reason:string)=>{throw Error('Warped text SVG/PDF needs '+reason+'. Choose PNG for this appearance while vector support is completed.');};
   const characterPaints=(n:any)=>n.kind==='text'&&n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined||(n.fill===null||typeof n.fill==='string')&&r.color!==(n.fill??'#00000000')));
   const tiles=new Map<string,any>(),images=new Map<string,string>(),tileSources=new Map<string,string>();
   const vectorPaint=(p:any)=>typeof p==='string'||['linear','radial'].includes(p?.kind)||p?.kind==='pattern'&&['repeat','repeat-x','repeat-y','no-repeat'].includes(p.repeat)&&Array.isArray(p.matrix)&&p.matrix.length===6&&p.matrix.every(Number.isFinite);
   const alphas=(p:any):number[]=>typeof p==='string'?[new Color(p).getSource()[3]]:p.kind==='pattern'?(tiles.has(p.vectorTile)?[tiles.get(p.vectorTile).alphaMin/255,tiles.get(p.vectorTile).alphaMax/255]:[1]):p.stops.map((s:number[])=>s[4]);
-  const glyphPaint=(paths:string[],fill:any,opacity:number,union=false)=>vectorGlyphPaint(paths,fill,opacity,union,tiles,images);
+  let patternUses=0;
+  const reservePatternUses=format.extension==='pdf'?(count:number)=>{if(!Number.isSafeInteger(count)||count<0||patternUses+count>10000)throw Error('Keep repeated PDF pattern fills below 10000 tile placements per page. Enlarge the tile or choose PNG; the editable design remains retained.');patternUses+=count;}:undefined;
+  const glyphPaint=(paths:string[],fill:any,opacity:number,union=false)=>vectorGlyphPaint(paths,fill,opacity,union,tiles,images,reservePatternUses);
   const unsupportedBackgrounds=(n:any,allowCharacterPaints=false)=>n.backgrounds?.some((b:any)=>!b.decoration?(!allowCharacterPaints||!vectorPaint(b.fill)):b.decoration!=='overline'||(!allowCharacterPaints||!characterPaints(n))&&JSON.stringify(b.fill)!==JSON.stringify(n.fill));
   const sourceMasks=(scene.masks||[]).map((n:any,index:number)=>{
    if(!['text','image'].includes(n.kind)||n.styles?.length||unsupportedBackgrounds(n))return undefined;
@@ -328,7 +346,7 @@ export async function configureNativeDesign(){
   return files;
  }
  for(const format of exportFormats.list())if(format.id!=='png')exportFormats.register({...format,...(format.id==='avif'?{available:()=>true,description:'Local AVIF export with native compositing, quality and transparency.'}:{}),...(format.id==='jpg'?{controls:{...format.controls,progressive:true}}:{}),run:async ctx=>{
-  if(['svg','pdf','pdf-server','pdfx4'].includes(format.id)&&ctx.pages.some(({page})=>hasTextWarp(page.objects)||hasNativePathPaints(page.objects)))return nativeVector(ctx,format);
+  if(['svg','pdf','pdf-server','pdfx4'].includes(format.id)&&ctx.pages.some(({page})=>hasTextWarp(page.objects)||hasNativePathPaints(page.objects,0,format.extension==='pdf')))return nativeVector(ctx,format);
   if(format.id==='avif'||(format.id==='jpg'&&ctx.options.progressive))return raster(ctx,format);
   if(ctx.pages.some(({page})=>hasTextWarp(page.objects))){
    if(format.id==='jpg'||format.id==='webp')return raster(ctx,format);

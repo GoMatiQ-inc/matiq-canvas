@@ -1322,3 +1322,26 @@ Regression checks cover overlapping rectangles, holes, reflection, invalid and
 excessive geometry, variable-font pixels, retained/fresh rendering and independent
 float64 source-over color formulas. These corrections do not qualify SVG/PDF
 edge fidelity, desktop packaging or a release.
+
+## Patterned text in local vector and print exports
+
+PDF exports paint repeated text textures as bounded placements of the original
+embedded image inside native glyph contours. This avoids white seams introduced
+by transformed PDF tiling cells. The repeat transform, offsets, one-axis repeats
+and no-repeat extents remain intact. Glyphs remain vector paths and the original
+tile is reused; no page-sized raster or new processing library is introduced.
+Ordinary patterned PDF text uses the same native contour path as deformed text.
+
+A page admits at most 10,000 tile placements across its text paints. Excessive
+placements and unqualified translucent PDF tiles fail visibly while retaining the
+editable document and native PNG export. Empty non-repeating axes produce empty
+paint without iterating the repeated axis. A subsequent valid PDF remains usable.
+The existing FOGRA39 choice still gates PDF/X-4; export does not change that choice
+silently.
+
+Focused renderer checks cover ordinary PDF and PDF/X-4 output intent and pixels,
+affine and ordinary patterned text, repeats, retained data, explicit refusals,
+cumulative admission and recovery. They do not certify PDF/X-4 conformance or a
+release. Ordinary patterned SVG text keeps its existing font route and its
+separately observed fidelity limitations. Other patterned vector shapes and
+remaining SVG edge cases need their own implementation and fidelity evidence.
