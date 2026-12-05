@@ -586,3 +586,8 @@ test('Native gradient text retains editable geometry and SVG outlines beside its
  assert(geometry.lines[0].carets.length>2);const hit=await service.hitText({id,token:frame.textToken,target:node.textId,x:60,y:65});assert(Number.isInteger(hit.index));
  const result=await service.render(randomUUID(),input,{outlineTargets:[node.textId]});assert(result.outlines[0].paths.length>2);assert.equal(result.base64,frame.base64);assert.deepEqual(input,snapshot);
 }));
+
+test('Native vector export retains expanded warped stroke geometry and editable sources',{timeout:30000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),node={kind:'text',textId:'stroke-vector',font:'stroke-font',size:42,weight:400,italic:false,fill:'#1463af',stroke:{width:3,color:'#c04020',join:'round',dashes:[2,1]},matrix:[1.1,.1,.2,.9,30,85],warp:{warpStyle:'arc',bend:45},lines:[{text:'OO fi',x:0,y:0}]},input={width:260,height:140,background:null,fonts:[{id:'stroke-font',family:'Stroke vector fixture',base64:font.toString('base64')}],objects:[node]};
+ for(const uniform of [false,true]){node.stroke.uniform=uniform;const snapshot=structuredClone(input),id=randomUUID(),preview=await service.render(id,input,{retain:true}),out=await service.render(randomUUID(),input,{outlineTargets:[node.textId]});assert(out.outlines[0].strokePaths.length>2,'Return the actual native expanded stroke contours.');assert(out.outlines[0].strokePaths.every(d=>/^[MLQCZ0-9eE+ .-]+$/.test(d)&&d.includes('Z')));assert.equal(out.base64,preview.base64);assert.deepEqual(input,snapshot);const geometry=await service.textGeometry({id,token:preview.textToken,target:node.textId});assert(geometry.lines[0].carets.length>2);}
+}));

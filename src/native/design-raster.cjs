@@ -1,3 +1,4 @@
+const {nativePathD,validateNativePath}=require('../photo-path-data.mjs');
 const {nativeDesignBlendModes}=require('../design-blends.mjs');
 const {validateDesignFilters}=require('../design-image-filters.mjs');
 const {outputResample}=require('../photo-resample.mjs');
@@ -192,7 +193,13 @@ class DesignRaster{
    }await this.closePreview();
   }else if(this.retained?.id===id)throw Error('Use a distinct job ID for exports and retained previews.');
   const root=path.join(this.root,id),entry={id,root,captured:[],canceled:false,settled:false,engine:new PhotoEngine({binary:this.binary,root,label:'design',renderMode:this.photoEngine.renderMode})};this.active.set(id,entry);
-  entry.layers=new Map();entry.textRows=new Map();const captured=entry.captured,check=()=>{if(entry.canceled)throw Error('Design PNG export canceled. Your design remains open.');},execute=(command,params={})=>command.startsWith('canvas.')?entry.engine.request(command,params):entry.engine.request('engine.execute',{command,params});
+  entry.layers=new Map();entry.textRows=new Map();const strokePaths=new Map();let strokeBytes=0;const captured=entry.captured,check=()=>{if(entry.canceled)throw Error('Design PNG export canceled. Your design remains open.');},execute=(command,params={})=>command.startsWith('canvas.')?entry.engine.request(command,params):entry.engine.request('engine.execute',{command,params});
+  const captureStroke=async(layer,node)=>{
+   if(!outlineTargets?.includes(node.textId))return;
+   const {path:shape}=await execute('shape.info',{layer});validateNativePath(shape);
+   if(shape.inverted||shape.fillRule!=='nonzero'||shape.subpaths.some(s=>!s.closed||!['combine','join'].includes(s.op)))throw Error('Keep expanded vector strokes as closed, nonzero union contours before SVG/PDF export.');
+   const paths=strokePaths.get(node.textId)||[];for(const sub of shape.subpaths){const d=nativePathD({...shape,subpaths:[sub]});strokeBytes+=Buffer.byteLength(d);if(strokeBytes>16*1024*1024)throw Error('Keep expanded vector strokes below sixteen MiB; split the page before exporting.');paths.push(d);}strokePaths.set(node.textId,paths);
+  };
   let result,failure;
   try{
    await fs.mkdir(root,{recursive:true,mode:0o700});
@@ -258,6 +265,7 @@ class DesignRaster{
       const strokeLayers=[],ranges=textStrokeRanges(node,line)??(flow||node.warp?(node.stroke?[{start:0,end:[...line.text].length,stroke:node.stroke}]:[]):null),strokes=ranges===null?(node.stroke?[{stroke:node.stroke}]:[]):ranges;
       const shapedResult=ranges?.length?await entry.engine.request('canvas.designGlyphStrokes',{layer:created.layer,matrix:transform,ranges:paintRangeGroups(ranges,'stroke'),flowLayers,warpBounds}):{layers:[],partitions:[]},shaped=shapedResult.layers;
       if(shapedResult.partitions?.length){
+       if(outlineTargets?.includes(node.textId))throw Error('Use a single stroke paint across each glyph before vector export; divided stroke contours need native clipping.');
        const contributions=[];
        const paintStroke=async(layer,item,region)=>{
         const stroke=item.stroke;await execute('shape.edit',{layer,fill:null,stroke:{width:stroke.width,color:nativeColor('#ffffffff',32),cap:stroke.cap||'butt',join:stroke.join||'miter',miterLimit:stroke.miterLimit||4,dashes:stroke.dashes||[],dashOffset:stroke.dashOffset||0}});
@@ -269,7 +277,7 @@ class DesignRaster{
        for(const partition of shapedResult.partitions){for(const [i,part]of partition.parts.entries()){const layer=i===partition.parts.length-1?partition.layer:(await execute('layer.duplicate',{layer:partition.layer,inPlace:true})).layer;await paintStroke(layer,strokes[part.range],{matrix:partition.matrix,band:part.band});}}
        const merged=await execute('canvas.mergeGlyphPaints',{stroke:true,parts:contributions});await execute('layer.moveTo',{layer:merged.layer,target:created.layer,position:node.strokeFirst?'below':'above'});strokeLayers.push(merged.layer);
       }else{
-      for(const [i,item]of strokes.entries()){let outline;if(ranges===null){outline=(await execute('layer.duplicate',{layer:created.layer,inPlace:true})).layer;await execute('type.convertToShape',{layer:outline});}else{outline=shaped[i];if(outline===null)continue;}const stroke=item.stroke;await execute('shape.edit',{layer:outline,fill:null,stroke:{width:stroke.width,color:nativeColor(paint(stroke.color),32),cap:stroke.cap||'butt',join:stroke.join||'miter',miterLimit:stroke.miterLimit||4,dashes:stroke.dashes||[],dashOffset:stroke.dashOffset||0}});await entry.engine.request('canvas.designStroke',{layer:outline,matrix:transform,uniform:!!stroke.uniform,deform:shapedResult.deform});const fill=stroke.color;if(fill&&typeof fill==='object')await entry.engine.request(fill.kind==='pattern'?'canvas.designPattern':'canvas.designGradient',fill.kind==='pattern'?{layer:outline,pattern:fill,path:sources.get(patternKey(fill))}:{layer:outline,gradient:fill});await execute('layer.moveTo',{layer:outline,target:created.layer,position:node.strokeFirst?'below':'above'});strokeLayers.push(outline);}
+      for(const [i,item]of strokes.entries()){let outline;if(ranges===null){outline=(await execute('layer.duplicate',{layer:created.layer,inPlace:true})).layer;await execute('type.convertToShape',{layer:outline});}else{outline=shaped[i];if(outline===null)continue;}const stroke=item.stroke;await execute('shape.edit',{layer:outline,fill:null,stroke:{width:stroke.width,color:nativeColor(paint(stroke.color),32),cap:stroke.cap||'butt',join:stroke.join||'miter',miterLimit:stroke.miterLimit||4,dashes:stroke.dashes||[],dashOffset:stroke.dashOffset||0}});await entry.engine.request('canvas.designStroke',{layer:outline,matrix:transform,uniform:!!stroke.uniform,deform:shapedResult.deform});await captureStroke(outline,node);const fill=stroke.color;if(fill&&typeof fill==='object')await entry.engine.request(fill.kind==='pattern'?'canvas.designPattern':'canvas.designGradient',fill.kind==='pattern'?{layer:outline,pattern:fill,path:sources.get(patternKey(fill))}:{layer:outline,gradient:fill});await execute('layer.moveTo',{layer:outline,target:created.layer,position:node.strokeFirst?'below':'above'});strokeLayers.push(outline);}
       }
       const fills=textFillRanges(node,line,!!flow||!!sharedWarp),fillLayers=[];
       if(fills!==null){
@@ -321,7 +329,7 @@ class DesignRaster{
     result.outlines=[];let bytes=0;
     for(const target of outlineTargets){const rows=entry.textRows.get(target);if(!rows?.length)throw Error('Restore the requested editable SVG text source.');const paths=[];
      for(const row of rows){const out=await entry.engine.request('canvas.designTextOutlines',{layer:row.layer,matrix:row.transform,...(row.warpBounds?{warpBounds:row.warpBounds}:{})});if(out.space!=='document'||!Array.isArray(out.paths)||out.paths.some(d=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore bounded native SVG path data before export.');paths.push(...out.paths);bytes+=Buffer.byteLength(out.paths.join(''));if(bytes>16*1024*1024)throw Error('Keep SVG glyph paths below sixteen MiB; split the page before exporting.');check();}
-     result.outlines.push({target,paths});
+     const expanded=strokePaths.get(target)||[];bytes+=Buffer.byteLength(expanded.join(''));if(bytes>16*1024*1024)throw Error('Keep SVG glyph and stroke paths below sixteen MiB; split the page before exporting.');result.outlines.push({target,paths,strokePaths:expanded});
     }
    }
    if(retain){result.textToken=randomUUID();result.textTargets=[...entry.textRows.keys()];result.hitBounds=await this.hitBounds(entry,scene);entry.document=page.document;entry.scene=structuredClone(scene);entry.result=result={...result,retained:{update:'build',document:page.document}};}else await entry.engine.request('doc.close',{index:page.document});
