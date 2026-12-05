@@ -1087,3 +1087,26 @@ The same actual-renderer fixture serves both desktop journey sources and covers
 choosing, guards, mode changes, Cancel, history/reopening after original-file
 deletion, Apply, PNG and portable project import. Full actual desktop/platform
 qualification remains deferred until the approved implementation is complete.
+
+
+## Bevel shape contours
+
+Bevel/emboss now has a separate Enable bevel contour setting and shape-curve
+choice. It reuses the bounded preset/custom curve editor while retaining an
+independent gloss curve. Both custom editors can remain open, and each must
+finish its native sampling and validation before submission. Curve editing,
+smooth/corner flags, preset conversion, enable/disable and saved operations use
+the existing native style path; no worker rebuild is needed.
+
+Native checks cover changed bevel height pixels, distinct presets/custom/corner
+curves, independent gloss data, disabled-contour equivalence and exact native/PSD
+replay. The shared renderer checks both editors, preservation of shape while
+editing gloss, dragging/Escape/keyboard, invalid drafts, Cancel, history/reopening,
+independent siblings, Apply and PNG. Actual desktop qualification remains pending.
+
+The pinned compositor deliberately does not apply bevel contour Range or
+anti-aliasing. A range-pixel test reproduced that limitation. These controls are
+not exposed as functional: active requests other than Range 50 and anti-aliasing
+off fail visibly while retaining the requested graph. Connecting their native
+behavior remains an explicit implementation gap; no Photoshop-equivalence claim
+is made for these settings.

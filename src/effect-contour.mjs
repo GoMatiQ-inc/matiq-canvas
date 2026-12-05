@@ -3,7 +3,7 @@ import {el,button,input,svgNode,run} from './ui.mjs';
 let presetData;
 const presets=()=>presetData??=fetch(new URL('./native/style-contours.json',import.meta.url)).then(r=>{if(!r.ok)throw Error('Reload Canvas: contour preset data is missing.');return r.json();}).catch(error=>{presetData=null;throw error;});
 export function effectContourControls(root,values,key,{simulated=false,redraw}={}){
- const prefix=key==='glossContour'?'Gloss contour':'Effect contour',dataKey=key+'Curve',pane=el('section');pane.style.gridColumn='1/-1';root.append(pane);
+ const prefix=key==='glossContour'?'Gloss contour':key==='bevelContour'?'Bevel contour':'Effect contour',dataKey=key+'Curve',pane=el('section');pane.style.gridColumn='1/-1';root.append(pane);
  const alive=()=>pane.isConnected&&pane.closest('dialog')?.open;
  if(values[key]!=='Custom'){
   pane.append(button('Edit '+prefix.toLowerCase()+' as custom',async()=>{const name=values[key],data=await presets();if(!alive()||values[key]!==name)return;values[dataKey]=contourCurve({...data.presets[name],name:name+' custom'});values[key]='Custom';redraw();}));
