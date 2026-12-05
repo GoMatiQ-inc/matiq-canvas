@@ -967,3 +967,32 @@ selection masks, independent layers and preservation of another open document on
 injected failure. Shared UI checks exercise the local chooser, preview, settings,
 history/reopening after deleting the chosen file, Apply, actual PNG export and
 portable project backup/import. Final actual-shell qualification remains pending.
+
+
+## Effect-specific Photo layer styles
+
+Layer styles now show separate controls for shadows, glows, bevel/emboss, strokes,
+color/gradient/pattern overlays and Satin. Shadows/glows retain spread/choke,
+contours, noise and relevant technique/source/range flags. Strokes retain
+inside/center/outside position and overprint. Bevels retain style/technique,
+depth/direction, lighting, gloss and separate highlight/shadow paint/blend/opacity.
+Gradients retain endpoint colors, geometry, scale and reverse; bundled patterns
+retain choice, scale, angle, phase and linking. Satin retains its contour,
+inversion and light geometry. Relevant effect blend modes remain editable.
+Targets and original artwork use the same native style path as before.
+
+Newly selected contour presets use at most 16 points, the pinned PSD writer's
+Photoshop compatibility limit. scripts/build-style-contours.py derives the
+attributed table from the pinned native preset data; the renderer build runs it,
+and --check verifies reproducibility/source identity. Creation and PSD export
+therefore share one curve instead of losing points on export. Imported native
+contours are untouched. Existing bevel strengths and implicit stroke color/
+position defaults survive opening and updating the new controls.
+
+Native development checks cover parameter persistence, changed pixels, all ten
+effects, exact checkpoint/PSD replay and all 12 bounded contour presets. The
+shared actual-renderer journey exercises dynamic fields, legacy-document updates,
+independent layers, editing/history/reopening, Apply and actual PNG export. Final
+actual desktop/platform qualification remains pending. Custom contour editing,
+multistop effect gradients and custom pattern-file controls remain unconnected;
+this slice does not claim all Photoshop layer-style capabilities.

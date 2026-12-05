@@ -1,16 +1,32 @@
+const contourPresets=require('./style-contours.json').presets;
+const {styleContours}=require('../photo-style-fields.mjs'),{photoLayerBlendModes,photoLayerBlend}=require('../photo-layer-blends.mjs');
 const {number}=require('./paint.cjs'),{nativeColor}=require('./color.cjs');
 function nativeStyle(operation,{depth=32,colors=nativeColor}={}){
  if(operation.target?.kind==='adjustment')throw Error('Choose a pixel, text, shape or other drawable layer for this style. Adjustment layers have no drawable pixels in this workflow.');
- const s=operation.settings||{},kind={'drop shadow':'dropShadow','inner shadow':'innerShadow','outer glow':'outerGlow','inner glow':'innerGlow','bevel and emboss':'bevelEmboss','stroke':'stroke','color overlay':'colorOverlay','gradient overlay':'gradientOverlay','pattern overlay':'patternOverlay'}[s.effect||'drop shadow'];
+ const s=operation.settings||{},kind={'drop shadow':'dropShadow','inner shadow':'innerShadow','outer glow':'outerGlow','inner glow':'innerGlow','bevel and emboss':'bevelEmboss','stroke':'stroke','color overlay':'colorOverlay','gradient overlay':'gradientOverlay','pattern overlay':'patternOverlay',satin:'satin'}[s.effect||'drop shadow'];
  if(!kind)throw Error('Choose a supported layer style.');
  const n=(key,fallback,min,max)=>number(s[key],fallback,min,max,'style '+key),opacity=n('opacity',75,0,100)*number(operation.opacity,100,0,100,'operation opacity')/100;
  const params={add:false,opacity},size=n('size',12,0,250),angle=n('angle',120,-180,180),distance=n('distance',8,0,500),color=colors(s.paintColor||'#243d2d',depth);
- if(['dropShadow','innerShadow','outerGlow','innerGlow','stroke','colorOverlay'].includes(kind))params.color=color;
- if(['dropShadow','innerShadow','outerGlow','innerGlow','stroke','bevelEmboss'].includes(kind))params.size=size;
- if(['dropShadow','innerShadow'].includes(kind))Object.assign(params,{angle,distance,useGlobalLight:false});
+ if(['dropShadow','innerShadow','outerGlow','innerGlow','stroke','colorOverlay','satin'].includes(kind))params.color=color;
+ if(['dropShadow','innerShadow','outerGlow','innerGlow','stroke','bevelEmboss','satin'].includes(kind))params.size=size;
+ if(['dropShadow','innerShadow','satin'].includes(kind))Object.assign(params,{angle,distance,useGlobalLight:false});
  if(kind==='bevelEmboss')Object.assign(params,{angle,useGlobalLight:false,highlightOpacity:opacity,shadowOpacity:opacity});
- if(kind==='gradientOverlay')Object.assign(params,{angle,from:color,to:colors('#ffffff',depth)});
+ if(kind==='gradientOverlay')Object.assign(params,{angle,from:color,to:colors(s.toColor||'#ffffff',depth)});
  if(kind==='patternOverlay')params.angle=angle;
+ const blend=value=>photoLayerBlend(photoLayerBlendModes.find(([,label])=>label===value)?.[0]||value),setNumber=(key,min,max)=>{if(s[key]!==undefined)params[key]=n(key,undefined,min,max);},setFlag=key=>{if(s[key]!==undefined){if(typeof s[key]!=='boolean')throw Error('Choose an explicit style '+key+'.');params[key]=s[key];}},setChoice=(key,values,out=key)=>{if(s[key]!==undefined){if(!values.includes(s[key]))throw Error('Choose a supported style '+key+'.');params[out]=s[key];}};
+ if(kind!=='bevelEmboss'&&s.blend!==undefined)params.blend=blend(s.blend);
+ if(['dropShadow','innerShadow','outerGlow','innerGlow','satin'].includes(kind)){setChoice('contour',styleContours);if(s.contour!==undefined&&s.contour!=='Linear')params.contour=structuredClone(contourPresets[s.contour]);setFlag('antiAlias');}
+ if(['dropShadow','outerGlow'].includes(kind))setNumber('spread',0,100);if(['innerShadow','innerGlow'].includes(kind))setNumber('choke',0,100);
+ if(['dropShadow','innerShadow','outerGlow','innerGlow'].includes(kind))setNumber('noise',0,100);
+ if(kind==='dropShadow')setFlag('knocksOut');if(kind==='satin')setFlag('invert');
+ if(['outerGlow','innerGlow'].includes(kind)){setChoice('technique',['softer','precise']);setNumber('range',1,100);if(kind==='innerGlow')setChoice('source',['edge','center']);}
+ if(kind==='stroke'){setChoice('position',['outside','inside','center']);setFlag('overprint');}
+ if(kind==='gradientOverlay'){setChoice('gradientStyle',['linear','radial','angle','reflected','diamond'],'style');setNumber('scale',10,150);setFlag('reverse');}
+ if(kind==='patternOverlay'){if(s.pattern!==undefined){const pattern={checker:'Checkerboard',stripes:'Diagonal Lines',dots:'Dots'}[s.pattern];if(!pattern)throw Error('Choose a supported overlay pattern.');params.pattern=pattern;}setNumber('scale',1,1000);setNumber('phaseX',-100000,100000);setNumber('phaseY',-100000,100000);setFlag('link');}
+ if(kind==='bevelEmboss'){
+  setChoice('bevelStyle',['inner','outer','emboss','pillow','stroke'],'style');setChoice('technique',['smooth','chiselHard','chiselSoft']);setChoice('direction',['up','down']);setNumber('depth',0,1000);setNumber('soften',0,250);setNumber('altitude',0,90);setChoice('glossContour',styleContours);if(s.glossContour!==undefined&&s.glossContour!=='Linear')params.glossContour=structuredClone(contourPresets[s.glossContour]);setFlag('glossAntiAlias');
+  for(const key of ['highlight','shadow']){if(s[key+'Color']!==undefined)params[key+'Color']=colors(s[key+'Color'],depth);if(s[key+'Blend']!==undefined)params[key+'Blend']=blend(s[key+'Blend']);if(s[key+'Opacity']!==undefined)params[key+'Opacity']=n(key+'Opacity',75,0,100)*number(operation.opacity,100,0,100,'operation opacity')/100;}
+ }
  return {command:'layer.layerStyle.'+kind,params};
 }
 module.exports={nativeStyle};
