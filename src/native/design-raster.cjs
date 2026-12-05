@@ -259,7 +259,7 @@ class DesignRaster{
       const flowLayers=flow?positioned.map(p=>p.created.layer):undefined;
       if(flow)for(const id of flowLayers)await execute('layer.setProps',{layer:id,visible:false});
       for(const {created,transform,layout,segment,warpBounds,offset}of positioned){
-      if((retain||outlineTargets?.includes(node.textId))&&Number.isInteger(index)&&node.textId){const rows=entry.textRows.get(node.textId)||[];rows.push({object:index,line:lineIndex,layer:created.layer,transform:[...transform],baseMatrix:[...matrix],...(warpBounds?{warpBounds:[...warpBounds]}:{})});entry.textRows.set(node.textId,rows);}
+      if((retain&&Number.isInteger(index)||outlineTargets?.includes(node.textId))&&node.textId){const rows=entry.textRows.get(node.textId)||[];rows.push({object:index,line:lineIndex,layer:created.layer,transform:[...transform],baseMatrix:[...matrix],...(warpBounds?{warpBounds:[...warpBounds]}:{})});entry.textRows.set(node.textId,rows);}
       if(!line.text){await execute('layer.setProps',{layer:created.layer,visible:false});continue;}
       if(!flow||segment===flow[0]){
       const strokeLayers=[],ranges=textStrokeRanges(node,line)??(flow||node.warp?(node.stroke?[{start:0,end:[...line.text].length,stroke:node.stroke}]:[]):null),strokes=ranges===null?(node.stroke?[{stroke:node.stroke}]:[]):ranges;
