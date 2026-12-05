@@ -65,6 +65,16 @@ fn overline_spans(p:&Value,text:&str)->Result<Vec<(std::ops::Range<usize>,f32,f3
  Ok(extra)
 }
 
+fn glyph_paint_spans(layout:&photocraft_text::TextLayout,text:&str)->Vec<std::ops::Range<usize>>{
+ let mut represented=layout.glyph_ranges.clone();represented.sort_by_key(|r|(r.start,r.end));let mut covered:Vec<std::ops::Range<usize>>=Vec::new();for r in represented{if let Some(previous)=covered.last_mut().filter(|p|p.end>=r.start){previous.end=previous.end.max(r.end);}else{covered.push(r);}}
+ let directions:BTreeMap<usize,bool>=layout.clusters.iter().map(|c|(c.range.start,c.rtl)).collect();
+ let tails:BTreeMap<usize,(usize,bool)>=layout.clusters.iter().filter(|c|c.advance>0.&&text.get(c.range.clone()).is_some_and(|s|!s.chars().all(char::is_whitespace))&&{let i=covered.partition_point(|r|r.start<=c.range.start);i==0||covered[i-1].end<=c.range.start}).map(|c|(c.range.start,(c.range.end,c.rtl))).collect();let heads:BTreeMap<usize,(usize,bool)>=tails.iter().map(|(&start,&(end,rtl))|(end,(start,rtl))).collect();
+ layout.glyph_ranges.iter().map(|span|{
+  let mut span=span.clone();if directions.get(&span.start)==Some(&true){while let Some(&(start,rtl))=heads.get(&span.start){if !rtl||start>=span.start{break;}span.start=start;}}else{while let Some(&(end,rtl))=tails.get(&span.end){if rtl||end<=span.end{break;}span.end=end;}}
+ span
+ }).collect()
+}
+
 pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:bool)->Result<Value,String>{
  use photocraft_doc::{Layer,LayerContent,LayerId,ShapeLayer,Path,PathOp,vector::{Knot,Subpath}};
  use photocraft_text::render::{glyph_outlines,PathEl};
@@ -89,9 +99,7 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
   for layer in layers{let id=photocraft_doc::LayerId(layer.as_u64().ok_or("Choose each native flow text layer explicitly.")?);let LayerContent::Text(part)=&active.doc.layer(id).ok_or("Restore every native flow text layer.")?.content else{return Err("Choose text layers for flow coverage.".into());};if part.text!=t.text{return Err("Keep the complete original text in every flow segment.".into());}flows.push(photocraft_text::render::layout_deform(&layout,part).ok_or("Attach every native flow segment to its path.")?);}
  }
  let warps:Vec<_>=if flows.is_empty(){vec![warp.as_ref()]}else{flows.iter().map(Some).collect()};let stroke_deform=if !filled&&warps.iter().any(|w|w.is_some_and(|w|matches!(w.place_glyph(0.),photocraft_text::warp::Placement::Bend))){Some(json!({"warp":t.warp,"bounds":bounds}))}else{None};let mut selected=layout.clone();selected.glyphs.clear();selected.glyph_ranges.clear();selected.decorations.clear();
- let mut represented=layout.glyph_ranges.clone();represented.sort_by_key(|r|(r.start,r.end));let mut covered:Vec<std::ops::Range<usize>>=Vec::new();for r in represented{if let Some(previous)=covered.last_mut().filter(|p|p.end>=r.start){previous.end=previous.end.max(r.end);}else{covered.push(r);}}
- let directions:BTreeMap<usize,bool>=layout.clusters.iter().map(|c|(c.range.start,c.rtl)).collect();
- let tails:BTreeMap<usize,(usize,bool)>=layout.clusters.iter().filter(|c|c.advance>0.&&t.text.get(c.range.clone()).is_some_and(|s|!s.chars().all(char::is_whitespace))&&{let i=covered.partition_point(|r|r.start<=c.range.start);i==0||covered[i-1].end<=c.range.start}).map(|c|(c.range.start,(c.range.end,c.rtl))).collect();let heads:BTreeMap<usize,(usize,bool)>=tails.iter().map(|(&start,&(end,rtl))|(end,(start,rtl))).collect();
+ let spans=glyph_paint_spans(&layout,&t.text);
  let mut paths:Vec<Path>=ranges.iter().map(|_|Path::new(Vec::new())).collect();let mut glyphs=vec![Vec::new();ranges.len()];let mut budget=0usize;
  fn finish(knots:&mut Vec<Knot>,path:&mut Path){if knots.len()>1&&knots.first().unwrap().anchor==knots.last().unwrap().anchor{let last=knots.pop().unwrap();knots[0].in_ctrl=last.in_ctrl;}if knots.len()>1{path.subpaths.push(Subpath{closed:true,knots:std::mem::take(knots),op:PathOp::Combine});}else{knots.clear();}}
  fn append_outlines(outlines:Vec<photocraft_text::render::GlyphOutline>,path:&mut Path,budget:&mut usize)->Result<(),String>{
@@ -106,8 +114,8 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
  }
  let raw=p["matrix"].as_array().filter(|a|a.len()==6).ok_or("Supply the character paint transform.")?;let values:Result<Vec<_>,_>=raw.iter().map(|v|v.as_f64().filter(|n|n.is_finite()&&n.abs()<=1e6).ok_or("Keep character paint transforms finite and bounded.")).collect();let transform=photocraft_geom::Affine{m:values?.try_into().map_err(|_|"Supply six character paint transform values.")?};
  let mut deformed=Vec::new();let mut partitions:Vec<(LayerContent,Value)>=Vec::new();let mut partition_pixels=0u64;
- for (glyph,span) in layout.glyphs.iter().zip(&layout.glyph_ranges){
-  let mut span=span.clone();if directions.get(&span.start)==Some(&true){while let Some(&(start,rtl))=heads.get(&span.start){if !rtl||start>=span.start{break;}span.start=start;}}else{while let Some(&(end,rtl))=tails.get(&span.end){if rtl||end<=span.end{break;}span.end=end;}}
+ for (glyph,span) in layout.glyphs.iter().zip(&spans){
+  let span=span.clone();
   let first=ranges.partition_point(|r|r.end<=span.start);let last=ranges.partition_point(|r|r.start<span.end);if first>=last{continue;}if last-first!=1||ranges[first].start>span.start||ranges[first].end<span.end{
    let mut clusters:Vec<_>=layout.clusters.iter().filter(|c|c.range.start<span.end&&c.range.end>span.start&&c.advance>0.).collect();clusters.sort_by(|a,b|a.x.total_cmp(&b.x));
    if clusters.is_empty(){return Err("Restore measured caret clusters before dividing a shaped glyph.".into());}
@@ -249,15 +257,28 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
   layout.decorations.extend(merged);
  }
 
+ let mut fill_paths:Option<Vec<Vec<usize>>>=None;
+ let outlines:Vec<_>=if let Some(value)=p.get("paintRanges"){
+  if !layout.decorations.is_empty(){return Err("Export solid character fills without text decorations until their vector range ownership is connected.".into());}
+  let input=value.as_array().filter(|r|r.len()<=1000).ok_or("Keep vector character paints within 1000 ordered ranges per line.")?;
+  let offsets:Vec<_>=t.text.char_indices().map(|(i,_)|i).chain(std::iter::once(t.text.len())).collect();let mut ranges=Vec::new();let mut end=0;
+  for r in input{let a=r["start"].as_u64().ok_or("Supply a vector paint character start.")? as usize;let b=r["end"].as_u64().ok_or("Supply a vector paint character end.")? as usize;if a<end||a>=b||b>=offsets.len(){return Err("Keep vector paint ranges ordered, nonoverlapping and inside their text line.".into());}ranges.push(offsets[a]..offsets[b]);end=b;}
+  fill_paths=Some(vec![Vec::new();ranges.len()]);let spans=glyph_paint_spans(&layout,&t.text);let mut outlines=Vec::new();
+  for glyph in photocraft_text::render::glyph_outlines(&layout,&photocraft_geom::Affine{m},warp.as_ref()){
+   let span=&spans[glyph.glyph_index];let first=ranges.partition_point(|r|r.end<=span.start);let last=ranges.partition_point(|r|r.start<span.end);if first>=last{continue;}
+   if last-first!=1||ranges[first].start>span.start||ranges[first].end<span.end{return Err("This divided glyph needs native vector paint partitions. Keep its styled text and choose PNG until that export is connected.".into());}
+   outlines.push((glyph.elements,Some(first)));
+  }outlines
+ }else{photocraft_text::render::painted_outlines(&layout,&photocraft_geom::Affine{m},warp.as_ref()).into_iter().map(|path|(path,None)).collect()};
  let mut paths=Vec::new();let mut count=0;
- for outline in photocraft_text::render::painted_outlines(&layout,&photocraft_geom::Affine{m},warp.as_ref()){
+ for (outline,range) in outlines{
   let mut path=String::new();
   for element in outline{
    count+=1;if count>250_000{return Err("Keep SVG text within 250,000 path commands; split the text before exporting.".into());}
    let (command,points)=match element{PathEl::MoveTo(a)=>("M",vec![a]),PathEl::LineTo(a)=>("L",vec![a]),PathEl::QuadTo(a,b)=>("Q",vec![a,b]),PathEl::CurveTo(a,b,c)=>("C",vec![a,b,c]),PathEl::Close=>("Z",vec![])};
    path.push_str(command);for point in points{for v in point{if !v.is_finite()||v.abs()>1_000_000.{return Err("Keep exported glyph coordinates finite and bounded.".into());}path.push_str(&format!("{v} "));}}
   }
-  if !path.is_empty(){paths.push(path);}
+  if !path.is_empty(){if let Some(range)=range{fill_paths.as_mut().unwrap()[range].push(paths.len());}paths.push(path);}
  }
- Ok(json!({"paths":paths,"commands":count,"space":"document","paintContours":true,"overlineContours":true}))
+ Ok(json!({"paths":paths,"commands":count,"space":"document","paintContours":true,"overlineContours":true,"fillContours":fill_paths.is_some(),"fills":fill_paths}))
 }
