@@ -177,6 +177,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
 
    await filterTargetsJourney(page,{navigation:shell,perspectiveOnly:true,folder:config.exports});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await filterTargetsJourney(page,{navigation:shell,patternStrokeOnly:true,folder:config.exports,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
+   await filterTargetsJourney(page,{navigation:shell,rawControlsOnly:true,folder:config.exports});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await filterTargetsJourney(page,{navigation:shell,lensDepthOnly:true,folder:config.exports});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await filterTargetsJourney(page,{navigation:shell,customPaintingOnly:true,folder:config.exports,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await filterTargetsJourney(page,{navigation:shell,bevelContoursOnly:true,folder:config.exports});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);

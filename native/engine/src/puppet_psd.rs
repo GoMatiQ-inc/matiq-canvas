@@ -167,11 +167,26 @@ pub(crate) fn rewrite_sources(doc: &mut Document, depth:u32, remaining:&mut u64,
     Ok(count)
 }
 
+fn raw_prepare(filter:&photocraft_doc::SmartFilter)->Result<Value,EngineError>{
+    let mut clean=filter.clone();
+    if clean.params.get("target").and_then(Value::as_str)==Some("pixels"){clean.params.as_object_mut().ok_or_else(||bad("Restore RAW development settings before PSD export."))?.remove("target");}
+    let descriptor=photocraft_io::smart_map::item_for_filter(&clean).map_err(bad)?;
+    let restored=photocraft_io::smart_map::filter_from_item(&descriptor);
+    if restored.command!="filter.cameraRaw"{return Err(bad("Restore a verified Camera Raw descriptor before PSD export."));}
+    let original=serde_json::to_value(photocraft_engine::lens_cmds::raw_params("filter.cameraRaw",&clean.params)?).map_err(|e|bad(e.to_string()))?;
+    let decoded=serde_json::to_value(photocraft_engine::lens_cmds::raw_params("filter.cameraRaw",&restored.params)?).map_err(|e|bad(e.to_string()))?;
+    for (key,value) in original.as_object().ok_or_else(||bad("Restore RAW development settings before PSD export."))?{
+        if decoded.get(key)!=Some(value){return Err(bad(format!("PSD would change RAW development {key}. Use whole-number level controls, or save a native project or PNG to retain the exact appearance.")));}
+    }
+    Ok(clean.params)
+}
+
 fn prepare_document(doc:&mut Document,depth:u32,remaining:&mut u64) -> Result<usize,EngineError> {
     let snapshot=doc.clone();let mut updates=Vec::new();
     for (_,_,layer) in snapshot.walk() {
         let LayerContent::Smart(smart)=&layer.content else {continue};
         for (index,filter) in smart.smart_filters.iter().enumerate() {
+            if filter.command=="filter.cameraRaw"{updates.push((layer.id,index,"filter.cameraRaw",raw_prepare(filter)?));}
             if filter.command=="edit.puppetWarp" {updates.push((layer.id,index,"layer.smartObjects.puppetWarp",item(&snapshot,smart,index)?));}
             if matches!(filter.command.as_str(),"edit.perspectiveWarp"|"layer.smartObjects.perspectiveWarp"){updates.push((layer.id,index,"layer.smartObjects.perspectiveWarp",perspective_prepare(filter)?));}
         }
