@@ -52,7 +52,7 @@ export function toolFields(id){
  if(['historyBrush','artHistoryBrush'].includes(id))fields.push(choice('source','History source','saved original',['saved original','latest snapshot']));
  if(id==='historyBrush')fields.push(choice('mode','History blend mode','normal',blendModes));
  if(id==='artHistoryBrush')fields.push(choice('style','History style','tight short',['tight short','tight medium','tight long','loose medium','loose long','dab','tight curl','loose curl']),number('area','History area',50,0,100),number('tolerance','History tolerance',0,0,100));
- if(id==='patternStamp'||id==='paintBucket')fields.push(choice('pattern','Pattern','checker',['checker','stripes','dots']));
+ if(id==='patternStamp'||id==='paintBucket')fields.push(choice('pattern','Pattern','checker',['checker','stripes','dots','custom']));
  if(id==='patternStamp')fields.push(number('scale','Pattern scale (%)',100,1,1000),number('angle','Pattern angle',0,-180,180),choice('mode','Stamp mode','normal',[...blendModes,'behind']),flag('aligned','Aligned',true),flag('impressionist','Impressionist'));
  if(id==='paintBucket')fields.push(choice('contents','Fill with','foreground',['foreground','pattern']),number('opacity','Tool opacity',100,1,100),choice('mode','Fill mode','normal',[...blendModes,'clear']),number('feather','Feather',0,0,250),flag('antiAlias','Anti-alias',true),number('scale','Pattern scale (%)',100,1,1000),number('angle','Pattern angle',0,-180,180));
  if(id==='magicEraser')fields.push(number('feather','Feather',0,0,250),flag('antiAlias','Anti-alias',true),number('opacity','Tool opacity',100,1,100),{id:'backgroundColor',label:'Background swatch',type:'color',value:'#ffffff'});

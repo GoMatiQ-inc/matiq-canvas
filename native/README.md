@@ -1110,3 +1110,29 @@ not exposed as functional: active requests other than Range 50 and anti-aliasing
 off fail visibly while retaining the requested graph. Connecting their native
 behavior remains an explicit implementation gap; no Photoshop-equivalence claim
 is made for these settings.
+
+
+## Custom pattern painting
+
+Pattern Stamp and pattern-filled Paint bucket can now choose a local PNG tile.
+Tool preferences retain its bytes and name, and each saved stroke retains the
+chosen tile and settings. Import uses the same explicit local chooser, validation,
+profile/depth conversion and bounded pattern definitions as layer styles. Tiles
+are prepared before painting and shared with later style operations. The limit
+of four distinct active custom tiles covers painting and styles together.
+
+A missing tile blocks Pattern Stamp before adding an invalid stroke. Pattern
+bucket validates before preparing its native region; the saved coverage remains
+separate from tile pixels. Reopening and continued painting do not require the
+original file. Scale/angle, existing stamp alignment/blend/brush dynamics and
+bucket region/blend controls use the existing native commands.
+
+Native checks cover actual chosen colors/transparency, 8/16/float sRGB and float
+Display P3, exact native/PSD replay, independent siblings, invalid input and
+temporary library cleanup. Matching library patterns that existed before replay
+are preserved; only newly owned definitions are removed. The shared
+actual-renderer workflow covers real
+stamp/bucket gestures, missing-tile rejection, retained preferences/strokes,
+native region coverage, history/reopening after deleting the source file,
+continued painting, Apply and PNG. Both desktop journey sources include it;
+final actual desktop/platform qualification remains pending.

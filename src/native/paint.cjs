@@ -1,10 +1,12 @@
+const {patternTile}=require('./pattern-tile.cjs');
 const {componentIndex,componentPaintTools}=require('../photo-channels.mjs');
 const {blendModes}=require('../photo-tools.mjs');
 const {nativeColor}=require('./color.cjs');
 function number(value,fallback,min,max,label){const v=value??fallback;if(!Number.isFinite(v)||v<min||v>max)throw Error('Use '+label+' between '+min+' and '+max+'.');return v;}
 function bucketSettings(s={}){
  const n=(key,fallback,min,max)=>number(s[key],fallback,min,max,'bucket '+key),flag=(key,fallback)=>{if(s[key]!==undefined&&typeof s[key]!=='boolean')throw Error('Choose an explicit bucket '+key+' setting.');return s[key]??fallback;};
- const contents=s.contents??'foreground',mode=s.mode??'normal',pattern={checker:'Checkerboard',stripes:'Diagonal Lines',dots:'Dots'}[s.pattern??'checker'];if(!['foreground','pattern'].includes(contents)||typeof pattern!=='string')throw Error('Choose a listed foreground or pattern fill.');if(![...blendModes,'clear'].includes(mode))throw Error('Choose a listed bucket blend mode.');
+ const contents=s.contents??'foreground',mode=s.mode??'normal',pattern={checker:'Checkerboard',stripes:'Diagonal Lines',dots:'Dots',custom:'__canvas_custom__'}[s.pattern??'checker'];if(!['foreground','pattern'].includes(contents)||typeof pattern!=='string')throw Error('Choose a listed foreground or pattern fill.');if(![...blendModes,'clear'].includes(mode))throw Error('Choose a listed bucket blend mode.');
+ if(contents==='pattern'&&s.pattern==='custom')patternTile(s.patternSource);
  return {contents,pattern,mode,opacity:n('opacity',100,1,100),scale:n('scale',100,1,1000),angle:n('angle',0,-180,180),tolerance:n('tolerance',32,0,255),contiguous:flag('contiguous',true),antiAlias:flag('antiAlias',true),sampleAllLayers:flag('sampleAll',false),feather:n('feather',0,0,250)};
 }
 function nativeStroke(stroke,options={}){
@@ -62,8 +64,9 @@ function pixelStroke(stroke,{depth=32,colors=nativeColor}={}){
   return {command:'paint.backgroundEraser',selectionOpacity:opacity,backgroundColor:colors(s.backgroundColor||'#ffffff',depth),params:{...params,sampling,limits,tolerance:n('tolerance',50,1,100),protectForegroundColor:s.protectForeground??false}};
  }
  if(tool==='patternStamp'){
+  if(s.pattern==='custom')patternTile(s.patternSource);
   if(opacity===0)throw Error('Pattern stamps require opacity above zero. Disable the stroke instead of changing its opacity.');
-  const pattern={checker:'Checkerboard',stripes:'Diagonal Lines',dots:'Dots'}[s.pattern??'checker'],mode=s.mode??'normal',flag=(key,fallback)=>{if(s[key]!==undefined&&typeof s[key]!=='boolean')throw Error('Choose an explicit pattern '+key+' setting.');return s[key]??fallback;},aligned=flag('aligned',true),impressionist=flag('impressionist',false);
+  const pattern={checker:'Checkerboard',stripes:'Diagonal Lines',dots:'Dots',custom:'__canvas_custom__'}[s.pattern??'checker'],mode=s.mode??'normal',flag=(key,fallback)=>{if(s[key]!==undefined&&typeof s[key]!=='boolean')throw Error('Choose an explicit pattern '+key+' setting.');return s[key]??fallback;},aligned=flag('aligned',true),impressionist=flag('impressionist',false);
   if(typeof pattern!=='string'||![...blendModes,'behind'].includes(mode))throw Error('Choose a listed pattern and stamp blend mode.');
   if(impressionist&&mode==='behind')throw Error('Choose Normal or another blend mode for Impressionist; the native engine does not combine it with Behind.');
   if(b.tilt||b.rotation||b['Color dynamics'])throw Error('Pattern stamping does not support pen tilt/rotation or foreground color dynamics. Use pressure, shape, scatter and transfer dynamics.');
