@@ -10,6 +10,6 @@
     "Map type.caret through the renderer's native text deformation and return a bounded sampled path before document affine pose.",
     "Resolve warped type.hitTest against shaped insertion boundaries in document space using the same bounded caret paths; retain ordinary hit testing for unwarped text.",
     "Allow bounded read-only retained paint matrices/shared paragraph warp bounds in caret and named-layer hit queries, returning nearest-caret distance for line comparisons.",
-    "Expose bounded read-only type.geometry batches from the same native caret sampler, with explicit scalar offsets and closed warped selection bands."
+    "Expose bounded read-only type.geometry batches from the same native caret sampler, with explicit scalar offsets and closed warped selection bands. Include native band edge offsets for composition underlines."
   ]
 }

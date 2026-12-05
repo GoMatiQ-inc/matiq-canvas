@@ -16,7 +16,7 @@ export function attachNativeTextPointer(canvas,{frame,request,active,notify}){
   if(object.isEditing){object._fireSelectionChanged();object._updateTextarea();object.renderCursorOrSelection();}
  };
  const down=({target:object,e})=>{
-  cancel();if(!active()||!object||object.isEditing||object.editable===false||canvas.getActiveObject()!==object||typeof object.getSelectionStartFromPointer!=='function'||object.getActiveControl?.()||e.button!==0||e.shiftKey||e.altKey||e.ctrlKey||e.metaKey||e.detail>2)return;
+  cancel();if(!active()||!object||object.canvasNativeTextEditing||object.isEditing||object.editable===false||canvas.getActiveObject()!==object||typeof object.getSelectionStartFromPointer!=='function'||object.getActiveControl?.()||e.button!==0||e.shiftKey||e.altKey||e.ctrlKey||e.metaKey||e.detail>2)return;
   const source=frame();if(!source||!source.targets?.includes(object.id))return;
   const r={generation,object,text:object.text,lines:object._textLines.map(line=>[...line]),missing:object._textLines.map((_,i)=>object.missingNewlineOffset(i)),word:e.detail===2};record=r;notify(null);
   const point=canvas.getScenePoint(e);

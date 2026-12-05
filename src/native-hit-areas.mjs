@@ -6,7 +6,7 @@ export function attachNativeHitAreas(canvas,geometryOf){
  const wrapped=function(object,point){
   if(original.call(this,object,point))return true;
   const bounds=regions.get(object);
-  return !!(bounds&&object.visible&&object.evented&&!object.isEditing&&!this.perPixelTargetFind&&!object.perPixelTargetFind&&point.x>=bounds[0]&&point.x<=bounds[2]&&point.y>=bounds[1]&&point.y<=bounds[3]);
+  return !!(bounds&&object.visible&&object.evented&&(!object.isEditing||object.canvasNativeTextEditing)&&!this.perPixelTargetFind&&!object.perPixelTargetFind&&point.x>=bounds[0]&&point.x<=bounds[2]&&point.y>=bounds[1]&&point.y<=bounds[3]);
  };
  const collectWrapped=function(box,options={}){
   const selected=new Set(collect.call(this,box,options));if(!regions.size)return [...selected];

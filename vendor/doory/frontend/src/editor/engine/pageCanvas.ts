@@ -170,6 +170,7 @@ export class PageCanvas {
   private frames: FrameAnchor[] = []
   private queue: Promise<void> = Promise.resolve()
   private suppress = 0
+  private replacingPage = false
   private textDrag: { x: number; y: number } | null = null
   private disposed = false
   /** Emptied texts that are about to be removed (see `text:editing:exited`). */
@@ -331,6 +332,7 @@ export class PageCanvas {
       if (this.disposed) return
       const prev = this.loadedPage
       this.suppress += 1
+      this.replacingPage = true
       try {
         const selected = this.selectedIds()
         this.canvas.discardActiveObject()
@@ -344,6 +346,7 @@ export class PageCanvas {
         this.canvas.requestRenderAll()
         this.drawOverlay()
       } finally {
+        this.replacingPage = false
         this.suppress -= 1
       }
     })
@@ -806,7 +809,7 @@ export class PageCanvas {
     on('text:editing:entered', (e) => {
       const t = e.target as IText
       host.onEditingChange(pid, true)
-      if (t.path) {
+      if (t.path && !(t as IText & { canvasNativeTextEditing?: boolean }).canvasNativeTextEditing) {
         Object.assign(t, { _stashedPath: t.path })
         t.set({ path: undefined })
         t.initDimensions()
@@ -835,6 +838,8 @@ export class PageCanvas {
       this.dragCache.end()
       host.onEditingChange(pid, false)
       t.set('borderDashArray', null)
+      // Replacing/undoing a page must not recommit the text object being discarded.
+      if (this.replacingPage) return
       if (!t.text || t.text.trim() === '') {
         // Fabric is still inside `exitEditing()` (it fires `object:modified` through `t.canvas` next), so take the
         // text off the page once that has finished; until then it is not committed as an edit of its own.
@@ -1098,6 +1103,7 @@ export class PageCanvas {
         t._updateTextarea()
       }
     }
+    if (d.curveAmount && (t as IText & { canvasNativeTextEditing?: boolean }).canvasNativeTextEditing) refitCurve(t)
     if (d.fit && !d.curveAmount) refitTextbox(t)
   }
 

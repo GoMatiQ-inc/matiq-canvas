@@ -288,13 +288,15 @@ fn geometry(s: &Session, p: &Value) -> Result<Value> {
         let b = segment(c.line, c.x.max(end));
         let corners = [a[0], b[0], b[1], a[1], a[0]];
         let mut path = Vec::new();
+        let mut edges = Vec::with_capacity(4);
         for edge in corners.windows(2) {
+            edges.push(path.len().saturating_sub(1));
             let points = frame.caret_path([edge[0], edge[1]], CMD)?;
             geometry_budget(&mut budget, points.len(), CMD)?;
             if path.is_empty() { path.extend(points); } else { path.extend(points.into_iter().skip(1)); }
         }
         let visible = !frame.deform.as_ref().is_some_and(|w| matches!(w.place_glyph(f64::from(c.x + c.advance / 2.0)), photocraft_text::warp::Placement::Hidden));
-        bands.push(json!({"start": index(c.range.start)?, "end": index(c.range.end)?, "line": c.line, "rtl": c.rtl, "visible": visible, "path": path}));
+        bands.push(json!({"start": index(c.range.start)?, "end": index(c.range.end)?, "line": c.line, "rtl": c.rtl, "visible": visible, "path": path, "edges": edges}));
     }
     Ok(json!({"indexUnit": "unicodeScalar", "carets": carets, "bands": bands}))
 }
@@ -362,7 +364,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Type Editing Geometry",
             menu: &[],
             shortcut: None,
-            params: r##"{"layer":id?, "matrix":[a,b,c,d,e,f]?, "warpBounds":[x0,y0,x1,y1]?} → {"indexUnit":"unicodeScalar","carets":[{"index","line","path"}],"bands":[{"start","end","line","rtl","visible","path"}]}. Read-only document-space insertion paths and closed selection bands; at most one million sampled points"##,
+            params: r##"{"layer":id?, "matrix":[a,b,c,d,e,f]?, "warpBounds":[x0,y0,x1,y1]?} → {"indexUnit":"unicodeScalar","carets":[{"index","line","path"}],"bands":[{"start","end","line","rtl","visible","path","edges"}]}. Read-only document-space insertion paths and closed selection bands; at most one million sampled points"##,
             enabled: has_doc,
             journal: false,
             run: |s, p| geometry(s, p),

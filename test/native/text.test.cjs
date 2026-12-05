@@ -190,7 +190,7 @@ test('Native editing geometry batches shaped caret paths and selection bands wit
    const params={layer,matrix:[1.1,.2,-.15,.9,180,160]},geometry=await execute('type.geometry',params);
    assert.equal(geometry.indexUnit,'unicodeScalar');assert(geometry.carets.length);
    for(const caret of geometry.carets){const one=await execute('type.caret',{...params,index:caret.index});assert.equal(caret.line,one.line);assert.deepEqual(caret.path,one.path,'Batch and individual native caret paths must agree: '+sample.text+' '+style);}
-   for(const band of geometry.bands){assert(band.start<band.end);assert(band.path.length>=5);assert.deepEqual(band.path[0],band.path.at(-1));assert(band.path.flat().every(Number.isFinite));assert.equal(typeof band.visible,'boolean');}
+   for(const band of geometry.bands){assert(band.start<band.end);assert(band.path.length>=5);assert.deepEqual(band.path[0],band.path.at(-1));assert(band.path.flat().every(Number.isFinite));assert.equal(typeof band.visible,'boolean');assert.equal(band.edges.length,4);assert(band.edges.every(i=>Number.isInteger(i)&&i>=0&&i<band.path.length));}
    assert.equal(geometry.bands.length>0,!!sample.text);
   }
  }
