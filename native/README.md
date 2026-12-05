@@ -1266,3 +1266,28 @@ Lens Blur itself, including embedded depth, has no PSD smart-filter equivalent
 in the retained writer. PSD export continues to fail explicitly, preserving the
 native checkpoint/session; PNG and editable native exports remain available.
 No invented Adobe descriptor or silent filter drop was introduced.
+
+
+## Pattern-filled layer strokes
+
+Layer styles now offer pattern strokes using the existing native FxPaint pattern
+model, stroke coverage compositor and standard PSD FrFX/Ptrn encoding. Inside,
+center and outside placement, size, opacity/blend and scale retain their native
+semantics. Pattern strokes use the retained layer anchor, zero phase and angle;
+unsupported placement controls are not exposed.
+
+Bundled checker/stripe/dot patterns and explicitly chosen local PNG tiles use the
+same preparation, profile/depth conversion, four-distinct-tile limit and library
+ownership cleanup as overlays and painting. The engine resolves a real pattern
+identity and embeds its pixels in the document before the temporary library
+entry is removed. Missing/unpaintable patterns fail before document mutation.
+The source PNG remains in the editable graph, so reopening, portable project
+backup/import and continued editing do not depend on the original file.
+
+Native checks cover placement, scale, independent siblings, custom transparency,
+8/16/32-bit and Display P3 replay, missing data, and fresh-worker PSD reopening
+with an explicit stroke rebuild from the embedded pattern after library cleanup.
+Both desktop journey sources share the actual renderer chooser/history/export
+case; final actual desktop/platform and independent external PSD/rendering
+qualification remain pending. No new upstream crates or paint implementation
+were copied: the pinned document/compositor/writer already contained this type.

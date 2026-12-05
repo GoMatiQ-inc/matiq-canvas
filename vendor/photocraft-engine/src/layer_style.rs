@@ -790,10 +790,16 @@ fn overlay_stroke(s: &mut StrokeFx, p: &Value) {
         };
     }
     overlay_bool(p, "overprint", &mut s.overprint);
-    if p.get("from").is_some() || p.get("stops").is_some() {
+    if let Some(pattern)=p.get("pattern").and_then(Value::as_str) {
+        let scale=match &s.paint{FxPaint::Pattern{scale,..}=>*scale,_=>1.};
+        s.paint=FxPaint::Pattern{name:pattern.to_string(),id:String::new(),scale};
+    } else if p.get("from").is_some() || p.get("stops").is_some() {
         s.paint = FxPaint::Gradient(gradient(p));
     } else if let Some(c) = color_of(p, "color") {
         s.paint = FxPaint::Color(c);
+    }
+    if let FxPaint::Pattern{scale,..}=&mut s.paint && let Some(value)=f_of(p,"scale") {
+        *scale=(value/100.).clamp(PATTERN_SCALE_RANGE.0,PATTERN_SCALE_RANGE.1);
     }
 }
 

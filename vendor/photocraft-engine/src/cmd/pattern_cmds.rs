@@ -242,6 +242,16 @@ pub fn resolve_effect(s: &Session, fx: photocraft_doc::Effect) -> Result<(photoc
             let pat = paintable("layer.layerStyle.patternOverlay", pat)?;
             Ok((Effect::PatternOverlay { common, name: pat.name.clone(), id: pat.id.clone(), scale, angle, link, phase }, Some(pat)))
         }
+        Effect::Stroke(mut stroke) => {
+            if let photocraft_doc::FxPaint::Pattern{name,id,..}=&mut stroke.paint {
+                let key=if id.is_empty(){name.as_str()}else{id.as_str()};
+                let pat=resolve(s,key).ok_or_else(||bad("layer.layerStyle.stroke",format!("no stroke pattern \"{key}\" (see pattern.list)")))?;
+                let pat=paintable("layer.layerStyle.stroke",pat)?;
+                *name=pat.name.clone();*id=pat.id.clone();
+                return Ok((Effect::Stroke(stroke),Some(pat)));
+            }
+            Ok((Effect::Stroke(stroke),None))
+        }
         Effect::BevelEmboss(mut bevel) if bevel.texture.is_some() => {
             let texture = bevel.texture.as_mut().unwrap();
             let key = if texture.id.is_empty() { &texture.name } else { &texture.id };

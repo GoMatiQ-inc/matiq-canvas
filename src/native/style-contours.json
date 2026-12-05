@@ -1,7 +1,7 @@
 {
   "upstream": "storytold/photocraft@45066c48292e92229ada3459a83453439514c83d",
   "source": "vendor/photocraft-engine/src/layer_style.rs",
-  "source_sha256": "f4677ea0eaa47451e09bad5773d3189c189c66d41eaf123d84bd63bbe0926c99",
+  "source_sha256": "755c27ef30df6132e3a01bf41b93175dffa69b1931550bf649c646a3a069715c",
   "max_points": 16,
   "presets": {
     "Linear": {

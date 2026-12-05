@@ -38,3 +38,5 @@ The vendored PhotoCraft engine also resolves and embeds bevel texture patterns t
 The vendored PhotoCraft engine contains a scoped Lens Blur depth-snapshot extension so saved channel depth survives smart-filter replay. Original engine component terms remain MIT OR Apache-2.0; Canvas-owned IPC and graph integration remain under the MatiQ No-Sale License.
 
 Canvas extends the vendored PhotoCraft Perspective Warp command with bounded plane/mesh admission and fallible replay; the retained MIT OR Apache-2.0 terms continue to apply to that component.
+
+Canvas connects the retained PhotoCraft pattern stroke model/compositor/PSD support through scoped stroke-parameter adaptation and document pattern resolution/embedding; vendored component terms remain MIT OR Apache-2.0.
