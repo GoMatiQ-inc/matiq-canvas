@@ -29,6 +29,10 @@ def image_nodes(resources, depth=0, seen=None):
             count += 1
         elif node.get("/Subtype") == "/Form":
             count += image_nodes(node.get("/Resources", resources), depth + 1, seen)
+    for value in resources["/Pattern"].get_object().values() if "/Pattern" in resources else []:
+        pattern = value.get_object()
+        if "/Resources" in pattern:
+            count += image_nodes(pattern["/Resources"], depth + 1, seen)
     for value in resources["/ExtGState"].get_object().values() if "/ExtGState" in resources else []:
         mask = value.get_object().get("/SMask")
         mask = mask.get_object() if mask is not None else None

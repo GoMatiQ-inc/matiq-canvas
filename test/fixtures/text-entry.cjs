@@ -2,6 +2,7 @@ const {warpClipsJourney}=require('./warp-clips.cjs');
 const {emptyVectorJourney}=require('./empty-vector.cjs');
 const {warpGradientsJourney}=require('./warp-gradients.cjs');
 const {warpPdfJourney}=require('./warp-pdf.cjs');
+const {patternVectorJourney}=require('./pattern-vector.cjs');
 const {warpVectorJourney}=require('./warp-vector.cjs');
 const {textHitCoverageJourney}=require('./text-hit-coverage.cjs');
 const {warpRasterJourney}=require('./warp-raster.cjs');
@@ -15,8 +16,10 @@ async function textEntryJourney(page,{folder,navigation=page}){
  if(process.env.CANVAS_UI_EMPTY_VECTOR_ONLY==='1'){await emptyVectorJourney(page,{folder,navigation});return;}
  if(process.env.CANVAS_UI_GRADIENT_ONLY==='1'){await warpGradientsJourney(page,{folder});return;}
  if(process.env.CANVAS_UI_PDF_ONLY==='1'){await warpPdfJourney(page,{folder});return;}
+ if(process.env.CANVAS_UI_PATTERN_VECTOR_ONLY==='1'){await patternVectorJourney(page,{folder,navigation});return;}
  if(process.env.CANVAS_UI_VECTOR_ONLY==='1'){await warpVectorJourney(page,{folder,syntheticOnly:process.env.CANVAS_UI_SYNTHETIC_VECTOR_ONLY==='1',decoratedOnly:process.env.CANVAS_UI_DECORATED_VECTOR_ONLY==='1',characterOnly:process.env.CANVAS_UI_CHARACTER_VECTOR_ONLY==='1',rangeOnly:process.env.CANVAS_UI_RANGE_VECTOR_ONLY==='1',partitionOnly:process.env.CANVAS_UI_PARTITION_VECTOR_ONLY==='1',rangedDecoratedOnly:process.env.CANVAS_UI_RANGED_DECORATION_VECTOR_ONLY==='1',strokePaintOnly:process.env.CANVAS_UI_CHARACTER_STROKE_VECTOR_ONLY==='1',strokeFaults:process.env.CANVAS_UI_CHARACTER_STROKE_VECTOR_ONLY==='1',dividedStrokeOnly:process.env.CANVAS_UI_DIVIDED_STROKE_VECTOR_ONLY==='1',navigation});return;}
  await warpVectorJourney(page,{folder});
+ await patternVectorJourney(page,{folder,navigation});
  await emptyVectorJourney(page,{folder,navigation});
  await warpClipsJourney(page,{folder,navigation});
  await warpGradientsJourney(page,{folder});
