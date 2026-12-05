@@ -1,0 +1,23 @@
+--- a/crates/pdf/src/default_cmyk.rs
++++ b/crates/pdf/src/default_cmyk.rs
+@@ -1,9 +1,5 @@
+-//! Default CMYK colour profile attachment for PDF export.
+-//!
+-//! Writes `/DefaultCMYK [/ICCBased <icc> <gen> R]` into every resource scope that does not already
+-//! define one (Pages, inherited `/Pages` ancestors, Form XObjects, SMask forms, TilingPatterns,
+-//! and Type3 fonts). PDF/X-4 reuses the catalog output intent's `/DestOutputProfile` stream; plain
+-//! print exports embed one shared Flate-compressed ICC profile stream.
++//! Default CMYK profile attachment for ordinary PDF and booklet export.
++//! PDF/X-4 retains its output intent without reusing it as an ICCBased resource.
+ 
+ use std::collections::{BTreeMap, HashSet};
+ use std::io::Write;
+@@ -86,7 +82,7 @@
+ /// `PdfX4` exports attach the profile whenever `cmyk_icc` was prepared for CMYK print output or
+ /// the PDF actually draws in `DeviceCMYK`.
+ pub(crate) fn attach(bytes: Vec<u8>, cmyk_icc: Option<&[u8]>, standard: crate::Standard, warnings: &mut Vec<String>) -> Result<Vec<u8>> {
+-    if !matches!(standard, crate::Standard::None | crate::Standard::PdfX4) {
++    if standard != crate::Standard::None {
+         return Ok(bytes);
+     }
+     let fallback;

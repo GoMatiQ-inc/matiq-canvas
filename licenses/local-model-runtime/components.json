@@ -1,0 +1,49 @@
+{
+  "scope": "Pinned PNG mask encoder runtime closure. Optional model weights are not included. ONNX runtime supplemental notices remain a release gate.",
+  "components": [
+    {
+      "name": "fast-png",
+      "version": "6.4.0",
+      "license": "MIT",
+      "texts": [
+        {
+          "file": "fast-png-6.4.0-LICENSE",
+          "sha256": "47ec9747cf2c470a505fcb20f3ec2ff2e60ea4febaf2e1e7041a24fc369fac3c"
+        }
+      ]
+    },
+    {
+      "name": "@types/pako",
+      "version": "2.0.4",
+      "license": "MIT",
+      "texts": [
+        {
+          "file": "types_pako-2.0.4-LICENSE",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ]
+    },
+    {
+      "name": "iobuffer",
+      "version": "5.4.0",
+      "license": "MIT",
+      "texts": [
+        {
+          "file": "iobuffer-5.4.0-LICENSE",
+          "sha256": "1c22118fd112e8c394a5ec0598d2e2dfcdc19b3e1055ac3eaccdb2522b777335"
+        }
+      ]
+    },
+    {
+      "name": "pako",
+      "version": "2.2.0",
+      "license": "(MIT AND Zlib)",
+      "texts": [
+        {
+          "file": "pako-2.2.0-LICENSE",
+          "sha256": "a04665b3b2de56c66730c1f720f528175739e4104f79073614aa611da1e85539"
+        }
+      ]
+    }
+  ]
+}

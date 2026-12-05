@@ -1,0 +1,19 @@
+const assert=require('node:assert/strict'),{expect}=require('playwright/test');
+async function modelPointsJourney(page,{model,chooseFile,control,installed=false}={}){
+ const node=()=>page.evaluate(()=>JSON.stringify(window.canvasDesktop.photo.editor.activeImage()));
+ const before=await node();
+ await page.getByRole('button',{name:'Local models',exact:true}).click();if(!installed){await page.getByRole('checkbox',{name:'Review the model source and license information'}).check();chooseFile(model);await page.getByRole('button',{name:'Import verified model folder',exact:true}).click();}await expect(page.getByText('Installed and verified',{exact:true})).toBeVisible();
+ const open=()=>page.getByRole('button',{name:'Select subject locally',exact:true}).click(),apply=()=>page.getByRole('button',{name:'Apply selection',exact:true});
+ await open();await expect(apply()).toBeEnabled({timeout:90000});assert.equal(await node(),before,'A model preview must not mutate the image.');
+ await page.getByRole('combobox',{name:'Selection point type',exact:true}).selectOption('0');const view=page.getByLabel('Local selection points',{exact:true}),box=await view.boundingBox();await page.mouse.click(box.x+box.width*.08,box.y+box.height*.12);await expect(apply()).toBeDisabled();await expect(page.getByText('2 / 64 points. Preview to update the selection.',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Remove last point',exact:true}).click();await expect(page.getByText('1 / 64 points. Preview to update the selection.',{exact:true})).toBeVisible();await page.mouse.click(box.x+box.width*.08,box.y+box.height*.12);
+ await page.getByRole('spinbutton',{name:'Selection point X',exact:true}).fill('20');await page.getByRole('spinbutton',{name:'Selection point Y',exact:true}).fill('15');await page.getByRole('button',{name:'Add selection point',exact:true}).click();await expect(page.getByText('3 / 64 points. Preview to update the selection.',{exact:true})).toBeVisible();await page.getByRole('button',{name:'Remove last point',exact:true}).click();
+ await page.getByRole('button',{name:'Preview selection',exact:true}).click();await expect(apply()).toBeEnabled({timeout:90000});assert.equal(await node(),before);await apply().click();await expect(page.locator('#action-dialog')).not.toBeVisible();
+ const saved=await page.evaluate(()=>window.canvasDesktop.photo.editor.activeImage().modelSelection);assert.equal(saved.points.length,2);assert.equal(saved.points[0].label,1);assert.equal(saved.points[1].label,0);assert(Math.abs(saved.points[1].x-81.92)<=1024/box.width+.001,'Pointer quantization must stay within one display pixel.');assert(Math.abs(saved.points[1].y-122.88)<=1024/box.height+.001);
+ const applied=await node();await page.locator('#undo').click();assert.equal(await node(),before);await page.locator('#redo').click();assert.equal(await node(),applied);
+ await page.evaluate(()=>window.canvasDesktop.photo.save());await page.evaluate(()=>window.canvasDesktop.photo.load());assert.equal(await node(),applied);
+ // Hold a completed real inference response to reproduce cancel/late-delivery races.
+ await page.getByRole('button',{name:'Local models',exact:true}).click();control?.arm();await open();if(control)await control.wait();await page.getByRole('button',{name:'Cancel selection',exact:true}).click();await expect(page.locator('#action-dialog')).not.toBeVisible();control?.release();await expect.poll(()=>node()).toBe(applied);await expect.poll(()=>page.evaluate(async()=>(await window.tool.request('model-state')).busy),{timeout:10000}).toBe(false);await page.waitForTimeout(100);assert.equal(await node(),applied);await expect(page.locator('#action-dialog')).not.toBeVisible();
+ console.log('Local model points: real foreground/background previews, explicit Apply, no preview mutation, undo/reopen, cancel and completed late-response rejection passed.');
+}
+module.exports={modelPointsJourney};

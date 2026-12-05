@@ -1,0 +1,71 @@
+[workspace]
+resolver = "2"
+members = ["crates/color", "crates/compose", "crates/doc", "crates/fonts", "crates/geom", "crates/images", "crates/pdf"]
+
+[workspace.package]
+version = "0.22.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.95"
+repository = "https://github.com/storytold/designcraft"
+
+[workspace.dependencies]
+"chrono" = { "version" = "0.4.45", "default-features" = false, "features" = ["std"] }
+"craft-cms" = { "version" = "0.1.0", "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4" }
+"craft-eps" = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4", "version" = "=0.1.0" }
+"craft-file-formats" = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4", "version" = "=0.1.0" }
+"craft-image-codecs" = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4", "version" = "=0.1.0" }
+"craft-jpeg" = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4", "version" = "=0.1.0" }
+"craft-pdf" = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4", "version" = "=0.1.0", "default-features" = false }
+"craft-prepress" = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4", "version" = "=0.1.0", "features" = ["flatten"] }
+"craft-ps" = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4", "version" = "=0.1.0", "features" = ["read"] }
+"craft-psd" = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4", "version" = "=0.1.0" }
+"craft-svg" = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4", "version" = "=0.1.0", "features" = ["tree-render", "tree-text"] }
+"designcraft-color" = { "path" = "crates/color" }
+"designcraft-compose" = { "path" = "crates/compose" }
+"designcraft-doc" = { "path" = "crates/doc" }
+"designcraft-fonts" = { "path" = "crates/fonts" }
+"designcraft-geom" = { "path" = "crates/geom" }
+"designcraft-images" = { "path" = "crates/images" }
+"fancy-regex" = "0.19.2"
+"flo_curves" = "0.8"
+"harfrust" = "0.13"
+"image" = { "version" = "0.25", "default-features" = false }
+"kurbo" = { "version" = "0.13", "features" = ["serde"] }
+"log" = "0.4"
+"proptest" = "1"
+"qrcodegen" = "1.8"
+"quick-xml" = "0.41"
+"regex" = { "version" = "1", "default-features" = false, "features" = ["std", "unicode", "perf"] }
+"serde" = { "version" = "1", "features" = ["derive", "rc"] }
+"serde_json" = { "version" = "1", "features" = ["float_roundtrip"] }
+"skrifa" = "0.47"
+"thiserror" = "2"
+"tiff" = "0.11"
+"unicode-bidi" = "0.3"
+"unicode-bidi-mirroring" = "0.4"
+"unicode-script" = "0.5"
+"unicode-segmentation" = "1"
+
+[workspace.lints.rust]
+"unsafe_code" = "forbid"
+
+[workspace.lints.clippy]
+"cognitive_complexity" = "deny"
+"too_many_arguments" = "deny"
+"wildcard_imports" = "deny"
+"dbg_macro" = "warn"
+"todo" = "warn"
+"type_complexity" = "allow"
+
+[patch.crates-io]
+krilla = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4" }
+hayro = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4" }
+hayro-interpret = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4" }
+hayro-syntax = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4" }
+hayro-jbig2 = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4" }
+hayro-cmap = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4" }
+hayro-postscript = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4" }
+linesweeper = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4" }
+vello_common = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4" }
+vello_cpu = { "git" = "https://github.com/storytold/craft-libs", "rev" = "0be123b5f29cd203a2beba10277c8c539ce528b4" }

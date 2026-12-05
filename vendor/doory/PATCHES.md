@@ -1,0 +1,28 @@
+# Canvas renderer integration
+
+Upstream: https://github.com/shaongitbd/doory at a05f1a86ecf8b7769b6329387f071b3ca988e126.
+
+Doory retains its original signed Attribution Assurance License. Canvas-owned integration code retains the MatiQ No-Sale License. The running editor displays the required Doory credit.
+
+Narrow changes: bundle the upstream backend/data/size_presets.json catalogue as offline.json and use it locally; isolate preview IndexedDB names by shell mode; omit audio, video, animation and comments panels; restrict export registrations to still images, SVG and PDF; remove collaboration/presentation/timeline actions, notes toggles and page timing; load embedded local fonts through ArrayBuffer; scope keyboard and clipboard events to a visible, unlocked editor; enable local project backup when supplied by the adapter and block it if saving failed; allow Canvas to retain asset-library files when a project is removed so saved templates keep their images. Canvas supplies local document, asset, font, brand, template and element services through the existing adapter contract. No Django server, remote stock search, account or model service is configured.
+
+The tool-owned adapter, entry point, catalogue generator and desktop shell controller are outside this vendor directory. Generated renderer bundles and catalogues are ignored. PhotoCraft native work is deferred until prototype approval; its command reference is a simulated UI reference, not native execution.
+
+Preserve Canvas-owned canvasPhoto and canvasComponent object metadata in the existing serializer and object types. This keeps original images, editable Photo graphs and component provenance through saves, undo/redo and project archives; rendering stays in the single tool-owned integration.
+
+Preserve Canvas layout/constraint metadata alongside Photo/component metadata. The tool-owned resize entry reuses upstream magicResize rather than replacing its mapping, then applies explicit anchors and group flow. Tool-owned linked-instance refresh operates on serialized documents and retains local overrides.
+
+Production integration adds a `native` local-store mode so the existing repository crosses Canvas’s scoped bridge instead of IndexedDB. Persistence/quota helpers do not report browser storage for that mode. The exporter accepts a host file-delivery callback, and its existing download dialog awaits it so native cancellation or disk failure cannot report a successful export. File generation remains upstream code.
+
+Canvas native PDF integration adds an optional adapter PDF writer and PDF/X-4 standard to the existing export path. The Download print section describes the bundled local writer, selectable text, vector graphics and managed RGB/output-intent policy when that adapter is active; simulated prototype export keeps the browser description. The native writer and font identity mappings live outside this vendor directory.
+
+Canvas includes fonts used only by nested clipping text in the existing font-discovery path. The same retained local faces are loaded before measurement and included when collecting document font uses. General object traversal remains unchanged.
+
+Canvas applies the existing kind hydration/dehydration hooks to clipping objects as well as visible group children. Derived text curves, font/style metadata and local source identities therefore survive mask save/reopen through the same serializer.
+
+- Prepare nested clip objects through the same local source resolution and image-filter hooks as visible objects before Fabric reconstruction.
+- Retain explicit image clip trees when no declarative frame/slot replaces them; preserve frame/slot regeneration behavior.
+
+- Retain tool-owned text warp metadata through serialization and text style history; add preset/bend/distortion/orientation controls using the shared Canvas transform validation. Switching to path curvature clears preset deformation.
+
+- Connect preset text warp controls to the shared native paragraph bounds, retaining positioned lines, rich paints, undo/redo and saved metadata.

@@ -1,6 +1,8 @@
+> Current milestone: the owner approved the R9 desktop prototype and authorized production and release work. The frozen approval is retained in prototype/approval.json; the current implementation receipt is prototype/production.json. The proposal and research below are historical context, not an active approval hold.
+
 # Canvas — Phase 0 design proposal
 
-Status: proposed, awaiting owner confirmation. No app code. Name: **Canvas**. Repository: **GoMatiQ-inc/matiq-canvas**. Proposed tool ID: `com.matiq.canvas`. One source implementation, two distribution forms.
+Status: approved prototype; production implementation and qualification in progress. Name: **Canvas**. Repository: **GoMatiQ-inc/matiq-canvas**. Proposed tool ID: `com.matiq.canvas`. One source implementation, two distribution forms.
 
 ## Proposed project decisions
 
@@ -16,7 +18,7 @@ Status: proposed, awaiting owner confirmation. No app code. Name: **Canvas**. Re
 
 The phrase “no network” is interpreted for the tool's editing/runtime: no remote content, URL import, web fonts, sync, telemetry or cloud inference. The existing suite marketplace/update process remains an explicit host action. A fully disconnected user can supply verified packages and models locally. This interpretation is a proposed decision for confirmation, not silently granted network permission. No model or runtime package is installed by this research.
 
-## Desktop SDK integration
+## Historical desktop SDK discovery
 
 Inspected current Solutions main at `bed3ce20864dbf237a08610ef199bd6268d2eca7`; SDK/shell/runtime version 0.1.7, released as [sdk-v0.1.7](https://github.com/GoMatiQ-inc/matiq-solutions/releases/tag/sdk-v0.1.7) from `546f3945937d31ffe4cd10ac0f2e9371ab83d4e0`. The [SDK publish](https://github.com/GoMatiQ-inc/matiq-solutions/actions/runs/45512262021) and [current foundation checks](https://github.com/GoMatiQ-inc/matiq-solutions/actions/runs/45542789003) passed; these are upstream evidence only, not Canvas qualification. Read [SDK README](https://github.com/GoMatiQ-inc/matiq-solutions/blob/main/packages/sdk/README.md), [architecture](https://github.com/GoMatiQ-inc/matiq-solutions/blob/main/docs/ARCHITECTURE.md), generator, runtime setup and shell setup before proposing new helpers.
 

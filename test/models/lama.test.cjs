@@ -1,0 +1,11 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),{Lama,context}=require('../../src/native/lama.cjs'),{LocalModels}=require('../../src/native/models.cjs'),manifest=require('../../models/lama-fp32.json');
+const root=process.env.CANVAS_LAMA_ROOT;if(!root)throw Error('Provide CANVAS_LAMA_ROOT with the explicitly acquired pinned package; this test downloads nothing.');
+test('LaMa context retains small coverage and rejects empty masks or HDR context',()=>{
+ const rgba=Float32Array.from({length:600*600*4},(_,i)=>[.25,.5,.75,1][i%4]),coverage=new Uint8Array(600*600);coverage[300*600+300]=1;const result=context(rgba,600,600,coverage);assert.equal(result.roi.side,512);assert(result.mask.some(v=>v===1));assert.equal(result.image[0],.25);assert.throws(()=>context(rgba,600,600,new Uint8Array(600*600)),/nonempty/);
+ rgba[(300*600+300)*4]=2;assert.throws(()=>context(rgba,600,600,coverage),/HDR/);const wide=Float32Array.from({length:1000*2*4},(_,i)=>[.2,.4,.6,1][i%4]),mask=new Uint8Array(1000*2);mask[0]=1;mask[1999]=1;assert(context(wide,1000,2,mask).mask.some(v=>v===1));
+});
+test('Actual pinned LaMa replaces a masked object and leaves unmasked RGB intact',{timeout:120000},async()=>{
+ const model=new Lama(root),image=new Float32Array(3*512*512),mask=new Float32Array(512*512),area=512*512;for(let i=0;i<area;i++){const x=i%512,y=Math.floor(i/512),selected=x>=236&&x<276&&y>=236&&y<276;mask[i]=selected?1:0;for(let c=0;c<3;c++)image[c*area+i]=(selected?[.9,.1,.1]:[.2,.7,.3])[c];}
+ try{await new LocalModels(root,{manifest}).verify(root);const result=await model.remove(image,mask);assert.equal(result.revision,manifest.revision);let changed=0,outside=0;for(let i=0;i<area;i++)for(let c=0;c<3;c++){const difference=Math.abs(result.rgb[c*area+i]-image[c*area+i]);if(mask[i])changed=Math.max(changed,difference);else outside=Math.max(outside,difference);}assert(changed>.05,'Run actual masked synthesis rather than returning the source: '+changed);assert(outside<3e-7,'Preserve unmasked model RGB: '+outside);console.log('LaMa synthetic differences:',{masked:changed,unmasked:outside});await assert.rejects(model.remove(image,new Float32Array(area)),/nonempty/);}
+ finally{await model.close();assert.equal(model.session,null);}
+});

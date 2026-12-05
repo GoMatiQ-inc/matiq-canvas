@@ -1,0 +1,8 @@
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const {Sam2,normalize}=require('../../src/native/sam2.cjs');
+const root=process.env.CANVAS_SAM2_ROOT;if(!root)throw Error('Set CANVAS_SAM2_ROOT to explicitly downloaded, hash-verified model files. This test never downloads a model.');
+test('SAM preprocessing uses planar RGB normalization and rejects incomplete images',()=>{const rgba=new Uint8Array(1024*1024*4);rgba.set([255,128,0,255]);const normalized=normalize(rgba);assert(Math.abs(normalized[0]-(1-.485)/.229)<1e-6);assert(Math.abs(normalized[1024*1024]-(128/255-.456)/.224)<1e-6);assert(Math.abs(normalized[2*1024*1024]-(-.406)/.225)<1e-6);assert.throws(()=>normalize(new Uint8Array(4)),/1024/);});
+test('Real local SAM inference selects a known foreground without touching model weights',{timeout:120000},async()=>{
+ const sam=new Sam2(root),rgba=new Uint8Array(1024*1024*4);for(let y=0;y<1024;y++)for(let x=0;x<1024;x++)rgba.set(x>256&&x<768&&y>256&&y<768?[204,26,26,255]:[242,242,242,255],(y*1024+x)*4);
+ try{const result=await sam.select(rgba,[{x:512,y:512,label:1}]);let intersection=0,union=0;for(let y=0;y<256;y++)for(let x=0;x<256;x++){const actual=result.logits[y*256+x]>0,expected=x>=64&&x<192&&y>=64&&y<192;if(actual&&expected)intersection++;if(actual||expected)union++;}const iou=intersection/union;assert(iou>.95,'Known foreground mask IoU must exceed 0.95; got '+iou);assert(result.logits[128*256+128]>0);assert(result.logits[0]<0);console.log(JSON.stringify({fixture:'red-square',iou,score:result.score,revision:result.revision}));}finally{await sam.close();}
+});

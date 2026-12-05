@@ -1,0 +1,65 @@
+[package]
+rust-version = "1.95"
+publish = false
+repository = "https://github.com/storytold/photocraft"
+name = "photocraft-gpu"
+version = "0.23.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = []
+vulkan = ["wgpu/vulkan"]
+metal = ["wgpu/metal"]
+dx12 = ["wgpu/dx12"]
+gles = ["wgpu/gles"]
+native = ["vulkan", "metal", "dx12", "gles"]
+
+[lints.rust]
+unsafe_code = "forbid"
+[lints.clippy]
+cognitive_complexity = "deny"
+too_many_arguments = "deny"
+wildcard_imports = "deny"
+dbg_macro = "warn"
+todo = "warn"
+
+[dependencies]
+half = "2"
+thiserror = "2"
+photocraft-geom = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
+photocraft-color = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
+photocraft-raster = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
+photocraft-doc = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
+photocraft-compose = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
+# Camera Raw's per-pixel stages (`camera_raw.rs`) take their constants from the CPU develop.
+photocraft-algo = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
+bytemuck = {version = "1", features = ["derive"]}
+# Same major version as eframe's wgpu so the app's device can be shared.
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl"] }
+log = "0.4"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Effect distance fields are computed in parallel bands.
+rayon = "1"
+pollster = "1"
+
+[dev-dependencies]
+wgpu = { version = "30" }
+pollster = "1"
+# Shape layers in the effect parity tests.
+photocraft-vector = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
+# A document-tagged CMYK profile in the tile conversion test.
+photocraft-cms = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
+
+[workspace]
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[patch.crates-io]
+hayro = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
+hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }

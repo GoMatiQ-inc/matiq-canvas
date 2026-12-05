@@ -1,0 +1,15 @@
+{
+  "repository": "https://github.com/storytold/photocraft",
+  "revision": "45066c48292e92229ada3459a83453439514c83d",
+  "path": "crates/engine",
+  "license": "MIT OR Apache-2.0",
+  "upstream_hashes": "UPSTREAM.sha256",
+  "changes": [
+    "Standalone manifest resolves unchanged pinned workspace dependencies and retains original lint settings.",
+    "Keep every glyph contour in a shared non-zero path component during text-to-shape/work-path conversion so folds retain native winding coverage.",
+    "Map type.caret through the renderer's native text deformation and return a bounded sampled path before document affine pose.",
+    "Resolve warped type.hitTest against shaped insertion boundaries in document space using the same bounded caret paths; retain ordinary hit testing for unwarped text.",
+    "Allow bounded read-only retained paint matrices/shared paragraph warp bounds in caret and named-layer hit queries, returning nearest-caret distance for line comparisons.",
+    "Expose bounded read-only type.geometry batches from the same native caret sampler, with explicit scalar offsets and closed warped selection bands. Include native band edge offsets for composition underlines."
+  ]
+}

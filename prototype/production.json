@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "prototypeApprovalCommit": "751eeff5c7a08e0a2411ad820b190fe6df399fe6",
+  "prototypeApprovalHash": "8fcdd8eb81c4635deea095b2813d4264dc7fd571389a7992401b393c2a4d65ea",
+  "prototypeDigest": "a19aa1ef6d885e6353ff2cba0a9de22ca9a8e07f872a81b70ecbe77bcd7a09b7",
+  "id": "com.matiq.canvas",
+  "version": "0.1.0",
+  "authorizedBy": "Owner",
+  "authorizationText": "ok keep building, your goal is to finish this and get it released",
+  "recordedAt": "2026-12-05T20:41:31.233Z",
+  "implementationDigest": "0a88f718c979eca4b5e31c0f37c1e7b83e3b537638d0df318b07050d7f188d6b"
+}

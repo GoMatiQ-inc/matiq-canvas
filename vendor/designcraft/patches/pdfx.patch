@@ -1,0 +1,22 @@
+--- a/crates/pdf/src/pdfx.rs
++++ b/crates/pdf/src/pdfx.rs
+@@ -442,3 +442,19 @@
+ 
+ #[cfg(test)]
+ mod tests;
++
++/// PDF/X-4 does not require the optional CIDSet field; keep embedded font data and Unicode maps unchanged.
++pub(crate) fn without_optional_cidsets(bytes: &[u8]) -> crate::Result<Vec<u8>> {
++    fn damaged() -> crate::PdfError { crate::PdfError::Write("could not preserve the embedded font while preparing PDF/X-4".into()) }
++    let pdf = craft_pdf::syntax::Pdf::new(bytes.to_vec()).map_err(|_| damaged())?;
++    let mut changes = Vec::new();
++    for object in pdf.objects() {
++        let Object::Dict(dict) = object else { continue };
++        if dict.get::<Name<'_>>(b"Type").as_ref().map(AsRef::as_ref) != Some(b"FontDescriptor".as_slice()) || !dict.contains_key(b"CIDSet") { continue; }
++        let id = dict.obj_id().ok_or_else(damaged)?;
++        let body = crate::optional_content::edited_with(&dict, &[(b"CIDSet", b"")], damaged)?;
++        changes.push((id, body));
++    }
++    if changes.is_empty() { return Ok(bytes.to_vec()); }
++    crate::optional_content::append_with(bytes, &changes, None, damaged, damaged)
++}

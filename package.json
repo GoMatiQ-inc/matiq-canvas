@@ -1,17 +1,116 @@
 {
-  "name": "@matiq-solutions/canvas",
-  "version": "0.0.0",
+  "name": "com.matiq.canvas",
+  "productName": "Canvas",
+  "version": "0.1.0",
   "private": true,
-  "description": "Canvas Phase 0 evidence and architecture; no application implementation.",
   "license": "SEE LICENSE IN LICENSE",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "main": "src/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "prestart": "matiq-tool prototype check --production",
+    "prepackage": "matiq-tool prototype check --production",
+    "prototype": "matiq-tool prototype build",
+    "prototype:check": "matiq-tool prototype check",
+    "package": "electron-builder --publish never",
+    "tool:validate": "matiq-tool validate",
+    "tool:pack": "matiq-tool pack --output tool.mqt",
+    "tool:pack-app": "matiq-tool pack-app",
+    "test:prototype": "node --test test/prototype.test.cjs",
+    "test:model": "node --test test/design-svg-fonts.test.cjs test/model.test.mjs test/editing.test.mjs test/design-font-variant.test.mjs test/design-clips.test.cjs test/design-clip-fonts.test.cjs test/design-text-warp.test.cjs test/native-hit-areas.test.mjs test/native-controls.test.mjs test/native-visible-bounds.test.mjs test/native-text-pointer.test.mjs test/native-text-editing.test.mjs test/native-notices.test.cjs",
+    "build:renderer": "python3 scripts/build-style-contours.py && python3 scripts/build-catalog.py && vite build",
+    "preprototype": "npm run build:renderer",
+    "test:depth": "node --test test/depth.test.mjs",
+    "build:native": "node scripts/build-native.mjs",
+    "test:native": "node --test test/native/*.test.cjs",
+    "test:local-model": "node --test test/models/*.test.cjs",
+    "test:desktop": "node test/desktop/journey.cjs",
+    "production:check": "matiq-tool prototype check --production"
+  },
+  "dependencies": {
+    "@fontsource-variable/caveat": "^5.3.0",
+    "@fontsource-variable/fraunces": "^5.3.0",
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/nunito": "^5.3.0",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
+    "@fontsource/anton": "5.3.0",
+    "@fontsource/archivo": "5.3.0",
+    "@fontsource/crimson-text": "5.3.0",
+    "@fontsource/great-vibes": "5.3.0",
+    "@fontsource/josefin-sans": "5.3.0",
+    "@fontsource/manrope": "5.3.0",
+    "@fontsource/oswald": "5.3.0",
+    "@fontsource/pinyon-script": "5.3.0",
+    "@fontsource/playfair-display": "5.3.0",
+    "@fontsource/poppins": "5.3.0",
+    "@matiq-solutions/runtime": "https://github.com/GoMatiQ-inc/matiq-solutions/releases/download/sdk-v0.1.9/matiq-solutions-runtime-0.1.9.tgz",
+    "@matiq-solutions/shell": "https://github.com/GoMatiQ-inc/matiq-solutions/releases/download/sdk-v0.1.9/matiq-solutions-shell-0.1.9.tgz",
+    "@tanstack/react-query": "^5.104.2",
+    "fabric": "^7.2.0",
+    "fflate": "^0.8.3",
+    "gifenc": "^1.0.3",
+    "jspdf": "^4.2.1",
+    "lib0": "^0.2.119",
+    "lucide-react": "^1.57.0",
+    "mp4-muxer": "^5.2.2",
+    "mp4box": "^2.4.1",
+    "onnxruntime-web": "^1.30.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-router-dom": "^7.13.0",
+    "webm-muxer": "^5.1.4",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33",
+    "zustand": "^5.0.0",
+    "fast-png": "6.4.0"
+  },
+  "devDependencies": {
+    "@matiq-solutions/sdk": "https://github.com/GoMatiQ-inc/matiq-solutions/releases/download/sdk-v0.1.9/matiq-solutions-sdk-0.1.9.tgz",
+    "@types/node": "^24.10.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "electron": "45.2.3",
+    "electron-builder": "26.18.0",
+    "playwright": "1.64.1",
+    "typescript": "~5.9.3",
+    "vite": "^8.3.4"
+  },
+  "build": {
+    "appId": "com.matiq.canvas",
+    "productName": "Canvas",
+    "icon": "node_modules/@matiq-solutions/shell/assets/app-icon.png",
+    "mac": {
+      "icon": "node_modules/@matiq-solutions/shell/assets/app-icon.icns"
+    },
+    "files": [
+      "src/**/*",
+      "matiq-tool.json",
+      "package.json",
+      "LICENSE",
+      "NOTICE",
+      "licenses/**/*",
+      "vendor/doory/LICENSE",
+      "vendor/doory/NOTICE",
+      "models/*.json"
+    ],
+    "extraResources": [
+      {
+        "from": "native/bin",
+        "to": "canvas-native"
+      },
+      {
+        "from": "vendor/designcraft/assets/fonts",
+        "to": "canvas-fonts"
+      }
+    ]
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/GoMatiQ-inc/matiq-canvas.git"
   },
-  "files": [
-    "LICENSE",
-    "NOTICE",
-    "README.md",
-    "docs/"
-  ]
+  "description": "Local design documents and non-destructive image editing."
 }

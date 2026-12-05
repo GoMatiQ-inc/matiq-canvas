@@ -1,0 +1,52 @@
+[package]
+name = "canvas-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license-file = "../../LICENSE"
+publish = false
+
+[dependencies]
+photocraft-format = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-algo = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-psd = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-io = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-geom = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-raster = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std"] }
+photocraft-gpu = { path = "../../vendor/photocraft-gpu", features = ["native"] }
+photocraft-automation = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d", default-features = false }
+photocraft-engine = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d", default-features = false }
+photocraft-doc = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d", default-features = false }
+
+photocraft-compose = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-codecs = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-color = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-cms = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-text = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-vector = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+serde_json = "1"
+base64 = "0.23"
+wuff = "=0.2.10"
+# The existing AV1 encoder with independent maximum-quality alpha for design exports.
+ravif = { version = "=0.13.0", default-features = false }
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+strip = true
+lto = "thin"
+
+# craft-pdf requires the same patched Hayro sources as the pinned PhotoCraft workspace.
+[patch.crates-io]
+hayro = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
+hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
+
+[patch."https://github.com/storytold/photocraft"]
+photocraft-text = { path = "../../vendor/photocraft-text" }
+
+photocraft-engine = { path = "../../vendor/photocraft-engine" }

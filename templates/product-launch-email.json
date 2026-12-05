@@ -1,0 +1,183 @@
+{
+  "slug": "product-launch-email",
+  "title": "Product launch email",
+  "category": "email",
+  "tags": [
+    "email"
+  ],
+  "description": "An original editable email layout concept; email delivery and responsive HTML export are outside this prototype.",
+  "preset": "",
+  "is_featured": false,
+  "fonts": [
+    "Inter"
+  ],
+  "license": "MatiQ No-Sale License",
+  "document": {
+    "schemaVersion": 1,
+    "width": 600,
+    "height": 1000,
+    "unit": "px",
+    "pages": [
+      {
+        "id": "565b4304-5199-43c1-a788-bab577dd555a",
+        "name": "Product launch email",
+        "width": 600,
+        "height": 1000,
+        "background": {
+          "type": "solid",
+          "color": "#f4f0e7"
+        },
+        "objects": [
+          {
+            "id": "8320af20-a77c-41f6-8202-994e52c97516",
+            "name": "Brand",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 40,
+            "width": 504,
+            "fontSize": 18,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#263c31",
+            "text": "THE STUDIO",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "daaa2993-ec97-4a39-a472-1512a7a177a5",
+            "name": "Header line",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 87,
+            "width": 504,
+            "height": 2,
+            "fill": "#263c31",
+            "strokeWidth": 0
+          },
+          {
+            "id": "1a85003c-2b40-4006-90cc-94c29b145beb",
+            "name": "Headline",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 140,
+            "width": 504,
+            "fontSize": 52,
+            "fontFamily": "Inter",
+            "fontWeight": 700,
+            "fill": "#263c31",
+            "text": "Something good\nhas arrived.",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "ac8024b2-a228-4057-af39-304fa509e355",
+            "name": "Feature block",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 315,
+            "width": 504,
+            "height": 240,
+            "fill": "#d5dfb8",
+            "strokeWidth": 0
+          },
+          {
+            "id": "3c4a3e14-9146-4b6a-ad82-d2f2a068dee0",
+            "name": "Feature",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 80,
+            "top": 405,
+            "width": 440,
+            "fontSize": 31,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#263c31",
+            "text": "A NEW CHAPTER",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "d66595cd-2de2-4e89-9238-74353322290d",
+            "name": "Body",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 600,
+            "width": 504,
+            "fontSize": 19,
+            "fontFamily": "Inter",
+            "fontWeight": 400,
+            "fill": "#263c31",
+            "text": "Meet the latest addition.\nDesigned with care. Made for everyday life.",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "810c6831-cc57-456d-8c16-f5df43431032",
+            "name": "Button",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 725,
+            "width": 245,
+            "height": 58,
+            "fill": "#263c31",
+            "strokeWidth": 0
+          },
+          {
+            "id": "4142dffd-3c96-4d77-ac71-3f42a03c21c8",
+            "name": "Button label",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 70,
+            "top": 744,
+            "width": 215,
+            "fontSize": 15,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#f4f0e7",
+            "text": "TAKE A LOOK  \u2192",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "d3e98b8e-05e2-45ad-98fa-803a1ad47bf3",
+            "name": "Footer line",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 850,
+            "width": 504,
+            "height": 1,
+            "fill": "#263c31",
+            "strokeWidth": 0
+          },
+          {
+            "id": "d45e3668-4d30-4b6b-8725-667b68b6ff71",
+            "name": "Footer",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 48,
+            "top": 885,
+            "width": 504,
+            "fontSize": 13,
+            "fontFamily": "Inter",
+            "fontWeight": 400,
+            "fill": "#263c31",
+            "text": "The Studio \u00b7 Your address\nWebsite  /  Preferences  /  Unsubscribe",
+            "lineHeight": 1.2
+          }
+        ]
+      }
+    ]
+  }
+}

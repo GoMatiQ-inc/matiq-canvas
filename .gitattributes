@@ -1,0 +1,8 @@
+# Preserve source, approvals and original notice bytes across native checkouts.
+* -text
+
+# Original third-party license bytes are verified by SHA-256, not style normalization.
+licenses/native/LICENSE-TEXTS.txt -whitespace
+licenses/native/originals/** -whitespace
+licenses/native-supplements/** -whitespace
+vendor/photocraft-gpu/LICENSE-* -whitespace

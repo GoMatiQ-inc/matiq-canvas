@@ -1,0 +1,181 @@
+name: Native development checks
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [ready_for_review]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: canvas-native-${{ github.ref }}
+  cancel-in-progress: false
+# Full qualification is deferred until implementation is ready for review.
+# Development uses focused checks instead of a complete desktop run per push.
+jobs:
+  desktop:
+    # Standard disposable public-repository runner. No paid/larger runner or shared host.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.ci/native-target
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: GoMatiQ-inc/matiq-solutions
+          ref: 211963b5b0a446677a184b0b44697021194ae079
+          path: .ci/solutions
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+      - name: Check isolated job capacity
+        run: |
+          python3 - <<'PY'
+          import shutil
+          assert shutil.disk_usage('.').free >= 28 * 1024**3, 'Keep the 20 GiB floor plus 8 GiB build reserve; use an adequately sized isolated runner.'
+          PY
+      - name: Restore locked dependencies and the qualified Electron runtime
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/electron/install.js
+      - name: Configure Electron's sandbox helper inside this disposable VM
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - uses: actions/cache/restore@v4
+        id: native-cache
+        with:
+          path: native/bin/linux-x64
+          key: canvas-native-debug-ubuntu24-rust1.95-${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'native/print-engine/Cargo.*', 'native/print-engine/src/**', 'scripts/build-native.mjs', 'vendor/designcraft/**', 'vendor/photocraft-gpu/Cargo.toml', 'vendor/photocraft-gpu/src/**', 'vendor/photocraft-gpu/tests/**') }}
+          restore-keys: canvas-native-debug-ubuntu24-rust1.95-8c1d53872c790442dc08cbc4a63caba1a6ddaabd2b5658496ab7a1ea7db14251
+      - name: Use the pinned Rust toolchain
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup override set 1.95.0
+      - name: Prepare the isolated software Vulkan test runtime
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y libvulkan1 mesa-vulkan-drivers vulkan-tools
+          mkdir -p "$GITHUB_WORKSPACE/.ci/gpu-runtime"
+          chmod 700 "$GITHUB_WORKSPACE/.ci/gpu-runtime"
+          canvas_vulkan_icd="$(dpkg-query -L mesa-vulkan-drivers | sed -n '/\/lvp_icd[^/]*\.json$/p')"
+          test -f "$canvas_vulkan_icd"
+          export VK_DRIVER_FILES="$canvas_vulkan_icd"
+          export XDG_RUNTIME_DIR="$GITHUB_WORKSPACE/.ci/gpu-runtime"
+          timeout 20 vulkaninfo --summary
+          printf 'VK_DRIVER_FILES=%s\nXDG_RUNTIME_DIR=%s\n' "$VK_DRIVER_FILES" "$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+      - name: Build the current renderer
+        run: npm run build:renderer
+      - name: Verify the preserved design approval and current production receipt
+        run: |
+          node node_modules/@matiq-solutions/sdk/cli.cjs prototype register --suite "$CANVAS_SUITE_ROOT"
+          npm run production:check
+        env:
+          CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
+      - name: Reuse the unchanged qualified print worker
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        env:
+          MATCHED_NATIVE_CACHE: ${{ steps.native-cache.outputs.cache-matched-key }}
+        run: |
+          node - <<'JS'
+          const fs=require('node:fs'),crypto=require('node:crypto'),assert=require('node:assert/strict'),{execFileSync}=require('node:child_process');
+          const sourceHash='8c1d53872c790442dc08cbc4a63caba1a6ddaabd2b5658496ab7a1ea7db14251',qualified='43ae6b02615016dcd699b0052493fa7e12f8494c';
+          if(process.env.MATCHED_NATIVE_CACHE){
+            assert.equal(process.env.MATCHED_NATIVE_CACHE,'canvas-native-debug-ubuntu24-rust1.95-'+sourceHash,'Only reuse the exact independently qualified cache.');
+            const receipt=JSON.parse(fs.readFileSync('native/bin/linux-x64/build-receipt.json','utf8'));assert.equal(receipt.sourceHash,sourceHash);assert.equal(receipt.target,'linux-x64');assert.equal(receipt.mode,'development');
+            let unchanged=true;for(const folder of ['native/print-engine','vendor/designcraft']){
+              const tree=revision=>execFileSync('git',['rev-parse',revision+':'+folder],{encoding:'utf8'}).trim();
+              if(tree('HEAD')!==tree(qualified))unchanged=false;
+            }
+            if(unchanged){assert.equal(crypto.createHash('sha256').update(fs.readFileSync('native/bin/linux-x64/canvas-print-engine')).digest('hex'),receipt.printBinarySha256);
+            fs.appendFileSync(process.env.GITHUB_ENV,'CANVAS_REUSE_PRINT=true\n');console.log('Verified the unchanged print worker against its qualified source and byte receipt.');}else console.log('Print source changed; rebuild both workers.');
+          }
+          JS
+      - name: Build the native development worker on a source-cache miss
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        run: |
+          if [ "$CANVAS_REUSE_PRINT" = true ]; then
+            npm run build:native -- --debug --engine-only
+          else
+            npm run build:native -- --debug
+          fi
+      - name: Check the changed native float compositor source
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        run: |
+          timeout 180 cargo test --manifest-path native/engine/Cargo.toml --locked --bin canvas-engine gpu::tests -- --nocapture
+          timeout 180 cargo test --manifest-path native/engine/Cargo.toml --locked --bin canvas-engine saved_paths::tests -- --nocapture
+          timeout 180 cargo test --manifest-path native/engine/Cargo.toml --locked --bin canvas-engine painting::tests -- --nocapture
+          timeout 180 cargo test --manifest-path native/engine/Cargo.toml --locked --bin canvas-engine puppet_psd::tests -- --nocapture
+          timeout 180 cargo test --manifest-path vendor/photocraft-gpu/Cargo.toml --locked --features native --lib
+          timeout 180 cargo test --manifest-path vendor/photocraft-gpu/Cargo.toml --locked --features native --test it bounded_readback -- --nocapture
+          timeout 180 cargo test --manifest-path vendor/photocraft-gpu/Cargo.toml --locked --features native --test it device_loss -- --nocapture
+      - name: Verify native component provenance and bytes
+        env:
+          NATIVE_SOURCE_HASH: ${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'native/print-engine/Cargo.*', 'native/print-engine/src/**', 'scripts/build-native.mjs', 'vendor/designcraft/**', 'vendor/photocraft-gpu/Cargo.toml', 'vendor/photocraft-gpu/src/**', 'vendor/photocraft-gpu/tests/**') }}
+          NATIVE_CACHE_HIT: ${{ steps.native-cache.outputs.cache-hit }}
+        run: |
+          node - <<'JS'
+          const fs=require('node:fs'),crypto=require('node:crypto'),assert=require('node:assert/strict'),{execFileSync}=require('node:child_process');
+          const root='native/bin/linux-x64/',file=root+'build-receipt.json',sha256=crypto.createHash('sha256').update(fs.readFileSync(root+'canvas-engine')).digest('hex'),printSha256=crypto.createHash('sha256').update(fs.readFileSync(root+'canvas-print-engine')).digest('hex');
+          if(process.env.NATIVE_CACHE_HIT==='true'){
+            const receipt=JSON.parse(fs.readFileSync(file,'utf8'));assert.equal(receipt.sourceHash,process.env.NATIVE_SOURCE_HASH);assert.equal(receipt.binarySha256,sha256);assert.equal(receipt.printBinarySha256,printSha256);assert.equal(receipt.target,'linux-x64');assert.equal(receipt.mode,'development');assert.equal(receipt.compositorChecks,'gpu-f32-v1');
+          }else fs.writeFileSync(file,JSON.stringify({schema:1,target:'linux-x64',mode:'development',compositorChecks:'gpu-f32-v1',sourceHash:process.env.NATIVE_SOURCE_HASH,binarySha256:sha256,printBinarySha256:printSha256,printProducerCommit:process.env.CANVAS_REUSE_PRINT==='true'?'589899382a1364569026f850680cc2adb9202e7e':execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),producerCommit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()},null,2)+'\n');
+          console.log('Native component source and byte receipt verified.');
+          JS
+      - name: Install pinned independent development PDF proof tools
+        run: |
+          python3 -m venv .ci/pdf-proof
+          .ci/pdf-proof/bin/python -m pip install --disable-pip-version-check pypdf==6.4.0 pypdfium2==5.0.0 Pillow==11.3.0
+      - name: Check actual native processing and local persistence
+        run: |
+          CANVAS_NATIVE_ENGINE="$PWD/native/bin/linux-x64/canvas-engine" CANVAS_PDF_PROOF_PYTHON="$PWD/.ci/pdf-proof/bin/python" npm run test:native
+          npm run test:model
+          npm run test:depth
+      - name: Check included cache capacity before saving the qualified component
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        id: cache-budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json,os,subprocess
+          result=subprocess.run(['gh','api','repos/GoMatiQ-inc/matiq-canvas/actions/cache/usage'],capture_output=True,text=True)
+          size=json.loads(result.stdout).get('active_caches_size_in_bytes') if result.returncode==0 else None
+          enabled=isinstance(size,int) and 0<=size<1024**3
+          print('Save bounded native cache.' if enabled else 'Native cache save disabled: included capacity could not be verified; tests still run.')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:output.write('enabled='+str(enabled).lower()+'\n')
+          PY
+      - uses: actions/cache/save@v4
+        if: steps.native-cache.outputs.cache-hit != 'true' && steps.cache-budget.outputs.enabled == 'true'
+        with:
+          path: native/bin/linux-x64
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Acquire the explicitly authorized pinned SAM qualification candidate
+        run: |
+          timeout 240 node test/qualification/acquire-sam2.cjs --explicit-qualification-consent .ci/sam2-candidate
+          CANVAS_SAM2_ROOT="$PWD/.ci/sam2-candidate" timeout 150 npm run test:local-model
+      - name: Exercise the actual standalone SDK desktop shell
+        env:
+          CANVAS_GPU_REQUIRED: '1'
+          CANVAS_DESKTOP_MODE: standalone
+          CANVAS_SAM2_ROOT: ${{ github.workspace }}/.ci/sam2-candidate
+          CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
+          CANVAS_PDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/pdf-proof/bin/python
+        run: timeout 660 xvfb-run -a npm run test:desktop
+      - name: Exercise the actual hosted SDK desktop shell
+        env:
+          CANVAS_GPU_REQUIRED: '1'
+          CANVAS_DESKTOP_MODE: hosted
+          CANVAS_SAM2_ROOT: ${{ github.workspace }}/.ci/sam2-candidate
+          CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
+          CANVAS_PDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/pdf-proof/bin/python
+        run: timeout 660 xvfb-run -a npm run test:desktop

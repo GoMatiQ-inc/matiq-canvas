@@ -1,0 +1,6 @@
+PhotoCraft GPU compositor
+Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors.
+Source: https://github.com/storytold/photocraft at 45066c48292e92229ada3459a83453439514c83d.
+Retained under MIT OR Apache-2.0; see LICENSE-MIT and LICENSE-APACHE.
+Local precision and compatibility changes retain those upstream terms.
+Canvas-owned application integration remains under the root MatiQ No-Sale License.

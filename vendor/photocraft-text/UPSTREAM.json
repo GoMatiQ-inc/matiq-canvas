@@ -1,0 +1,35 @@
+{
+  "repository": "https://github.com/storytold/photocraft",
+  "revision": "45066c48292e92229ada3459a83453439514c83d",
+  "path": "crates/text",
+  "license": "MIT OR Apache-2.0",
+  "changes": [
+    "Standalone manifest uses unchanged pinned dependencies.",
+    "Bundled font build reuses byte-identical retained DesignCraft fonts.",
+    "Native multi-warp coverage API retains one color pass across path flow segments.",
+    "Retained unchanged upstream dictionary and notices; test asset paths reuse identical retained fonts.",
+    "Preserve upstream Rust/Clippy lint levels and complexity threshold in the standalone manifest.",
+    "Expose the original rigid glyph text frame for Canvas caret paint partitioning; preserve full-line shaping and existing placement.",
+    "Preserve explicit PSD paragraph reading direction through EngineData import and export.",
+    "Measure justified line bounds from aligned clusters and keep physical last-line alignment for RTL paragraphs.",
+    "Keep synthetic bidi direction markers out of emitted glyphs and tracking advances.",
+    "Clip original shaped glyph contours to logical caret strips before preset deformation, retaining shared line coverage and refusing unconnected colour-glyph raster passes.",
+    "Retain explicit and fallback faux-bold glyph contours when creating outlines, using the existing native emboldening routine shared with visible text.",
+    "Expose outline-mask capability for shared paragraph deformation without silently replacing colour or bitmap glyph paint.",
+    "Reuse the already pinned vector crate for bounded adaptive deformation of complete glyph contours during outline conversion; retain original contour closure, faux styles and affine-only curves."
+  ],
+  "upstream_sha256": {
+    "Cargo.toml": "772a9a6fd339cfea18dbb8c5c0abd74847922e24549780183cfe3ae617259312",
+    "build.rs": "621b664e5a96811b25c77b7fb0dfcb95b973562d4c175b3d05f8d1a6112eddf7",
+    "src/render.rs": "ff9843a40c4e07583abe37b6b723c11592179c3da22edda8223a3b941166092d",
+    "src/fonts.rs": "fe8b35b1df96ebe5e6252ca0fb34eeb0c3fe08a1fe8cb98c5eff1539409e16a0",
+    "src/cjk.rs": "5aae68355fa0a1312e12a6621ba60096baec89f65c0993cb78b8af3a39eb7a2d",
+    "src/spell.rs": "01977cdde7367637b09e627cd4cb8c285c7f3eff0567575c9f777114275e6d31",
+    "src/layout/lines.rs": "8e6345c7ac0635901d5e271838d39831d894f1ee4445c07f0dacf4c0b3debba5",
+    "src/layout/shaping.rs": "996fd8919667ae6f449eea5836f4830881cd7a9920f16f55beda44b5e3dd9cb9",
+    "src/psd.rs": "170fd7f645f218b152e18ebeab97baae9c784f0b3821acd21a6ac4eef6c0a8b3",
+    "src/psd/build.rs": "1e1a65d387c50f7a900724731a1eb46582623749763fee1db0b9e36ba3714873",
+    "src/psd/import.rs": "3b33647a4bc8479f25309fa66dd6db2cb3bba72007a4acca81d0c910cf1e396c",
+    "src/tests.rs": "f610f25cf8df5303c41930743bbba26c70e8024d2e4275709cd6395258d845a9"
+  }
+}

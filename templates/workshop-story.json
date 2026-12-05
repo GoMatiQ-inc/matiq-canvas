@@ -1,0 +1,141 @@
+{
+  "slug": "workshop-story",
+  "title": "Workshop announcement",
+  "category": "social-media",
+  "tags": [
+    "social-media"
+  ],
+  "description": "An original portrait story with editable text and graphic blocks.",
+  "preset": "instagram-story",
+  "is_featured": false,
+  "fonts": [
+    "Inter"
+  ],
+  "license": "MatiQ No-Sale License",
+  "document": {
+    "schemaVersion": 1,
+    "width": 1080,
+    "height": 1920,
+    "unit": "px",
+    "pages": [
+      {
+        "id": "7baf8b66-a88f-4006-8bff-a9c6dd6306ed",
+        "name": "Workshop announcement",
+        "width": 1080,
+        "height": 1920,
+        "background": {
+          "type": "solid",
+          "color": "#e8edf5"
+        },
+        "objects": [
+          {
+            "id": "1c50a41a-2cf0-4c49-8e60-a90dfb346fdd",
+            "name": "Top rule",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 170,
+            "width": 880,
+            "height": 8,
+            "fill": "#304b8b",
+            "strokeWidth": 0
+          },
+          {
+            "id": "396b8244-4072-4001-82d7-01b80e62ee84",
+            "name": "Label",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 230,
+            "width": 850,
+            "fontSize": 32,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#304b8b",
+            "text": "A CREATIVE WORKSHOP",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "3d72c421-9dac-4e3a-a727-3bb663f3c5df",
+            "name": "Headline",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 500,
+            "width": 880,
+            "fontSize": 116,
+            "fontFamily": "Inter",
+            "fontWeight": 700,
+            "fill": "#202a2c",
+            "text": "Good ideas.\nMade together.",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "cec37be4-91d4-483f-af16-cf11e38baf65",
+            "name": "Feature block",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 1000,
+            "width": 880,
+            "height": 490,
+            "fill": "#304b8b",
+            "strokeWidth": 0
+          },
+          {
+            "id": "2a900086-12ec-4532-aec7-8f4d4f651ffe",
+            "name": "Feature",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 155,
+            "top": 1120,
+            "width": 770,
+            "fontSize": 58,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#e8edf5",
+            "text": "MAKE SPACE\nFOR SOMETHING NEW",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "c34b953f-087d-4107-ba55-d3cf01007b84",
+            "name": "Details",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 1580,
+            "width": 850,
+            "fontSize": 38,
+            "fontFamily": "Inter",
+            "fontWeight": 400,
+            "fill": "#202a2c",
+            "text": "Your details go here\nDate \u00b7 Time \u00b7 Location",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "b78ef9d9-1fa6-4ea9-a8d1-32dd17e24b16",
+            "name": "Call to action",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 1790,
+            "width": 850,
+            "fontSize": 30,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#304b8b",
+            "text": "DISCOVER MORE  \u2192",
+            "lineHeight": 1.2
+          }
+        ]
+      }
+    ]
+  }
+}

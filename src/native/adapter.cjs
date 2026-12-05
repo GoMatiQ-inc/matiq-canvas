@@ -1,0 +1,161 @@
+const {rawCurve}=require('../photo-raw-curve.mjs');
+const {patternTile}=require('./pattern-tile.cjs');
+const {contourCurve}=require('../photo-contour.mjs');
+const {displacementMap}=require('./displacement.cjs');
+const {photoOutputOptions}=require('../photo-output.mjs');
+const {Inpaint}=require('./inpaint.cjs'),lamaManifest=require('../../models/lama-fp32.json');
+const depthManifest=require('../../models/depth-anything-v2-small.json');
+const {Upscale}=require('./upscale.cjs');
+const upscaleManifest=require('../../models/realesrgan-general-x4v3.json');
+const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID}=require('node:crypto');
+const {createSetup}=require('@matiq-solutions/runtime/setup.cjs');
+const {createStore}=require('./store.cjs');
+const {PhotoEngine}=require('./photo.cjs');
+const {GraphRenderer}=require('./graph.cjs');
+const {PrintService}=require('./print.cjs');
+const {DesignRaster}=require('./design-raster.cjs');
+const {inspectFont}=require('./font-inspection.cjs');
+const {NativeFiles}=require('./files.cjs');
+const {NativeProjectArchive}=require('./project-archive.cjs');
+const {Refinement}=require('./refine.cjs');
+const {LocalModels}=require('./models.cjs');
+const {writeAtomicFile}=require('./atomic-file.cjs');
+const exists=require('node:fs').existsSync;
+const definitions=require('../setup-steps.json');
+const nativeBodies={
+ storage:'Canvas keeps projects, assets and recovery snapshots on this device. Verify writable storage and the native CPU engine. {app} opens an OS file chooser only when you choose an import or export.',
+ rendering:'Auto uses the local 32-bit float GPU compositor when available, with a reported CPU fallback. CPU only does not initialize the native image GPU compositor. No OS permission is granted automatically.',
+ models:'Models are optional. No account or automatic model download is required. Installation requires a separate explicit choice and a verified model package.',
+ ready:'Your settings are saved locally. Complete the resource check and every section before using Canvas. No OS permission is granted by this dialog.',
+};
+const steps=definitions.map(step=>({...step,...(nativeBodies[step.id]?{body:nativeBodies[step.id]}:{}),...(step.id==='storage'?{help:'Restore local storage access or reinstall the verified native engine, then retry. Setup stays incomplete after a failed check.'}:{})}));
+function enginePath(host,worker='canvas-engine'){const target=process.platform+'-'+process.arch,name=worker+(process.platform==='win32'?'.exe':''),root=host.resourceDir,resources=path.basename(root)==='app.asar'?path.dirname(root):root;const candidates=[path.join(resources,'canvas-native',target,name),path.join(root,'native','bin',target,name)];return candidates.find(exists)||candidates[0];}
+
+async function activate(host,options={}){
+ const root=path.join(host.dataDir,'canvas'),store=createStore(root),photoRoot=path.join(root,'photo-engine');
+ const photo=new PhotoEngine({binary:options.engineBinary||enginePath(host),root:photoRoot});
+ const models=new LocalModels(path.join(root,'models')),upscaleModels=new LocalModels(path.join(root,'models-upscale'),{manifest:upscaleManifest}),upscaler=new Upscale(upscaleModels),depthModels=new LocalModels(path.join(root,'models-depth'),{manifest:depthManifest}),lamaModels=new LocalModels(path.join(root,'models-lama'),{manifest:lamaManifest});
+ const modelFor=value=>{if(value.model===undefined||value.model==='sam2')return models;if(value.model==='realesrgan')return upscaleModels;if(value.model==='depth')return depthModels;if(value.model==='lama')return lamaModels;throw Error('Choose SAM 2.1, Real-ESRGAN, Depth Anything V2 or LaMa from Local models.');};
+ const nativeFiles=new NativeFiles({engine:photo,root:photoRoot,store});
+ const projectArchive=new NativeProjectArchive({engine:photo,root:photoRoot,store});
+ const resourceBase=path.basename(host.resourceDir)==='app.asar'?path.dirname(host.resourceDir):host.resourceDir,fontRoot=[path.join(resourceBase,'canvas-fonts'),path.join(host.resourceDir,'vendor/designcraft/assets/fonts')].find(exists);
+ const graphRenderer=new GraphRenderer({engine:photo,root:photoRoot,store,fontRoot,upscaler});
+ const designRaster=new DesignRaster({binary:options.engineBinary||enginePath(host),root:path.join(root,'design-raster'),renderer:graphRenderer,store});
+ const inpainting=new Inpaint({engine:photo,root:photoRoot,store,renderer:graphRenderer,files:nativeFiles,models:lamaModels});
+ const refinement=new Refinement({engine:photo,root:photoRoot,store,renderer:graphRenderer,files:nativeFiles});
+ const print=new PrintService({binary:options.printBinary||enginePath(host,'canvas-print-engine'),root:path.join(root,'print-jobs')});
+ let writes=0,dirty=false,nativeDirty=false,graphDirty=false,photoTail=Promise.resolve();
+ const hostName=host.window.webContents===host.view.webContents?'Canvas':'MatiQ Solutions';
+ let visible=hostName==='Canvas',navigationPending=false;
+ function refreshNavigation(){if(visible&&navigationPending){navigationPending=false;host.show();}}
+ async function prerequisites(){
+  await fs.mkdir(root,{recursive:true,mode:0o700});const probe=path.join(root,'.storage-check-'+randomUUID());let handle;
+  try{handle=await fs.open(probe,'wx',0o600);await handle.writeFile('Canvas prerequisite check');await handle.sync();}finally{if(handle)await handle.close();await fs.rm(probe,{force:true});}
+  await print.verify();
+  const methods=await photo.request('methods');if(!methods)throw Error('The native engine returned no capability information. Reinstall the verified desktop package.');
+ }
+ const setupSteps=steps.map(step=>({...step})),setup=createSetup({file:path.join(root,'setup.json'),steps:setupSteps,validate:prerequisites});
+ const ready=(async()=>{if((await setup.read()).completed){try{await prerequisites();}catch(error){await setup.invalidate(['storage']);setupSteps.find(step=>step.id==='storage').help='The saved prerequisite check expired: '+error.message+' Restore the native engine or storage access, then verify again. Your other choices are retained.';}}})();
+ const write=async operation=>{writes++;try{return await operation();}finally{writes--;}};
+ const dialogs=()=>options.dialog||require('electron').dialog;
+ function serializePhoto(operation){const result=photoTail.then(operation);photoTail=result.then(()=>{},()=>{});return result;}
+ async function photoAction(value){return serializePhoto(async()=>{
+  switch(value.action){
+   case 'raw-curve':return photo.request('canvas.rawCurve',{points:rawCurve(value.points)});
+   case 'contour-curve':return photo.request('canvas.contourCurve',{curve:contourCurve(value.curve)});
+   case 'import-pattern-tile':{const chosen=await dialogs().showOpenDialog(host.window,{title:'Choose pattern tile — '+hostName,properties:['openFile'],filters:[{name:'Local PNG pattern',extensions:['png']}]});if(chosen.canceled)return {canceled:true};const file=chosen.filePaths[0],stat=await fs.stat(file);if(!stat.isFile()||stat.size>8*1024*1024)throw Error('Choose a regular pattern PNG below 8 MiB.');const source='data:image/png;base64,'+(await fs.readFile(file)).toString('base64'),tile=patternTile(source);return {source,name:path.basename(file),width:tile.width,height:tile.height};}
+   case 'import-displacement-map':{const chosen=await dialogs().showOpenDialog(host.window,{title:'Choose displacement map — '+hostName,properties:['openFile'],filters:[{name:'Opaque 8-bit PNG map',extensions:['png']}]});if(chosen.canceled)return {canceled:true};const file=chosen.filePaths[0],stat=await fs.stat(file);if(!stat.isFile()||stat.size>8*1024*1024)throw Error('Choose a regular displacement-map PNG below 8 MiB.');const source='data:image/png;base64,'+(await fs.readFile(file)).toString('base64'),map=displacementMap(source);return {source,name:path.basename(file),width:map.width,height:map.height};}
+   case 'import-file':{if(nativeDirty)throw Error('Save the open native session before importing another image.');const chosen=await dialogs().showOpenDialog(host.window,{title:'Import PSD or RAW — '+hostName,properties:['openFile'],filters:[{name:'Local images and projects',extensions:['psd','psb','pcraft','ora','dng','cr2','cr3','nef','arw','raf','orf','rw2','tif','tiff','png','jpg','jpeg','webp','bmp']}]});if(chosen.canceled)return {canceled:true};return nativeFiles.import(chosen.filePaths[0]);}
+   case 'redecode-raw':{if(nativeDirty)throw Error('Save the open native session before decoding RAW again.');return nativeFiles.redecode(value.id,value.demosaic);}
+   case 'accept-import':return nativeFiles.accept(value.id);
+   case 'export-graph':{photoOutputOptions(value.format,value.output);if(nativeDirty)throw Error('Save the open native session before exporting this graph.');const result=await graphRenderer.render({id:value.id,graph:value.graph,channelView:value.channelView}),file=await nativeFiles.export(result.nativeProject,value.format,value.output),chosen=await dialogs().showSaveDialog(host.window,{title:'Export editable photo — '+hostName,defaultPath:file.name});if(chosen.canceled)return {canceled:true};await writeAtomicFile(chosen.filePath,file.bytes);return {saved:true,...result};}
+   case 'prepare-smart-selection':if(!value.selection||typeof value.selection!=='object')throw Error('Choose a smart selection and its retained image before preparing coverage.');if(nativeDirty)throw Error('Save the open native photo session before preparing another selection.');return graphRenderer.render({id:value.id,graph:value.graph,preview:true,selectionSample:value.selection});
+   case 'prepare-path':if(nativeDirty)throw Error('Save the open native photo before editing another work path.');return graphRenderer.preparePath(value);
+   case 'prepare-selection':if(nativeDirty)throw Error('Save the open native photo session before preparing another selection.');return graphRenderer.prepareSelection({width:value.width,height:value.height,shape:value.shape,settings:value.settings,existingSource:value.existingSource});
+   case 'prepare-retouch':if(nativeDirty)throw Error('Save the open native photo session before preparing retouch.');return graphRenderer.captureSampling({id:value.id,graph:value.graph,target:value.target,sample:value.sample});
+   case 'prepare-refinement':if(nativeDirty)throw Error('Save the open native photo before refining another image.');return refinement.prepare(value);
+   case 'capture-history':if(nativeDirty)throw Error('Save the open native photo session before capturing history.');return graphRenderer.capture({id:value.id,graph:value.graph,name:value.name});
+   case 'prepare-inpaint':if(nativeDirty)throw Error('Save the open native photo before local removal.');return inpainting.prepare(value);
+   case 'prepare-fill':if(nativeDirty)throw Error('Save the open native photo session before preparing another fill.');if(!value.fillSample||typeof value.fillSample!=='object')throw Error('Choose a bucket point and pixel layer before preparing a fill.');return graphRenderer.render({id:value.id,graph:value.graph,fillSample:value.fillSample,preview:true});
+   case 'preview-graph':if(nativeDirty)throw Error('Save the open native photo session before previewing another image graph.');return graphRenderer.render({id:value.id,graph:value.graph,preview:true,selectionStroke:value.selectionStroke,channelView:value.channelView});
+   case 'render-graph':if(nativeDirty)throw Error('Save the open native photo session before applying another image graph.');return graphRenderer.render({id:value.id,graph:value.graph,preview:false,channelView:value.channelView});
+   case 'commands':return photo.request('engine.commands',{filter:value.filter});
+   case 'new':if(nativeDirty)throw Error('Save the current photo before opening another.');{const result=await photo.request('doc.new',value.params);nativeDirty=true;return result;}
+   case 'inspect':return photo.request('doc.inspect');
+   case 'render':return photo.request('canvas.render',{maxSide:Math.min(2048,Math.max(64,Number(value.maxSide)||1200))});
+   case 'jobs':return photo.request('jobs.list');
+   case 'cancel':return photo.request('jobs.cancel',{job:value.job});
+   case 'command':{
+    if(typeof value.command!=='string'||!/^(image|layer|select|paint|filter|path|type|edit|history|document)\./.test(value.command))throw Error('Choose a supported local editing command. File access uses the native file chooser.');
+    // Dirty before dispatch: a failed reply can leave an unconfirmed edit in the native session.
+    nativeDirty=true;return photo.request('engine.execute',{command:value.command,params:value.params||{}});
+   }
+   case 'open':case 'place':{
+    if(value.action==='open'&&nativeDirty)throw Error('Save the current photo before opening another.');
+    const chosen=await dialogs().showOpenDialog(host.window,{title:'Import local image — '+hostName,properties:['openFile'],filters:[{name:'Images and layered projects',extensions:['png','jpg','jpeg','webp','bmp','tif','tiff','psd','psb','pcraft','ora','svg','exr','dng','cr2','nef','arw']}]});
+    if(chosen.canceled)return {canceled:true};const source=chosen.filePaths[0],stat=await fs.stat(source);if(!stat.isFile()||stat.size>1024**3)throw Error('Choose a regular local file up to one GiB. Larger-file memory handling requires qualification.');
+    const destination=path.join(photoRoot,'imports',randomUUID()+path.extname(source).toLowerCase());await fs.mkdir(path.dirname(destination),{recursive:true,mode:0o700});await fs.copyFile(source,destination);
+    nativeDirty=true;return photo.request(value.action==='open'?'doc.open':'doc.place',{path:destination});
+   }
+   case 'save':case 'export':{
+    const format=value.action==='save'?'pcraft':value.format;if(!['pcraft','psd','png','jpeg','webp','bmp','tiff','ora','exr'].includes(format))throw Error('Choose a supported native output format.');
+    const extension=format==='jpeg'?'jpg':format,target=path.join(photoRoot,'saved','current.'+extension);await fs.mkdir(path.dirname(target),{recursive:true,mode:0o700});const result=await photo.request('doc.save',{path:target,format});
+    if(result.warnings?.length)throw Error('Review the native save warnings before closing: '+result.warnings.join('; '));if(value.action==='save'){nativeDirty=false;return result;}
+    const chosen=await dialogs().showSaveDialog(host.window,{title:'Export photo — '+hostName,defaultPath:'Untitled.'+extension,filters:[{name:format.toUpperCase(),extensions:[extension]}]});if(chosen.canceled)return {canceled:true};await fs.copyFile(target,chosen.filePath);return {saved:true};
+   }
+   default:throw Error('Choose a supported native photo action.');
+  }
+ });}
+ host.handle('com.matiq.canvas:request',async(name,value={})=>{
+  if(name==='context')return {hostName,mode:hostName==='Canvas'?'standalone':'hosted',simulated:false};
+  await ready;
+  if(name==='setup'){
+   switch(value.command){case 'state':return {...await setup.read(),steps:setupSteps};case 'review':return setup.review(value.id,value.value);case 'check':return setup.check(value.id,prerequisites);case 'progress':return setup.progress(value.step);case 'complete':return setup.complete();case 'reopen':return setup.reopen();default:throw Error('Choose a listed setup action.');}
+  }
+  if(name==='inpaint-finish')return write(()=>serializePhoto(()=>inpainting.finish(value.token,value.keep===true)));
+  if(name==='refinement-finish')return write(()=>serializePhoto(()=>refinement.finish(value.token,value.keep===true)));
+  if(name==='design-preview-close')return write(()=>serializePhoto(()=>designRaster.closePreview(value.id)));
+  if(name==='design-cancel')return designRaster.cancel(value.id);
+  if(name==='print-cancel')return print.cancel(value.id);
+  if(name==='model-cancel')return value.model==='lama'?inpainting.cancel(value):value.model==='realesrgan'?upscaler.cancel():modelFor(value).cancel();
+  await setup.assertReady();
+  const rendering=(await setup.read()).values.rendering;if(!['auto','cpu'].includes(rendering))throw Error('Review Rendering in Canvas Settings before using the native engine.');photo.renderMode=rendering;
+  if(name==='rendering-state')return {mode:rendering,photo:photo.renderInfo,design:designRaster.renderInfo||null};
+  if(name==='navigation-changed'){navigationPending=true;refreshNavigation();return {notified:true};}
+  if(name==='load')return {library:await store.read('state','library'),draft:await store.read('state','draft'),saved:await store.read('state','saved'),modelInstalled:(await models.state()).installed};
+  if(name==='font-inspect')return write(()=>inspectFont({binary:options.engineBinary||enginePath(host),root:path.join(root,'font-inspection'),base64:value.base64}));
+  if(name==='library')return write(()=>store.write('state','library',value));
+  if(name==='store'){
+   if(!['designs','assets'].includes(value.kind))throw Error('Choose designs or assets.');
+   switch(value.action){case 'list':return store.list(value.kind);case 'get':return store.read(value.kind,value.id);case 'put':if(!value.record||typeof value.record.id!=='string')throw Error('Save a record with a stable ID.');if(Buffer.byteLength(JSON.stringify(value.record))>80*1024*1024)throw Error('This design record exceeds 80 MiB. Use a native file import for large layered images.');return write(()=>store.write(value.kind,value.record.id,value.record));case 'delete':return write(()=>store.remove(value.kind,value.id));default:throw Error('Choose a supported local record operation.');}
+  }
+  if(name==='project-native'){if(nativeDirty)throw Error('Save the open native photo before backing up or restoring a project.');return write(()=>serializePhoto(async()=>{switch(value.action){case 'export':return projectArchive.export(value.document);case 'restore':return projectArchive.restore(value.document,value.bundle);case 'finish':return projectArchive.finish(value.token,value.keep===true);default:throw Error('Choose a supported native project backup action.');}}));}
+  if(name==='dirty'){dirty=!!value.value;return true;}
+  if(name==='draft'||name==='save'){dirty=true;return write(async()=>{await store.write('state',name==='save'?'saved':'draft',value);if(name==='save')dirty=false;return {saved:name==='save'};});}
+  if(name==='photo-draft'||name==='photo-save'){if(!value||typeof value.id!=='string'||!Array.isArray(value.pages)||!value.pages.length||value.pages.some(page=>!Number.isFinite(page.width)||!Number.isFinite(page.height)||page.width<1||page.height<1||page.width>12000||page.height>12000||!Array.isArray(page.objects)))throw Error('Keep the current Photo document open: the proposed save has invalid pages or dimensions. Recover its last valid graph before retrying.');if(Buffer.byteLength(JSON.stringify(value))>80*1024*1024)throw Error('The Photo graph exceeds 80 MiB. Preserve the original and reduce embedded sources before saving.');graphDirty=true;return write(async()=>{await store.write('photos',value.id,value);await store.write('state','active-photo',{id:value.id});if(name==='photo-save'){await store.write('state','saved-photo',{id:value.id});graphDirty=false;}return {saved:name==='photo-save'};});}
+  if(name==='photo-load'){const active=await store.read('state','active-photo'),saved=await store.read('state','saved-photo');return {draft:active?await store.read('photos',active.id):null,saved:saved?await store.read('photos',saved.id):null,drafts:await store.list('photos')};}
+  if(name==='recoveries')return store.recoveries();
+  if(name==='model-state'){const target=modelFor(value),state=await target.state();return {...state,busy:target===lamaModels?inpainting.busy:target===upscaleModels?upscaler.busy:target.busy};}
+  if(name==='install-model'){if(value.consent!==true||value.licenseAccepted!==true)throw Error('Explicitly choose and acknowledge the pinned model before importing it.');const target=modelFor(value);if(target===lamaModels&&inpainting.busy)throw Error('Apply or cancel local removal before changing its model.');if(target===upscaleModels&&upscaler.busy)throw Error('Finish or cancel local upscaling before changing its model.');const chosen=await dialogs().showOpenDialog(host.window,{title:'Import verified '+target.manifest.name+' model folder — '+hostName,properties:['openDirectory']});if(chosen.canceled)return {canceled:true};return write(()=>target.install(chosen.filePaths[0],value));}
+  if(name==='remove-model'){const target=modelFor(value);if(target===lamaModels&&inpainting.busy)throw Error('Apply or cancel local removal before changing its model.');if(target===upscaleModels&&upscaler.busy)throw Error('Cancel and finish local upscaling before removing its model.');return write(()=>target.remove());}
+  if(name==='model-depth')return write(()=>depthModels.depth(value));
+  if(name==='model-select')return write(()=>models.select(value));
+  if(name==='photo')return write(()=>photoAction(value));
+  if(name==='design-preview'){if(nativeDirty)throw Error('Save the native Photo session before updating the design preview.');return write(()=>serializePhoto(()=>designRaster.render(value.id,value.scene,{retain:true})));}
+  if(name==='design-text-hit')return write(()=>serializePhoto(()=>designRaster.hitText(value)));
+  if(name==='design-text-geometry')return write(()=>serializePhoto(()=>designRaster.textGeometry(value)));
+  if(name==='design-raster'){if(nativeDirty)throw Error('Save the open native Photo session before exporting a design.');return write(()=>serializePhoto(()=>designRaster.render(value.id,value.scene,{matte:value.matte,jpeg:value.jpeg,avif:value.avif,outlineTargets:value.outlineTargets,maskSources:value.maskSources,maskFrame:value.maskFrame,shadowFrame:value.shadowFrame})));}
+  if(name==='print'){const settings=await setup.read();if(value.input?.standard==='pdfx4'&&settings.values.color!=='fogra39')throw Error('Choose Coated FOGRA39 in Canvas Settings → Color and print before PDF/X-4 export. Ordinary PDF remains available in sRGB.');return write(()=>print.render(value.id,{...value.input,profile:settings.values.color}));}
+  if(name==='export-file'){
+   if(typeof value.name!=='string'||path.basename(value.name)!==value.name||typeof value.base64!=='string'||value.base64.length>256*1024*1024)throw Error('Choose a valid export name and a file under 192 MiB.');
+   const chosen=await dialogs().showSaveDialog(host.window,{title:'Save Canvas export — '+hostName,defaultPath:value.name});if(chosen.canceled)return {canceled:true};
+   return write(async()=>{await writeAtomicFile(chosen.filePath,Buffer.from(value.base64,'base64'));return {saved:true};});
+  }
+  throw Error('This native Canvas operation is not available: '+name+'. Keep the project open; no simulated success was returned.');
+ });
+ const startup=await Promise.allSettled([host.view.webContents.loadFile(path.join(host.resourceDir,'src','index.html')),ready]);
+ const startupErrors=startup.filter(result=>result.status==='rejected').map(result=>result.reason);
+ if(startupErrors.length){try{await photo.dispose();}catch(error){startupErrors.push(error);}throw new AggregateError(startupErrors,'Canvas could not start: '+startupErrors.map(error=>error.message).join('; '));}
+ return {onVisibility(value){visible=value;if(visible)refreshNavigation();},async status(){return {busy:!!writes||!!projectArchive.pending.size||!!refinement.pending.size||dirty||graphDirty||nativeDirty||photo.busy||print.busy||designRaster.busy||models.busy||upscaler.busy||depthModels.busy||inpainting.busy,reason:inpainting.recovering?'Cancel the LaMa model operation to retry native preview cleanup.':inpainting.pending.size?'Apply or cancel the local removal preview before closing Canvas.':upscaler.recovering?'Cancel the local model operation to finish temporary-file cleanup, then retry Photo.':designRaster.busy?(designRaster.recovering?'Retry PNG export to finish resource cleanup before closing Canvas.':'Finish or cancel the design PNG export before closing Canvas.'):projectArchive.pending.size?'Finish restoring this project before closing Canvas.':refinement.pending.size?'Apply or cancel Select and Mask before closing Canvas.':(graphDirty||nativeDirty)?'Save the photo before closing Canvas.':dirty?'Save the design before closing Canvas.':'Wait for native processing and local writes to finish.'};},async dispose(){if(writes||projectArchive.pending.size||refinement.pending.size||dirty||graphDirty||nativeDirty||photo.busy||print.busy||designRaster.busy||models.busy||upscaler.busy||depthModels.busy||inpainting.busy)throw Error('Finish or save active work before closing Canvas.');await store.idle();await setup.idle();await photoTail;await designRaster.dispose();await photo.dispose();}};
+}
+module.exports={activate,steps,enginePath};

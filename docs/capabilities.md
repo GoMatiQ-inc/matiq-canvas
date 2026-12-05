@@ -1,0 +1,405 @@
+# Canvas capability contract
+
+Status is deliberately separated into renderer interaction and qualified production behavior. A visible control is not evidence that its native algorithm or file operation exists.
+
+| Capability from the brief | Current renderer prototype | Production acceptance still required |
+|---|---|---|
+| Templates and blank/custom documents | Original editable starters, saved templates, format presets | Open documented template format, per-asset provenance and starter library QA |
+| Pages/artboards and resize-to-format | Independent page sizes, add/duplicate/delete, anchor constraints and basic row/column reflow | Nested constraint and Flexbox behavior; resize oracles and real-user timed tasks |
+| Object editing | Direct move, rotated hit test/resize, rotate, numeric transforms, flip, snapping guides, clipboard, arrange/distribute | Large-document performance, native coordinate/input and all platform checks |
+| Layers/groups | Select/add to selection, reorder, hide/lock, group/ungroup, descendant transforms and undo | Nested blend/isolation/locks, complete group transforms and compositor goldens |
+| Text | Editable text, local/bundled fonts, size/spacing/alignment, bold/italic/underline/case, curved text preview | Rich text ranges, bidi/line-break conformance, HarfBuzz shaping and precise font metrics/export |
+| Vector paths/shapes | Expanded shape families, saved straight/curved path previews and anchor editing, boolean-operation requests, fill/stroke/gradient/shadow | Exact Bézier/boolean geometry, full SVG import/export and resvg references |
+| Components | Save selections, independent copies, explicit linked instances and refresh with local overrides | Cross-document automatic propagation, nested-instance qualification and portable native storage |
+| Brand management | Multiple brands, logo variants, named colors, typography, explicit local-font import, assets, guidelines and branded templates | Native brand storage/assets and portable kits, rule enforcement, color profiles and linked-document updates |
+| Images/smart objects | Embedded-image scene and inner pixel/adjustment/mask/retouch stack | Actual 32-bit linear tiled compositor, mipmaps, per-node cache and color management |
+| Selections | Marquees, polygon lasso and sampled-color selection; combine modes, alpha channels, saved paths and selection-refinement settings | Antialiasing, feather/expand/contract, wand/color-range/ML, sparse tiles and native oracles |
+| Adjustments | Reversible layer controls, levels/curves, channel mixer, gradient map, selective color, lookup and RAW settings; approximate previews | Qualified per-pixel algorithms; adjustment masks and ordered compositing; RAW decoding |
+| Painting/retouch | 69 choices in 21 families, contextual parameters, brush studio/dynamics, selection-clipped strokes, clone/masks, retained native operation geometry and limited raster approximations | Brush pressure/hardness/latency, clone/heal fidelity, Poisson/PatchMatch and content-aware fill |
+| Local ML | SAM 2, LaMa, Real-ESRGAN and Depth Anything explicit optional-choice workflows; acquisition and inference simulated | Model/license/weight manifests, explicit acquisition, inference, CPU fallback and cancellation |
+| Import | Explicit browser-local image and font files; validated brand JSON | Real PSD/SVG/PDF/RAW parsers, fuzzing, limits and warning on lossy import; current native import review retains metadata only |
+| Export | Real Doory PNG/JPEG/WebP/SVG/PDF renderer export; Photo export settings/review for PNG/JPEG/WebP/AVIF/SVG/PDF/PSD/TIFF with print/color options; native encoding simulated | Real encoders, transparency, page ranges, CMYK/bleed/crop marks and independently validated PDF/X-4 |
+| Save/history/recovery | Browser-local drafts/projects/brands; reversible document edits; prior-demo migration; save-failure/quit scenarios | Atomic native project writes, ZIP JSON/assets format, migrations, autosave/crash replay, recovery after process/OS failure |
+| Setup and packaging | Same SDK setup helper in both shells; every section reviewed, resume/denial and mock backend gating | SDK production setup-state helpers/backend enforcement; native prerequisites, permissions and safe restarts |
+| Distribution/updates | Public tool source, No-Sale license, required notices, reusable prototype, suite metadata registration | Signed/notarized standalone and .mqt artifacts, marketplace release inventory, safe independent updates and native install verification |
+
+The R9 interaction prototype is approved and production work is authorized. The table preserves the prototype scope and full acceptance requirements; it does not describe every subsequently tested native slice or establish release readiness. Scoped native integration includes painting, selections, retained history sources, ordered image edits, RAW/PSD round trips, print exports and optional local model installation. Complete independent print, rendering, interoperability, model provenance, performance and platform qualification remain required.
+
+Retained retouch sampling now captures the source scene at pointer press for Clone, Healing Brush, Spot Healing and Remove. Current-layer sampling uses raw pixels; current-and-below excludes upper layers; all-layer sampling includes the visible scene and image-wide effects. New strokes retain source checkpoints separately from the current destination and preserve selection, opacity, working depth, source alignment and undo/redo. Older composite strokes without sufficient source data remain retained and fail visibly rather than inventing their historical sampled pixels. Red Eye applies a retained single-pupil native correction with pupil-size and darkening controls; highlight preservation, working depths and selection clipping have focused regressions. Explicit empty selections preserve pixel/mask strokes, gradients and smart filters; an empty subject mask hides the image. This is scoped correctness evidence, not a claim of full Photoshop retouch equivalence. Portable packaging of retained source assets and the remaining tools/settings still need qualification.
+
+Patch now connects Normal and Content-Aware methods with Source/Destination behavior. Normal Patch samples the current layer; Content-Aware Patch and Move/Extend retain current/below/all-layer source scenes. Selected coverage and drag offsets are captured before processing. Move heals the source, Extend preserves it, and drop scaling, flips and rotation use native geometry. The returned coverage follows the result at the existing UI mask precision, participates in region undo/redo and is retained by the saved photo startup state. Validation completes before committing the edit; cancellation during source capture or validation preserves the document. Cancellation lets in-flight native processing finish safely rather than terminating the worker. Changed photos, targets and selections refuse stale results. Larger-image performance and broader selection precision/refinement still need qualification.
+
+Geometric Photo selections now use native rectangular/elliptical marquee and lasso coverage, including feather and edge antialiasing where supported. Add/subtract/intersect consume the retained raster mask, including native region or model results without shape history. Selection-only undo/redo and saved reopening retain that coverage. Preparation preserves native document focus, supports safe cancellation and refuses stale photo/selection results. Existing 4096-side/16-megapixel geometry bounds and eight-bit UI mask precision remain explicit limits. Broader refinement and channels still require further native integration and qualification.
+
+Quick, Object and Magnetic selection now request native coverage from the replayed edited image without a required model. Quick uses brush points, size, edge enhancement and selected-pixel-layer or visible-composite sampling. Object uses a native point/rectangle heuristic; Magnetic uses fastening points, detection width, contrast, feather and edge antialiasing on the visible scene. Selection settings and source/target identity freeze at gesture start; missed heuristics preserve prior coverage. Cropped results return in original coordinates, combine against retained soft masks, and clip subsequent painting. Native smart selections retain raster coverage rather than pretending to expose an editable traced outline. Detection accuracy depends on image contrast and parameters; the retained colored synthetic Magnetic case misses its initial area criterion at default width, while a narrower width passes. Broader real-photo accuracy and interactive tracing remain unqualified. Optional SAM subject selection remains separate.
+
+Selection Inverse/Expand/Contract/Feather/Smooth/Border now modify retained native coverage, with operation-specific bounds, crop clipping, safe dialog cancellation and retryable validation. Magic Wand, Color Range, Grow/Similar and native Subject/Sky heuristics sample the edited native scene or explicit current pixel layer without a required model. Color Range refines the active mask, permits Add to extend it, and preserves a deliberately empty result; missed heuristics preserve the prior mask. Picker samples convert from sRGB into the active 8/16/float working representation before Lab comparison. Optional image-point sampling uses the edited native scene at full precision, including after curves and exposure, instead of matching an original or rounded preview color. Selection changes stay out of the image-filter stack, retain undo/reopening and clip subsequent native painting. Complete component-tool coverage, editable vector/path masks and additional mask tools, live Magnetic tracing/frequency and broader quality/precision gates remain unfinished. Select and Mask outputs and raster layer masks on vector layers are connected below.
+
+The first end-to-end workflow remains template → photo replacement → explicitly installed local background-removal model → masked adjustment → brand text → story reflow → PNG and independently validated print PDF/X-4. The owner authorized continued work through remaining functionality while unresolved oracles are addressed; that sequencing does not waive any release gate.
+
+Saved alpha selections now become real native channels in history checkpoints,
+native projects and layered PSD exports. Load participates in selection undo;
+rename, replace and delete retain normal document history and reopening.
+Pending channel writes refresh only their own still-open dialog; closing it does
+not reopen Channels or replace a newer dialog when persistence completes.
+Soft coverage, explicitly empty channels, crop, 8/16/float working depths,
+filtered/masked scenes and preservation of imported channels are tested.
+Imported channels with conflicting names are preserved and additions fail visibly.
+Imported alpha controls are connected below; spot-channel controls and complete alpha-tool coverage remain unfinished.
+Component viewing/painting and Select and Mask output targets are connected below.
+
+Explicit layer-mask editing now connects Brush/Pencil/Eraser for original,
+created pixel, adjustment and imported layers. Pixel masks preserve their
+stroke order around moves/transforms, can be disabled without losing their
+native data, and survive native/PSD reopening. Imported masks preserve their
+enabled/link state and original files. Existing mask records keep their earlier
+meaning; newly targeted mask erasing restores coverage. Target/color retention,
+lock checks, undo/reopening, native-frame preservation after export and stale
+export refusal are exercised by the shared renderer/desktop journey. Its actual
+PSD export is reopened by an isolated native worker for pixel/mask comparison.
+Other mask tools, channel viewing/painting and broader precision/interoperability
+gates remain unfinished. The connected refinement slice below includes raster layer masks on vector layers.
+
+Native project backups now include the retained originals, native import checkpoints,
+history-brush snapshots and frozen retouch sampling sources referenced by linked
+Photo graphs, including nested component definitions. Each file carries a SHA-256
+digest. Native backups use archive version 2 so older readers reject them rather
+than discarding their native files; ordinary image-only backups remain version 1.
+Restore validates native checkpoint dimensions/depth/layer identities,
+remaps storage and snapshot references to fresh IDs, drops derived project-cache
+references and removes partially restored data on a reported failure. Existing
+projects and source files remain independent. Pending restores keep the backend
+busy through the project-record commit, so normal shutdown cannot interrupt that
+transaction. Reapplying a restored Photo graph regenerates its local checkpoint. Incomplete older backups with native
+references fail with directions to re-export on the source device; ordinary older
+image-only backups remain supported. This slice retains the current aggregate
+128 MiB native-sidecar limit, 4096-side native workflow limit and existing archive
+limits. It does not qualify custom-font portability, large projects, crash recovery
+or all cross-version/platform interoperability.
+
+
+Select and Mask connects the actual local native engine to preview, cancel and Apply.
+It supports selection, layer mask, new layer, new layer with mask, new document and
+new document with mask outputs, with edge radius, smart radius, smoothing, feather,
+contrast, edge shift, all-layer sampling and color decontamination. Decontamination
+promotes outputs to a new layer with a mask when required by the native algorithm.
+Preview does not mutate the live graph, changed targets/selections invalidate results,
+and pending results block normal shutdown until applied or canceled. Setup remains
+enforced; canceling an existing result remains possible after settings reopen setup.
+
+Raw pixels retain their working depth in native checkpoint references. Refined masks
+retain native coverage and enabled/link state; the current matting algorithm produces
+8-bit coverage. Small embedded PNGs are display previews. Refinements retain source group placement,
+including group masks and opacity; source deletion and unsupported rearrangement fail
+visibly while derived layers still depend on that placement. Refined masks can target
+original, own pixel/vector/adjustment and imported layers. Pixel painting, mask painting,
+later transforms, Photo Apply, portable archives and local reopening use the same graph.
+New-document outputs create separate local design projects. Existing workflow size,
+selection-precision, approximate gesture rendering, wider hierarchy and full
+interoperability/qualification limits still apply. This is connected functionality,
+not a claim of complete Photoshop parity or final release qualification.
+
+RGB component painting connects Red, Green and Blue to native Brush, Pencil,
+Eraser, Blur, Sharpen, Smudge, Dodge, Burn and Sponge operations. A stroke retains its component, coverage, layer and brush options.
+Prepared native output is checked before the live graph commits; cancellation and
+changed targets preserve the earlier graph. Color-component edits keep the other
+components and image alpha unchanged. The component Eraser paints the retained
+white background swatch. Layer-mask painting keeps its separate mask target.
+Other component tools, transforms and color-sampling selections remain unfinished;
+select RGB composite for their existing whole-image workflows.
+
+Grayscale component views are display-only and do not replace native saved or
+exported RGB pixels. The selected view persists with the local Photo document.
+Component stroke metadata survives native checkpoints, undo/reload, Photo Apply,
+PSD export and portable project restoration. This does not qualify full component
+tool coverage, complete alpha-tool coverage, spot-channel management or wider HDR and
+color interoperability.
+
+Saved alpha-channel editing now retains the original coverage plus Brush, Pencil
+and Eraser strokes. These replay into explicit native alpha targets independently
+of selected image layers. A read-only bounded scalar preview supplies grayscale
+viewing and edited selection loading without image color conversion. RGB image
+pixels remain unchanged; native checkpoints and PSD retain the painted channel.
+View state survives reopening. Preparation uses the same cancel and changed-target
+guards as component strokes. Other alpha tools and spot-channel controls remain
+unfinished. Display/selection coverage uses 8-bit PNGs; this does not qualify full
+high-precision mask UI, HDR matting or a final release.
+
+Blur and Sharpen now expose their native Strength controls alongside Smudge.
+Remove's explicit enclosed-area choice reaches native replay: enabled repairs
+the area inside a closed stroke; disabled removes only the brushed region.
+Tool-specific options follow the native commands: Spot Healing retains its three
+methods; source alignment belongs to Clone/Healing; Structure/Color adaptation
+remain available in Patch and Content-Aware Move. Old preference keys remain
+stored, and earlier native Remove strokes keep their default enclosing behavior.
+These option corrections do not change the remaining release gates.
+
+Imported PSD/native alpha channels now appear in Channels with stable references to
+the retained original: view, load, rename, replace, Brush/Pencil/Eraser painting
+and delete share the saved-alpha workflow. Deletions retain an explicit record so
+undo and native replay resolve surviving channel indices correctly. Replacement
+can deliberately clear all coverage. Native replay checks each original index/name
+and refuses references to spot inks or missing channels; it never rewrites the
+imported source. Previously saved graphs without frontend channel metadata expose
+Manage imported alpha channels from the current native inventory. Save/reload,
+native Apply, selection loading and undo/redo use the same renderer in both shells.
+Spot inks remain visible as retained metadata with editing explicitly unavailable.
+This does not qualify spot editing, complete alpha tools, high-precision coverage
+UI, arbitrary channel counts, broad third-party PSD interoperability or final release.
+
+Brush-option persistence compares image changes before awaiting the local save, so a delayed settings write does not resume a full-image comparison during a later stroke. A controlled renderer regression releases that saved-setting request during an alpha gesture and checks that no complete-image serialization occurs.
+
+New saved/imported alpha strokes retain explicit scalar color semantics: a mid-gray swatch paints mid-gray coverage at 8/16/float working depth without RGB gamma conversion. Older strokes without that marker keep their previous replay interpretation. Native/PSD regressions cover both paths; this does not change image-color painting.
+
+Native design PNG now connects the design export registry to a linear-float CPU
+scene in an isolated instance of the bundled Photo worker. Retained Photo graphs
+replay from their native sources, including masks and HDR samples, before their
+checkpoint is placed into the design; the displayed PNG is not the processing
+source. Solid backgrounds, connected vector geometry, ordinary positioned text
+and the connected blend modes share that scene. Matrix placement, transparent
+output, export scaling and saved-design reopening have renderer regressions.
+The normal/multiply/screen/overlay/darken/lighten/difference/exclusion source-over
+cases are compared with independent float64 formulas. This is scoped evidence,
+not full blend/color/typography or compositor qualification.
+
+Design text registers the exact selected local font bytes under private per-face
+aliases. The existing qualified WOFF decoder used by print is now also in the
+Photo worker. Input and expanded-font limits are enforced; fonts remain internal
+to the export worker and cannot shadow active Photo faces. Source preparation
+restores other native documents and active selection. Cancellation stops only the
+export worker; failed cleanup keeps its job busy and retains its owned files
+until Cancel or retrying PNG export finishes cleanup. Setup remains enforced in
+both forms, while cleanup remains available after reopening setup.
+
+Unsupported native page content keeps its existing design functionality during
+this migration: Download reports a precision limitation and uses the existing
+preview renderer for that page. Calls without a place to show that warning fail
+visibly. Native processing or file failures never trigger that fallback. Current
+limits include gradient/pattern/image backgrounds, clipping/effects, isolated
+group opacity/blending, rich/bidirectional/curved text and other unconnected
+properties, palette/optimizer options, and pages above the native size/source
+bounds. The design editing display and other raster export paths still use
+Fabric. This PNG slice does not complete the unified design compositor, native
+view/GPU/per-node cache/mipmaps, all format paths, large-file performance or the
+remaining release requirements. These remain requirements of the approved brief.
+
+
+Imported local font files now reach native PDF export without fetching their
+embedded data through connect-src. The PNG and PDF paths share bounded local
+base64 decoding; remote-font restrictions and CSP remain intact. A real
+renderer regression imports WOFF2 through the existing font dialog, applies it\nthrough Use font (including the editor CSS family stack), exports
+native PNG and selectable PDF text, and repeats PDF export after reopening.
+Desktop journeys also repeat that PDF export after an actual application restart.
+This does not qualify all font styles, rich/bidirectional shaping or portable
+custom-font project archives.
+
+
+The native Photo preview and native design PNG renderer now connect the retained
+PhotoCraft GPU compositor to the existing Auto/CPU preference. CPU only never
+initializes a native compositor GPU device. Auto requires RGBA32F accumulation and preserves U16/F32
+color and mask uploads as float textures; unsupported plans or device failures
+report a CPU fallback. Settings distinguishes the last Photo frame from the last
+design export, including software adapters and fallback reasons.
+
+Native readback processes bounded bands with 32 MiB staging, 128 MiB compositor
+residency/cache budget and a separate 16 MiB pattern budget. Preview reduction
+averages premultiplied float pixels before sRGB conversion. Contexts/pipelines and
+the upstream per-document caches live with the native worker. Replay-based Photo
+graph reconstruction and per-export worker lifetime still limit cache reuse across
+UI edits. Main design display still uses Fabric; full scene conversion, viewport
+mipmaps, persistent design caching, larger source bounds and hardware performance
+remain requirements. Software Vulkan parity is not physical-GPU or release proof.
+
+## Current implementation additions awaiting final desktop qualification
+
+Imported native-project and PSD saved paths now enter Photo's Paths panel with
+stable indexed identities, including reserved and duplicate names. Curves,
+clipping-path identity and flatness survive editing and native/PSD round trips.
+Rename, deletion, anchor editing, selection/vector-mask reuse, save/reopen and
+Apply use the existing native workflow. Original input bytes and the retained
+copy remain separate from the editable checkpoint. Managed editing currently
+accepts at most 128 saved paths within the native protocol budget. Native
+projects preserve Unicode and long names; PSD export refuses names its legacy
+writer cannot retain.
+
+Puppet Warp now connects editable source/destination pins, rotation, depth,
+rigid/normal/distort modes, mesh density and expansion to the pinned PhotoCraft
+solver. Preview is uncommitted; Apply retains parameters in the graph and
+preserves the source inside a native Smart Object. Pin controls support dragging,
+keyboard movement, addition and deletion. Focused checks cover native pixels,
+native-project reopen, parameter replay, undo/redo and renderer save/reopen.
+Puppet Warp PSD export now writes solved mesh descriptors and retains Canvas
+solver settings, including embedded source documents. Puppet Warp on linked
+work paths and full platform/release qualification remain unfinished.
+
+The owner directs implementation of the complete product before full
+qualification. Development runs focused checks; the full desktop workflow is
+manual or triggered when the draft PR becomes ready for review. These additions
+are development results, not release or two-shell qualification evidence.
+
+
+Post-deformation painting now uses a native paint container: its visible pixel
+surface holds the current deformed content, and a hidden Smart Object retains
+the editable source and filters. The outer layer keeps masks, opacity and
+appearance once. The float surface is rendered through the existing bounded
+compositor without a PNG round trip. Painting, pixel erasing, clone sampling in
+all three scopes, and snapshot history painting use the retained native pixels.
+Editing an earlier warp replays later strokes at their saved document
+coordinates; later moves and warps preserve the retained source. Native
+save/reopen, renderer undo/redo, painting after Apply, and source recovery have
+focused development checks. The current materialization budget is 16 megapixels,
+with no edge over 8192 pixels; larger output fails before mutating the document.
+Full cross-application Puppet Warp PSD qualification and the remaining
+interoperability, capability and release scope remain unfinished.
+
+
+Editable Puppet Warp PSD export uses the pinned descriptor writer and native
+solver. Standard Puppet Warp mesh records contain the original/deformed vertices,
+triangle draw order and pins; a versioned Canvas descriptor field retains solver
+mode, density, expansion, pin rotation/depth and interpolation. Import restores
+those settings without changing the retained original bytes. Embedded native
+documents and PSD/PSB sources are prepared recursively, including hidden
+pre-paint sources and smart-filter wrappers. Only in-memory embedded sources are
+resolved; filesystem links receive no new access. Rewriting is atomic and bounded
+to eight embedded levels, 128 MiB per source and a shared 512 MiB decode allowance.
+Unknown Canvas metadata versions fail visibly; foreign templates remain retained.
+
+Focused checks cover 8/16/32-bit export/import, real pin editing and re-export,
+stacked warps, nested smart-filter source editing, post-paint hidden sources and
+the renderer's PSD export button. The adapter reuses four crates already present
+at the same locked upstream revision; no package versions or external tools were
+added. These checks establish connected development behavior. Independent PSD
+reader/application comparison and both actual desktop shells remain part of final
+qualification.
+
+
+RAW import review now offers the pinned decoder's AHD, MHC and bilinear methods,
+with actual sensor previews before opening. Re-decoding retains a distinct import
+record and original copy, leaving already-open images unchanged. Sensor decoding
+and embedded-preview fallback are recorded as separate stages; fallback remains
+visible and requires warning consent. History/sampling identity distinguishes
+decoder choices and preview-only sources while the original byte hash stays
+unchanged. Portable projects retain the decoder/stage metadata. Restore now uses
+separate original/checkpoint filenames and rebuilds saved-path metadata from the
+verified checkpoint, repairing legacy PSD clipping metadata in the owned staging
+copy when necessary. Original input files and archive payloads stay unchanged.
+
+Puppet Warp now supports explicit automatic or fixed rotation per pin. Legacy
+fixed angles remain intact. The pin editor displays image context using native
+transform input bounds, including reopened transforms and preview changes; handle
+dragging supports Escape cancellation. Automatic rotation survives PSD export and
+import. Focused native and renderer checks cover these controls, RAW method
+differences, delayed-review cancellation, warning consent, portable metadata and
+original retention. Remaining RAW formats, sensor/color reference comparisons,
+large-image/performance requirements and full desktop/release qualification remain
+unfinished.
+
+
+Local SAM selection now exposes the existing 64-point foreground/background
+contract in the shared native UI. Image clicks or explicit pixel coordinates add
+points; users can remove/reset points and rerun an actual mask preview. Changing
+points invalidates the previous preview. Apply explicitly accepts the current
+result; preview alone does not mutate the image. Saved model provenance retains
+the accepted points and is reused when refining a prior selection. Cancel and
+Escape stop owned inference and reject late/stale results. Undo and project
+save/reopen retain the accepted mask and prompts.
+
+Focused checks use the previously explicitly acquired SAM package, with no new
+download or dependency. The actual renderer covers two-point inference, keyboard
+coordinates, preview invalidation, explicit Apply, undo/reopen and a delayed
+completed-response cancellation. The native model test covers foreground and
+background output, installation consent, active worker cancellation, reopening
+and removal. The shared final desktop journey includes the point workflow in
+both shells; its full execution remains deferred. These development checks do
+not resolve the previously recorded runtime/model provenance qualification gap,
+general segmentation quality, matting, other optional models or release readiness.
+
+
+Spot channels now use the shared scalar-channel workflow. Selection coverage can
+be saved as a named spot ink with editable RGB alternate color and solidity.
+Imported spots expose indexed identities through Channels, including duplicate
+original names. Users can adopt, rename, change ink options, load/replace coverage,
+paint with Brush/Pencil/Eraser, delete, undo and reopen them. Unchanged adopted
+spots retain their native ink definition; changed settings use the native
+channel-options command. Channel deletion resolves surviving imported indices.
+Coverage stays separate from RGB artwork and is retained in native/PSD exports.
+The ink view/Load control describes positive ink coverage; native Load Selection
+has its own inverse spot convention.
+
+Focused native checks cover 8/16/32-bit planes, original retention, ink options,
+replacement/deletion, malformed metadata, unchanged imported ink definitions and
+native/PSD round trips. The shared renderer check covers actual controls,
+validation/cancel, scalar painting, undo/reopen and PSD re-import management.
+Existing alpha-channel/painting regressions pass. No dependency or worker rebuild
+was added. The final standalone/Solutions journey includes the spot workflow but
+remains deferred. This does not qualify press color matching, spot PDF separations,
+full CMYK color management, independent Photoshop fidelity or release readiness.
+
+Image Size now connects nearest, bilinear, bicubic and Lanczos to the existing
+native resampler. Output dimensions are editable, reversible settings applied
+after crop, while source coordinates and design placement remain retained. The
+last enabled Image Size determines output dimensions. Disabled operations do not
+resample. Validation reads the visible controls and rejects fractional/invalid
+dimensions, unknown methods and unavailable model processing before mutation.
+The current output budget remains 4096 pixels per side and 16 megapixels.
+
+Native projects, PSD and PNG retain the requested pixel dimensions at all three
+working depths. The native design compositor resamples its retained Photo source
+and compensates the source-to-design matrix so increased resolution does not
+enlarge the placed image. Its bicubic placement kernel can change the edge
+footprint by one output pixel in the focused upscale cases; interior samples and
+physical placement are checked independently. Original input graphs stay intact.
+
+Focused native/design/depth checks and the actual renderer workflow cover the
+four methods, nearest source-sample duplication, crop, disabled/latest operations,
+native/PSD round trips, fixed design placement, input rejection, editing,
+cancel/undo/reopen, PNG export and Apply to design. Both eventual desktop journeys
+include the workflow. No dependency/model download or worker rebuild was added.
+This resampling slice established the image-size prerequisite. Real-ESRGAN
+integration follows below; LaMa and Depth Anything remain unfinished.
+Full color, large-image/performance, independent interoperability and final
+desktop/release qualification remain required.
+
+
+Real-ESRGAN General x4 now connects to the same explicit Local Models installer,
+with a pinned optional ONNX package, upstream source/license links, integrity
+checks, progress, cancellation and removal. The package includes its own LICENSE
+and NOTICE. An incomplete installed package remains visible for explicit removal
+and reinstall. The app and suite contain no model weights, Python, PyTorch or
+BasicSR runtime dependency. Offline export tooling and the BSD-licensed upstream
+architecture are retained separately with exact checkpoint/conversion hashes.
+The two recorded exports reproduce the same ONNX graph hash.
+
+Image Size can choose the installed model explicitly and retain its revision
+with the editable operation. Native replay feeds unquantized sRGB float samples
+to CPU inference, retaining scalar alpha separately. Tile padding covers all 34
+convolutions. The x4 result can be resized further with native Lanczos to the
+chosen output dimensions. A hidden embedded native Smart Object retains the
+pre-model source; native/PSD export and contents reopening retain it. Canceling a
+delayed model-state response or an owned inference worker cannot commit a stale
+operation. Failed owned-file cleanup remains busy and retryable.
+
+The working candidate accepts SDR inputs up to one megapixel and 1024 pixels per
+side. It refuses meaningful HDR/out-of-range samples; four float32 ulps at SDR
+boundaries accommodate numerical conversion noise without altering the retained
+source. Embedded pre-model sources are limited to 128 MiB. Current CPU and output
+size limits do not satisfy all large-image/performance requirements. Removing a
+model retains originals, graphs and saved native files; replay requires the
+matching model again or disabling the upscaling operation.
+
+Focused checks compare actual ONNX output against the pinned PyTorch reference,
+check tiled seams beyond the receptive field, exercise 8/16/32-bit native/PSD
+round trips, source retention, alpha, invalid/outside-workspace output, explicit
+install/repair/removal, pre-worker and live-worker cancellation, and retryable
+cleanup. The renderer covers install consent, actual inference, delayed-dialog
+cancellation, undo/reopen, PSD, Apply to design, native design PNG and removal
+recovery. Shared SAM and ordinary resampling regressions are included.
+
+Native design export now distinguishes a resampled Photo preview from an
+additional Fabric crop and normalizes its matrix to retained source coordinates.
+Photo Apply preserves both design frame axes when the output aspect ratio
+changes. Nonuniform resampling checks verify this behavior. Both final desktop
+journeys include Real-ESRGAN, but they remain deliberately unrun in this build
+phase. Independent model/runtime provenance, image quality, platform/resource and
+packaged desktop qualification remain required, as do the other original
+capability and release deliverables.

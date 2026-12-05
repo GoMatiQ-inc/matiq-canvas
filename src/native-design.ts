@@ -1,0 +1,340 @@
+import {nativePathD} from './photo-path-data.mjs';
+import {normalizeTextWarp,hasTextWarp} from './design-text-warp.mjs';
+import {selectDesignFontFamily,selectDesignFontVariant} from './design-font-variant.mjs';
+import {designBlendNative} from './design-blends.mjs';
+import {designImageFilters} from './design-image-filters.mjs';
+import {designPaint,designDecorations,roundedRectPath,circlePath,UnsupportedDesign} from './design-paint';
+import {buildBackground} from '@/editor/engine/objects/background';
+import {buildFill} from '@/editor/engine/objects/fills';
+import {outputResample} from './photo-resample.mjs';
+import {primaryFamily} from '@/editor/engine/text/fontStack';
+import {embeddedDataBlob} from './local-bytes.mjs';
+import {Color,Gradient,Path,Rect,util} from 'fabric';
+import {deserializeObjects,getExtraProps} from '@/editor/engine/serialization';
+import {pageSize} from '@/editor/engine/docOps';
+import {stillObjects} from '@/editor/engine/render';
+import {pageMultiplier} from '@/editor/engine/export/formats';
+import {exportFormats,exportFilename,pageFilename,type ExportContext,type ExportFormat} from '@/editor/engine/export/registry';
+import {bridge,userFonts,resolveSrc} from './local-adapter';
+const original=exportFormats.get('png')!;
+const unsupported=(message:string):never=>{throw new UnsupportedDesign(message);};
+const fontWeight=(value:any)=>value==='bold'?700:value==='normal'?400:Number(value)||400;
+const color=(value:any)=>{if(value===null||value===''||value==='none')return null;if(typeof value!=='string')return unsupported('gradient or pattern fills');const c=new Color(value);if(c.isUnrecognised)return unsupported('unrecognized color '+value);return '#'+c.toHexa();};
+async function localBytes(url:string,signal:AbortSignal,font=false){
+ const target=new URL(url,location.href),bundled=new URL(font?'./design-dist/assets/':'./catalog/',location.href).href;
+ if(!['data:','blob:'].includes(target.protocol)&&!target.href.startsWith(bundled))throw Error('Reimport this '+(font?'font':'image')+' from a local file before export.');
+ let blob:Blob;
+ if(target.protocol==='data:'){
+  blob=embeddedDataBlob(url,(font?8:40)*1024*1024,font?'font':'image');
+ }else{const response=await fetch(target,{signal});if(!response.ok)throw Error('Restore this missing local '+(font?'font':'image')+' before exporting.');blob=await response.blob();}
+ if(blob.size>(font?8:40)*1024*1024)throw Error('Keep each native design '+(font?'font below eight':'image below forty')+' MiB.');return blob;
+}
+async function base64(blob:Blob){const bytes=new Uint8Array(await blob.arrayBuffer());let s='';for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(s);}
+function pathData(o:any){
+ const subpaths:any[]=[],offset=o.pathOffset||{x:0,y:0},xy=(x:number,y:number)=>[x-offset.x,y-offset.y];let sub:any=null,last:number[]|null=null;
+ for(const segment of util.makePathSimpler(o.path)){
+  const [command,...v]=segment as any;
+  if(command==='M'){sub={closed:false,op:subpaths.length?'join':'combine',knots:[{anchor:xy(v[0],v[1])}]};subpaths.push(sub);last=sub.knots[0].anchor;}
+  else if(!sub)unsupported('a path without its starting point');
+  else if(command==='L'){last=xy(v[0],v[1]);sub.knots.push({anchor:last});}
+  else if(command==='C'){sub.knots.at(-1).out=xy(v[0],v[1]);last=xy(v[4],v[5]);sub.knots.push({anchor:last,in:xy(v[2],v[3])});}
+  else if(command==='Q'){const control=xy(v[0],v[1]),end=xy(v[2],v[3]);sub.knots.at(-1).out=last!.map((n,k)=>n+(control[k]-n)*2/3);sub.knots.push({anchor:end,in:end.map((n:number,k:number)=>n+(control[k]-n)*2/3)});last=end;}
+  else if(command==='Z')sub.closed=true;
+  else unsupported('path command '+command);
+ }
+ if(subpaths.some(s=>s.knots.length<2))unsupported('a path without enough measured knots');
+ return {subpaths,fillRule:o.fillRule||'nonzero'};
+}
+async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
+ hasTextWarp(page.objects);
+ if(ctx.options.pngColors===256||ctx.options.optimize)unsupported('palette or optimized PNG output');
+ const width=Math.round(size.width*scale),height=Math.round(size.height*scale);if(width>4096||height>4096||width*height>16_000_000)unsupported('pages beyond the current native size limits');
+ const scene:any={width,height,background:ctx.options.transparent||page.background.type==='gradient'?null:page.background.type==='image'?'#ffffffff':color(page.background.color),objects:[],fonts:[],groups:[]},fontRows=new Map<string,any>(),allFonts=[...(await ctx.engine.adapter.services.fonts.list({page_size:100})).results,...await userFonts()];
+ const textMeasure=document.createElement('canvas').getContext('2d')!;
+ const objects=await deserializeObjects(stillObjects(structuredClone(page.objects)),ctx.engine.loadContext);
+ let embedded=0;
+ const fontFor=async(o:any)=>{
+  const name=primaryFamily(o.fontFamily),weight=fontWeight(o.fontWeight),style=o.fontStyle==='italic'?'italic':'normal';
+  const family=selectDesignFontFamily(allFonts,name);if(!family)unsupported('missing exact font '+o.fontFamily);
+  const variant=selectDesignFontVariant(family,weight,style);if(!variant)unsupported('missing retained font face for '+o.fontFamily);
+  const id=family.family+':'+variant.weight+':'+variant.style,selected={font:id,fauxBold:weight>=600&&(variant.weight_range?.[1]??(variant.variable===undefined&&family.is_variable?1000:Number(variant.weight)))<600,fauxItalic:style==='italic'&&variant.style!=='italic'};if(fontRows.has(id))return selected;
+  const bytes=await localBytes(variant.url,ctx.signal,true),entry={id,family:name,base64:await base64(bytes)};embedded+=entry.base64.length;fontRows.set(id,entry);return selected;
+ };
+ const resolveClip=async(clip:any):Promise<any>=>{
+  const result={...clip};
+  if(clip.sourceObject){
+   const copy=await clip.sourceObject.clone([...getExtraProps(),'path','pathStartOffset','pathSide','pathAlign']);
+   try{
+    copy.set({fill:'#ffffff',stroke:null,strokeWidth:0,opacity:1,visible:true,backgroundColor:'',textBackgroundColor:'',shadow:null});copy.effects=undefined;copy.clipPath=undefined;copy.calcTransformMatrix=()=>clip.sourceMatrix;
+    copy.styles=Object.fromEntries(Object.entries(copy.styles||{}).map(([line,styles]:[string,any])=>[line,Object.fromEntries(Object.entries(styles).map(([at,style]:[string,any])=>[at,{...style,fill:'#ffffff',stroke:null,strokeWidth:0,textBackgroundColor:''}]))]));
+    const start=scene.objects.length,groups=scene.groups.length;await visit(copy);const nodes=scene.objects.splice(start);scene.groups.splice(groups);
+    if(nodes.length!==1||!['text','image'].includes(nodes[0].kind))throw Error('Prepare one retained text or image source for this clipping mask.');
+    scene.masks||=[];result.source=scene.masks.length;scene.masks.push(nodes[0]);delete result.sourceObject;delete result.sourceMatrix;
+   }finally{copy.dispose();}
+  }
+  if(clip.children){result.children=[];for(const child of clip.children)result.children.push(await resolveClip(child));}
+  if(clip.clip)result.clip=await resolveClip(clip.clip);return result;
+ };
+ const visit=async(o:any,ancestors:string[]=[],ancestorClip=false)=>{
+  const hitIds=typeof o.id==='string'&&o.id.length&&o.id.length<=200?[...ancestors,o.id]:ancestors;
+  ctx.signal.throwIfAborted();if(o.visible===false||o.opacity===0||o.scaleX===0||o.scaleY===0)return;
+  const blend=Object.hasOwn(designBlendNative,o.globalCompositeOperation||'source-over')?designBlendNative[o.globalCompositeOperation||'source-over']:undefined;if(!blend)unsupported('blend mode '+o.globalCompositeOperation);
+  const start=scene.objects.length,decorations=designDecorations(o,scale,pathData,(sourceObject,sourceMatrix)=>({sourceObject,sourceMatrix}));for(let i=0;i<decorations.clips.length;i++)decorations.clips[i]=await resolveClip(decorations.clips[i]);let backgroundGroup:any;
+  if(o.backgroundColor){
+   const size=o._getNonTransformedDimensions();
+   scene.objects.push({kind:'rect',width:size.x,height:size.y,matrix:o.calcTransformMatrix().map((v:number)=>v*scale),fill:color(o.backgroundColor),opacity:1,blend:'normal',styles:decorations.styles.filter(s=>s.kind==='dropShadow')});
+   decorations.styles=decorations.styles.filter(s=>s.kind!=='dropShadow');
+   backgroundGroup={start,opacity:o.opacity??1,blend,...decorations,...(typeof o.id==='string'&&o.id.length>0&&o.id.length<=200?{hitId:o.id,backgroundFor:o.id}:{})};
+  }
+  if(o.getObjects){for(const child of o.getObjects())await visit(child,hitIds,ancestorClip||decorations.clips.length>0);if(scene.objects.length>start)scene.groups.push({start,end:scene.objects.length,opacity:o.opacity??1,blend,...decorations,...(typeof o.id==='string'?{hitId:o.id}:{}),...(backgroundGroup?.backgroundFor?{backgroundFor:backgroundGroup.backgroundFor}:{})});return;}
+  const matrix=o.calcTransformMatrix().map((v:number)=>v*scale),node:any={matrix,opacity:o.opacity??1,blend,...decorations,...(typeof o.id==='string'?{objectId:o.id}:{})};
+  if(ancestorClip||decorations.clips.length)node.hitIds=[...new Set(hitIds)];
+  if(backgroundGroup)Object.assign(node,{opacity:1,blend:'normal',styles:[],clips:[]});
+  let imageBorder:any,imageAppearance:any;
+  node.strokeFirst=o.paintFirst==='stroke';if(o.stroke&&o.strokeWidth&&(!o.effects?.outline||'fontFamily' in o))node.stroke={width:o.strokeWidth,color:designPaint(o.stroke,o,scale,color),cap:o.strokeLineCap||'butt',join:o.strokeLineJoin||'miter',miterLimit:o.strokeMiterLimit||4};
+  if(node.stroke){node.stroke.uniform=!!o.strokeUniform;node.stroke.dashes=o.strokeDashArray?.some((n:number)=>n!==0)?o.strokeDashArray.map((n:number)=>n/o.strokeWidth):[];node.stroke.dashOffset=(o.strokeDashOffset||0)/o.strokeWidth;if(node.stroke.uniform)node.stroke.width*=scale;}
+
+  if(o.type==='image'){
+   if(node.stroke){
+    imageBorder={kind:'path',path:roundedRectPath(o.width,o.height,0,0),matrix:[...matrix],opacity:1,blend:'normal',fill:null,stroke:node.stroke};
+    imageAppearance={opacity:node.opacity,blend:node.blend,styles:node.styles,clips:node.clips};
+    Object.assign(node,{opacity:1,blend:'normal',styles:[],clips:[]});delete node.stroke;delete node.strokeFirst;
+   }
+
+   if(o.filters?.length)node.imageFilters=designImageFilters(o.filters);
+   const photo=o.canvasPhoto,original=photo?.original||o,src=original.src||o.docSrc||o.getSrc();const resolved=await resolveSrc(src),blob=await localBytes(resolved,ctx.signal);if(!['image/png','image/jpeg','image/webp','image/bmp'].includes(blob.type))unsupported('image format '+blob.type);
+   const source='data:'+blob.type+';base64,'+await base64(blob);node.kind='image';node.graph=photo?{...structuredClone(photo.graph),source}:{source};
+   if(photo){const frameWidth=Math.round(photo.graph.crop?.w||photo.graph.nativeWidth),frameHeight=Math.round(photo.graph.crop?.h||photo.graph.nativeHeight),resized=outputResample(photo.graph),pixelWidth=resized?.width||frameWidth,pixelHeight=resized?.height||frameHeight;if(o.cropX||o.cropY||o.width!==pixelWidth||o.height!==pixelHeight){
+     // Crop the retained float result in page coordinates; keep Photo's source graph editable.
+     const w=o.width/2,h=o.height/2,knots=[[-w,-h],[w,-h],[w,h],[-w,h]].map(([x,y])=>({anchor:[matrix[0]*x+matrix[2]*y+matrix[4],matrix[1]*x+matrix[3]*y+matrix[5]]}));
+     (node.clips||=[]).unshift({subpaths:[{closed:true,knots}]});
+     const dx=(pixelWidth-o.width)/2-Math.max(0,o.cropX||0),dy=(pixelHeight-o.height)/2-Math.max(0,o.cropY||0);
+     matrix[4]+=matrix[0]*dx+matrix[2]*dy;matrix[5]+=matrix[1]*dx+matrix[3]*dy;
+    }matrix[0]*=pixelWidth/frameWidth;matrix[1]*=pixelWidth/frameWidth;matrix[2]*=pixelHeight/frameHeight;matrix[3]*=pixelHeight/frameHeight;}
+   if(!photo){const natural=o.getOriginalSize();if(o.cropX||o.cropY||o.width!==natural.width||o.height!==natural.height){const crop={x:o.cropX||0,y:o.cropY||0,w:o.width,h:o.height};if(node.imageFilters?.length)node.imageCrop=crop;else node.graph.crop=crop;}}
+   embedded+=JSON.stringify(node.graph).length;
+  }else{
+   node.fill=designPaint(o.fill,o,scale,color);
+   if(node.fill===null&&!node.stroke&&!['text','i-text','textbox'].includes(o.type)){if(backgroundGroup)scene.groups.push({...backgroundGroup,end:scene.objects.length});return;}
+   if(o.type==='rect'){if((o.rx??0)!==0||(o.ry??0)!==0)Object.assign(node,{kind:'path',path:roundedRectPath(o.width,o.height,o.rx??0,o.ry??0)});else Object.assign(node,{kind:'rect',width:o.width,height:o.height,radius:0});}
+   else if(o.type==='circle'){const path=circlePath(o.radius,o.startAngle,o.endAngle,o.counterClockwise);if(!path){if(backgroundGroup)scene.groups.push({...backgroundGroup,end:scene.objects.length});return;}Object.assign(node,{kind:'path',path});}
+   else if(o.type==='ellipse')Object.assign(node,{kind:'ellipse',width:o.width,height:o.height});
+   else if(o.type==='path')Object.assign(node,{kind:'path',path:pathData(o)});
+   else if(['polygon','polyline','triangle','line'].includes(o.type)){
+    let points:any[],closed=o.type!=='line'&&o.type!=='polyline';
+    if(o.type==='triangle')points=[[0,-o.height/2],[o.width/2,o.height/2],[-o.width/2,o.height/2]];
+    else if(o.type==='line'){const l=o.calcLinePoints();points=[[l.x1,l.y1],[l.x2,l.y2]];}
+    else points=o.points.map((p:any)=>[p.x-o.pathOffset.x,p.y-o.pathOffset.y]);
+    if(o.type==='line')node.fill=null;Object.assign(node,{kind:'path',path:{subpaths:[{closed,knots:points.map(anchor=>({anchor}))}],fillRule:o.fillRule||'nonzero'}});
+   }else if(['text','i-text','textbox'].includes(o.type)){
+    if(!['normal','italic'].includes(o.fontStyle||'normal'))unsupported('synthetic text styles');
+    node.kind='text';if(o.canvasTextWarp){node.warp=normalizeTextWarp(o.canvasTextWarp);if(node.warp.warpStyle!=='none'&&(node.warp.bend||node.warp.hDistort||node.warp.vDistort))node.hitIds=[...new Set(hitIds)];}node.backgrounds=[];if(o.path){const align=o.textAlign==='right'?'right':o.textAlign==='center'?'center':'left',length=o.path.segmentsInfo?.at(-1)?.length;if(!Number.isFinite(length))unsupported('path text without measured geometry');const path=pathData({...o.path,fill:null});node.hitIds=[...new Set(hitIds)];node.curve={path,start:(o.pathStartOffset||0)+length*(align==='right'?1:align==='center'?.5:0),flip:o.pathSide==='right',align};}if(typeof o.id==='string')node.textId=o.id;Object.assign(node,await fontFor(o));node.size=o.fontSize;node.weight=fontWeight(o.fontWeight);node.italic=o.fontStyle==='italic';node.tracking=o.charSpacing||0;node.underline=!!o.underline;node.strikethrough=!!o.linethrough;
+    let top=-o.height/2;node.lines=o._textLines.map((line:string[],i:number)=>{const height=o.getHeightOfLine(i),justify=o.textAlign.includes('justify')&&(o.textAlign==='justify'||!o.isEndOfWrapping(i)&&i<o._textLines.length-1),paintedWidth=justify?o.width:o.getLineWidth(i),entry={text:line.join(''),x:o.direction==='rtl'?o.width/2+o._getLineLeftOffset(i)-paintedWidth:-o.width/2+o._getLineLeftOffset(i),y:top+height/o.lineHeight*(1-o._fontSizeFraction),direction:o.direction||'ltr',justifyWidth:justify?o.width:undefined};top+=height;return entry;});for(let i=0;i<node.lines.length;i++){const runs:any[]=[];let at=0,hasMixedFill=false;for(let j=0;j<o._textLines[i].length;j++){const text=o._textLines[i][j],style=o.getCompleteStyleDeclaration(i,j),end=at+[...text].length;let pathShift=0;if(o.path&&o.pathAlign&&o.pathAlign!=='baseline'){const measure=textMeasure;measure.font=o._getFontDeclaration(style);const metrics=measure.measureText(text),ascent=metrics.fontBoundingBoxAscent,descent=metrics.fontBoundingBoxDescent;if(!Number.isFinite(ascent)||!Number.isFinite(descent))unsupported('path baseline metrics unavailable for this local font');if(!['ascender','center','descender'].includes(o.pathAlign))unsupported('unknown path baseline alignment');pathShift=o.pathAlign==='ascender'?-ascent:o.pathAlign==='descender'?descent:-(ascent-descent)/2;}const bound=o.__charBounds[i][j],line=node.lines[i],fontSize=style.fontSize,box=(fill:any,y:number,h:number,decoration?:string)=>{if(bound.kernedWidth>0&&h>0){const paint=designPaint(fill,o,scale,color);node.backgrounds.push({line:i,start:at,end,x:line.x+bound.left,y:y-pathShift,width:bound.kernedWidth,height:h,fill:paint,...(decoration?{decoration}:{})});}};let characterStroke:any=undefined;if(style.stroke!==o.stroke||style.strokeWidth!==o.strokeWidth){characterStroke=null;if(style.stroke&&style.strokeWidth){characterStroke={width:style.strokeWidth*(o.strokeUniform?scale:1),color:designPaint(style.stroke,o,scale,color),uniform:!!o.strokeUniform,cap:o.strokeLineCap||'butt',join:o.strokeLineJoin||'miter',miterLimit:o.strokeMiterLimit||4,dashes:o.strokeDashArray?.some((n:number)=>n!==0)?o.strokeDashArray.map((n:number)=>n/style.strokeWidth):[],dashOffset:(o.strokeDashOffset||0)/style.strokeWidth};}}if(style.fill!==o.fill&&(o.fill&&typeof o.fill==='object'||style.fill&&typeof style.fill==='object'))hasMixedFill=true;
+ if(style.textBackgroundColor||o.textBackgroundColor)box(style.textBackgroundColor||o.textBackgroundColor,line.y-o.getHeightOfLine(i)/o.lineHeight*(1-o._fontSizeFraction),o.getHeightOfLine(i)/o.lineHeight);
+ if(style.overline||o.overline)box(style.fill,line.y-(style.deltaY||0)-fontSize*.88,fontSize/15,'overline');
+
+ const run={start:at,end,fill:designPaint(style.fill,o,scale,color),...(await fontFor(style)),size:style.fontSize,weight:fontWeight(style.fontWeight),italic:style.fontStyle==='italic',color:typeof style.fill==='string'?(color(style.fill)||'#00000000'):style.fill==null?'#00000000':'#ffffff',underline:!!style.underline,strikethrough:!!style.linethrough,baselineShift:pathShift-(style.deltaY||0),...(characterStroke!==undefined?{stroke:characterStroke}:{})};const previous=runs.at(-1);if(previous&&JSON.stringify({...previous,start:0,end:0})===JSON.stringify({...run,start:0,end:0}))previous.end=end;else runs.push(run);at=end;}if(!hasMixedFill)for(const run of runs)delete (run as any).fill;node.lines[i].runs=runs;}
+
+   }else unsupported('object type '+o.type);
+  }
+  for(const paint of [node.fill,node.stroke?.color,imageBorder?.stroke?.color,...(node.backgrounds||[]).map((b:any)=>b.fill),...(node.lines||[]).flatMap((l:any)=>(l.runs||[]).flatMap((r:any)=>[r.fill,r.stroke?.color]))])if(paint?.kind==='pattern'){const resolved=await resolveSrc(paint.source),blob=await localBytes(resolved,ctx.signal);if(!['image/png','image/jpeg','image/webp','image/bmp'].includes(blob.type))unsupported('pattern image format '+blob.type);paint.graph={source:'data:'+blob.type+';base64,'+await base64(blob)};delete paint.source;embedded+=JSON.stringify(paint.graph).length;}
+  if(embedded>60*1024*1024)throw Error('Export fewer embedded sources per PNG page; this page exceeds sixty MiB.');
+  if(imageBorder){const start=scene.objects.length;scene.objects.push(...(o.paintFirst==='stroke'?[imageBorder,node]:[node,imageBorder]));scene.groups.push({start,end:scene.objects.length,...imageAppearance});}else scene.objects.push(node);
+  if(backgroundGroup)scene.groups.push({...backgroundGroup,end:scene.objects.length});
+ };
+ try{if(!ctx.options.transparent&&page.background.type==='image'){const resolved=await resolveSrc(page.background.src),blob=await localBytes(resolved,ctx.signal);if(!['image/png','image/jpeg','image/webp','image/bmp'].includes(blob.type))unsupported('background image format '+blob.type);const built=await buildBackground(page.background,size.width,size.height,async()=>resolved);(built.object as any).docSrc=page.background.src;objects.unshift(built.object);}if(!ctx.options.transparent&&page.background.type==='gradient'){const fill=buildFill({type:'gradient',kind:page.background.kind,angle:page.background.angle??90,stops:page.background.stops}),o={width:size.width,height:size.height,calcTransformMatrix:()=>[1,0,0,1,size.width/2,size.height/2]};scene.objects.push({kind:'rect',width:size.width,height:size.height,matrix:[scale,0,0,scale,size.width/2*scale,size.height/2*scale],opacity:1,fill:designPaint(fill,o,scale,color)});}for(const object of objects)await visit(object);scene.fonts=[...fontRows.values()];return scene;}finally{for(const object of objects)object.dispose();}
+}
+export async function prepareViewportScene(engine:any,document:any,page:any,signal:AbortSignal){
+ return prepare({engine,document,signal,options:{transparent:false,pngColors:'full',optimize:false}} as ExportContext,page,pageSize(document,page),1);
+}
+function vectorGlyphPaint(paths:string[],fill:any,opacity:number,union=false,tiles=new Map<string,any>(),images=new Map<string,string>()){
+ const shapes=(union?[paths.join(' ')]:paths).map(d=>'<path d="'+d+'" clip-rule="nonzero"/>').join('');
+ if(typeof fill==='string'){const [r,g,b,a]=new Color(fill).getSource();if(!union)return '<g fill="rgb('+[r,g,b].join(',')+')" opacity="'+a*opacity+'" fill-rule="nonzero">'+shapes+'</g>';fill={kind:'linear',coords:[0,0,1,0],matrix:[1,0,0,1,0,0],stops:[[0,r/255,g/255,b/255,a]]};}
+ if(!paths.length)return '<g/>';
+ const outline=new Path(paths.join(' '),{strokeWidth:0}),box=outline.getBoundingRect();outline.dispose();const bounds={x:box.left-1,y:box.top-1,width:box.width+2,height:box.height+2},rect=Object.entries(bounds).map(([k,v])=>k+'="'+v+'"').join(' ');
+ if(fill.kind==='pattern'){
+  const tile=tiles.get(fill.vectorTile);if(!tile)throw Error('Restore the processed native pattern tile before vector export.');
+  const prefix='canvas-pattern-'+crypto.randomUUID(),clip=prefix+'-clip',pattern=prefix+'-paint';let image=images.get(tile.id),definition='';
+  if(!image){image=prefix+'-image';images.set(tile.id,image);definition='<image id="'+image+'" x="0" y="0" width="'+tile.width+'" height="'+tile.height+'" href="data:image/png;base64,'+tile.base64+'"/>';}
+  const cell={x:0,y:0,width:tile.width,height:tile.height};
+  if(fill.repeat!=='repeat'){
+   const [a,b,c,d,e,f]=fill.matrix,det=a*d-b*c;if(Math.abs(det)<1e-12)throw Error('Keep an invertible pattern transform before vector export.');
+   const corners=[bounds.x,bounds.x+bounds.width].flatMap(x=>[bounds.y,bounds.y+bounds.height].map(y=>[(d*(x-e)-c*(y-f))/det,(-b*(x-e)+a*(y-f))/det]));
+   for(const [axis,extent,index]of [['x','width',0],['y','height',1]] as const)if(fill.repeat==='no-repeat'||fill.repeat===(index?'repeat-x':'repeat-y')){
+    const lo=Math.min(0,...corners.map(p=>p[index]))-tile[extent],hi=Math.max(tile[extent],...corners.map(p=>p[index]))+tile[extent];
+    if(!Number.isFinite(lo)||!Number.isFinite(hi)||Math.max(Math.abs(lo),Math.abs(hi),hi-lo)>1e9)throw Error('Reduce the pattern transform or move it closer to the text before vector export, or choose PNG.');
+    cell[axis]=lo;cell[extent]=hi-lo;
+   }
+  }
+  return '<defs>'+definition+'<pattern id="'+pattern+'" patternUnits="userSpaceOnUse" patternContentUnits="userSpaceOnUse" x="'+cell.x+'" y="'+cell.y+'" width="'+cell.width+'" height="'+cell.height+'" patternTransform="matrix('+fill.matrix.join(' ')+')"><use x="'+(-cell.x)+'" y="'+(-cell.y)+'" href="#'+image+'"/></pattern><clipPath id="'+clip+'" clipPathUnits="userSpaceOnUse"><path d="'+paths.join(' ')+'" clip-rule="nonzero"/></clipPath></defs><g opacity="'+opacity+'" clip-path="url(#'+clip+')"><rect '+rect+' fill="url(#'+pattern+')"/></g>';
+ }
+ let stops=fill.stops.map((s:number[])=>[...s]).sort((a:number[],b:number[])=>a[0]-b[0]),coords:any;
+ if(fill.kind==='linear'){const [x1,y1,x2,y2]=fill.coords;if((x2-x1)**2+(y2-y1)**2<=1e-20)throw Error('Choose a nondegenerate gradient before vector export, or use PNG.');coords={x1,y1,x2,y2};}
+ else{let [x1,y1,x2,y2,r1,r2]=fill.coords;if(r1>r2){[x1,y1,x2,y2,r1,r2]=[x2,y2,x1,y1,r2,r1];stops=stops.reverse().map((s:number[])=>[1-s[0],...s.slice(1)]);}const dr=r2-r1;if(dr<=0||Math.hypot(x2-x1,y2-y1)>=dr)throw Error('Use nested radial circles with different radii before vector export, or choose PNG.');coords={x1:x1-r1/dr*(x2-x1),y1:y1-r1/dr*(y2-y1),x2,y2,r1:0,r2};if(r1){const shift=r1/r2;stops=stops.map((s:number[])=>[shift+(1-shift)*s[0],...s.slice(1)]);stops.unshift([0,...stops[0].slice(1)]);}}
+ const prefix='canvas-vector-'+crypto.randomUUID(),clip=prefix+'-clip',mask=prefix+'-alpha',dummy=new Rect({width:0,height:0,strokeWidth:0});
+ const make=(alpha:boolean)=>{const gradient=new Gradient({id:prefix+(alpha?'-opacity':'-color'),type:fill.kind,gradientUnits:'pixels',coords,gradientTransform:fill.matrix,colorStops:stops.map((s:number[])=>({offset:s[0],color:alpha?'rgba(255,255,255,'+s[4]+')':'rgb('+s.slice(1,4).map(v=>Math.round(v*255)).join(',')+')'}))} as any);return {id:'SVGID_'+gradient.id,markup:gradient.toSVG(dummy).replace('<'+fill.kind+'Gradient ','<'+fill.kind+'Gradient color-interpolation="sRGB" ')};};
+ try{const color=make(false),uniform=stops.every((s:number[])=>s[4]===stops[0][4]),alpha=uniform?null:make(true),maskMarkup=alpha?alpha.markup+'<mask id="'+mask+'" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" '+rect+' style="mask-type:alpha"><rect '+rect+' fill="url(#'+alpha.id+')"/></mask>':'';
+  const artwork=union?'<g clip-path="url(#'+clip+')"><rect '+rect+' fill="url(#'+color.id+')"/></g>':'<g fill="url(#'+color.id+')" fill-rule="nonzero">'+shapes+'</g>';
+  return '<defs>'+color.markup+maskMarkup+(union?'<clipPath id="'+clip+'" clipPathUnits="userSpaceOnUse">'+shapes+'</clipPath>':'')+'</defs><g opacity="'+opacity*(uniform?stops[0][4]:1)+'"'+(alpha?' mask="url(#'+mask+')"':'')+'>'+artwork+'</g>';
+ }finally{dummy.dispose();}
+}
+const geometricClip=(clip:any,masks:any[]=[]):boolean=>!!clip&&(clip.source!==undefined?!!masks[clip.source]:Array.isArray(clip.children)?clip.children.every((c:any)=>geometricClip(c,masks)):Array.isArray(clip.subpaths))&&(!clip.clip||geometricClip(clip.clip,masks));
+type VectorClipSource=string[]|{x:number;y:number;width:number;height:number;base64:string};
+function vectorClipWrapper(clips:any[],frame:{x:number;y:number;width:number;height:number},sources:Map<number,VectorClipSource>=new Map()){
+ const paths=(clip:any)=>clip.source===undefined?[nativePathD(clip)]:sources.get(clip.source) as string[];
+ const needsMask=(clip:any):boolean=>!!clip.inverted||clip.source!==undefined||!!clip.children?.some(needsMask)||!!clip.clip&&needsMask(clip.clip);
+ if(clips.some(needsMask)){
+  let defs='';const bounds=Object.entries(frame).map(([k,v])=>k+'="'+v+'"').join(' '),rectangle=(fill:string,mask?:string)=>'<rect '+bounds+' fill="'+fill+'"'+(mask?' mask="url(#'+mask+')"':'')+'/>';
+  const make=(clip:any):string=>{
+   const children=clip.children?.map(make),nested=clip.clip?make(clip.clip):undefined,id='canvas-mask-'+crypto.randomUUID();
+   const source=clip.source===undefined?undefined:sources.get(clip.source);
+   let body=children?children.map((child:string)=>rectangle('#ffffff',child)).join(''):source&&!Array.isArray(source)?'<image x="'+source.x+'" y="'+source.y+'" width="'+source.width+'" height="'+source.height+'" preserveAspectRatio="none" href="data:image/png;base64,'+source.base64+'"/>':paths(clip).map(d=>'<path d="'+d+'" fill="#ffffff" fill-rule="'+(clip.fillRule||'nonzero')+'"/>').join('');
+   if(nested)body='<g mask="url(#'+nested+')">'+body+'</g>';
+   defs+='<mask id="'+id+'" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" '+bounds+' style="mask-type:alpha">'+body+'</mask>';
+   if(!clip.inverted)return id;const inverse='canvas-mask-'+crypto.randomUUID();defs+='<mask id="'+inverse+'" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" '+bounds+' color-interpolation="sRGB" style="mask-type:luminance">'+rectangle('#ffffff')+rectangle('#000000',id)+'</mask>';return inverse;
+  };
+  const ids=clips.map(make);return {before:'<defs>'+defs+'</defs>'+ids.map(id=>'<g mask="url(#'+id+')">').join(''),after:'</g>'.repeat(ids.length)};
+ }
+
+ // Clip definitions contain geometry directly; nested intersections use references on that geometry.
+ let defs='';
+ const define=(clip:any,outer?:string):string=>{
+  const id='canvas-clip-'+crypto.randomUUID();
+  const geometry=(node:any,intersection?:string):string=>{
+   const nested=node.clip?define(node.clip,intersection):intersection;
+   if(node.children)return node.children.map((child:any)=>geometry(child,nested)).join('');
+   return paths(node).map(d=>'<path d="'+d+'" clip-rule="'+(node.fillRule||'nonzero')+'"'+(nested?' clip-path="url(#'+nested+')"':'')+'/>').join('');
+  };
+  const shape=geometry(clip,outer);defs+='<clipPath id="'+id+'" clipPathUnits="userSpaceOnUse">'+shape+'</clipPath>';return id;
+ };
+ const ids=clips.map(clip=>define(clip));return {before:(defs?'<defs>'+defs+'</defs>':'')+ids.map(id=>'<g clip-path="url(#'+id+')">').join(''),after:'</g>'.repeat(ids.length)};
+}
+function hasNativePathPaints(objects:any[],depth=0):boolean{
+ if(depth>64)throw Error('Keep native path-stroke groups within sixty-four levels.');
+ return objects.some(o=>!!o.path&&['text','i-text','textbox'].includes(o.type)&&(!!o.shadow||!!o.backgroundColor||!!o.textBackgroundColor||Object.values<any>(o.styles||{}).some(line=>Object.values<any>(line||{}).some(style=>!!style?.textBackgroundColor))||Object.values<any>(o.styles||{}).some(line=>Object.values<any>(line||{}).some(style=>style.stroke!==undefined&&style.stroke!==(o.stroke??null)||style.strokeWidth!==undefined&&style.strokeWidth!==(o.strokeWidth??1))))||Array.isArray(o.objects)&&hasNativePathPaints(o.objects,depth+1));
+}
+async function nativeVector(ctx:ExportContext,format:ExportFormat){
+ if(format.extension==='pdf'&&!ctx.engine.adapter.exportPdf)throw Error('Restore the local print worker before exporting warped text to PDF.');
+ await bridge.request('design-cancel');
+ const nativeTextPages=new Map<string,ReadonlyMap<string,string>>(),nativeGroupClipPages=new Map<string,ReadonlyMap<string,{before:string;after:string}>>();
+ for(const [position,{page}]of ctx.pages.entries()){
+  if(!hasTextWarp(page.objects)&&!hasNativePathPaints(page.objects))continue;
+  const size=pageSize(ctx.document,page),scene=await prepare({...ctx,options:{...ctx.options,pngColors:'full',optimize:false}} as ExportContext,page,size,1);
+  const bleed=(ctx.options.bleedMm||0)*96/25.4,clipFrame={x:-bleed,y:-bleed,width:size.width+2*bleed,height:size.height+2*bleed};
+  const characterStrokes=(n:any)=>n.kind==='text'&&n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.stroke!==undefined));
+  const nodes=scene.objects.filter((n:any)=>n.kind==='text'&&(n.curve&&(n.styles?.length||characterStrokes(n)||(n.backgrounds||[]).some((b:any)=>!b.decoration)||scene.groups.some((g:any)=>g.backgroundFor===n.textId))||n.warp&&n.warp.warpStyle!=='none'&&(n.warp.bend||n.warp.hDistort||n.warp.vDistort)));
+  for(const n of nodes)if(n.styles?.length)n.styles=n.styles.filter((style:any)=>style.kind!=='dropShadow'||style.color[3]!==0);
+  const refused=(reason:string)=>{throw Error('Warped text SVG/PDF needs '+reason+'. Choose PNG for this appearance while vector support is completed.');};
+  const characterPaints=(n:any)=>n.kind==='text'&&n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined||(n.fill===null||typeof n.fill==='string')&&r.color!==(n.fill??'#00000000')));
+  const tiles=new Map<string,any>(),images=new Map<string,string>(),tileSources=new Map<string,string>();
+  const vectorPaint=(p:any)=>typeof p==='string'||['linear','radial'].includes(p?.kind)||p?.kind==='pattern'&&['repeat','repeat-x','repeat-y','no-repeat'].includes(p.repeat)&&Array.isArray(p.matrix)&&p.matrix.length===6&&p.matrix.every(Number.isFinite);
+  const alphas=(p:any):number[]=>typeof p==='string'?[new Color(p).getSource()[3]]:p.kind==='pattern'?(tiles.has(p.vectorTile)?[tiles.get(p.vectorTile).alphaMin/255,tiles.get(p.vectorTile).alphaMax/255]:[1]):p.stops.map((s:number[])=>s[4]);
+  const glyphPaint=(paths:string[],fill:any,opacity:number,union=false)=>vectorGlyphPaint(paths,fill,opacity,union,tiles,images);
+  const unsupportedBackgrounds=(n:any,allowCharacterPaints=false)=>n.backgrounds?.some((b:any)=>!b.decoration?(!allowCharacterPaints||!vectorPaint(b.fill)):b.decoration!=='overline'||(!allowCharacterPaints||!characterPaints(n))&&JSON.stringify(b.fill)!==JSON.stringify(n.fill));
+  const sourceMasks=(scene.masks||[]).map((n:any,index:number)=>{
+   if(!['text','image'].includes(n.kind)||n.styles?.length||unsupportedBackgrounds(n))return undefined;
+   if(n.kind==='text')n.textId='canvas-export-mask-'+crypto.randomUUID();return {node:n,index};
+  }),maskNodes=sourceMasks.filter((m:any)=>m?.node.kind==='text').map((m:any)=>m.node);
+  const warpedMask=(clip:any):boolean=>clip.source!==undefined&&hasTextWarp([{canvasTextWarp:scene.masks[clip.source]?.warp||{warpStyle:'none'}}])||!!clip.children?.some(warpedMask)||!!clip.clip&&warpedMask(clip.clip);
+  const warpedGroups=scene.groups.filter((g:any)=>g.clips?.some(warpedMask));
+  for(const [i,n]of scene.objects.entries())if(n.kind==='text'&&!nodes.includes(n)&&(n.clips?.some(warpedMask)||warpedGroups.some((g:any)=>g.start<=i&&i<g.end)))nodes.push(n);
+  const clippedGroups=scene.groups.filter((g:any)=>g.clips?.length&&(g.clips.some(warpedMask)||nodes.some((n:any)=>{const i=scene.objects.indexOf(n);return g.start<=i&&i<g.end;})));
+  const clippedObjects=scene.objects.filter((n:any)=>!nodes.includes(n)&&n.clips?.some(warpedMask));
+  if(!nodes.length&&!maskNodes.some((n:any)=>n.warp&&hasTextWarp([{canvasTextWarp:n.warp}])))refused('a retained outline-font text object or clipping source');
+  for(const n of clippedObjects)if(!n.objectId||n.styles?.length||n.clips.some((c:any)=>!geometricClip(c,sourceMasks)))refused('identified objects without effects or unsupported masks');
+  for(const g of clippedGroups)if(!g.hitId||g.styles?.length||g.blend&&g.blend!=='normal'||g.clips.some((c:any)=>!geometricClip(c,sourceMasks)))refused('ancestor groups without effects or unsupported masks');
+  for(const n of nodes){const i=scene.objects.indexOf(n);if(!n.textId||n.fill!==null&&!vectorPaint(n.fill)||n.stroke?.width&&!vectorPaint(n.stroke.color)||n.styles?.length&&!(n.styles.length===1&&n.styles[0].kind==='dropShadow')||n.clips?.some((c:any)=>!geometricClip(c,sourceMasks))||unsupportedBackgrounds(n,true)||n.blend!=='normal'||n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined&&r.fill!==null&&!vectorPaint(r.fill)||r.stroke?.width&&!vectorPaint(r.stroke.color))))refused('supported solid, gradient or local pattern paints without effects or unsupported masks');if(scene.groups.some((g:any)=>g.start<=i&&i<g.end&&(!g.hitId||g.clips?.some((c:any)=>!geometricClip(c,sourceMasks))||g.styles?.length||g.blend&&g.blend!=='normal')))refused('ancestor groups without effects, masks or object backgrounds');}
+  const objectBackgrounds=new Map<string,{node:any;opacity:number}>();
+  for(const group of scene.groups.filter((g:any)=>g.backgroundFor&&nodes.some((n:any)=>{const i=scene.objects.indexOf(n);return g.start<=i&&i<g.end;}))){
+   const background=scene.objects[group.start];if(background?.kind!=='rect'||background.styles?.length||typeof background.fill!=='string'||alphas(background.fill).some(a=>a!==1))refused('opaque object backgrounds without shadows until linear background blending is connected');
+   const n=nodes.find((n:any)=>n.textId===group.backgroundFor);if(n){const index=scene.objects.indexOf(n);if(group.start!==index-1||group.end!==index+1)throw Error('Restore the original text background and shared appearance group before vector export.');objectBackgrounds.set(n.textId,{node:background,opacity:group.opacity});}
+  }
+  for(const n of nodes)for(const paint of [n.fill,n.stroke?.color,...n.lines.flatMap((l:any)=>(l.runs||[]).flatMap((r:any)=>[r.fill,r.stroke?.color])),...(n.backgrounds||[]).map((b:any)=>b.fill)])if(paint?.kind==='pattern'){
+   const key=JSON.stringify(paint.graph);if(!tileSources.has(key))tileSources.set(key,'tile-'+crypto.randomUUID());paint.vectorTile=tileSources.get(key);
+  }
+  if(format.extension==='pdf')for(const n of [...nodes,...clippedObjects]){const i=scene.objects.indexOf(n);if(n.opacity<1||[...(characterPaints(n)?[]:[n.fill]),...(characterStrokes(n)?[]:n.stroke?.width?[n.stroke.color]:[])].filter(Boolean).some(paint=>alphas(paint).some(a=>a<1))||scene.groups.some((g:any)=>g.start<=i&&i<g.end&&g.opacity<1))refused('opaque text and ancestor groups until print transparency blending is connected');}
+  if(format.extension==='pdf'&&clippedGroups.some((g:any)=>g.opacity<1))refused('opaque ancestor groups until print transparency blending is connected');
+  const neededSources=new Set<number>(),collect=(clip:any)=>{if(clip.source!==undefined)neededSources.add(clip.source);clip.children?.forEach(collect);if(clip.clip)collect(clip.clip);};
+  for(const n of [...nodes,...clippedObjects,...clippedGroups])n.clips?.forEach(collect);
+  const imageMasks=sourceMasks.filter((m:any)=>m?.node.kind==='image'&&neededSources.has(m.index)),maskFrame={x:Math.floor(clipFrame.x),y:Math.floor(clipFrame.y),width:Math.ceil(clipFrame.x+clipFrame.width)-Math.floor(clipFrame.x),height:Math.ceil(clipFrame.y+clipFrame.height)-Math.floor(clipFrame.y)};
+  const shadows=nodes.filter((n:any)=>n.styles?.length);if(shadows.length>64||shadows.length*maskFrame.width*maskFrame.height>64_000_000)refused('at most sixty-four shadows and 64 MP of shadow sampling per page');
+  if(format.extension==='pdf'&&shadows.length)refused('linear print shadow blending before PDF export');
+  const id=crypto.randomUUID();ctx.signal.throwIfAborted();let cancellation=Promise.resolve(),cancelError:Error|undefined;const cancel=()=>{cancellation=bridge.request('design-cancel',{id}).catch((error:Error)=>{cancelError=error;});};ctx.signal.addEventListener('abort',cancel,{once:true});
+  try{
+   const result=await bridge.request('design-raster',{id,scene,outlineTargets:[...nodes,...maskNodes].map((n:any)=>n.textId),...(imageMasks.length?{maskSources:imageMasks.map((m:any)=>m.index),maskFrame}:{}),...(shadows.length?{shadowFrame:maskFrame}:{})});ctx.signal.throwIfAborted();
+   if(!Array.isArray(result.outlines)||result.outlines.length!==nodes.length+maskNodes.length)throw Error('Update the native vector worker before exporting deformed text.');
+   if(tileSources.size){
+    if(!Array.isArray(result.patternTiles)||result.patternTiles.length!==tileSources.size)throw Error('Update native pattern tile sampling before vector export.');
+    let bytes=0,pixels=0;for(const tile of result.patternTiles){
+     if(![...tileSources.values()].includes(tile.id)||tiles.has(tile.id)||tile.mime!=='image/png'||!Number.isInteger(tile.width)||!Number.isInteger(tile.height)||tile.width<1||tile.height<1||tile.width>4096||tile.height>4096||tile.width*tile.height>16_000_000||typeof tile.base64!=='string'||!/^[A-Za-z0-9+/]*={0,2}$/.test(tile.base64)||![tile.alphaMin,tile.alphaMax].every(a=>Number.isInteger(a)&&a>=0&&a<=255)||tile.alphaMin>tile.alphaMax)throw Error('Restore bounded native pattern tile data before vector export.');
+     bytes+=tile.base64.length*.75;pixels+=tile.width*tile.height;if(bytes>32*1024*1024||pixels>64_000_000)throw Error('Keep vector pattern tiles below 32 MiB and 64 MP per page.');tiles.set(tile.id,tile);
+    }
+    if(format.extension==='pdf')for(const n of nodes)if([...(characterPaints(n)?[]:[n.fill]),...(characterStrokes(n)?[]:n.stroke?.width?[n.stroke.color]:[])].filter(Boolean).some(paint=>alphas(paint).some(a=>a<1)))refused('opaque pattern tiles until linear print transparency blending is connected');
+   }
+   const sourcePaths=new Map<number,VectorClipSource>();for(const mask of sourceMasks)if(mask?.node.kind==='text'){const row=result.outlines.find((r:any)=>r.target===mask.node.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native text mask contours before vector export.');sourcePaths.set(mask.index,row.paths);}
+   if(imageMasks.length){
+    if(!Array.isArray(result.alphaMasks)||result.alphaMasks.length!==imageMasks.length)throw Error('Update native image-mask sampling before vector export.');
+    for(const mask of imageMasks){const row=result.alphaMasks.find((r:any)=>r.source===mask.index);if(!row||row.mime!=='image/png'||row.x!==maskFrame.x||row.y!==maskFrame.y||row.width!==maskFrame.width||row.height!==maskFrame.height||typeof row.binary!=='boolean'||typeof row.base64!=='string'||!/^[A-Za-z0-9+/]*={0,2}$/.test(row.base64))throw Error('Restore bounded native image-mask data before vector export.');if(format.extension==='pdf'&&!row.binary)refused('binary image masks until linear print transparency blending is connected');sourcePaths.set(mask.index,row);}
+   }
+   const nativeText=new Map<string,string>();let backgroundRows=0,backgroundBytes=0,shadowBytes=0;
+   for(const n of nodes){const row=result.outlines.find((r:any)=>r.target===n.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native vector glyph paths before exporting.');let characterBackdrop='';const expectedBackgrounds=new Set<number>((n.backgrounds||[]).flatMap((b:any,i:number)=>b.decoration?[]:[i]));if(expectedBackgrounds.size){
+    if(!Array.isArray(row.backgroundParts)||(backgroundRows+=row.backgroundParts.length)>10000)throw Error('Update bounded native character-background ownership before vector export.');
+    const seen=new Set<number>();for(const part of row.backgroundParts){
+     const paint=n.backgrounds[part.source]?.fill,expectedPaint=paint?.kind==='pattern'?{kind:paint.kind,matrix:paint.matrix,repeat:paint.repeat,vectorTile:paint.vectorTile}:paint;
+     if(!Number.isInteger(part.source)||!expectedBackgrounds.has(part.source)||!vectorPaint(part.fill)||JSON.stringify(part.fill)!==JSON.stringify(expectedPaint)||!Array.isArray(part.paths)||part.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]+$/.test(d)))throw Error('Restore complete native character-background paths and paint ownership before vector export.');
+     seen.add(part.source);backgroundBytes+=part.paths.reduce((bytes:number,d:string)=>bytes+d.length,0);if(backgroundBytes>16*1024*1024)throw Error('Keep native character background contours below sixteen MiB; split the page.');
+     if(!part.paths.length||alphas(part.fill).every(a=>a===0))continue;if(format.extension==='pdf'&&alphas(part.fill).some(a=>a<1))refused('opaque character backgrounds until linear print blending is connected');
+     characterBackdrop+=part.paths.map((d:string)=>glyphPaint([d],part.fill,1)).join('');
+    }if(seen.size!==expectedBackgrounds.size)throw Error('Restore every native character background before vector export.');
+   }let fill;if(characterPaints(n)){if(!Array.isArray(row.fillParts)||!row.fillParts.length&&row.paths.length)throw Error('Update native character-fill ownership before vector export.');const used=new Set<number>();fill=row.fillParts.map((part:any)=>{if(!vectorPaint(part.fill)||!Array.isArray(part.indices)||new Set(part.indices).size!==part.indices.length||part.indices.some((i:any)=>!Number.isInteger(i)||i<0||i>=row.paths.length||used.has(i)))throw Error('Restore complete character-fill vector ownership before exporting.');for(const i of part.indices)used.add(i);if(!part.indices.length||alphas(part.fill).every(a=>a===0))return '';if(format.extension==='pdf'&&alphas(part.fill).some(a=>a<1))refused('opaque text and character paints until linear print transparency blending is connected');return glyphPaint(part.indices.map((i:number)=>row.paths[i]),part.fill,1);}).join('');if(used.size!==row.paths.length)throw Error('Restore every native character-fill path before exporting.');}else fill=n.fill===null?'':glyphPaint(row.paths,n.fill,1);let stroke='';if(characterStrokes(n)){if(!Array.isArray(row.strokePaths)||!Array.isArray(row.strokeParts)||!row.strokeParts.length&&row.strokePaths.length)throw Error('Update native character-stroke ownership before vector export.');const used=new Set<number>();stroke=row.strokeParts.map((part:any)=>{if(!vectorPaint(part.fill)||!Array.isArray(part.indices)||new Set(part.indices).size!==part.indices.length||part.indices.some((i:any)=>!Number.isInteger(i)||i<0||i>=row.strokePaths.length||used.has(i))||part.indices.some((i:number)=>typeof row.strokePaths[i]!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(row.strokePaths[i])))throw Error('Restore complete character-stroke vector ownership before exporting.');for(const i of part.indices)used.add(i);if(!part.indices.length||alphas(part.fill).every(a=>a===0))return '';if(alphas(part.fill).some(a=>a<1))refused('opaque text and character strokes until linear SVG/PDF blending is connected');return glyphPaint(part.indices.map((i:number)=>row.strokePaths[i]),part.fill,1,true);}).join('');if(used.size!==row.strokePaths.length)throw Error('Restore every native character-stroke path before exporting.');}else if(n.stroke?.width){if(!Array.isArray(row.strokePaths)||row.paths.length&&!row.strokePaths.length||row.strokePaths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native expanded stroke contours before vector export.');stroke=glyphPaint(row.strokePaths,n.stroke.color,1,true);}const ownClip=vectorClipWrapper(n.clips||[],clipFrame,sourcePaths),background=objectBackgrounds.get(n.textId);let backdrop='';if(background){const b=background.node,rgb=new Color(b.fill).getSource().slice(0,3);backdrop='<rect x="'+(-b.width/2)+'" y="'+(-b.height/2)+'" width="'+b.width+'" height="'+b.height+'" transform="matrix('+b.matrix.join(' ')+')" fill="rgb('+rgb.join(',')+')"/>';}let shadow='',shadowImage:any;if(n.styles?.length){
+     const image=row.shadow;if(!image||image.mime!=='image/png'||typeof image.empty!=='boolean'||['x','y','width','height'].some(k=>!Number.isSafeInteger(image[k]))||image.width<1||image.height<1||image.x<maskFrame.x||image.y<maskFrame.y||image.x+image.width>maskFrame.x+maskFrame.width||image.y+image.height>maskFrame.y+maskFrame.height||typeof image.base64!=='string'||!image.base64.length||!/^[A-Za-z0-9+/]*={0,2}$/.test(image.base64))throw Error('Update bounded native shadow pixels before SVG export.');
+     shadowBytes+=image.base64.length*.75;if(shadowBytes>32*1024*1024)throw Error('Keep native vector shadows below 32 MiB per page.');
+     if(!image.empty){
+      shadowImage=image;const pixels=' x="'+image.x+'" y="'+image.y+'" width="'+image.width+'" height="'+image.height+'" href="data:image/png;base64,'+image.base64+'" preserveAspectRatio="none"';
+      shadow='<image'+pixels+'/>';
+      if(characterBackdrop){const id='shadow-highlight-'+crypto.randomUUID();shadow='<defs><filter id="'+id+'" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="'+maskFrame.x+'" y="'+maskFrame.y+'" width="'+maskFrame.width+'" height="'+maskFrame.height+'" color-interpolation-filters="linearRGB"><feImage'+pixels+' result="shadow"/><feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="shadow"/></feMerge></filter></defs><g filter="url(#'+id+')">'+characterBackdrop+'</g>';characterBackdrop='';}
+     }
+    }const glyphs=n.strokeFirst?stroke+fill:fill+stroke;let painted=backdrop+characterBackdrop+shadow+glyphs;
+    if(shadowImage&&scene.objects.length===1&&!scene.groups.length&&!bleed&&n.opacity===1&&!n.clips?.length&&!n.stroke?.width&&!characterPaints(n)&&!characterStrokes(n)&&!expectedBackgrounds.size&&typeof n.fill==='string'&&alphas(n.fill).every(a=>a===1)&&typeof scene.background==='string'&&alphas(scene.background).every(a=>a===1)){
+     const image=shadowImage,id='shadow-page-'+crypto.randomUUID();painted='<defs><filter id="'+id+'" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="0" y="0" width="'+size.width+'" height="'+size.height+'" color-interpolation-filters="linearRGB"><feFlood flood-color="'+scene.background+'" result="page"/><feImage x="'+image.x+'" y="'+image.y+'" width="'+image.width+'" height="'+image.height+'" href="data:image/png;base64,'+image.base64+'" preserveAspectRatio="none" result="shadow"/><feMerge><feMergeNode in="page"/><feMergeNode in="shadow"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><g filter="url(#'+id+')">'+glyphs+'</g>';
+    }nativeText.set(n.textId,ownClip.before+'<g opacity="'+n.opacity*(background?.opacity??1)+'">'+painted+'</g>'+ownClip.after);}
+   const groupClips=new Map<string,{before:string;after:string}>();for(const g of clippedGroups)groupClips.set(g.hitId,vectorClipWrapper(g.clips,clipFrame,sourcePaths));for(const n of clippedObjects)groupClips.set(n.objectId,vectorClipWrapper(n.clips,clipFrame,sourcePaths));if(groupClips.size)nativeGroupClipPages.set(page.id,groupClips);
+   nativeTextPages.set(page.id,nativeText);ctx.onProgress((position+1)/ctx.pages.length*.4,'rendering');
+  }catch(error){if(ctx.signal.aborted)throw new DOMException('Vector export canceled. Your design remains open.','AbortError');throw error;}finally{ctx.signal.removeEventListener('abort',cancel);await cancellation;try{await bridge.request('design-cancel',{id});cancelError=undefined;}catch(error){cancelError=error as Error;}if(cancelError)throw Error('Vector export cleanup needs recovery. Keep Canvas open and retry: '+cancelError.message);}
+ }
+ return format.run({...ctx,nativeTextPages,nativeGroupClipPages,onProgress:(fraction,stage)=>ctx.onProgress(.4+fraction*.6,stage)});
+}
+let configured=false;
+export async function configureNativeDesign(){
+ if(configured||(await bridge.request('context')).simulated)return;configured=true;
+ async function raster(ctx:ExportContext,format:ExportFormat){
+  await bridge.request('design-cancel');
+  const files=[];
+  for(const {page,index}of ctx.pages){
+   const size=pageSize(ctx.document,page),scale=pageMultiplier(ctx.options,size);let scene;
+   const renderCtx=format.id==='png'?ctx:{...ctx,options:{...ctx.options,pngColors:'full' as const,transparent:format.id==='jpg'?false:ctx.options.transparent}};
+   const preview=async(reason:string)=>{if(format.id==='avif')throw Error('Local AVIF needs native support for '+reason+'. Simplify that content or choose another format.');if(format.id==='jpg'&&ctx.options.progressive)throw Error('Progressive JPEG needs native support for '+reason+'. Turn off Progressive or simplify that content and retry.');if(hasTextWarp(page.objects))throw Error('Keep warped text in full-color native PNG, JPG, WebP or AVIF. This page also needs support for '+reason+'; remove that option or object and retry.');const message='Full-precision '+format.label+' export is not yet connected for '+reason+'.';if(!ctx.onNote)throw Error(message+' Open Download to review this limitation before exporting.');ctx.onNote(message+' This page uses the existing preview renderer.');const completed=files.length,fallback=await format.run({...ctx,pages:[{page,index}],onProgress:(fraction,stage)=>ctx.onProgress((completed+fraction)/ctx.pages.length,stage)});for(const file of fallback){const extension=file.blob.type==='image/png'?'png':format.id;files.push({...file,filename:exportFilename(ctx,pageFilename(ctx.title,extension,index+1,ctx.pages.length,ctx.document.pages.length),extension,size,index)});}};
+   try{scene=await prepare(renderCtx,page,size,scale);}catch(error){if(!(error instanceof UnsupportedDesign))throw error;await preview(error.message);continue;}
+   ctx.signal.throwIfAborted();const id=crypto.randomUUID();let cancellation=Promise.resolve(),cancelError:Error|undefined;const cancel=()=>{cancellation=bridge.request('design-cancel',{id}).catch((error:Error)=>{cancelError=error;});};ctx.signal.addEventListener('abort',cancel,{once:true});
+   try{
+    ctx.onProgress(files.length/ctx.pages.length,'rendering');const result=await bridge.request('design-raster',{id,scene,...(format.id==='jpg'?{matte:'white',...(ctx.options.progressive?{jpeg:{quality:Math.round(ctx.options.quality*100),progressive:true,...(ctx.options.maxBytes?{maxBytes:ctx.options.maxBytes}:{})}}:{})}:{}),...(format.id==='avif'?{avif:{quality:Math.round(ctx.options.quality*100),...(ctx.options.maxBytes?{maxBytes:ctx.options.maxBytes}:{})}}:{})});ctx.signal.throwIfAborted();if(format.id==='avif'&&result.mime!=='image/avif')throw Error('The native encoder did not return AVIF. Keep the design open and update Canvas before retrying.');if(format.id==='jpg'&&ctx.options.progressive&&(result.mime!=='image/jpeg'||result.progressive!==true))throw Error('The native encoder did not return progressive JPEG. Keep the design open and update Canvas before retrying.');const bytes=Uint8Array.from(atob(result.base64),(c:string)=>c.charCodeAt(0));let blob=new Blob([bytes],{type:result.mime});
+    if(format.id!=='png'&&result.mime==='image/png'){
+     const image=await createImageBitmap(blob),canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
+     try{canvas.getContext('2d')!.drawImage(image,0,0);ctx.signal.throwIfAborted();const {encodeRaster}=await import('@/editor/engine/export/encode'),encoded=await encodeRaster(canvas,format.id as 'jpg'|'webp',ctx.options,ctx.engine.adapter,ctx.signal);ctx.signal.throwIfAborted();if(encoded.format!==format.id)throw Error('The local encoder could not make '+format.label+'. Choose PNG or restore the desktop encoder.');if(encoded.note)ctx.onNote?.(encoded.note);blob=encoded.blob;}finally{image.close();canvas.width=canvas.height=0;}
+    }
+    files.push({blob,filename:exportFilename(ctx,pageFilename(ctx.title,format.id,index+1,ctx.pages.length,ctx.document.pages.length),format.id,size,index)});ctx.onProgress(files.length/ctx.pages.length);
+   }catch(error){if(ctx.signal.aborted)throw new DOMException('Design raster export canceled. Your design remains open.','AbortError');if((error as Error).message.includes('This font glyph has no vector outline for a native character stroke.'))await preview('character strokes on a font without glyph outlines');else throw error;}finally{ctx.signal.removeEventListener('abort',cancel);await cancellation;try{await bridge.request('design-cancel',{id});cancelError=undefined;}catch(error){cancelError=error as Error;}if(cancelError)throw Error('Design export cleanup needs recovery. Keep Canvas open and retry raster export: '+cancelError.message);}
+  }
+  return files;
+ }
+ for(const format of exportFormats.list())if(format.id!=='png')exportFormats.register({...format,...(format.id==='avif'?{available:()=>true,description:'Local AVIF export with native compositing, quality and transparency.'}:{}),...(format.id==='jpg'?{controls:{...format.controls,progressive:true}}:{}),run:async ctx=>{
+  if(['svg','pdf','pdf-server','pdfx4'].includes(format.id)&&ctx.pages.some(({page})=>hasTextWarp(page.objects)||hasNativePathPaints(page.objects)))return nativeVector(ctx,format);
+  if(format.id==='avif'||(format.id==='jpg'&&ctx.options.progressive))return raster(ctx,format);
+  if(ctx.pages.some(({page})=>hasTextWarp(page.objects))){
+   if(format.id==='jpg'||format.id==='webp')return raster(ctx,format);
+   throw Error('Warped text is currently available in PNG, JPG, WebP, AVIF and editable project backups. Remove the warp or choose a supported raster format before exporting '+format.label+'.');
+  }
+  return format.run(ctx);
+ }});
+ exportFormats.register({...original,description:'Local PNG export with linear float compositing for connected design content.',run:ctx=>raster(ctx,original)});
+}

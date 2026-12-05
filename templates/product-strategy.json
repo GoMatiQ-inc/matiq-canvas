@@ -1,0 +1,277 @@
+{
+  "slug": "product-strategy",
+  "title": "Product strategy",
+  "category": "presentations",
+  "tags": [
+    "presentations"
+  ],
+  "description": "An original three-page pitch deck with an idea, opportunity and next step.",
+  "preset": "",
+  "is_featured": false,
+  "fonts": [
+    "Inter"
+  ],
+  "license": "MatiQ No-Sale License",
+  "document": {
+    "schemaVersion": 1,
+    "width": 1600,
+    "height": 900,
+    "unit": "px",
+    "pages": [
+      {
+        "id": "b6d59cef-c640-4b57-933c-9e01008dc56c",
+        "name": "The idea",
+        "width": 1600,
+        "height": 900,
+        "background": {
+          "type": "solid",
+          "color": "#172e38"
+        },
+        "objects": [
+          {
+            "id": "555d7a3f-f123-4fbf-a6fa-69078a2c011d",
+            "name": "Accent",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 1100,
+            "top": 0,
+            "width": 500,
+            "height": 900,
+            "fill": "#bbde9f",
+            "strokeWidth": 0
+          },
+          {
+            "id": "197a435d-9dd4-4df7-b917-449ed85384e8",
+            "name": "Label",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 90,
+            "width": 900,
+            "fontSize": 25,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#f7f4ec",
+            "text": "FIELD / STUDIO",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "1c6ed695-29a7-4ecc-a61a-c7f780cd6527",
+            "name": "Headline",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 270,
+            "width": 1000,
+            "fontSize": 112,
+            "fontFamily": "Inter",
+            "fontWeight": 700,
+            "fill": "#f7f4ec",
+            "text": "A better way\nto move forward.",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "e76502cb-9a36-40e9-8722-bc102620eede",
+            "name": "Description",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 105,
+            "top": 630,
+            "width": 900,
+            "fontSize": 28,
+            "fontFamily": "Inter",
+            "fontWeight": 400,
+            "fill": "#f7f4ec",
+            "text": "Product strategy\nA clear idea. A thoughtful plan. Real progress.",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "00994c0a-95ba-408d-8f7c-4c058e117942",
+            "name": "Page number",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 1430,
+            "top": 780,
+            "width": 120,
+            "fontSize": 30,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#172e38",
+            "text": "01",
+            "lineHeight": 1.2
+          }
+        ]
+      },
+      {
+        "id": "ae77b2bd-62cc-4ad2-a456-c4b95150e606",
+        "name": "The opportunity",
+        "width": 1600,
+        "height": 900,
+        "background": {
+          "type": "solid",
+          "color": "#172e38"
+        },
+        "objects": [
+          {
+            "id": "17a89666-a2a6-4d75-a615-e5e08f95eff3",
+            "name": "Label",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 90,
+            "width": 1000,
+            "fontSize": 24,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#f7f4ec",
+            "text": "THE OPPORTUNITY",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "434b4277-4a02-4152-b8a9-9c3b11c5147e",
+            "name": "Headline",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 205,
+            "width": 1250,
+            "fontSize": 92,
+            "fontFamily": "Inter",
+            "fontWeight": 700,
+            "fill": "#f7f4ec",
+            "text": "Make room for\nwhat comes next.",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "627ef404-2984-4398-bbf4-f664c3f9e746",
+            "name": "Metric card",
+            "type": "rect",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 530,
+            "width": 420,
+            "height": 230,
+            "fill": "#bbde9f",
+            "strokeWidth": 0
+          },
+          {
+            "id": "1b7aefe1-83d5-4cbf-aefc-250d08e6a224",
+            "name": "Metric",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 135,
+            "top": 555,
+            "width": 330,
+            "fontSize": 88,
+            "fontFamily": "Inter",
+            "fontWeight": 700,
+            "fill": "#f7f4ec",
+            "text": "3\u00d7",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "8cca15b8-d6f5-4d47-ac84-46d356f822c3",
+            "name": "Metric label",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 140,
+            "top": 680,
+            "width": 340,
+            "fontSize": 24,
+            "fontFamily": "Inter",
+            "fontWeight": 400,
+            "fill": "#f7f4ec",
+            "text": "Your key result here",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "f1b6e833-aa04-4a17-ba5a-b8f546044f84",
+            "name": "Supporting text",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 650,
+            "top": 535,
+            "width": 770,
+            "fontSize": 38,
+            "fontFamily": "Inter",
+            "fontWeight": 400,
+            "fill": "#f7f4ec",
+            "text": "Define the problem.\nShow why it matters.\nMake the opportunity clear.",
+            "lineHeight": 1.2
+          }
+        ]
+      },
+      {
+        "id": "598cec89-8012-4b33-98f4-0c87af76fd1d",
+        "name": "The next step",
+        "width": 1600,
+        "height": 900,
+        "background": {
+          "type": "solid",
+          "color": "#bbde9f"
+        },
+        "objects": [
+          {
+            "id": "c74bcc4c-8afd-479f-a04d-22916cfdef63",
+            "name": "Label",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 90,
+            "width": 1200,
+            "fontSize": 24,
+            "fontFamily": "Inter",
+            "fontWeight": 600,
+            "fill": "#f7f4ec",
+            "text": "LET\u2019S MAKE IT HAPPEN",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "9fa7c04b-0d85-4623-aa97-824766969cb8",
+            "name": "Headline",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 100,
+            "top": 260,
+            "width": 1300,
+            "fontSize": 110,
+            "fontFamily": "Inter",
+            "fontWeight": 700,
+            "fill": "#f7f4ec",
+            "text": "Start with\nsomething great.",
+            "lineHeight": 1.2
+          },
+          {
+            "id": "0a94d21a-db79-4718-99d1-e86d62135a1d",
+            "name": "Contact",
+            "type": "textbox",
+            "originX": "left",
+            "originY": "top",
+            "left": 105,
+            "top": 660,
+            "width": 1000,
+            "fontSize": 30,
+            "fontFamily": "Inter",
+            "fontWeight": 400,
+            "fill": "#f7f4ec",
+            "text": "Your name / studio\nhello@example.com",
+            "lineHeight": 1.2
+          }
+        ]
+      }
+    ]
+  }
+}
