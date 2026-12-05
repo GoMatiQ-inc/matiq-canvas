@@ -993,6 +993,24 @@ Native development checks cover parameter persistence, changed pixels, all ten
 effects, exact checkpoint/PSD replay and all 12 bounded contour presets. The
 shared actual-renderer journey exercises dynamic fields, legacy-document updates,
 independent layers, editing/history/reopening, Apply and actual PNG export. Final
-actual desktop/platform qualification remains pending. Custom contour editing,
-multistop effect gradients and custom pattern-file controls remain unconnected;
+actual desktop/platform qualification remains pending. Custom contour editing and custom pattern-file controls remain unconnected;
 this slice does not claim all Photoshop layer-style capabilities.
+
+
+## Multi-stop effect gradients
+
+Gradient overlays and gradient strokes now retain up to 64 color stops and
+independent opacity stops. Choose two colors or custom stops; stroke effects can
+switch between solid and gradient fill. Draft stop lists support add, position/
+color/opacity editing, remove and opacity clearing. Cancel preserves the saved
+operation. Switching fill/color modes retains the draft and saved stop lists.
+Displayed invalid positions/opacities block Add/Update rather than applying an
+older cached value. Custom color stops are opaque; use opacity stops for
+transparency. Native validation rejects malformed, nonfinite or oversized lists.
+
+Native stops use the existing working-depth/profile color conversion and remain
+in native/PSD checkpoints. Development checks exercise real color/transparency
+pixels, sorted stop data, checkpoint/PSD replay, 8/16/float sRGB and float Display
+P3, plus the shared UI workflow through cancellation, mode changes, history,
+reopening, Apply and PNG export. Final actual desktop/platform and broader
+interoperability qualification remain pending.

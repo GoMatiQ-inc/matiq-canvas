@@ -21,7 +21,17 @@ function nativeStyle(operation,{depth=32,colors=nativeColor}={}){
  if(kind==='dropShadow')setFlag('knocksOut');if(kind==='satin')setFlag('invert');
  if(['outerGlow','innerGlow'].includes(kind)){setChoice('technique',['softer','precise']);setNumber('range',1,100);if(kind==='innerGlow')setChoice('source',['edge','center']);}
  if(kind==='stroke'){setChoice('position',['outside','inside','center']);setFlag('overprint');}
- if(kind==='gradientOverlay'){setChoice('gradientStyle',['linear','radial','angle','reflected','diamond'],'style');setNumber('scale',10,150);setFlag('reverse');}
+ if(kind==='stroke')setChoice('strokeFill',['solid','gradient']);
+ if(kind==='gradientOverlay'||kind==='stroke'&&s.strokeFill==='gradient'){setChoice('gradientStyle',['linear','radial','angle','reflected','diamond'],'style');setNumber('scale',10,150);setFlag('reverse');}
+ if(kind==='gradientOverlay'||kind==='stroke'&&s.strokeFill==='gradient'){
+  const mode=s.gradientMode??(s.stops?'custom stops':'two colors');if(!['two colors','custom stops'].includes(mode))throw Error('Choose two colors or custom stops for the effect gradient.');
+  if(mode==='custom stops'){
+   if(!Array.isArray(s.stops)||s.stops.length<2||s.stops.length>64)throw Error('Keep two to sixty-four effect color stops.');
+   params.stops=s.stops.map(stop=>{if(!Array.isArray(stop)||stop.length!==2)throw Error('Give each effect color stop a position and color.');const paint=colors(stop[1],depth);if(paint[3]!==1)throw Error('Choose opaque effect stop colors; use opacity stops for transparency.');return [number(stop[0],undefined,0,1,'effect color stop position'),paint];}).sort((a,b)=>a[0]-b[0]);delete params.from;delete params.to;
+   if(kind==='gradientOverlay')params.method='custom';
+  }else if(kind==='stroke')Object.assign(params,{from:color,to:colors(s.toColor||'#ffffff',depth)});
+  if(s.opacityStops!==undefined){if(!Array.isArray(s.opacityStops)||s.opacityStops.length===1||s.opacityStops.length>64)throw Error('Use zero or two to sixty-four effect opacity stops.');params.opacityStops=s.opacityStops.map(stop=>{if(!Array.isArray(stop)||stop.length!==2)throw Error('Give each effect opacity stop a position and opacity.');return [number(stop[0],undefined,0,1,'effect opacity stop position'),number(stop[1],undefined,0,100,'effect stop opacity')];}).sort((a,b)=>a[0]-b[0]);}
+ }
  if(kind==='patternOverlay'){if(s.pattern!==undefined){const pattern={checker:'Checkerboard',stripes:'Diagonal Lines',dots:'Dots'}[s.pattern];if(!pattern)throw Error('Choose a supported overlay pattern.');params.pattern=pattern;}setNumber('scale',1,1000);setNumber('phaseX',-100000,100000);setNumber('phaseY',-100000,100000);setFlag('link');}
  if(kind==='bevelEmboss'){
   setChoice('bevelStyle',['inner','outer','emboss','pillow','stroke'],'style');setChoice('technique',['smooth','chiselHard','chiselSoft']);setChoice('direction',['up','down']);setNumber('depth',0,1000);setNumber('soften',0,250);setNumber('altitude',0,90);setChoice('glossContour',styleContours);if(s.glossContour!==undefined&&s.glossContour!=='Linear')params.glossContour=structuredClone(contourPresets[s.glossContour]);setFlag('glossAntiAlias');
