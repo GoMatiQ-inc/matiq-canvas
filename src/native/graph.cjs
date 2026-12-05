@@ -421,7 +421,7 @@ class GraphRenderer{
       const filtered=(await execute('layer.smartObjects.convertToSmartObject')).layer;await retainFilterContainer(filtered,scope,selected,layer);if(!scope.length)remapped.set(layer,filtered);
       if(operation.settings?.useSelection&&!operation.selection?.source)throw Error('Save a selection before applying a selection-masked smart filter.');
       const coverage=operation.settings?.useSelection?operation.selection.source:null;
-      if(await selection(coverage,filtered,origin)){await execute(filter.command,filter.params);await execute('layer.smartFilter.blendingOptions',{layer:filtered,opacity:filter.opacity});}await clearSelection();await execute('layer.setProps',{layer:filtered,visible:current.visible!==false,opacity:current.opacity,blend:state?.blend==='passThrough'?'normal':state?.blend??'normal'});
+      if(await selection(coverage,filtered,origin)){const scopedFilter=nativeFilter(operation,{depth,colors:workingColor,origin});await execute(scopedFilter.command,scopedFilter.params);await execute('layer.smartFilter.blendingOptions',{layer:filtered,opacity:filter.opacity});}await clearSelection();await execute('layer.setProps',{layer:filtered,visible:current.visible!==false,opacity:current.opacity,blend:state?.blend==='passThrough'?'normal':state?.blend??'normal'});
      });
      smartLayer=null;smartLayerMasked=false;continue;
     }

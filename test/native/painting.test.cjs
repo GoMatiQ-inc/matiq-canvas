@@ -468,3 +468,23 @@ test('Smart sharpen noise reduction changes pixels and preserves the legacy defa
  assert.equal((await render('sharpen-legacy',{})).base64,(await render('sharpen-explicit-default',{reduceNoise:10})).base64);
  const {nativeFilter}=require('../../src/native/smart.cjs');for(const reduceNoise of [-1,101,NaN])assert.throws(()=>nativeFilter({label:'Smart sharpen',settings:{reduceNoise}}),/Use reduceNoise/);
 }));
+
+
+test('Liquify records live strokes, changes pixels and reopens exactly',{timeout:30000},()=>fixture(async({renderer,source,store,engine})=>{
+ const pencil=stroke('pencil',{color:'#ffffff',size:10,points:[{x:24,y:8},{x:24,y:40}]}),base={source,strokes:[pencil]},settings={strokes:[{tool:'forwardWarp',size:28,pressure:100,density:70,rate:80,points:[[24,24,1,0],[38,24,1,100]]}]},graph={...base,operations:[{label:'Liquify',settings}]},before=JSON.stringify(graph);
+ const plain=await renderer.render({id:'liquify-plain',graph:base}),result=await renderer.render({id:'liquify-live',graph});assert.notEqual(result.base64,plain.base64);assert.equal(JSON.stringify(graph),before);
+ const saved=await store.read('graphs',result.nativeProject.id);await engine.request('doc.open',{path:saved.checkpoint});const doc=await engine.request('doc.inspect'),filter=doc.layers.find(l=>l.kind==='Smart Object').smartFilters[0];assert.equal(filter.command,'filter.liquify');assert.deepEqual(filter.params.strokes,settings.strokes);assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,result.base64);await engine.request('doc.close');
+ const repeat=await renderer.render({id:'liquify-repeat',graph});assert.equal(repeat.base64,result.base64);
+ for(const tool of ['reconstruct','smooth','twirlCw','twirlCcw','pucker','bloat','pushLeft','freeze','thaw']){const out=await renderer.render({id:'liquify-'+tool,graph:{...base,operations:[{label:'Liquify',settings:{strokes:[...settings.strokes,{...settings.strokes[0],tool}]}}]}});assert(out.nativeProject.revision,tool);}
+ const {nativeFilter}=require('../../src/native/smart.cjs');const mapped=nativeFilter({label:'Liquify',settings},{origin:[10,12]});assert.deepEqual(mapped.params.strokes[0].points,[[14,12,1,0],[28,12,1,100]]);
+ for(const bad of [[{...settings.strokes[0],size:2000,points:[[0,0,1,0],[1000000,1000000,1,250]]}],[],Array(65).fill(settings.strokes[0]),[{...settings.strokes[0],tool:'unknown'}],[{...settings.strokes[0],points:[[NaN,0,1,0]]}],[{...settings.strokes[0],points:[[0,0,1,251]]}],[{...settings.strokes[0],size:2001}],[{...settings.strokes[0],size:2000,points:Array(100).fill([0,0,1,1])}]])assert.throws(()=>nativeFilter({label:'Liquify',settings:{strokes:bad}}),/Liquify/);
+}));
+
+
+test('Liquify targets survive nested contents and freeze/thaw replay',{timeout:30000},()=>fixture(async({renderer,source,engine})=>{
+ const paint={id:'liquify-paint',name:'Liquify paint',strokes:[stroke('pencil',{points:[{x:20,y:24}],size:20})]},shape={id:'liquify-sibling',type:'shape',shape:'rect',name:'Keep green',x:44,y:8,w:14,h:32,fill:'#00ff00'},whole={label:'Gaussian blur',settings:{radius:1}},brush={tool:'forwardWarp',size:32,pressure:100,density:100,rate:80,points:[[20,24,1,0],[32,24,1,100]]},liquify={label:'Liquify',target:{kind:'pixel',id:paint.id},settings:{strokes:[brush]}},base={source,pixelLayers:[paint],vectorLayers:[shape],operations:[whole]};
+ const plain=await renderer.render({id:'liquify-target-plain',graph:base}),bent=await renderer.render({id:'liquify-target-bent',graph:{...base,operations:[whole,liquify]}});assert.notEqual(bent.base64,plain.base64);assert.deepEqual(pixel(bent,50,24),pixel(plain,50,24));
+ const freeze={...brush,tool:'freeze',size:120,points:[[20,24,1,250]]},frozen=await renderer.render({id:'liquify-freeze',graph:{...base,operations:[whole,{...liquify,settings:{strokes:[freeze,brush]}}]}}),thawed=await renderer.render({id:'liquify-thaw',graph:{...base,operations:[whole,{...liquify,settings:{strokes:[freeze,{...freeze,tool:'thaw'},brush]}}]}});
+ assert.notEqual(frozen.base64,bent.base64,'Freeze changes the subsequent deformation.');assert.notEqual(thawed.base64,frozen.base64,'Thaw restores subsequent brush influence.');
+ const deep=await renderer.render({id:'liquify-target-twice',graph:{...base,operations:[whole,liquify,whole,liquify]}});assert.notEqual(deep.base64,bent.base64);assert.deepEqual(pixel(deep,50,24),pixel(plain,50,24));assert.deepEqual((await engine.request('session.list')).documents,[]);
+}));

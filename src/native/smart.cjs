@@ -1,5 +1,5 @@
 const {number}=require('./paint.cjs'),{nativeColor}=require('./color.cjs');
-function nativeFilter(operation,{depth=32,colors=nativeColor}={}){
+function nativeFilter(operation,{depth=32,colors=nativeColor,origin=[0,0]}={}){
  const target=operation.target;if(target!==undefined&&(!target||!['base','pixel','vector','native'].includes(target.kind)||target.kind==='native'&&!Number.isSafeInteger(target.id)||['pixel','vector'].includes(target.kind)&&typeof target.id!=='string'))throw Error('Choose a retained drawable target layer or All layers for this smart filter.');
  const s=operation.settings||{},n=(key,fallback,min,max)=>number(s[key],fallback,min,max,key),choice=(key,fallback,values)=>{const value=s[key]??fallback;if(!values.includes(value))throw Error('Choose a supported '+operation.label+' '+key+'.');return value;};
  const flag=(key,fallback=false)=>{if(s[key]!==undefined&&typeof s[key]!=='boolean')throw Error('Choose an explicit '+operation.label+' '+key+' setting.');return s[key]??fallback;};
@@ -18,6 +18,21 @@ function nativeFilter(operation,{depth=32,colors=nativeColor}={}){
   case 'Reduce noise':id='noise.reduceNoise';params={strength:n('strength',5,0,10),preserveDetails:n('details',50,0,100),reduceColorNoise:n('colorNoise',25,0,100)};break;
   case 'Dust and scratches':id='noise.dustAndScratches';params={radius:n('radius',4,1,500),threshold:n('threshold',0,0,255)};break;
   case 'Median':id='noise.median';params={radius:n('radius',4,1,500)};break;
+  case 'Liquify':{
+   const strokes=s.strokes,tools=['forwardWarp','reconstruct','smooth','twirlCw','twirlCcw','pucker','bloat','pushLeft','freeze','thaw'];
+   if(!Array.isArray(strokes)||!strokes.length||strokes.length>64)throw Error('Record 1–64 Liquify strokes before applying.');
+   let points=0,work=0;params.strokes=strokes.map(stroke=>{
+    if(!stroke||!tools.includes(stroke.tool)||!Array.isArray(stroke.points)||!stroke.points.length)throw Error('Restore a supported Liquify tool and its stroke points.');
+    const size=number(stroke.size,100,1,2000,'Liquify brush size');points+=stroke.points.length;
+    if(points>8192||work>16000000)throw Error('Use fewer Liquify points or a smaller brush before applying.');
+    const result={tool:stroke.tool,size,density:number(stroke.density,50,0,100,'Liquify density'),pressure:number(stroke.pressure,50,0,100,'Liquify pressure'),rate:number(stroke.rate,80,0,100,'Liquify rate'),points:stroke.points.map(p=>{
+     if(!Array.isArray(p)||p.length!==4)throw Error('Restore Liquify points with coordinates, pressure and elapsed time.');
+     return [number(p[0],NaN,-1000000,1000000,'Liquify X')-origin[0],number(p[1],NaN,-1000000,1000000,'Liquify Y')-origin[1],number(p[2],NaN,0,1,'Liquify pen pressure'),number(p[3],NaN,0,250,'Liquify elapsed time')];
+    })};
+    for(let i=0;i<result.points.length;i++){const p=result.points[i],previous=result.points[i-1]||p,distance=Math.hypot(p[0]-previous[0],p[1]-previous[1]);work+=size*size/16*Math.max(1,Math.ceil(distance/Math.max(.5,size*.025)),Math.ceil(p[3]*.03));if(work>16000000)throw Error('Use shorter Liquify strokes or a smaller brush before applying.');}
+    return result;
+   });id='liquify';params.meshSize=4;break;
+  }
   case 'Lens correction':id='lensCorrection';params={profile:'none',distortion:n('distortion',0,-100,100),vignetteAmount:n('vignette',0,-100,100),vertical:n('vertical',0,-100,100),horizontal:n('horizontal',0,-100,100),edge:'transparency'};break;
   case 'Ripple':id='distort.ripple';params={amount:n('amount',50,-999,999),size:choice('size','medium',['small','medium','large'])};break;
   case 'Wave':id='distort.wave';params={generators:n('generators',5,1,999),wavelengthMin:1,wavelengthMax:n('wavelength',120,2,999),amplitudeMin:1,amplitudeMax:n('amplitude',35,2,999),type:choice('type','sine',['sine','triangle','square']),seed:0};break;

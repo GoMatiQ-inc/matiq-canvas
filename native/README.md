@@ -922,3 +922,27 @@ sharpen noise reduction and rejection of invalid settings. The shared journey
 checks editing, undo/redo, reopening, native Apply and PNG export for both desktop
 shells' future qualification. Renderer preflight is development evidence; it
 does not qualify an Electron shell or establish Adobe pixel equivalence.
+
+
+## Editable Liquify brush workspace
+
+Photo's Liquify dialog records source-coordinate strokes for Forward Warp,
+Reconstruct, Smooth, clockwise/counterclockwise Twirl, Pucker, Bloat, Push Left,
+Freeze and Thaw. Brush size/pressure/density/rate and per-point pen pressure/elapsed time are
+retained. Holding the pointer records timed dabs; freeze/thaw influence subsequent
+strokes in the same operation. Stroke undo and Clear stay inside the dialog;
+Cancel discards those edits. Preview uses an ephemeral graph and never commits
+the source document. Add/Update retains the editable strokes and shared filter
+mask/opacity/target behavior. Nested targets translate document coordinates to
+their owned contents. Original pixels and independent layers stay retained.
+
+Native replay uses the existing pinned mesh implementation with four-pixel field
+cells. Each operation accepts at most 64 strokes/8192 points and bounds estimated
+brush work; excessive input fails visibly. Native checks cover exact checkpoint
+reopening, deterministic replay, all ten tools, freeze/thaw, nested target
+filtering, independent layers and malformed/oversized inputs. Shared UI checks
+exercise actual dragging, preview without source mutation, dialog undo/cancel,
+operation editing, history/reopening, Apply and actual PNG export. These checks
+use synthetic mouse input; physical pen hardware and final desktop qualification
+remain pending. Preview is explicitly requested rather than rendered on every
+pointer move. Face-aware/global Liquify tools are not connected by this slice.
