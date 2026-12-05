@@ -161,8 +161,21 @@ function vectorGlyphPaint(paths:string[],fill:any,opacity:number,union=false){
   return '<defs>'+color.markup+maskMarkup+(union?'<clipPath id="'+clip+'" clipPathUnits="userSpaceOnUse">'+shapes+'</clipPath>':'')+'</defs><g opacity="'+opacity*(uniform?stops[0][4]:1)+'"'+(alpha?' mask="url(#'+mask+')"':'')+'>'+artwork+'</g>';
  }finally{dummy.dispose();}
 }
-const geometricClip=(clip:any):boolean=>!!clip&&clip.source===undefined&&!clip.inverted&&(Array.isArray(clip.children)?clip.children.every(geometricClip):Array.isArray(clip.subpaths))&&(!clip.clip||geometricClip(clip.clip));
-function vectorClipWrapper(clips:any[]){
+const geometricClip=(clip:any):boolean=>!!clip&&clip.source===undefined&&(Array.isArray(clip.children)?clip.children.every(geometricClip):Array.isArray(clip.subpaths))&&(!clip.clip||geometricClip(clip.clip));
+function vectorClipWrapper(clips:any[],frame:{x:number;y:number;width:number;height:number}){
+ const inverted=(clip:any):boolean=>!!clip.inverted||!!clip.children?.some(inverted)||!!clip.clip&&inverted(clip.clip);
+ if(clips.some(inverted)){
+  let defs='';const bounds=Object.entries(frame).map(([k,v])=>k+'="'+v+'"').join(' '),rectangle=(fill:string,mask?:string)=>'<rect '+bounds+' fill="'+fill+'"'+(mask?' mask="url(#'+mask+')"':'')+'/>';
+  const make=(clip:any):string=>{
+   const children=clip.children?.map(make),nested=clip.clip?make(clip.clip):undefined,id='canvas-mask-'+crypto.randomUUID();
+   let body=children?children.map((child:string)=>rectangle('#ffffff',child)).join(''):'<path d="'+nativePathD(clip)+'" fill="#ffffff" fill-rule="'+(clip.fillRule||'nonzero')+'"/>';
+   if(nested)body='<g mask="url(#'+nested+')">'+body+'</g>';
+   defs+='<mask id="'+id+'" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" '+bounds+' style="mask-type:alpha">'+body+'</mask>';
+   if(!clip.inverted)return id;const inverse='canvas-mask-'+crypto.randomUUID();defs+='<mask id="'+inverse+'" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" '+bounds+' color-interpolation="sRGB" style="mask-type:luminance">'+rectangle('#ffffff')+rectangle('#000000',id)+'</mask>';return inverse;
+  };
+  const ids=clips.map(make);return {before:'<defs>'+defs+'</defs>'+ids.map(id=>'<g mask="url(#'+id+')">').join(''),after:'</g>'.repeat(ids.length)};
+ }
+
  // Clip definitions contain geometry directly; nested intersections use references on that geometry.
  let defs='';
  const define=(clip:any,outer?:string):string=>{
@@ -183,6 +196,7 @@ async function nativeVector(ctx:ExportContext,format:ExportFormat){
  for(const [position,{page}]of ctx.pages.entries()){
   if(!hasTextWarp(page.objects))continue;
   const size=pageSize(ctx.document,page),scene=await prepare({...ctx,options:{...ctx.options,pngColors:'full',optimize:false}} as ExportContext,page,size,1);
+  const bleed=(ctx.options.bleedMm||0)*96/25.4,clipFrame={x:-bleed,y:-bleed,width:size.width+2*bleed,height:size.height+2*bleed};
   const nodes=scene.objects.filter((n:any)=>n.kind==='text'&&n.warp&&n.warp.warpStyle!=='none'&&(n.warp.bend||n.warp.hDistort||n.warp.vDistort));
   const refused=(reason:string)=>{throw Error('Warped text SVG/PDF needs '+reason+'. Choose PNG for this appearance while vector support is completed.');};
   if(scene.masks?.some((n:any)=>n.warp&&n.warp.warpStyle!=='none'&&(n.warp.bend||n.warp.hDistort||n.warp.vDistort)))refused('unwarped clipping sources');
@@ -194,8 +208,8 @@ async function nativeVector(ctx:ExportContext,format:ExportFormat){
    const result=await bridge.request('design-raster',{id,scene,outlineTargets:nodes.map((n:any)=>n.textId)});ctx.signal.throwIfAborted();
    if(!Array.isArray(result.outlines)||result.outlines.length!==nodes.length)throw Error('Update the native vector worker before exporting deformed text.');
    const nativeText=new Map<string,string>();
-   for(const n of nodes){const row=result.outlines.find((r:any)=>r.target===n.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native vector glyph paths before exporting.');const fill=vectorGlyphPaint(row.paths,n.fill,1);let stroke='';if(n.stroke?.width){if(!Array.isArray(row.strokePaths)||row.paths.length&&!row.strokePaths.length||row.strokePaths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native expanded stroke contours before vector export.');stroke=vectorGlyphPaint(row.strokePaths,n.stroke.color,1,true);}const ownClip=vectorClipWrapper(n.clips||[]);nativeText.set(n.textId,ownClip.before+'<g opacity="'+n.opacity+'">'+(n.strokeFirst?stroke+fill:fill+stroke)+'</g>'+ownClip.after);}
-   const groupClips=new Map<string,{before:string;after:string}>();for(const g of scene.groups)if(g.hitId&&g.clips?.length&&nodes.some((n:any)=>{const i=scene.objects.indexOf(n);return g.start<=i&&i<g.end;}))groupClips.set(g.hitId,vectorClipWrapper(g.clips));if(groupClips.size)nativeGroupClipPages.set(page.id,groupClips);
+   for(const n of nodes){const row=result.outlines.find((r:any)=>r.target===n.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native vector glyph paths before exporting.');const fill=vectorGlyphPaint(row.paths,n.fill,1);let stroke='';if(n.stroke?.width){if(!Array.isArray(row.strokePaths)||row.paths.length&&!row.strokePaths.length||row.strokePaths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native expanded stroke contours before vector export.');stroke=vectorGlyphPaint(row.strokePaths,n.stroke.color,1,true);}const ownClip=vectorClipWrapper(n.clips||[],clipFrame);nativeText.set(n.textId,ownClip.before+'<g opacity="'+n.opacity+'">'+(n.strokeFirst?stroke+fill:fill+stroke)+'</g>'+ownClip.after);}
+   const groupClips=new Map<string,{before:string;after:string}>();for(const g of scene.groups)if(g.hitId&&g.clips?.length&&nodes.some((n:any)=>{const i=scene.objects.indexOf(n);return g.start<=i&&i<g.end;}))groupClips.set(g.hitId,vectorClipWrapper(g.clips,clipFrame));if(groupClips.size)nativeGroupClipPages.set(page.id,groupClips);
    nativeTextPages.set(page.id,nativeText);ctx.onProgress((position+1)/ctx.pages.length*.4,'rendering');
   }catch(error){if(ctx.signal.aborted)throw new DOMException('Vector export canceled. Your design remains open.','AbortError');throw error;}finally{ctx.signal.removeEventListener('abort',cancel);await cancellation;try{await bridge.request('design-cancel',{id});cancelError=undefined;}catch(error){cancelError=error as Error;}if(cancelError)throw Error('Vector export cleanup needs recovery. Keep Canvas open and retry: '+cancelError.message);}
  }

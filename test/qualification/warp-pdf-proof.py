@@ -13,6 +13,29 @@ def paths(stream, resources, depth=0):
         if form.get("/Subtype") == "/Form":
             count += paths(form, form.get("/Resources", resources), depth + 1)
     return count
+def image_nodes(resources, depth=0, seen=None):
+    if depth > 32:
+        raise RuntimeError("Keep synthetic PDF mask resources within thirty-two levels.")
+    seen = set() if seen is None else seen
+    resources = resources.get_object()
+    identity = id(resources)
+    if identity in seen:
+        return 0
+    seen.add(identity)
+    count = 0
+    for value in resources["/XObject"].get_object().values() if "/XObject" in resources else []:
+        node = value.get_object()
+        if node.get("/Subtype") == "/Image":
+            count += 1
+        elif node.get("/Subtype") == "/Form":
+            count += image_nodes(node.get("/Resources", resources), depth + 1, seen)
+    for value in resources["/ExtGState"].get_object().values() if "/ExtGState" in resources else []:
+        mask = value.get_object().get("/SMask")
+        mask = mask.get_object() if mask is not None else None
+        if isinstance(mask, dict) and "/G" in mask:
+            group = mask["/G"].get_object()
+            count += image_nodes(group.get("/Resources", resources), depth + 1, seen)
+    return count
 pages = []
 document = pypdfium2.PdfDocument(sys.argv[1])
 try:
@@ -27,7 +50,7 @@ try:
                 bitmap.close()
         finally:
             native.close()
-        pages.append({"width": float(page.mediabox.width), "height": float(page.mediabox.height), "trim": [float(v) for v in page.trimbox], "bleed": [float(v) for v in page.bleedbox], "text": page.extract_text(), "images": len(page.images), "pathOps": paths(page.get_contents(), page["/Resources"]), "links": [str(a.get_object().get("/A", {}).get("/URI", "")) for a in page.get("/Annots", [])], "raster": raster})
+        pages.append({"width": float(page.mediabox.width), "height": float(page.mediabox.height), "trim": [float(v) for v in page.trimbox], "bleed": [float(v) for v in page.bleedbox], "text": page.extract_text(), "images": len(page.images), "imageNodes": image_nodes(page["/Resources"]), "pathOps": paths(page.get_contents(), page["/Resources"]), "links": [str(a.get_object().get("/A", {}).get("/URI", "")) for a in page.get("/Annots", [])], "raster": raster})
 finally:
     document.close()
 intents = reader.trailer["/Root"].get("/OutputIntents")
