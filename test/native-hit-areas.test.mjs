@@ -39,3 +39,21 @@ test('Native group marquee includes logical sibling extents and restores only ow
  const later=()=>[];canvas.collectObjects=later;hits.dispose();assert.equal(canvas.collectObjects,later);
  const base={_checkTarget(){return false;},collectObjects(){return [];}},inherited=Object.assign(Object.create(base),{getObjects:()=>[]}),bound=attachNativeHitAreas(inherited);bound.dispose();assert(!Object.hasOwn(inherited,'collectObjects'));assert.equal(inherited.collectObjects,base.collectObjects);
 });
+
+test('Native coverage excludes clipped logical boxes, glyph counters and empty marquee areas',()=>{
+ const o=object('type',{originalMatch:true}),{canvas,hits}=fixture([o]);
+ hits.set([{id:'type',bounds:[20,30,50,60],spans:[[30,20,50],[40,20,25],[40,45,50],[59,20,50]]}]);
+ assert.equal(canvas._checkTarget(o,{x:0,y:0}),false,'A flat logical box cannot override native clipping.');
+ assert.equal(canvas._checkTarget(o,{x:30,y:40}),false,'Glyph counters are not painted coverage.');
+ assert.equal(canvas._checkTarget(o,{x:22.5,y:40.5}),true);
+ assert.deepEqual(canvas.collectObjects({left:29,top:39,width:2,height:2}),[]);
+ assert.deepEqual(canvas.collectObjects({left:21,top:39,width:2,height:2}),[o]);
+ hits.set([{id:'type',bounds:null,spans:[]}]);assert.equal(canvas._checkTarget(o,{x:0,y:0}),false);assert.deepEqual(canvas.collectObjects({left:0,top:0,width:100,height:100}),[]);
+ hits.dispose();
+});
+
+test('Native coverage validates ordered bounded spans and copies its owned source',()=>{
+ const o=object('type'),{canvas,hits}=fixture([o]),valid={id:'type',bounds:[20,30,50,60],spans:[[40,20,25]]};
+ for(const spans of [[[40,25,20]],[[40,20.5,25]],[[41,20,25],[40,20,25]],[[40,20,30],[40,25,35]],[[40,19,25]],[[60,20,25]],[[40,20,Infinity]]])assert.throws(()=>hits.set([{...valid,spans}]),/coverage/);
+ hits.set([valid]);valid.spans[0][1]=24;canvas.perPixelTargetFind=true;assert.equal(canvas._checkTarget(o,{x:22,y:40}),true,'Use native pixels even when Fabric per-pixel targeting is enabled.');hits.invalidate();assert.equal(canvas._checkTarget(o,{x:22,y:40}),false);hits.dispose();
+});

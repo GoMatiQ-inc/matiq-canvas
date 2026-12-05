@@ -1,3 +1,4 @@
+const {textHitCoverageJourney}=require('./text-hit-coverage.cjs');
 const {warpRasterJourney}=require('./warp-raster.cjs');
 const {pathAffinityJourney}=require('./path-affinity.cjs');
 const {textEditingClipsJourney}=require('./text-editing-clips.cjs');
@@ -6,6 +7,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=r
 async function textEntryJourney(page,{folder,navigation=page}){
  await page.evaluate(async()=>{await window.canvasDesktop.photo.save();await window.canvasDesign.create('Text entry proof',260,140);});await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Text entry proof'&&window.canvasDesign.engine()?.activeView());await navigation.getByRole('button',{name:'Editor',exact:true}).click();
  await warpRasterJourney(page,{folder});
+ await textHitCoverageJourney(page);
  if(process.env.CANVAS_UI_RASTER_ONLY==='1')return;
  for(const [initial,curve,composition,reenter=false,warp]of [['Placeholder',0,false],['Curved placeholder',-180,false],['A',0,false],['A',-180,true],['A',180,false,true],['Warped placeholder',0,false,false,{warpStyle:'arc',bend:45}],['A',0,true,false,{warpStyle:'wave',bend:-35}],['A',0,false,true,{warpStyle:'twist',bend:25,vertical:true}]]){
   await page.evaluate(async({initial,curve,warp})=>{const e=window.canvasDesign.engine(),d=structuredClone(e.getDocument());d.pages[0].objects=[{id:'entry-target',type:'textbox',originX:'left',originY:'top',left:15,top:25,width:230,fontFamily:'Inter',fontSize:24,fontWeight:400,text:initial,fill:'#102030',strokeWidth:0,...(curve?{curveAmount:curve}:{}),...(warp?{canvasTextWarp:warp}:{})}];e.applyDocument(d,{label:'Immediate text input proof'});},{initial,curve,warp});await page.waitForFunction(({initial,curve})=>{const t=window.canvasDesign.engine().activeView()?.getById('entry-target');return t?.text===initial&&(t.curveAmount||0)===curve&&!t.isEditing;},{initial,curve});await ready(page);

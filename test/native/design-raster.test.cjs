@@ -437,7 +437,7 @@ test('Retained warped text hit metadata follows native pose updates and stays ou
  const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),node={kind:'text',font:'hit-font',size:48,weight:400,italic:false,fill:'#008000',matrix:[1,0,0,1,35,65],warp:{warpStyle:'arc',bend:100},lines:[{text:'OO',x:0,y:0}],hitIds:['text-id','group-id']},input={width:220,height:160,background:null,fonts:[{id:'hit-font',family:'Hit fixture',base64:font.toString('base64')}],objects:[node]},id=randomUUID();
  const first=await service.render(id,input,{retain:true});assert.equal(first.hitBounds.length,2);const bounds=first.hitBounds.find(r=>r.id==='text-id').bounds;assert.deepEqual(first.hitBounds.find(r=>r.id==='group-id').bounds,bounds);
  const rgba=decode(Buffer.from(first.base64,'base64'));let ink=0;for(let y=0;y<rgba.height;y++)for(let x=0;x<rgba.width;x++)if(rgba.data[(y*rgba.width+x)*4+3]>10){ink++;assert(x>=bounds[0]&&y>=bounds[1]&&x<bounds[2]&&y<bounds[3],'Enclose visible native glyph coverage.');}assert(ink>100);
- node.matrix[4]+=12;const moved=await service.render(id,input,{retain:true});assert.equal(moved.retained.update,'pose');assert.deepEqual(moved.hitBounds.find(r=>r.id==='text-id').bounds,[bounds[0]+12,bounds[1],bounds[2]+12,bounds[3]]);
+ node.matrix[4]+=12;const moved=await service.render(id,input,{retain:true});assert.equal(moved.retained.update,'pose');const movedBounds=moved.hitBounds.find(r=>r.id==='text-id').bounds;assert.deepEqual(movedBounds.slice(1),[bounds[1],bounds[2]+12,bounds[3]]);assert(movedBounds[0]>=0,'Visible hit bounds are cropped to the artboard instead of translating previously hidden pixels.');
  assert.deepEqual((await service.render(id,input,{retain:true})).hitBounds,moved.hitBounds);const exported=await service.render(randomUUID(),input);assert.equal(exported.base64,moved.base64);assert(!Object.hasOwn(exported,'hitBounds'));
  for(const hitIds of [['x'.repeat(201)],[3],Array(66).fill('x')])assert.throws(()=>validateScene({...input,objects:[{...node,hitIds}]}),/hit identities/);assert.deepEqual((await engine.request('session.list')).documents,[]);await service.closePreview(id);
 }));
@@ -556,4 +556,16 @@ test('Native AVIF exports use local encoding with quality and bounded output',{t
  const low=Buffer.from((await encode(25)).base64,'base64');assert(low.length<bytes.length);const budget=Math.ceil((low.length+bytes.length)/2);assert(Buffer.from((await encode(95,budget)).base64,'base64').length<=budget);
  await assert.rejects(encode(95,1),/budget/);await assert.rejects(encode(101),/quality/);await assert.rejects(service.render(randomUUID(),input,{retain:true,avif:{quality:80}}),/non-retained/);await assert.rejects(service.render(randomUUID(),input,{matte:'white',jpeg:{quality:80},avif:{quality:80}}),/one encoder/);
  assert.deepEqual(input,snapshot);assert.deepEqual(await fs.readdir(path.join(root,'design-jobs')),[]);
+}));
+
+test('Native hit coverage follows clipped glyphs, ancestor masks, counters and opacity',{timeout:30000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),node={kind:'text',font:'coverage-font',size:55,weight:400,italic:false,fill:'#008000',matrix:[1,0,0,1,35,80],warp:{warpStyle:'arc',bend:65},lines:[{text:'OO',x:0,y:0}],hitIds:['coverage-text','coverage-group']},clip={subpaths:[{closed:true,knots:[[0,0],[78,0],[78,160],[0,160]].map(anchor=>({anchor}))}]},input={width:180,height:160,background:null,fonts:[{id:'coverage-font',family:'Coverage fixture',base64:font.toString('base64')}],objects:[node]},id=randomUUID(),has=(row,x,y)=>row.spans.some(([v,a,b])=>v===y&&x>=a&&x<b);
+ for(const grouped of [false,true]){
+  node.clips=grouped?[]:[clip];input.groups=grouped?[{start:0,end:1,opacity:.5,clips:[clip]}]:[];
+  const result=await service.render(id,input,{retain:true}),row=result.hitBounds.find(r=>r.id==='coverage-text'),pixels=decode(Buffer.from(result.base64,'base64'));let ink=0,holes=0;
+  assert.deepEqual(result.hitBounds.find(r=>r.id==='coverage-group').spans,row.spans);
+  for(let y=0;y<pixels.height;y++)for(let x=0;x<pixels.width;x++){const a=pixels.data[(y*pixels.width+x)*4+3];if(a>2){ink++;assert(has(row,x,y),'Painted glyph pixels must be selectable.');}if(!a){assert(!has(row,x,y),'Transparent clipped/counter pixels cannot be selected.');if(row.bounds&&x>row.bounds[0]&&x<row.bounds[2]&&y>row.bounds[1]&&y<row.bounds[3])holes++;}if(x>=78)assert(!has(row,x,y),'Keep clipped-away text unselectable.');}
+  assert(ink>100&&holes>100);assert(row.bounds[2]<=78);
+ }
+ input.groups[0].opacity=0;const hidden=await service.render(id,input,{retain:true});assert.equal(hidden.retained.update,'pose');assert(hidden.hitBounds.every(r=>r.bounds===null&&r.spans.length===0));
 }));

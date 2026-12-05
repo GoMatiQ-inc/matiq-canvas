@@ -32,6 +32,7 @@ function validateScene(scene){
  const forest=scene.objects.map((_,i)=>({start:i,end:i+1,depth:0}));
  for(const group of scene.groups||[]){
   if(!group||!Number.isInteger(group.start)||!Number.isInteger(group.end)||group.start<0||group.end>scene.objects.length||group.end<=group.start||!blends.includes(group.blend||'normal'))throw Error('Supply ordered, nonempty native group ranges and a connected blend mode.');
+  if(group.hitId!==undefined&&(typeof group.hitId!=='string'||!group.hitId.length||group.hitId.length>200))throw Error('Supply a bounded native group hit identity.');
   validateAppearance(group,masks.length);number(group.opacity,1,0,1,'group opacity');const members=forest.filter(n=>n.start>=group.start&&n.end<=group.end);
   if(!members.length||members[0].start!==group.start||members.at(-1).end!==group.end||forest.some(n=>n.start<group.end&&n.end>group.start&&!members.includes(n)))throw Error('Supply nested or disjoint native groups in child-before-parent order.');
   const depth=1+Math.max(...members.map(n=>n.depth));if(depth>32)throw Error('Keep native design group nesting within thirty-two levels.');const index=forest.indexOf(members[0]);forest.splice(index,members.length,{start:group.start,end:group.end,depth});
@@ -158,9 +159,12 @@ class DesignRaster{
  }
  async hitBounds(entry,scene){
   const targets=scene.objects.flatMap((node,i)=>node.kind==='text'&&node.hitIds?.length?[[i,node.hitIds]]:[]);if(!targets.length)return [];
-  const states=new Map((await entry.engine.request('canvas.layerStates')).map(row=>[row.id,row.bounds])),found=new Map();
-  for(const [i,ids]of targets)for(const layer of entry.layers.get(i)||[]){const b=states.get(layer);if(!Array.isArray(b)||b.length!==4||!b.every(Number.isFinite))throw Error('Restore valid native layer bounds before selecting warped text.');if(b[0]>=b[2]||b[1]>=b[3])continue;for(const id of ids){const old=found.get(id);found.set(id,old?[Math.min(old[0],b[0]),Math.min(old[1],b[1]),Math.max(old[2],b[2]),Math.max(old[3],b[3])]:[...b]);}}
-  if(found.size>2000)throw Error('Keep native text hit groups within two thousand identities.');return [...found].map(([id,bounds])=>({id,bounds}));
+  const grouped=new Map();for(const [i,ids]of targets)for(const id of ids){if(!grouped.has(id))grouped.set(id,new Set());for(const layer of entry.layers.get(i)||[])grouped.get(id).add(layer);}
+  if(grouped.size>2000)throw Error('Keep native text hit groups within two thousand identities.');
+  for(const [i,group]of (scene.groups||[]).entries())if(group.hitId&&grouped.has(group.hitId))grouped.set(group.hitId,new Set([entry.groups[i]]));
+  const requests=[...grouped].filter(([,layers])=>layers.size),regions=await entry.engine.request('canvas.designHitRegions',{targets:requests.map(([,layers])=>({layers:[...layers]}))});
+  if(!Array.isArray(regions)||regions.length!==requests.length||regions.some(row=>!Array.isArray(row.spans)))throw Error('Restore native hit coverage before selecting deformed text.');
+  return regions.map((row,i)=>({id:requests[i][0],...row}));
  }
  async pose(entry,scene){
   this.active.set(entry.id,entry);entry.settled=false;entry.canceled=false;entry.engine.renderMode=this.photoEngine.renderMode;let failure;
