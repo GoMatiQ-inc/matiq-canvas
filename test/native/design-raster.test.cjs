@@ -755,3 +755,27 @@ test('Character background vector contours reuse native warped geometry and proc
  const pixels=decode(Buffer.from(out.base64,'base64')).data;let painted=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]===64&&pixels[i+1]===128&&pixels[i+2]===96&&pixels[i+3]===255)painted++;assert(painted>20,'Preserve the actual processed pattern color inside the background.');
  assert.equal(out.patternTiles.length,1);const parts=out.outlines[0].backgroundParts;assert.equal(parts.length,1);assert.equal(parts[0].source,0);assert.equal(parts[0].fill.vectorTile,'background-tile');assert.equal(parts[0].fill.graph,undefined);assert(parts[0].paths.length>0&&parts[0].paths.every(d=>/^[MLQCZ0-9eE+ .-]+$/.test(d)));assert.deepEqual(input,snapshot);
 }));
+
+
+test('Native shadow sampling preserves source layers and reconstructs linear exterior blending',{timeout:15000},()=>fixture(async({service})=>{
+ const node={kind:'rect',matrix:[1,.2,-.1,1,12,11],width:8,height:8,fill:'#e06090',styles:[{kind:'dropShadow',color:[.1,.5,.9,.7],size:3,distance:4,angle:150}]},input={...scene([node]),background:null},id=randomUUID(),preview=await service.render(id,input,{retain:true}),entry=service.retained,layer=entry.layers.get(0)[0],before=await entry.engine.request('doc.inspect'),bounds={x:-2,y:-2,width:36,height:28};
+ const shadow=await entry.engine.request('canvas.designShadow',{layer,bounds}),png=decode(Buffer.from(shadow.base64,'base64'));
+ assert.equal(shadow.mime,'image/png');assert.equal(shadow.empty,false);assert.equal(png.width,shadow.width);assert.equal(png.height,shadow.height);assert(shadow.width<36&&shadow.height<28,'Trim transparent shadow padding without flattening the source.');
+ assert.deepEqual(await entry.engine.request('doc.inspect'),before,'Sample shadow copies without editing owned source layers or history.');
+ const plain=structuredClone(input);plain.objects[0].styles=[];const source=decode(Buffer.from((await service.render(randomUUID(),plain)).base64,'base64')),full=decode(Buffer.from(preview.base64,'base64'));
+ const linear=v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;};let shadowOnly=0;
+ for(let y=0;y<24;y++)for(let x=0;x<32;x++){const at=(y*32+x)*4,sx=x-shadow.x,sy=y-shadow.y,sp=sx>=0&&sy>=0&&sx<shadow.width&&sy<shadow.height?(sy*shadow.width+sx)*4:-1,a=source.data[at+3]/255,b=sp<0?0:png.data[sp+3]/255,expected=a+b*(1-a),actual=full.data[at+3]/255;assert(Math.abs(expected-actual)<=2/255,'Retain native shadow alpha behind the source.');if(a===0&&b>.05)shadowOnly++;
+  for(let k=0;k<3;k++){const expected=linear(source.data[at+k])*a+(sp<0?0:linear(png.data[sp+k]))*b*(1-a),actual=linear(full.data[at+k])*full.data[at+3]/255;assert(Math.abs(expected-actual)<=.012,'Keep linear premultiplied shadow colors when recombining sampled effect and native source.');}
+ }assert(shadowOnly>10,'Sample an exterior effect, not just the glyph/source coverage.');
+ for(const bad of [{layer:999999,bounds},{layer,bounds:{...bounds,x:-9223372036854775808}},{layer,bounds:{...bounds,width:4097}},{layer,bounds:{...bounds,width:4096,height:4096}}])await assert.rejects(entry.engine.request('canvas.designShadow',bad),/shadow|owned|sixteen/i);
+ assert.deepEqual(await entry.engine.request('doc.inspect'),before);
+}));
+
+
+test('Warped vector export returns owned cropped shadows alongside glyph paths',{timeout:15000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),node={kind:'text',textId:'shadow-vector',font:'exact',size:18,weight:400,italic:false,fill:'#1463af',matrix:[1,0,0,1,3,17],lines:[{text:'OO',x:0,y:0}],warp:{warpStyle:'arc',bend:25},styles:[{kind:'dropShadow',color:[.1,.6,.2,.5],size:2,distance:5,angle:180}]},input={width:64,height:40,background:null,fonts:[{id:'exact',family:'Shadow fixture',base64:font.toString('base64')}],objects:[node]},snapshot=structuredClone(input),preview=await service.render(randomUUID(),input,{retain:true}),result=await service.render(randomUUID(),input,{outlineTargets:['shadow-vector'],shadowFrame:{x:0,y:0,width:64,height:40}});
+ assert.deepEqual(decode(Buffer.from(preview.base64,'base64')).data,decode(Buffer.from(result.base64,'base64')).data);assert.deepEqual(input,snapshot);
+ const row=result.outlines[0];assert(row.paths.length>0);assert.equal(row.target,'shadow-vector');assert.equal(row.shadow.mime,'image/png');assert.equal(row.shadow.empty,false);assert(decode(Buffer.from(row.shadow.base64,'base64')).data.some((v,i)=>i%4===3&&v>0));
+ await assert.rejects(service.render(randomUUID(),input,{outlineTargets:['shadow-vector','shadow-vector'],shadowFrame:{x:0,y:0,width:64,height:40}}),/bounded SVG text identities/);
+ await assert.rejects(service.render(randomUUID(),input,{outlineTargets:['shadow-vector'],shadowFrame:{x:0,y:0,width:4096,height:4096}}),/shadow frame/);assert.deepEqual(input,snapshot);
+}));

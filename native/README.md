@@ -839,3 +839,33 @@ Custom working ICC, soft proof and non-RGB working modes remain unfinished.
 LaMa and Real-ESRGAN still require sRGB through their existing native guards;
 their wide-profile model input/output integration remains separate work. Final
 color/interop, performance and release qualification remains deferred.
+
+
+## Native text shadows in SVG
+
+Deformed and affected path text can export glyph contours with a cropped native
+shadow texture. The read-only sampler clones the owned styled layer, removes its
+fill and disables the extra knockout introduced by hiding that fill. Editable
+layers, source history and open Photo documents remain intact. Sampling is
+bounded to 4096 pixels per side, 16 MP per frame, 64 MP of work and 32 MiB of PNG
+data per exported page; source identities, PNG dimensions and renderer payloads
+are checked. Glyphs remain paths; only the shadow is an embedded local PNG.
+
+Character-highlight/shadow composition uses explicit linear-RGB filter inputs.
+A single opaque text object on a flat opaque page also uses that filter pipeline,
+provided it has no clip, stroke, character paint overrides, ancestor groups or
+bleed. It is deliberately ineligible when independent objects could be covered
+by the page backdrop. This is not general linear compositing for complex pages.
+
+Development checks cover shadows, clipping, path text, opacity, character colors,
+highlights, source save/reopen, malformed responses and Download. Stroke-edge
+alpha and colored-page edge checks still exceed their unchanged tolerances;
+complex colored compositions and final desktop qualification remain unfinished.
+Nontransparent shadows explicitly refuse PDF until linear print blending is
+connected. Zero-alpha shadows add no texture and retain the ordinary vector PDF
+route. Use native PNG while the remaining vector/print appearance is unfinished.
+
+Focused checks use the existing native UI preflight with
+`CANVAS_UI_TEXT_ENTRY_ONLY=1 CANVAS_UI_VECTOR_ONLY=1 CANVAS_UI_SHADOW_VECTOR_ONLY=1`.
+`CANVAS_UI_VECTOR_CASE` accepts the individual `shadow-*` cases; retain failed
+fidelity cases rather than loosening their limits.
