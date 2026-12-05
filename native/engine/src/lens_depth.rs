@@ -18,7 +18,7 @@ pub fn capture(engine:&Headless,params:&Value)->Result<Value,String>{
 
 
 fn validate_document(doc:&mut photocraft_doc::Document,depth:u32,budget:&mut u64)->Result<usize,photocraft_engine::EngineError>{
- for (_,_,layer) in doc.walk(){if let photocraft_doc::LayerContent::Smart(smart)=&layer.content{for filter in &smart.smart_filters{if filter.command=="filter.blur.lensBlur"{photocraft_engine::lens_depth::validate_stored(&filter.params).map_err(photocraft_engine::EngineError::Other)?;}}}}
+ for (_,_,layer) in doc.walk(){if let photocraft_doc::LayerContent::Smart(smart)=&layer.content{for filter in &smart.smart_filters{if filter.command=="filter.blur.lensBlur"{photocraft_engine::lens_depth::validate_stored(&filter.params).map_err(photocraft_engine::EngineError::Other)?;}if matches!(filter.command.as_str(),"edit.perspectiveWarp"|"layer.smartObjects.perspectiveWarp"){photocraft_engine::distort_cmds::perspective_params(&filter.command,&filter.params)?;}}}}
  crate::puppet_psd::rewrite_sources(doc,depth,budget,validate_document)?;
  Ok(0)
 }

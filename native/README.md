@@ -1196,3 +1196,35 @@ targets or pixel masks. Disabled masks remain available as explicit raw depth
 coverage, matching the retained engine's layer-mask depth semantics.
 Saved native projects retain depth independently of the original mask.
 PSD depth interoperability and large/deep-document performance remain pending.
+
+
+## Linked-plane Perspective Warp
+
+Photo's Perspective warp uses the retained Edit Perspective Warp command on its
+Smart Object target. The editor splits planes vertically/horizontally, moves
+linked corners with pointer, keyboard or exact coordinates, edits source layout
+and destination geometry, resets destinations, previews without committing,
+and retains interpolation and optional horizontal/vertical/auto straightening.
+A single quad and multiple linked planes use the same native algorithm.
+Source coordinates translate once when replay enters nested filter contents.
+Cancel, operation edits, history, native-project reopening and Apply to design
+retain the existing nondestructive workflow. Both shell journeys share the case;
+final actual desktop qualification remains deferred.
+
+The native command accepts 1–16 planes and finite corners within ±1048574 px.
+Plane extents, source working memory and mapped output use the existing fallible
+allocation budget. Source bounds stay within the pinned sampler's 32-megapixel
+footprint limit. Admission evaluates the same 16-step probe, 4-pixel cells and
+512-cell maximum as PhotoCraft 45066c4 before entering its infallible mesh
+renderer; changing that pin requires updating and testing this agreement.
+Oversized or nonfinite output is rejected before an edit is recorded, including
+Smart Object targets. Stored plane parameters are validated before cached
+previews. Liquify/Puppet/Perspective replay now propagates parameter errors
+through the existing fallible filter callback.
+
+The Smart Objects-prefixed automation alias remains prohibited by upstream
+workspace policy; the permitted Edit command already records a native smart
+filter on Smart Object targets. No automation permissions or filesystem
+authority were widened. PSD Perspective Warp interoperability, imported sparse
+content fuzzing, large-document performance and cross-platform rendering remain
+to be qualified.

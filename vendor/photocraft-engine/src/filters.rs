@@ -205,7 +205,7 @@ pub(crate) fn apply_filter_to_surface_in(
     crate::jobs::authorize_render_command(id, params)?;
     if id == "filter.blur.lensBlur" { crate::lens_depth::validate_stored(params).map_err(EngineError::Other)?; }
     // Liquify / Puppet Warp / Perspective Warp smart filters (distort_cmds).
-    if let Some(out) = crate::distort_cmds::apply_to_surface(id, params, surf, canvas) {
+    if let Some(out) = crate::distort_cmds::apply_to_surface(id, params, surf, canvas)? {
         return Ok(Some(out));
     }
     // Lens Correction / Adaptive Wide Angle / Camera Raw smart filters (lens_cmds).

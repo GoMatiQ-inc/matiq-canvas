@@ -134,19 +134,28 @@ pub fn placed_puppet_params<'a>(command: &str, params: &'a Value, sm: &photocraf
 /// Perspective Warp params (planes, after the optional straighten).
 pub fn perspective_params(cmd: &str, p: &Value) -> Result<Vec<Plane>> {
     let mut planes: Vec<Plane> = match p.get("planes") {
-        Some(v) => serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("bad `planes` (each {{\"src\":[4×[x,y]],\"dst\":[4×[x,y]]}}): {e}")))?,
+        Some(v) => {
+            if v.as_array().is_none_or(|a| a.is_empty() || a.len() > 16) { return Err(bad(cmd, "Perspective Warp needs 1–16 planes")); }
+            serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("bad `planes` (each {{\"src\":[4×[x,y]],\"dst\":[4×[x,y]]}}): {e}")))?
+        },
         None => return Err(bad(cmd, "pass `planes`: [{\"src\":[[x,y]×4],\"dst\":[[x,y]×4]}]")),
     };
     if planes.is_empty() {
         return Err(bad(cmd, "`planes` is empty"));
     }
-    if planes.iter().any(|q| q.src.iter().chain(&q.dst).flatten().any(|v| !v.is_finite())) {
-        return Err(bad(cmd, "plane corners must be finite"));
+    if planes.iter().any(|q| q.src.iter().chain(&q.dst).flatten().any(|v| !v.is_finite() || v.abs() > 1_048_574.0)) {
+        return Err(bad(cmd, "Perspective Warp plane coordinates must be finite and within ±1048574 pixels"));
     }
     if let Some(s) = p.get("straighten").and_then(Value::as_str) {
         let mode = Straighten::parse(s).ok_or_else(|| bad(cmd, format!("unknown straighten \"{s}\" (horizontal|vertical|auto)")))?;
         straighten(&mut planes, mode);
     }
+    let points: Vec<_> = planes.iter().flat_map(|p| p.src.iter().chain(&p.dst)).collect();
+    let x0 = points.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min).floor() as i32;
+    let y0 = points.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min).floor() as i32;
+    let x1 = points.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max).ceil() as i32;
+    let y1 = points.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max).ceil() as i32;
+    crate::allocation::check_dense(Rect::new(x0, y0, x1, y1), 64, "Perspective Warp plane bounds")?;
     if PerspectiveMap::new(&planes).is_none() {
         return Err(bad(cmd, "a plane is degenerate (its corners must form a quad)"));
     }
@@ -218,22 +227,66 @@ pub fn puppet_surface(surf: &Surface, w: &PuppetWarp, interp: Interp) -> Option<
     puppet_warp(surf, b, w, interp)
 }
 
-/// Perspective-warps a surface's content.
-pub fn perspective_surface(surf: &Surface, planes: &[Plane], interp: Interp) -> Surface {
+/// Admit the exact grid used by the pinned algo::warp mesh before its infallible renderer
+/// can clamp coordinates or return an empty surface. Keep PROBE/CELL/MAX_CELLS in sync with
+/// PhotoCraft 45066c4; the renderer evaluates the same source vertices.
+pub fn check_perspective_surface(surf: &Surface, planes: &[Plane]) -> Result<()> {
     let b = surf.content_bounds();
-    if PerspectiveMap::is_identity(planes) || b.is_empty() {
-        return surf.clone();
+    if b.is_empty() || PerspectiveMap::is_identity(planes) { return Ok(()); }
+    // The pinned triangle sampler skips source footprints above 2^25 pixels.
+    // Admit within that bound so a warp cannot silently lose an oversized source.
+    if u64::from(b.width()) * u64::from(b.height()) > (1 << 25) {
+        return Err(bad(PERSPECTIVE,"Perspective Warp source bounds exceed 32 megapixels; reduce the retained source bounds"));
     }
-    let Some(m) = PerspectiveMap::new(planes) else { return surf.clone() };
-    warp_mesh_surface(surf, b, &|x, y| m.map(x, y), interp)
+    crate::allocation::check_dense(b, (surf.channels() as u64) * 12, "Perspective Warp source bounds")?;
+    let map = PerspectiveMap::new(planes).ok_or_else(|| bad(PERSPECTIVE, "Restore nondegenerate Perspective Warp planes"))?;
+    let mapped = |x, y| -> Result<[f64; 2]> {
+        let (x, y) = map.map(x, y);
+        if !x.is_finite() || !y.is_finite() || x.abs() > 1_048_574.0 || y.abs() > 1_048_574.0 {
+            return Err(bad(PERSPECTIVE, "Perspective Warp maps content beyond finite coordinate bounds; reduce the warp"));
+        }
+        Ok([x, y])
+    };
+    let (sw, sh) = (f64::from(b.width()), f64::from(b.height()));
+    let mut probe = [[0.0; 2]; 17 * 17];
+    for j in 0..17 { for i in 0..17 {
+        probe[j * 17 + i] = mapped(f64::from(b.x0) + sw * i as f64 / 16.0, f64::from(b.y0) + sh * j as f64 / 16.0)?;
+    }}
+    let (mut lu, mut lv) = (0.0f64, 0.0f64);
+    for k in 0..17 {
+        let (mut row, mut col) = (0.0, 0.0);
+        for m in 1..17 {
+            let (a,b) = (probe[k*17+m-1],probe[k*17+m]); row += (b[0]-a[0]).hypot(b[1]-a[1]);
+            let (a,b) = (probe[(m-1)*17+k],probe[m*17+k]); col += (b[0]-a[0]).hypot(b[1]-a[1]);
+        }
+        lu = lu.max(row); lv = lv.max(col);
+    }
+    let nx = ((sw.max(lu)/4.0).ceil() as usize).clamp(1,512);
+    let ny = ((sh.max(lv)/4.0).ceil() as usize).clamp(1,512);
+    let (mut x0,mut y0,mut x1,mut y1) = (f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY);
+    for j in 0..=ny { for i in 0..=nx {
+        let p = mapped(f64::from(b.x0)+sw*i as f64/nx as f64,f64::from(b.y0)+sh*j as f64/ny as f64)?;
+        x0=x0.min(p[0]);y0=y0.min(p[1]);x1=x1.max(p[0]);y1=y1.max(p[1]);
+    }}
+    crate::allocation::check_dense(Rect::new(x0.floor() as i32-1,y0.floor() as i32-1,x1.ceil() as i32+1,y1.ceil() as i32+1),
+        (surf.channels() as u64)*12+64,"Perspective Warp output bounds")
+}
+
+/// Perspective-warps a surface's content after fallible admission.
+pub fn perspective_surface(surf: &Surface, planes: &[Plane], interp: Interp) -> Result<Surface> {
+    check_perspective_surface(surf,planes)?;
+    let b = surf.content_bounds();
+    if PerspectiveMap::is_identity(planes) || b.is_empty() { return Ok(surf.clone()); }
+    let m = PerspectiveMap::new(planes).ok_or_else(|| bad(PERSPECTIVE, "Restore nondegenerate Perspective Warp planes"))?;
+    Ok(warp_mesh_surface(surf, b, &|x, y| m.map(x, y), interp))
 }
 
 /// Smart-filter hook: re-applies a stored Liquify / Puppet / Perspective Warp to a rendered
 /// smart object (`None` for other ids).
-pub fn apply_to_surface(id: &str, params: &Value, surf: &Surface, canvas: Rect) -> Option<Surface> {
-    match id {
+pub fn apply_to_surface(id: &str, params: &Value, surf: &Surface, canvas: Rect) -> Result<Option<Surface>> {
+    Ok(match id {
         LIQUIFY => {
-            let (strokes, cell) = liquify_params(id, params, canvas).ok()?;
+            let (strokes, cell) = liquify_params(id, params, canvas)?;
             Some(liquify_surface(surf, &strokes, cell, canvas))
         }
         // A stored warp too far to render leaves the smart object as it is (#1019).
@@ -244,13 +297,13 @@ pub fn apply_to_surface(id: &str, params: &Value, surf: &Surface, canvas: Rect) 
             if let Some((mesh, deformed)) = stored_puppet_mesh(params).filter(|_| !b.is_empty())
                 && let Some(out) = warp_with_mesh(surf, b, &mesh, &deformed, interp(params))
             {
-                return Some(out);
+                return Ok(Some(out));
             }
-            Some(puppet_surface(surf, &puppet_params(id, params).ok()?, interp(params)).unwrap_or_else(|| surf.clone()))
+            Some(puppet_surface(surf, &puppet_params(id, params)?, interp(params)).unwrap_or_else(|| surf.clone()))
         }
-        PERSPECTIVE | PERSPECTIVE_SMART => Some(perspective_surface(surf, &perspective_params(id, params).ok()?, interp(params))),
+        PERSPECTIVE | PERSPECTIVE_SMART => Some(perspective_surface(surf, &perspective_params(id, params)?, interp(params))?),
         _ => None,
-    }
+    })
 }
 
 // ---------- commands ----------
@@ -416,6 +469,11 @@ fn puppet(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
 fn perspective(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     let planes = perspective_params(cmd, p)?;
     let id = target(s, p)?;
+    if let Some(layer) = s.active().and_then(|d| d.doc.layer(id))
+        && let LayerContent::Smart(sm) = &layer.content {
+        let cache = sm.cache.as_ref().ok_or_else(|| bad(cmd,"Render the Smart Object source before adding Perspective Warp"))?;
+        check_perspective_surface(cache,&planes)?;
+    }
     let smart = matches!(s.active().and_then(|d| d.doc.layer(id)).map(|l| &l.content), Some(LayerContent::Smart(_)));
     if PerspectiveMap::is_identity(&planes) && !smart {
         return Ok(json!({"layer": id.0, "changed": false, "planes": planes}));
@@ -423,7 +481,8 @@ fn perspective(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     let it = interp(p);
     let map = PerspectiveMap::new(&planes);
     let mask_fn = |m: &Surface, sel: Option<&Surface>| {
-        let Some(map) = &map else { return Ok(m.clone()) };
+        let Some(map) = &map else { return Err(bad(cmd,"Restore nondegenerate Perspective Warp planes")) };
+        check_perspective_surface(m,&planes)?;
         let f = |x, y| map.map(x, y);
         let whole = |m: &Surface| Ok(warp_mesh_gray(m, &f, Interp::Bilinear));
         match sel {
@@ -437,7 +496,7 @@ fn perspective(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
         "Perspective Warp",
         p,
         true,
-        &|surf, sel, _| deform_selected(surf, sel, &|x| Ok(perspective_surface(x, &planes, it))),
+        &|surf, sel, _| deform_selected(surf, sel, &|x| perspective_surface(x, &planes, it)),
         Some(&mask_fn),
     )?;
     r["planes"] = json!(planes);

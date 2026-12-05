@@ -1,3 +1,4 @@
+const {perspectiveSettings}=require('./perspective.cjs');
 const {displacementMap}=require('./displacement.cjs');
 const {number}=require('./paint.cjs'),{nativeColor}=require('./color.cjs');
 function nativeFilter(operation,{depth=32,colors=nativeColor,origin=[0,0],mapDocument,depthSnapshot}={}){
@@ -36,6 +37,7 @@ function nativeFilter(operation,{depth=32,colors=nativeColor,origin=[0,0],mapDoc
   }
   case 'Lens correction':id='lensCorrection';params={profile:'none',distortion:n('distortion',0,-100,100),vignetteAmount:n('vignette',0,-100,100),vertical:n('vertical',0,-100,100),horizontal:n('horizontal',0,-100,100),edge:'transparency'};break;
   case 'Displace':displacementMap(s.mapSource);id='distort.displace';params={horizontal:n('horizontal',10,-999,999),vertical:n('vertical',10,-999,999),fit:choice('fit','stretch',['stretch','tile']),undefinedAreas:choice('edges','repeat',['repeat','wrap']),...(mapDocument===undefined?{}:{mapDocument})};break;
+  case 'Perspective warp':params=perspectiveSettings(s,{origin});break;
   case 'Ripple':id='distort.ripple';params={amount:n('amount',50,-999,999),size:choice('size','medium',['small','medium','large'])};break;
   case 'Wave':id='distort.wave';params={generators:n('generators',5,1,999),wavelengthMin:1,wavelengthMax:n('wavelength',120,2,999),amplitudeMin:1,amplitudeMax:n('amplitude',35,2,999),type:choice('type','sine',['sine','triangle','square']),seed:0};break;
   case 'Twirl':id='distort.twirl';params={angle:n('angle',0,-180,180)};break;
@@ -47,6 +49,6 @@ function nativeFilter(operation,{depth=32,colors=nativeColor,origin=[0,0],mapDoc
   case 'RAW develop':id='cameraRaw';if(s.demosaic||s.lens)throw Error('RAW decoding options belong to the native import workflow; use the retained source with its verified decoder settings.');params={exposure:n('exposure',0,-5,5),temperature:n('temperature',0,-100,100),tint:n('tint',0,-100,100),highlights:n('highlights',0,-100,100),shadows:n('shadows',0,-100,100),whites:n('whites',0,-100,100),blacks:n('blacks',0,-100,100),noiseLuminance:n('denoise',0,0,100)};break;
   default:throw Error('The '+operation.label+' smart operation is not connected yet. Its exact settings remain retained.');
  }
- return {command:'filter.'+id,params:operation.label==='Displace'?params:{...params,target:'pixels'},opacity:number(operation.opacity,100,0,100,'filter opacity')/100};
+ return {command:operation.label==='Perspective warp'?'edit.perspectiveWarp':'filter.'+id,params:operation.label==='Displace'?params:{...params,target:'pixels'},opacity:number(operation.opacity,100,0,100,'filter opacity')/100};
 }
 module.exports={nativeFilter};
