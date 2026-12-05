@@ -195,6 +195,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await textEntryJourney(page,{folder:config.exports,navigation:shell});
    await warpClipsJourney(page,{folder:config.exports,navigation:shell,maskWarpOnly:true});
    await warpClipsJourney(page,{folder:config.exports,navigation:shell,decorationsOnly:true});
+   await warpClipsJourney(page,{folder:config.exports,navigation:shell,imageOnly:true});
    await warpVectorJourney(page,{folder:config.exports,syntheticOnly:true});
    await warpVectorJourney(page,{folder:config.exports,decoratedOnly:true});
    await fontStylesJourney(page,{folder:config.exports,navigation:shell});

@@ -163,14 +163,16 @@ function vectorGlyphPaint(paths:string[],fill:any,opacity:number,union=false){
  }finally{dummy.dispose();}
 }
 const geometricClip=(clip:any,masks:any[]=[]):boolean=>!!clip&&(clip.source!==undefined?!!masks[clip.source]:Array.isArray(clip.children)?clip.children.every((c:any)=>geometricClip(c,masks)):Array.isArray(clip.subpaths))&&(!clip.clip||geometricClip(clip.clip,masks));
-function vectorClipWrapper(clips:any[],frame:{x:number;y:number;width:number;height:number},sources:Map<number,string[]>=new Map()){
- const paths=(clip:any)=>clip.source===undefined?[nativePathD(clip)]:sources.get(clip.source)!;
+type VectorClipSource=string[]|{x:number;y:number;width:number;height:number;base64:string};
+function vectorClipWrapper(clips:any[],frame:{x:number;y:number;width:number;height:number},sources:Map<number,VectorClipSource>=new Map()){
+ const paths=(clip:any)=>clip.source===undefined?[nativePathD(clip)]:sources.get(clip.source) as string[];
  const needsMask=(clip:any):boolean=>!!clip.inverted||clip.source!==undefined||!!clip.children?.some(needsMask)||!!clip.clip&&needsMask(clip.clip);
  if(clips.some(needsMask)){
   let defs='';const bounds=Object.entries(frame).map(([k,v])=>k+'="'+v+'"').join(' '),rectangle=(fill:string,mask?:string)=>'<rect '+bounds+' fill="'+fill+'"'+(mask?' mask="url(#'+mask+')"':'')+'/>';
   const make=(clip:any):string=>{
    const children=clip.children?.map(make),nested=clip.clip?make(clip.clip):undefined,id='canvas-mask-'+crypto.randomUUID();
-   let body=children?children.map((child:string)=>rectangle('#ffffff',child)).join(''):paths(clip).map(d=>'<path d="'+d+'" fill="#ffffff" fill-rule="'+(clip.fillRule||'nonzero')+'"/>').join('');
+   const source=clip.source===undefined?undefined:sources.get(clip.source);
+   let body=children?children.map((child:string)=>rectangle('#ffffff',child)).join(''):source&&!Array.isArray(source)?'<image x="'+source.x+'" y="'+source.y+'" width="'+source.width+'" height="'+source.height+'" preserveAspectRatio="none" href="data:image/png;base64,'+source.base64+'"/>':paths(clip).map(d=>'<path d="'+d+'" fill="#ffffff" fill-rule="'+(clip.fillRule||'nonzero')+'"/>').join('');
    if(nested)body='<g mask="url(#'+nested+')">'+body+'</g>';
    defs+='<mask id="'+id+'" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" '+bounds+' style="mask-type:alpha">'+body+'</mask>';
    if(!clip.inverted)return id;const inverse='canvas-mask-'+crypto.randomUUID();defs+='<mask id="'+inverse+'" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" '+bounds+' color-interpolation="sRGB" style="mask-type:luminance">'+rectangle('#ffffff')+rectangle('#000000',id)+'</mask>';return inverse;
@@ -201,26 +203,33 @@ async function nativeVector(ctx:ExportContext,format:ExportFormat){
   const bleed=(ctx.options.bleedMm||0)*96/25.4,clipFrame={x:-bleed,y:-bleed,width:size.width+2*bleed,height:size.height+2*bleed};
   const nodes=scene.objects.filter((n:any)=>n.kind==='text'&&n.warp&&n.warp.warpStyle!=='none'&&(n.warp.bend||n.warp.hDistort||n.warp.vDistort));
   const refused=(reason:string)=>{throw Error('Warped text SVG/PDF needs '+reason+'. Choose PNG for this appearance while vector support is completed.');};
-  const textMasks=(scene.masks||[]).map((n:any,index:number)=>{
-   if(n.kind!=='text'||n.styles?.length||n.backgrounds?.length)return undefined;
-   n.textId='canvas-export-mask-'+crypto.randomUUID();return {node:n,index};
-  }),maskNodes=textMasks.filter(Boolean).map((m:any)=>m.node);
+  const sourceMasks=(scene.masks||[]).map((n:any,index:number)=>{
+   if(!['text','image'].includes(n.kind)||n.styles?.length||n.backgrounds?.length)return undefined;
+   if(n.kind==='text')n.textId='canvas-export-mask-'+crypto.randomUUID();return {node:n,index};
+  }),maskNodes=sourceMasks.filter((m:any)=>m?.node.kind==='text').map((m:any)=>m.node);
   const warpedMask=(clip:any):boolean=>clip.source!==undefined&&hasTextWarp([{canvasTextWarp:scene.masks[clip.source]?.warp||{warpStyle:'none'}}])||!!clip.children?.some(warpedMask)||!!clip.clip&&warpedMask(clip.clip);
   const warpedGroups=scene.groups.filter((g:any)=>g.clips?.some(warpedMask));
   for(const [i,n]of scene.objects.entries())if(n.kind==='text'&&!nodes.includes(n)&&(n.clips?.some(warpedMask)||warpedGroups.some((g:any)=>g.start<=i&&i<g.end)))nodes.push(n);
   const clippedGroups=scene.groups.filter((g:any)=>g.clips?.length&&(g.clips.some(warpedMask)||nodes.some((n:any)=>{const i=scene.objects.indexOf(n);return g.start<=i&&i<g.end;})));
   const clippedObjects=scene.objects.filter((n:any)=>!nodes.includes(n)&&n.clips?.some(warpedMask));
   if(!nodes.length&&!maskNodes.some((n:any)=>n.warp&&hasTextWarp([{canvasTextWarp:n.warp}])))refused('a retained outline-font text object or clipping source');
-  for(const n of clippedObjects)if(!n.objectId||n.styles?.length||n.clips.some((c:any)=>!geometricClip(c,textMasks)))refused('identified objects without effects or unsupported masks');
-  for(const g of clippedGroups)if(!g.hitId||g.styles?.length||g.blend&&g.blend!=='normal'||g.clips.some((c:any)=>!geometricClip(c,textMasks)))refused('ancestor groups without effects or unsupported masks');
-  for(const n of nodes){const i=scene.objects.indexOf(n);if(!n.textId||!(typeof n.fill==='string'||['linear','radial'].includes(n.fill?.kind))||n.stroke?.width&&!(typeof n.stroke.color==='string'||['linear','radial'].includes(n.stroke.color?.kind))||n.styles?.length||n.clips?.some((c:any)=>!geometricClip(c,textMasks))||n.backgrounds?.length||n.blend!=='normal'||n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined||r.stroke!==undefined||typeof n.fill==='string'&&r.color!==n.fill)))refused('solid or gradient paints without character overrides, effects or unsupported masks');if(scene.groups.some((g:any)=>g.start<=i&&i<g.end&&(!g.hitId||g.clips?.some((c:any)=>!geometricClip(c,textMasks))||g.styles?.length||g.blend&&g.blend!=='normal')))refused('ancestor groups without effects, masks or object backgrounds');}
+  for(const n of clippedObjects)if(!n.objectId||n.styles?.length||n.clips.some((c:any)=>!geometricClip(c,sourceMasks)))refused('identified objects without effects or unsupported masks');
+  for(const g of clippedGroups)if(!g.hitId||g.styles?.length||g.blend&&g.blend!=='normal'||g.clips.some((c:any)=>!geometricClip(c,sourceMasks)))refused('ancestor groups without effects or unsupported masks');
+  for(const n of nodes){const i=scene.objects.indexOf(n);if(!n.textId||!(typeof n.fill==='string'||['linear','radial'].includes(n.fill?.kind))||n.stroke?.width&&!(typeof n.stroke.color==='string'||['linear','radial'].includes(n.stroke.color?.kind))||n.styles?.length||n.clips?.some((c:any)=>!geometricClip(c,sourceMasks))||n.backgrounds?.length||n.blend!=='normal'||n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined||r.stroke!==undefined||typeof n.fill==='string'&&r.color!==n.fill)))refused('solid or gradient paints without character overrides, effects or unsupported masks');if(scene.groups.some((g:any)=>g.start<=i&&i<g.end&&(!g.hitId||g.clips?.some((c:any)=>!geometricClip(c,sourceMasks))||g.styles?.length||g.blend&&g.blend!=='normal')))refused('ancestor groups without effects, masks or object backgrounds');}
   if(format.extension==='pdf')for(const n of [...nodes,...clippedObjects]){const i=scene.objects.indexOf(n);if(n.opacity<1||[n.fill,...(n.stroke?.width?[n.stroke.color]:[])].filter(Boolean).some(paint=>typeof paint==='string'?new Color(paint).getSource()[3]<1:paint.stops.some((s:number[])=>s[4]<1))||scene.groups.some((g:any)=>g.start<=i&&i<g.end&&g.opacity<1))refused('opaque text and ancestor groups until print transparency blending is connected');}
   if(format.extension==='pdf'&&clippedGroups.some((g:any)=>g.opacity<1))refused('opaque ancestor groups until print transparency blending is connected');
+  const neededSources=new Set<number>(),collect=(clip:any)=>{if(clip.source!==undefined)neededSources.add(clip.source);clip.children?.forEach(collect);if(clip.clip)collect(clip.clip);};
+  for(const n of [...nodes,...clippedObjects,...clippedGroups])n.clips?.forEach(collect);
+  const imageMasks=sourceMasks.filter((m:any)=>m?.node.kind==='image'&&neededSources.has(m.index)),maskFrame={x:Math.floor(clipFrame.x),y:Math.floor(clipFrame.y),width:Math.ceil(clipFrame.x+clipFrame.width)-Math.floor(clipFrame.x),height:Math.ceil(clipFrame.y+clipFrame.height)-Math.floor(clipFrame.y)};
   const id=crypto.randomUUID();ctx.signal.throwIfAborted();let cancellation=Promise.resolve(),cancelError:Error|undefined;const cancel=()=>{cancellation=bridge.request('design-cancel',{id}).catch((error:Error)=>{cancelError=error;});};ctx.signal.addEventListener('abort',cancel,{once:true});
   try{
-   const result=await bridge.request('design-raster',{id,scene,outlineTargets:[...nodes,...maskNodes].map((n:any)=>n.textId)});ctx.signal.throwIfAborted();
+   const result=await bridge.request('design-raster',{id,scene,outlineTargets:[...nodes,...maskNodes].map((n:any)=>n.textId),...(imageMasks.length?{maskSources:imageMasks.map((m:any)=>m.index),maskFrame}:{})});ctx.signal.throwIfAborted();
    if(!Array.isArray(result.outlines)||result.outlines.length!==nodes.length+maskNodes.length)throw Error('Update the native vector worker before exporting deformed text.');
-   const sourcePaths=new Map<number,string[]>();for(const mask of textMasks)if(mask){const row=result.outlines.find((r:any)=>r.target===mask.node.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native text mask contours before vector export.');sourcePaths.set(mask.index,row.paths);}
+   const sourcePaths=new Map<number,VectorClipSource>();for(const mask of sourceMasks)if(mask?.node.kind==='text'){const row=result.outlines.find((r:any)=>r.target===mask.node.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native text mask contours before vector export.');sourcePaths.set(mask.index,row.paths);}
+   if(imageMasks.length){
+    if(!Array.isArray(result.alphaMasks)||result.alphaMasks.length!==imageMasks.length)throw Error('Update native image-mask sampling before vector export.');
+    for(const mask of imageMasks){const row=result.alphaMasks.find((r:any)=>r.source===mask.index);if(!row||row.mime!=='image/png'||row.x!==maskFrame.x||row.y!==maskFrame.y||row.width!==maskFrame.width||row.height!==maskFrame.height||typeof row.binary!=='boolean'||typeof row.base64!=='string'||!/^[A-Za-z0-9+/]*={0,2}$/.test(row.base64))throw Error('Restore bounded native image-mask data before vector export.');if(format.extension==='pdf'&&!row.binary)refused('binary image masks until linear print transparency blending is connected');sourcePaths.set(mask.index,row);}
+   }
    const nativeText=new Map<string,string>();
    for(const n of nodes){const row=result.outlines.find((r:any)=>r.target===n.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native vector glyph paths before exporting.');const fill=vectorGlyphPaint(row.paths,n.fill,1);let stroke='';if(n.stroke?.width){if(!Array.isArray(row.strokePaths)||row.paths.length&&!row.strokePaths.length||row.strokePaths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native expanded stroke contours before vector export.');stroke=vectorGlyphPaint(row.strokePaths,n.stroke.color,1,true);}const ownClip=vectorClipWrapper(n.clips||[],clipFrame,sourcePaths);nativeText.set(n.textId,ownClip.before+'<g opacity="'+n.opacity+'">'+(n.strokeFirst?stroke+fill:fill+stroke)+'</g>'+ownClip.after);}
    const groupClips=new Map<string,{before:string;after:string}>();for(const g of clippedGroups)groupClips.set(g.hitId,vectorClipWrapper(g.clips,clipFrame,sourcePaths));for(const n of clippedObjects)groupClips.set(n.objectId,vectorClipWrapper(n.clips,clipFrame,sourcePaths));if(groupClips.size)nativeGroupClipPages.set(page.id,groupClips);

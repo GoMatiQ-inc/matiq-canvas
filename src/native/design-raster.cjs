@@ -179,11 +179,15 @@ class DesignRaster{
   }catch(error){failure=error;throw error;}finally{entry.settled=true;this.active.delete(entry.id);if(failure){try{await this.closePreview(entry.id);}catch(error){throw new AggregateError([failure,error],'Native preview processing and cleanup failed. Keep the design open and retry cleanup.');}}}
  }
  async cancel(id){if(id===undefined){if(this.retained?.releaseFailed)await this.closePreview();for(const entry of this.active.values())if(entry.settled)await this.cleanup(entry);return {canceled:false};}const entry=this.active.get(id);if(!entry)return {canceled:false};entry.canceled=true;if(entry.settled){await this.cleanup(entry);return {canceled:true};}if(entry.engine.child){entry.engine.fail(Error('Design PNG export canceled.'));entry.engine.child.kill('SIGTERM');}return {canceled:true};}
- async render(id,scene,{retain=false,matte,jpeg,avif,outlineTargets}={}){
+ async render(id,scene,{retain=false,matte,jpeg,avif,outlineTargets,maskSources,maskFrame}={}){
   if(outlineTargets!==undefined&&(retain||!Array.isArray(outlineTargets)||outlineTargets.length>2000||outlineTargets.some(id=>typeof id!=='string'||!id.length||id.length>200)))throw Error('Choose bounded SVG text identities for a non-retained export.');
   if(avif!==undefined&&(retain||jpeg!==undefined))throw Error('Use AVIF encoding only for non-retained exports with one encoder.');
   if(jpeg!==undefined&&(retain||matte!=='white'))throw Error('Use JPEG encoding only for white-matted non-retained exports.');
   if(matte!==undefined&&(matte!=='white'||retain))throw Error('Use a white matte only for a non-retained raster export.');
+  if(maskSources!==undefined){
+   if(retain||!Array.isArray(maskSources)||!maskSources.length||maskSources.length>1000||new Set(maskSources).size!==maskSources.length||maskSources.some(i=>!Number.isInteger(i)||i<0||scene?.masks?.[i]?.kind!=='image')||!scene.objects?.length)throw Error('Request current image-mask indices only for a non-retained export.');
+   if(!maskFrame||['x','y','width','height'].some(k=>!Number.isSafeInteger(maskFrame[k]))||Math.abs(maskFrame.x)>1e6||Math.abs(maskFrame.y)>1e6||maskFrame.width<1||maskFrame.height<1||maskFrame.width>4096||maskFrame.height>4096||maskFrame.width*maskFrame.height>16_000_000||Math.abs(maskFrame.x+maskFrame.width)>1e6||Math.abs(maskFrame.y+maskFrame.height)>1e6||maskSources.length*maskFrame.width*maskFrame.height>64_000_000)throw Error('Keep image-mask frames within 4096 pixels per side, 16 MP each and 64 MP per page; reduce page size or bleed.');
+  }
   if(typeof id!=='string'||!/^[0-9a-f-]{36}$/.test(id))throw Error('Start native design export with a new job ID.');if(this.busy)throw Error('Finish or cancel the current design PNG export.');
   validateScene(scene);if(Buffer.byteLength(JSON.stringify(scene))>64*1024*1024)throw Error('Export a native design page below 64 MiB of embedded sources.');
   if(retain&&this.retained){
@@ -330,6 +334,12 @@ class DesignRaster{
     for(const target of outlineTargets){const node=nodes.find(([,n])=>n.textId===target)?.[1],decorated=node&&(node.underline||node.strikethrough||node.lines.some(l=>(l.runs||[]).some(r=>r.underline||r.strikethrough)));const rows=entry.textRows.get(target);if(!rows?.length)throw Error('Restore the requested editable SVG text source.');const paths=[];
      for(const row of rows){const out=await entry.engine.request('canvas.designTextOutlines',{layer:row.layer,matrix:row.transform,...(row.warpBounds?{warpBounds:row.warpBounds}:{})});if(decorated&&out.paintContours!==true)throw Error('Update the native vector worker before exporting text decorations, or choose PNG.');if(out.space!=='document'||!Array.isArray(out.paths)||out.paths.some(d=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore bounded native SVG path data before export.');paths.push(...out.paths);bytes+=Buffer.byteLength(out.paths.join(''));if(bytes>16*1024*1024)throw Error('Keep SVG glyph paths below sixteen MiB; split the page before exporting.');check();}
      const expanded=strokePaths.get(target)||[];bytes+=Buffer.byteLength(expanded.join(''));if(bytes>16*1024*1024)throw Error('Keep SVG glyph and stroke paths below sixteen MiB; split the page before exporting.');result.outlines.push({target,paths,strokePaths:expanded});
+    }
+   }
+   if(maskSources){result.alphaMasks=[];let bytes=0;const layer=entry.layers.get(0)?.[0];if(!layer)throw Error('Restore a visible design object before reading image masks.');
+    for(const source of maskSources){const out=await entry.engine.request('canvas.designClipMask',{layer,clips:[clipSources({source},entry.layers)],bounds:maskFrame});check();
+     if(out.mime!=='image/png'||out.x!==maskFrame.x||out.y!==maskFrame.y||out.width!==maskFrame.width||out.height!==maskFrame.height||typeof out.binary!=='boolean'||typeof out.base64!=='string'||!/^[A-Za-z0-9+/]*={0,2}$/.test(out.base64))throw Error('Update the native image-mask worker before vector export, or choose PNG.');
+     bytes+=Buffer.byteLength(out.base64,'base64');if(bytes>32*1024*1024)throw Error('Keep sampled image masks below 32 MiB per exported page; reduce page size or mask count.');result.alphaMasks.push({source,...out});
     }
    }
    if(retain){result.textToken=randomUUID();result.textTargets=[...entry.textRows.keys()];result.hitBounds=await this.hitBounds(entry,scene);entry.document=page.document;entry.scene=structuredClone(scene);entry.result=result={...result,retained:{update:'build',document:page.document}};}else await entry.engine.request('doc.close',{index:page.document});

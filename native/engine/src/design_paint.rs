@@ -67,15 +67,23 @@ pub fn clip_mask(engine:&Headless,p:&Value)->Result<Value,String>{
  use photocraft_codecs::{ChannelLayout,Format,Image};
  let doc=&engine.session.active().ok_or("Open the design before reading editing clips.")?.doc;
  if doc.size.width>4096||doc.size.height>4096||u64::from(doc.size.width)*u64::from(doc.size.height)>16_000_000{return Err("Keep editing clips inside the current design pixel budget.".into());}
+ let rect=if let Some(frame)=p.get("bounds"){
+  let coord=|key:&str|frame[key].as_i64().filter(|v|(-1_000_000..=1_000_000).contains(v)).ok_or("Keep mask frame origins integral and within one million pixels.");
+  let extent=|key:&str|frame[key].as_u64().filter(|v|*v>0&&*v<=4096).ok_or("Keep mask frame dimensions between one and 4096 pixels.");
+  let (x,y,w,h)=(coord("x")?,coord("y")?,extent("width")?,extent("height")?);
+  if w*h>16_000_000||(x+w as i64).abs()>1_000_000||(y+h as i64).abs()>1_000_000{return Err("Reduce the mask frame or print bleed to fit the supported pixel budget.".into());}
+  photocraft_geom::Rect::from_xywh(x as i32,y as i32,w as u32,h as u32)
+ }else{doc.bounds()};
  let target=LayerId(p["layer"].as_u64().ok_or("Choose the owned text layer before reading its clips.")?);
  if doc.layer(target).is_none(){return Err("Restore the owned text layer before reading editing clips.".into());}
  let clips=p["clips"].as_array().filter(|a|!a.is_empty()&&a.len()<=1000).ok_or("Supply one to one thousand editing clip trees.")?;
- let mut coverage=vec![1f32;doc.size.width as usize*doc.size.height as usize];let mut budget=1000;
- for clip in clips{for(a,b)in coverage.iter_mut().zip(clip_values(clip,doc,target,doc.bounds(),0,&mut budget)?){*a*=b;}}
+ let mut coverage=vec![1f32;rect.width() as usize*rect.height() as usize];let mut budget=1000;
+ for clip in clips{for(a,b)in coverage.iter_mut().zip(clip_values(clip,doc,target,rect,0,&mut budget)?){*a*=b;}}
+ let binary=coverage.iter().all(|a|*a==0.||*a==1.);
  let pixels=coverage.into_iter().flat_map(|alpha|[255,255,255,(alpha.clamp(0.,1.)*255.).round() as u8]).collect();
- let image=Image::from_u8(doc.size.width,doc.size.height,ChannelLayout::Rgba,pixels).map_err(|e|e.to_string())?;
+ let image=Image::from_u8(rect.width(),rect.height(),ChannelLayout::Rgba,pixels).map_err(|e|e.to_string())?;
  let png=photocraft_codecs::encode(&image,Format::Png,&Default::default()).map_err(|e|e.to_string())?;
- Ok(json!({"mime":"image/png","width":doc.size.width,"height":doc.size.height,"base64":base64::engine::general_purpose::STANDARD.encode(png)}))
+ Ok(json!({"mime":"image/png","x":rect.x0,"y":rect.y0,"width":rect.width(),"height":rect.height(),"binary":binary,"base64":base64::engine::general_purpose::STANDARD.encode(png)}))
 }
 
 pub fn clip(engine:&mut Headless,p:&Value)->Result<Value,String>{
