@@ -85,6 +85,8 @@ export interface ExportFormat {
   controls: {
     scale?: boolean
     quality?: boolean
+    /** Progressive JPEG offered by a local format implementation. */
+    progressive?: boolean
     transparent?: boolean
     /** Bleed and crop marks. */
     print?: boolean

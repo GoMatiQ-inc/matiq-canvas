@@ -149,18 +149,17 @@ let configured=false;
 export async function configureNativeDesign(){
  if(configured||(await bridge.request('context')).simulated)return;configured=true;
  async function raster(ctx:ExportContext,format:ExportFormat){
-  if(format.id==='jpg'&&ctx.options.progressive)throw Error('Progressive JPEG is not connected for native warped exports. Turn off Progressive or choose a standard JPEG.');
   await bridge.request('design-cancel');
   const files=[];
   for(const {page,index}of ctx.pages){
    const size=pageSize(ctx.document,page),scale=pageMultiplier(ctx.options,size);let scene;
    const renderCtx=format.id==='png'?ctx:{...ctx,options:{...ctx.options,pngColors:'full' as const,transparent:format.id==='jpg'?false:ctx.options.transparent}};
-   const preview=async(reason:string)=>{if(hasTextWarp(page.objects))throw Error('Keep warped text in full-color native PNG, JPG or WebP. This page also needs support for '+reason+'; remove that option or object and retry.');const message='Full-precision '+format.label+' export is not yet connected for '+reason+'.';if(!ctx.onNote)throw Error(message+' Open Download to review this limitation before exporting.');ctx.onNote(message+' This page uses the existing preview renderer.');const completed=files.length,fallback=await format.run({...ctx,pages:[{page,index}],onProgress:(fraction,stage)=>ctx.onProgress((completed+fraction)/ctx.pages.length,stage)});for(const file of fallback){const extension=file.blob.type==='image/png'?'png':format.id;files.push({...file,filename:exportFilename(ctx,pageFilename(ctx.title,extension,index+1,ctx.pages.length,ctx.document.pages.length),extension,size,index)});}};
+   const preview=async(reason:string)=>{if(format.id==='jpg'&&ctx.options.progressive)throw Error('Progressive JPEG needs native support for '+reason+'. Turn off Progressive or simplify that content and retry.');if(hasTextWarp(page.objects))throw Error('Keep warped text in full-color native PNG, JPG or WebP. This page also needs support for '+reason+'; remove that option or object and retry.');const message='Full-precision '+format.label+' export is not yet connected for '+reason+'.';if(!ctx.onNote)throw Error(message+' Open Download to review this limitation before exporting.');ctx.onNote(message+' This page uses the existing preview renderer.');const completed=files.length,fallback=await format.run({...ctx,pages:[{page,index}],onProgress:(fraction,stage)=>ctx.onProgress((completed+fraction)/ctx.pages.length,stage)});for(const file of fallback){const extension=file.blob.type==='image/png'?'png':format.id;files.push({...file,filename:exportFilename(ctx,pageFilename(ctx.title,extension,index+1,ctx.pages.length,ctx.document.pages.length),extension,size,index)});}};
    try{scene=await prepare(renderCtx,page,size,scale);}catch(error){if(!(error instanceof UnsupportedDesign))throw error;await preview(error.message);continue;}
    ctx.signal.throwIfAborted();const id=crypto.randomUUID();let cancellation=Promise.resolve(),cancelError:Error|undefined;const cancel=()=>{cancellation=bridge.request('design-cancel',{id}).catch((error:Error)=>{cancelError=error;});};ctx.signal.addEventListener('abort',cancel,{once:true});
    try{
-    ctx.onProgress(files.length/ctx.pages.length,'rendering');const result=await bridge.request('design-raster',{id,scene,...(format.id==='jpg'?{matte:'white'}:{})});ctx.signal.throwIfAborted();const bytes=Uint8Array.from(atob(result.base64),(c:string)=>c.charCodeAt(0));let blob=new Blob([bytes],{type:result.mime});
-    if(format.id!=='png'){
+    ctx.onProgress(files.length/ctx.pages.length,'rendering');const result=await bridge.request('design-raster',{id,scene,...(format.id==='jpg'?{matte:'white',...(ctx.options.progressive?{jpeg:{quality:Math.round(ctx.options.quality*100),progressive:true,...(ctx.options.maxBytes?{maxBytes:ctx.options.maxBytes}:{})}}:{})}:{})});ctx.signal.throwIfAborted();if(format.id==='jpg'&&ctx.options.progressive&&(result.mime!=='image/jpeg'||result.progressive!==true))throw Error('The native encoder did not return progressive JPEG. Keep the design open and update Canvas before retrying.');const bytes=Uint8Array.from(atob(result.base64),(c:string)=>c.charCodeAt(0));let blob=new Blob([bytes],{type:result.mime});
+    if(format.id!=='png'&&result.mime==='image/png'){
      const image=await createImageBitmap(blob),canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
      try{canvas.getContext('2d')!.drawImage(image,0,0);ctx.signal.throwIfAborted();const {encodeRaster}=await import('@/editor/engine/export/encode'),encoded=await encodeRaster(canvas,format.id as 'jpg'|'webp',ctx.options,ctx.engine.adapter,ctx.signal);ctx.signal.throwIfAborted();if(encoded.format!==format.id)throw Error('The local encoder could not make '+format.label+'. Choose PNG or restore the desktop encoder.');if(encoded.note)ctx.onNote?.(encoded.note);blob=encoded.blob;}finally{image.close();canvas.width=canvas.height=0;}
     }
@@ -169,7 +168,8 @@ export async function configureNativeDesign(){
   }
   return files;
  }
- for(const format of exportFormats.list())if(format.id!=='png')exportFormats.register({...format,run:async ctx=>{
+ for(const format of exportFormats.list())if(format.id!=='png')exportFormats.register({...format,...(format.id==='jpg'?{controls:{...format.controls,progressive:true}}:{}),run:async ctx=>{
+  if(format.id==='jpg'&&ctx.options.progressive)return raster(ctx,format);
   if(ctx.pages.some(({page})=>hasTextWarp(page.objects))){
    if(format.id==='jpg'||format.id==='webp')return raster(ctx,format);
    throw Error('Warped text is currently available in PNG, JPG, WebP and editable project backups. Remove the warp or choose a supported raster format before exporting '+format.label+'.');

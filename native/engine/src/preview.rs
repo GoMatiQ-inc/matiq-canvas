@@ -10,6 +10,16 @@ pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Rend
     let side = params.get("maxSide").and_then(Value::as_u64).unwrap_or(2048);
     if !(1..=4096).contains(&side) { return Err("Choose a native preview side from 1 to 4096 pixels.".into()); }
     let matte=match params.get("matte"){None|Some(Value::Null)=>false,Some(Value::String(value)) if value=="white"=>true,_=>return Err("Choose a white matte or preserve alpha for native rendering.".into())};
+    let jpeg=match params.get("jpeg"){
+        None|Some(Value::Null)=>None,
+        Some(value)=>{
+            if !matte{return Err("Choose a white matte before JPEG encoding.".into());}
+            let quality=value["quality"].as_u64().filter(|q|(1..=100).contains(q)).ok_or("Choose JPEG quality from 1 to 100.")? as u8;
+            let progressive=match value.get("progressive"){None=>false,Some(Value::Bool(v))=>*v,_=>return Err("Choose a boolean progressive JPEG option.".into())};
+            let max_bytes=match value.get("maxBytes"){None|Some(Value::Null)=>None,Some(v)=>Some(v.as_u64().filter(|n|(1..=67_108_864).contains(n)).ok_or("Choose a JPEG byte budget from 1 to 64 MiB.")? as usize)};
+            Some((quality,progressive,max_bytes))
+        }
+    };
     let active = engine.session.active().ok_or("Open an image before rendering.")?;
     let doc = &active.doc;
     // An isolated opaque backdrop preserves the compositor's glyph and layer blending.
@@ -29,10 +39,22 @@ pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Rend
         for pixel in &mut buffer.px{let original=*pixel;transform.eval(&original[..3],&mut pixel[..3]);}
     }
     let image = buffer.to_rgba8();
-    let encoded = Image::from_u8(image.width, image.height, ChannelLayout::Rgba, image.pixels)
-        .map_err(|error| error.to_string())?.with_icc(Some(srgb.to_vec()));
-    let png = photocraft_codecs::encode(&encoded, Format::Png, &Default::default()).map_err(|error| error.to_string())?;
-    Ok(json!({"mime":"image/png", "width":image.width,"height":image.height,"profile":"sRGB","rendering":rendering,"base64":base64::engine::general_purpose::STANDARD.encode(png)}))
+    let (mime,bytes)=if let Some((quality,progressive,max_bytes))=jpeg{
+        if u64::from(image.width)*u64::from(image.height)>16_000_000{return Err("Keep JPEG output within sixteen megapixels.".into());}
+        let rgb:Vec<u8>=image.pixels.chunks_exact(4).flat_map(|p|p[..3].iter().copied()).collect();
+        let encode=|q|photocraft_codecs::web::encode_jpeg_rgb8(image.width,image.height,&rgb,q,progressive,false,Some(&srgb),None,None,None).map_err(|e|e.to_string());
+        let mut bytes=encode(quality)?;
+        if let Some(limit)=max_bytes.filter(|limit|bytes.len()>*limit){
+            let(mut lo,mut hi)=(1i16,i16::from(quality)-1);let mut best=None;
+            while lo<=hi{let q=(lo+hi)/2;let candidate=encode(q as u8)?;if candidate.len()<=limit{best=Some(candidate);lo=q+1;}else{hi=q-1;}}
+            bytes=best.ok_or("The JPEG cannot fit this byte budget. Increase the budget or reduce output dimensions.")?;
+        }
+        ("image/jpeg",bytes)
+    }else{
+        let encoded=Image::from_u8(image.width,image.height,ChannelLayout::Rgba,image.pixels).map_err(|e|e.to_string())?.with_icc(Some(srgb.to_vec()));
+        ("image/png",photocraft_codecs::encode(&encoded,Format::Png,&Default::default()).map_err(|e|e.to_string())?)
+    };
+    Ok(json!({"mime":mime,"width":image.width,"height":image.height,"profile":"sRGB","progressive":jpeg.map(|(_,progressive,_)|progressive),"rendering":rendering,"base64":base64::engine::general_purpose::STANDARD.encode(bytes)}))
 }
 
 

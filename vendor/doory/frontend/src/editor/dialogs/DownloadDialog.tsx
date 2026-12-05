@@ -474,7 +474,7 @@ export function DownloadDialog({ props }: { props?: Record<string, unknown> } = 
 
             {format?.controls.transparent ? <Switch label={t.dialog.downloadTransparent} hint={t.dialog.downloadTransparentHint} checked={options.transparent} onChange={(v) => patch({ transparent: v })} /> : null}
             {raster && serverConverts(editor.adapter, raster) ? <Switch label={t.dialog.downloadMetadata} hint={t.dialog.downloadMetadataHint} checked={options.stripMetadata !== false} onChange={(v) => patch({ stripMetadata: v })} /> : null}
-            {raster === 'jpg' && serverConverts(editor.adapter, 'jpg') ? <Switch label={t.dialog.downloadProgressive} hint={t.dialog.downloadProgressiveHint} checked={options.progressive === true} onChange={(v) => patch({ progressive: v })} /> : null}
+            {raster === 'jpg' && (format?.controls.progressive || serverConverts(editor.adapter, 'jpg')) ? <Switch label={t.dialog.downloadProgressive} hint={t.dialog.downloadProgressiveHint} checked={options.progressive === true} onChange={(v) => patch({ progressive: v })} /> : null}
           </MoreSettings>
         </div>
 
