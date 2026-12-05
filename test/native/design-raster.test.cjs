@@ -505,3 +505,24 @@ test('Retained editing geometry keeps empty objects and blank paragraph insertio
   const exported=await service.render(randomUUID(),input);assert.equal(frame.base64,exported.base64,'Insertion-only lines must not add painted pixels.');
  }
 }));
+
+test('Retained editing masks match native text and image alpha without changing preview layers',{timeout:20000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),fonts=[{id:'mask-query',family:'Native editing mask fixture',base64:font.toString('base64')}],target={kind:'text',textId:'masked-query',font:'mask-query',size:28,weight:400,italic:false,fill:'#102030',matrix:[1,0,0,1,20,70],lines:[{text:'Canvas editing',x:0,y:0}]};
+ const alpha='data:image/png;base64,'+Buffer.from(encode({width:8,height:4,channels:4,data:Uint8Array.from({length:8*4*4},(_,i)=>i%4===3?(Math.floor(i/4)%8<4?255:64):255)})).toString('base64');
+ const masks=[{kind:'text',font:'mask-query',size:70,weight:400,italic:false,fill:'#ffffff',matrix:[1,0,0,1,30,90],warp:{warpStyle:'arc',bend:55},lines:[{text:'OO',x:0,y:0}]},{kind:'image',graph:{source:alpha},matrix:[20,0,0,20,100,70],opacity:1}];
+ for(const mask of masks){
+  const id=randomUUID(),input={width:240,height:160,background:null,fonts,objects:[{...target,clips:[{source:0}]}],masks:[mask]},frame=await service.render(id,input,{retain:true}),before=await service.retained.engine.request('canvas.layerStates'),g=await service.textGeometry({id,token:frame.textToken,target:'masked-query'});
+  for(const params of [{layer:service.retained.textRows.get('masked-query')[0].layer,clips:[]},{layer:service.retained.textRows.get('masked-query')[0].layer,clips:[{layer:service.retained.textRows.get('masked-query')[0].layer}]}])await assert.rejects(service.retained.engine.request('canvas.designClipMask',params));
+  assert.equal(g.clipMask.mime,'image/png');assert.equal(g.clipMask.width,240);assert.equal(g.clipMask.height,160);assert.deepEqual(await service.retained.engine.request('canvas.layerStates'),before,'Clip reads must not add layers or mutate masks.');assert.equal((await service.render(id,input,{retain:true})).base64,frame.base64);
+  const expected=decode(Buffer.from((await service.render(randomUUID(),{width:240,height:160,background:null,fonts,objects:[mask]})).base64,'base64')),actual=decode(Buffer.from(g.clipMask.base64,'base64'));let ink=0;
+  for(let i=3;i<expected.data.length;i+=4){ink+=expected.data[i];assert(Math.abs(expected.data[i]-actual.data[i])<=1,'Use the same native coverage as an independently rendered mask source.');}assert(ink>100);
+ }
+}));
+
+test('Canceled retained editing-mask reads release their source and rebuild before reuse',{timeout:15000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),input={width:200,height:140,background:null,fonts:[{id:'cancel-mask',family:'Cancel mask fixture',base64:font.toString('base64')}],objects:[{kind:'text',textId:'cancel-mask',font:'cancel-mask',size:36,weight:400,italic:false,fill:'#102030',matrix:[1,0,0,1,30,60],lines:[{text:'Canvas',x:0,y:0}],clips:[{subpaths:[{closed:true,knots:[[0,0],[200,0],[200,140],[0,140]].map(anchor=>({anchor}))}]}]}]},id=randomUUID(),first=await service.render(id,input,{retain:true}),entry=service.retained,original=entry.engine.request.bind(entry.engine);
+ let release,arrive;const gate=new Promise(resolve=>release=resolve),entered=new Promise(resolve=>arrive=resolve);
+ entry.engine.request=async(method,params)=>{if(method==='canvas.designClipMask'){arrive();await gate;}return original(method,params);};
+ const pending=service.textGeometry({id,token:first.textToken,target:'cancel-mask'});try{await entered;await service.cancel(id);}finally{release();}await assert.rejects(pending);
+ assert.equal(service.busy,false);const fresh=await service.render(id,input,{retain:true});assert.equal(fresh.retained.update,'build');assert.notEqual(fresh.textToken,first.textToken);
+}));

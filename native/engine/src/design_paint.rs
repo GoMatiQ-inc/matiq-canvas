@@ -61,6 +61,23 @@ fn clip_values(value:&Value,doc:&photocraft_doc::Document,target:LayerId,rect:ph
  if value.get("inverted").and_then(Value::as_bool).unwrap_or(false){for a in &mut coverage{*a=1.-*a;}}
  Ok(coverage)
 }
+/// Read the same clip coverage used by design composition without changing layers or history.
+pub fn clip_mask(engine:&Headless,p:&Value)->Result<Value,String>{
+ use base64::Engine as _;
+ use photocraft_codecs::{ChannelLayout,Format,Image};
+ let doc=&engine.session.active().ok_or("Open the design before reading editing clips.")?.doc;
+ if doc.size.width>4096||doc.size.height>4096||u64::from(doc.size.width)*u64::from(doc.size.height)>16_000_000{return Err("Keep editing clips inside the current design pixel budget.".into());}
+ let target=LayerId(p["layer"].as_u64().ok_or("Choose the owned text layer before reading its clips.")?);
+ if doc.layer(target).is_none(){return Err("Restore the owned text layer before reading editing clips.".into());}
+ let clips=p["clips"].as_array().filter(|a|!a.is_empty()&&a.len()<=1000).ok_or("Supply one to one thousand editing clip trees.")?;
+ let mut coverage=vec![1f32;doc.size.width as usize*doc.size.height as usize];let mut budget=1000;
+ for clip in clips{for(a,b)in coverage.iter_mut().zip(clip_values(clip,doc,target,doc.bounds(),0,&mut budget)?){*a*=b;}}
+ let pixels=coverage.into_iter().flat_map(|alpha|[255,255,255,(alpha.clamp(0.,1.)*255.).round() as u8]).collect();
+ let image=Image::from_u8(doc.size.width,doc.size.height,ChannelLayout::Rgba,pixels).map_err(|e|e.to_string())?;
+ let png=photocraft_codecs::encode(&image,Format::Png,&Default::default()).map_err(|e|e.to_string())?;
+ Ok(json!({"mime":"image/png","width":doc.size.width,"height":doc.size.height,"base64":base64::engine::general_purpose::STANDARD.encode(png)}))
+}
+
 pub fn clip(engine:&mut Headless,p:&Value)->Result<Value,String>{
  let id=LayerId(p["layer"].as_u64().ok_or("Choose the native clipped layer.")?);let doc=&engine.session.active().ok_or("Open the design before clipping.")?.doc;
  if doc.size.width>4096||doc.size.height>4096||u64::from(doc.size.width)*u64::from(doc.size.height)>16_000_000{return Err("Keep native clips inside the current design pixel budget.".into());}

@@ -34,7 +34,7 @@ async function textEntryJourney(page,{folder,navigation=page}){
   const image=decode(Buffer.from((await page.evaluate(()=>window.canvasDesign.nativePreview().source)).split(',')[1],'base64')),output=await page.evaluate(()=>window.canvasDesign.export('png'));assert.deepEqual(decode(await fs.readFile(path.join(folder,output[0].filename))).data,image.data,'Blank-line edits retain preview/export parity.');
  }
  console.log('Blank text UI: empty straight/warped objects and leading/interior/trailing blank lines retain visible caret, IME anchor, input, save and PNG parity.');
- await textEditingClipsJourney(page);
+ await textEditingClipsJourney(page,{folder});
  await pathAffinityJourney(page,{folder,navigation});
  await warpEditingJourney(page,{folder,navigation});
 }

@@ -60,3 +60,16 @@ test('Pointer affinity retains the clicked subpath when a boundary has two visua
   }finally{f.controller.dispose();}
  }
 });
+
+test('Native mask decoding cannot apply after selection, source or controller changes',async()=>{
+ for(const change of ['selection','source','dispose']){
+  const f=fixture();let resume;f.document.defaultView.Image=class{naturalWidth=1;naturalHeight=1;decode(){return new Promise(resolve=>resume=resolve);}};
+  try{f.controller.sync();await tick();f.pending[0].resolve({...geometry(),clipMask:{mime:'image/png',width:1,height:1,base64:'fixture'}});await tick();assert(resume);
+   if(change==='selection'){f.canvas.selected=null;f.canvas.emit('selection:cleared');}else if(change==='source')f.source={...f.source,token:'new'};else f.controller.dispose();
+   const before=f.states.length;resume();await tick();assert.equal(f.states.length,before,'A decoded old mask must not publish ready state.');assert.notEqual(f.states.at(-1).phase,'ready');
+  }finally{f.controller.dispose();}
+ }
+});
+test('Malformed native editing mask dimensions fail visibly before image allocation',async()=>{
+ const f=fixture();try{f.controller.sync();await tick();f.pending[0].resolve({...geometry(),clipMask:{mime:'image/png',width:4097,height:1,base64:'fixture'}});await tick();assert.equal(f.states.at(-1).phase,'unavailable');assert.match(f.states.at(-1).error,/bounded native PNG/);}finally{f.controller.dispose();}
+});

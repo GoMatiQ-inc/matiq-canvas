@@ -129,8 +129,10 @@ class DesignRaster{
     points+=[...geometry.carets,...geometry.bands].reduce((n,item)=>n+item.path.length,0);if(points>1_000_000)throw Error('Keep editing geometry below one million sampled points; split the text into smaller objects.');
     lines.push({line:row.line,carets:geometry.carets,bands:geometry.bands});
    }
+   const index=rows[0].object,clips=[...(entry.scene.objects[index].clips||[])];for(const group of entry.scene.groups||[])if(group.start<=index&&index<group.end)clips.push(...(group.clips||[]));
+   const clipMask=clips.length?await entry.engine.request('canvas.designClipMask',{layer:rows[0].layer,clips:clips.map(clip=>clipSources(clip,entry.layers))}):undefined;
    if(entry.canceled||this.retained!==entry||entry.result.textToken!==token)throw Error('The native text preview changed. Request its current editing geometry again.');
-   return {token,target,indexUnit:'unicodeScalar',lines};
+   return {token,target,indexUnit:'unicodeScalar',lines,...(clipMask?{clipMask}:{})};
   }finally{entry.settled=true;this.active.delete(entry.id);}
  }
  textSource({id,token,target}){
