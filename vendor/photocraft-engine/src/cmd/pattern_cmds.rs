@@ -242,6 +242,15 @@ pub fn resolve_effect(s: &Session, fx: photocraft_doc::Effect) -> Result<(photoc
             let pat = paintable("layer.layerStyle.patternOverlay", pat)?;
             Ok((Effect::PatternOverlay { common, name: pat.name.clone(), id: pat.id.clone(), scale, angle, link, phase }, Some(pat)))
         }
+        Effect::BevelEmboss(mut bevel) if bevel.texture.is_some() => {
+            let texture = bevel.texture.as_mut().unwrap();
+            let key = if texture.id.is_empty() { &texture.name } else { &texture.id };
+            let pat = resolve(s, key).ok_or_else(|| bad("layer.layerStyle.bevelEmboss", format!("no texture pattern \"{key}\" (see pattern.list)")))?;
+            let pat = paintable("layer.layerStyle.bevelEmboss", pat)?;
+            texture.name = pat.name.clone();
+            texture.id = pat.id.clone();
+            Ok((Effect::BevelEmboss(bevel), Some(pat)))
+        }
         other => Ok((other, None)),
     }
 }

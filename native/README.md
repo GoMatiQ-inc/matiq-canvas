@@ -1064,3 +1064,26 @@ after original-file deletion, independent siblings, Apply, PNG and portable
 project import. Native checks cover transparency, actual tile colors, malformed
 input, unchanged sessions and exact native/PSD replay in 8/16/float sRGB and
 float Display P3. Final desktop/platform qualification remains pending.
+
+
+## Bevel textures
+
+Bevel/emboss now exposes no texture, bundled textures and a chosen local PNG
+tile through the existing pattern workflow. Controls retain texture scale,
+depth (including negative relief), inversion and linking. Missing custom tiles
+block submission. Changing bundled/custom choices preserves the local tile;
+selecting no texture removes its effect without discarding the retained source.
+
+The scoped vendored engine correction resolves bevel texture identities and
+copies the tile into the document, following the existing pattern-overlay path.
+Its original MIT OR Apache-2.0 license and upstream notices remain retained.
+Without this correction a texture ID could be saved while rendering no texture.
+Native checks cover changed relief pixels, distinct bundled/custom patterns,
+inversion, disabling texture, independent siblings and exact native/PSD replay.
+Temporary custom definitions are removed; the three bundled working-profile
+patterns retain their existing bounded reusable cache.
+
+The same actual-renderer fixture serves both desktop journey sources and covers
+choosing, guards, mode changes, Cancel, history/reopening after original-file
+deletion, Apply, PNG and portable project import. Full actual desktop/platform
+qualification remains deferred until the approved implementation is complete.
