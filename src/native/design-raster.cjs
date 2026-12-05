@@ -174,7 +174,8 @@ class DesignRaster{
   }catch(error){failure=error;throw error;}finally{entry.settled=true;this.active.delete(entry.id);if(failure){try{await this.closePreview(entry.id);}catch(error){throw new AggregateError([failure,error],'Native preview processing and cleanup failed. Keep the design open and retry cleanup.');}}}
  }
  async cancel(id){if(id===undefined){if(this.retained?.releaseFailed)await this.closePreview();for(const entry of this.active.values())if(entry.settled)await this.cleanup(entry);return {canceled:false};}const entry=this.active.get(id);if(!entry)return {canceled:false};entry.canceled=true;if(entry.settled){await this.cleanup(entry);return {canceled:true};}if(entry.engine.child){entry.engine.fail(Error('Design PNG export canceled.'));entry.engine.child.kill('SIGTERM');}return {canceled:true};}
- async render(id,scene,{retain=false}={}){
+ async render(id,scene,{retain=false,matte}={}){
+  if(matte!==undefined&&(matte!=='white'||retain))throw Error('Use a white matte only for a non-retained raster export.');
   if(typeof id!=='string'||!/^[0-9a-f-]{36}$/.test(id))throw Error('Start native design export with a new job ID.');if(this.busy)throw Error('Finish or cancel the current design PNG export.');
   validateScene(scene);if(Buffer.byteLength(JSON.stringify(scene))>64*1024*1024)throw Error('Export a native design page below 64 MiB of embedded sources.');
   if(retain&&this.retained){
@@ -306,7 +307,7 @@ class DesignRaster{
     for(let i=0;i<layers.length;i++)await execute('layer.select',{layer:layers[i],mode:i?'add':'replace'});
     const created=await execute('layer.groupLayers',{name:'Design group',mode:group.blend||'normal',opacity:(group.opacity??1)*100});const decorated=await decorate(execute,[created.layer],group,entry.layers);entry.groups.push(decorated[0]);const index=forest.indexOf(members[0]);forest.splice(index,members.length,{start:group.start,end:group.end,layers:decorated});
    }
-   check();result={...await entry.engine.request('canvas.render',{maxSide:4096}),compositor:'linear-f32'};this.renderInfo=result.rendering;check();if(result.width!==scene.width||result.height!==scene.height)throw Error('The native design export dimensions changed; keep the design and retry.');
+   check();result={...await entry.engine.request('canvas.render',{maxSide:4096,matte}),compositor:'linear-f32'};this.renderInfo=result.rendering;check();if(result.width!==scene.width||result.height!==scene.height)throw Error('The native design export dimensions changed; keep the design and retry.');
    if(retain){result.textToken=randomUUID();result.textTargets=[...entry.textRows.keys()];result.hitBounds=await this.hitBounds(entry,scene);entry.document=page.document;entry.scene=structuredClone(scene);entry.result=result={...result,retained:{update:'build',document:page.document}};}else await entry.engine.request('doc.close',{index:page.document});
   }catch(error){failure=entry.canceled?Error('Design PNG export canceled. Your design remains open.'):error;}
   if(retain&&!failure){this.active.delete(id);entry.settled=true;this.retained=entry;return result;}

@@ -526,3 +526,16 @@ test('Canceled retained editing-mask reads release their source and rebuild befo
  const pending=service.textGeometry({id,token:first.textToken,target:'cancel-mask'});try{await entered;await service.cancel(id);}finally{release();}await assert.rejects(pending);
  assert.equal(service.busy,false);const fresh=await service.render(id,input,{retain:true});assert.equal(fresh.retained.update,'build');assert.notEqual(fresh.textToken,first.textToken);
 }));
+
+test('Native raster white matte flattens in linear light without changing alpha exports',{timeout:10000},()=>fixture(async({service})=>{
+ const input={width:32,height:24,background:null,fonts:[],objects:[{kind:'rect',width:16,height:12,fill:'#00000080',matrix:[1,0,0,1,16,12],opacity:1}]},snapshot=structuredClone(input);
+ const alpha=await service.render(randomUUID(),input),matte=await service.render(randomUUID(),input,{matte:'white'}),reference=await service.render(randomUUID(),{...input,background:'#ffffff'});
+ assert.deepEqual(point(alpha,16,12),[0,0,0,128]);assert.deepEqual(point(matte,16,12),[srgb(1-128/255),srgb(1-128/255),srgb(1-128/255),255],'Flatten before converting linear pixels to display sRGB.');
+ const a=decode(Buffer.from(matte.base64,'base64')),b=decode(Buffer.from(reference.base64,'base64'));assert.deepEqual(a.data,b.data);assert.deepEqual(input,snapshot);
+ input.objects[0].fill='#1463af80';const colored=decode(Buffer.from((await service.render(randomUUID(),input,{matte:'white'})).base64,'base64')),coloredRef=decode(Buffer.from((await service.render(randomUUID(),{...input,background:'#ffffff'})).base64,'base64'));for(let i=0;i<colored.data.length;i++)assert(Math.abs(colored.data[i]-coloredRef.data[i])<=1,'Preserve colored linear-light matte samples.');
+ await assert.rejects(service.render(randomUUID(),input,{matte:'black'}),/white matte/);await assert.rejects(service.render(randomUUID(),input,{retain:true,matte:'white'}),/white matte/);
+}));
+
+test('Native white matte keeps warped glyph opacity consistent with an opaque background',{timeout:15000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),input={width:520,height:280,background:null,fonts:[{id:'matte-text',family:'Matte text fixture',base64:font.toString('base64')}],objects:[{kind:'text',font:'matte-text',size:84,weight:400,italic:false,fill:'#1463af',opacity:.55,matrix:[1,0,0,1,40,160],warp:{warpStyle:'arc',bend:45},lines:[{text:'Native warp',x:0,y:0}]}]},a=decode(Buffer.from((await service.render(randomUUID(),input,{matte:'white'})).base64,'base64')),b=decode(Buffer.from((await service.render(randomUUID(),{...input,background:'#ffffff'})).base64,'base64'));let max=0,sum=0;for(let i=0;i<a.data.length;i++){const d=Math.abs(a.data[i]-b.data[i]);max=Math.max(max,d);sum+=d;}console.log('Native glyph matte comparison:',JSON.stringify({max,mean:sum/a.data.length}));assert(max<=1);
+}));

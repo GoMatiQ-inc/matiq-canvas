@@ -9,8 +9,13 @@ use serde_json::{Value, json};
 pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Renderer) -> Result<Value, String> {
     let side = params.get("maxSide").and_then(Value::as_u64).unwrap_or(2048);
     if !(1..=4096).contains(&side) { return Err("Choose a native preview side from 1 to 4096 pixels.".into()); }
+    let matte=match params.get("matte"){None|Some(Value::Null)=>false,Some(Value::String(value)) if value=="white"=>true,_=>return Err("Choose a white matte or preserve alpha for native rendering.".into())};
     let active = engine.session.active().ok_or("Open an image before rendering.")?;
     let doc = &active.doc;
+    // An isolated opaque backdrop preserves the compositor's glyph and layer blending.
+    let matte_doc=matte.then(||{let mut copy=(**doc).clone();copy.layers.insert(0,photocraft_doc::Layer::new("Raster white matte",photocraft_doc::LayerContent::Fill(photocraft_doc::Fill::Solid(photocraft_color::Color::rgb(1.,1.,1.)))));copy});
+    let doc=matte_doc.as_ref().unwrap_or(doc);
+
     if doc.mode != ColorMode::Rgb { return Err("Convert the image to an RGB working space before previewing.".into()); }
     let source=crate::color_profiles::source_profile(doc)?;
     let srgb = Builtin::Srgb.profile().to_bytes();

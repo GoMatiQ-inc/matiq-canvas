@@ -13,7 +13,7 @@ import {deserializeObjects,getExtraProps} from '@/editor/engine/serialization';
 import {pageSize} from '@/editor/engine/docOps';
 import {stillObjects} from '@/editor/engine/render';
 import {pageMultiplier} from '@/editor/engine/export/formats';
-import {exportFormats,exportFilename,pageFilename,type ExportContext} from '@/editor/engine/export/registry';
+import {exportFormats,exportFilename,pageFilename,type ExportContext,type ExportFormat} from '@/editor/engine/export/registry';
 import {bridge,userFonts,resolveSrc} from './local-adapter';
 const original=exportFormats.get('png')!;
 const unsupported=(message:string):never=>{throw new UnsupportedDesign(message);};
@@ -148,23 +148,33 @@ export async function prepareViewportScene(engine:any,document:any,page:any,sign
 let configured=false;
 export async function configureNativeDesign(){
  if(configured||(await bridge.request('context')).simulated)return;configured=true;
- for(const format of exportFormats.list())if(format.id!=='png')exportFormats.register({...format,run:async ctx=>{
-  if(ctx.pages.some(({page})=>hasTextWarp(page.objects)))throw Error('Warped text is currently available in full-color PNG and editable project backups. Remove the warp or choose PNG before exporting '+format.label+'.');
-  return format.run(ctx);
- }});
-
- exportFormats.register({...original,description:'Local PNG export with linear float compositing for connected design content.',run:async ctx=>{
+ async function raster(ctx:ExportContext,format:ExportFormat){
+  if(format.id==='jpg'&&ctx.options.progressive)throw Error('Progressive JPEG is not connected for native warped exports. Turn off Progressive or choose a standard JPEG.');
   await bridge.request('design-cancel');
   const files=[];
   for(const {page,index}of ctx.pages){
    const size=pageSize(ctx.document,page),scale=pageMultiplier(ctx.options,size);let scene;
-   const preview=async(reason:string)=>{if(hasTextWarp(page.objects))throw Error('Keep warped text in full-color native PNG. This page also needs support for '+reason+'; remove that option or object and retry.');const message='Full-precision PNG export is not yet connected for '+reason+'.';if(!ctx.onNote)throw Error(message+' Open Download to review this limitation before exporting.');ctx.onNote(message+' This page uses the existing preview renderer.');const completed=files.length,fallback=await original.run({...ctx,pages:[{page,index}],onProgress:(fraction,stage)=>ctx.onProgress((completed+fraction)/ctx.pages.length,stage)});for(const file of fallback)files.push({...file,filename:exportFilename(ctx,pageFilename(ctx.title,'png',index+1,ctx.pages.length,ctx.document.pages.length),'png',size,index)});};
-   try{scene=await prepare(ctx,page,size,scale);}catch(error){if(!(error instanceof UnsupportedDesign))throw error;await preview(error.message);continue;}
+   const renderCtx=format.id==='png'?ctx:{...ctx,options:{...ctx.options,pngColors:'full' as const,transparent:format.id==='jpg'?false:ctx.options.transparent}};
+   const preview=async(reason:string)=>{if(hasTextWarp(page.objects))throw Error('Keep warped text in full-color native PNG, JPG or WebP. This page also needs support for '+reason+'; remove that option or object and retry.');const message='Full-precision '+format.label+' export is not yet connected for '+reason+'.';if(!ctx.onNote)throw Error(message+' Open Download to review this limitation before exporting.');ctx.onNote(message+' This page uses the existing preview renderer.');const completed=files.length,fallback=await format.run({...ctx,pages:[{page,index}],onProgress:(fraction,stage)=>ctx.onProgress((completed+fraction)/ctx.pages.length,stage)});for(const file of fallback){const extension=file.blob.type==='image/png'?'png':format.id;files.push({...file,filename:exportFilename(ctx,pageFilename(ctx.title,extension,index+1,ctx.pages.length,ctx.document.pages.length),extension,size,index)});}};
+   try{scene=await prepare(renderCtx,page,size,scale);}catch(error){if(!(error instanceof UnsupportedDesign))throw error;await preview(error.message);continue;}
    ctx.signal.throwIfAborted();const id=crypto.randomUUID();let cancellation=Promise.resolve(),cancelError:Error|undefined;const cancel=()=>{cancellation=bridge.request('design-cancel',{id}).catch((error:Error)=>{cancelError=error;});};ctx.signal.addEventListener('abort',cancel,{once:true});
    try{
-    ctx.onProgress(files.length/ctx.pages.length,'rendering');const result=await bridge.request('design-raster',{id,scene});ctx.signal.throwIfAborted();const bytes=Uint8Array.from(atob(result.base64),(c:string)=>c.charCodeAt(0));files.push({blob:new Blob([bytes],{type:result.mime}),filename:exportFilename(ctx,pageFilename(ctx.title,'png',index+1,ctx.pages.length,ctx.document.pages.length),'png',size,index)});ctx.onProgress(files.length/ctx.pages.length);
-   }catch(error){if(ctx.signal.aborted)throw new DOMException('Design PNG export canceled. Your design remains open.','AbortError');if((error as Error).message.includes('This font glyph has no vector outline for a native character stroke.'))await preview('character strokes on a font without glyph outlines');else throw error;}finally{ctx.signal.removeEventListener('abort',cancel);await cancellation;try{await bridge.request('design-cancel',{id});cancelError=undefined;}catch(error){cancelError=error as Error;}if(cancelError)throw Error('Design export cleanup needs recovery. Keep Canvas open and retry PNG export: '+cancelError.message);}
+    ctx.onProgress(files.length/ctx.pages.length,'rendering');const result=await bridge.request('design-raster',{id,scene,...(format.id==='jpg'?{matte:'white'}:{})});ctx.signal.throwIfAborted();const bytes=Uint8Array.from(atob(result.base64),(c:string)=>c.charCodeAt(0));let blob=new Blob([bytes],{type:result.mime});
+    if(format.id!=='png'){
+     const image=await createImageBitmap(blob),canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
+     try{canvas.getContext('2d')!.drawImage(image,0,0);ctx.signal.throwIfAborted();const {encodeRaster}=await import('@/editor/engine/export/encode'),encoded=await encodeRaster(canvas,format.id as 'jpg'|'webp',ctx.options,ctx.engine.adapter,ctx.signal);ctx.signal.throwIfAborted();if(encoded.format!==format.id)throw Error('The local encoder could not make '+format.label+'. Choose PNG or restore the desktop encoder.');if(encoded.note)ctx.onNote?.(encoded.note);blob=encoded.blob;}finally{image.close();canvas.width=canvas.height=0;}
+    }
+    files.push({blob,filename:exportFilename(ctx,pageFilename(ctx.title,format.id,index+1,ctx.pages.length,ctx.document.pages.length),format.id,size,index)});ctx.onProgress(files.length/ctx.pages.length);
+   }catch(error){if(ctx.signal.aborted)throw new DOMException('Design raster export canceled. Your design remains open.','AbortError');if((error as Error).message.includes('This font glyph has no vector outline for a native character stroke.'))await preview('character strokes on a font without glyph outlines');else throw error;}finally{ctx.signal.removeEventListener('abort',cancel);await cancellation;try{await bridge.request('design-cancel',{id});cancelError=undefined;}catch(error){cancelError=error as Error;}if(cancelError)throw Error('Design export cleanup needs recovery. Keep Canvas open and retry raster export: '+cancelError.message);}
   }
   return files;
+ }
+ for(const format of exportFormats.list())if(format.id!=='png')exportFormats.register({...format,run:async ctx=>{
+  if(ctx.pages.some(({page})=>hasTextWarp(page.objects))){
+   if(format.id==='jpg'||format.id==='webp')return raster(ctx,format);
+   throw Error('Warped text is currently available in PNG, JPG, WebP and editable project backups. Remove the warp or choose a supported raster format before exporting '+format.label+'.');
+  }
+  return format.run(ctx);
  }});
+ exportFormats.register({...original,description:'Local PNG export with linear float compositing for connected design content.',run:ctx=>raster(ctx,original)});
 }
