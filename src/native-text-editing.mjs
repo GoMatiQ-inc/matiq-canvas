@@ -37,10 +37,38 @@ export function attachNativeTextEditing(canvas,{frame,request,active,notify}){
   const v=canvas.viewportTransform,rect=canvas.upperCanvasEl.getBoundingClientRect(),sx=rect.width/canvas.getWidth(),sy=rect.height/canvas.getHeight(),map=p=>[(v[0]*p[0]+v[2]*p[1]+v[4])*sx,(v[1]*p[0]+v[3]*p[1]+v[5])*sy],points=caret.path.map(map),last=points.at(-1),height=Math.max(1,points.reduce((sum,p,i)=>sum+(i?Math.hypot(p[0]-points[i-1][0],p[1]-points[i-1][1]):0),0)),win=canvas.upperCanvasEl.ownerDocument.defaultView;
   return r.anchor={left:(rect.left+(win?.scrollX||0)+Math.max(0,Math.min(last[0],Math.max(0,rect.width-height))))+'px',top:(rect.top+(win?.scrollY||0)+Math.max(0,Math.min(last[1],Math.max(0,rect.height-height))))+'px',fontSize:height+'px',charHeight:height};
  };
+ // Rasterize nested overlay clips in document space; keep Fabric's ordinary clip path.
+ function clipMask(ancestors){
+  const element=canvas.upperCanvasEl,ratio=canvas.getRetinaScaling(),view=canvas.viewportTransform.map(n=>n*ratio),make=()=>{const el=element.ownerDocument.createElement('canvas');el.width=element.width;el.height=element.height;return el.getContext('2d');};
+  const multiply=util.multiplyTransformMatrices,apply=(ctx,mask,inverted)=>{ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalCompositeOperation=inverted?'destination-out':'destination-in';ctx.drawImage(mask,0,0);ctx.restore();};
+  const paint=(clip,owner,depth=0)=>{
+   if(depth>64)throw Error('Keep editing clip paths within sixty-four levels.');
+   const ctx=make(),matrix=clip.absolutePositioned?clip.calcOwnMatrix():multiply(owner,clip.calcOwnMatrix()),nested=clip.clipPath,own=Object.hasOwn(clip,'clipPath');
+   ctx.setTransform(...multiply(view,matrix));
+   // drawObject owns clipping styles; the nested mask gets its own document-space pose.
+   clip.clipPath=undefined;try{clip.drawObject(ctx,true,{});}finally{if(own)clip.clipPath=nested;else delete clip.clipPath;}
+   if(nested)apply(ctx,paint(nested,matrix,depth+1),nested.inverted);
+   return ctx.canvas;
+  };
+  const result=make();result.fillRect(0,0,result.canvas.width,result.canvas.height);
+  for(const owner of ancestors)apply(result,paint(owner.clipPath,owner.calcTransformMatrix()),owner.clipPath.inverted);
+  return result.canvas;
+ }
  function wrap(object){
   const r={object,originals:new Map(),flagOwn:Object.hasOwn(object,'canvasNativeTextEditing'),flagValue:object.canvasNativeTextEditing,table:null,token:null,text:object.text,interaction:0};records.set(object,r);
   const hook=(name,fn)=>{const original=object[name],own=Object.hasOwn(object,name),wrapped=function(...args){return fn.call(this,original,args);};r.originals.set(name,{original,own,wrapped});object[name]=wrapped;};
   object.canvasNativeTextEditing=true;
+  if(typeof object.findAncestorsWithClipPath==='function')hook('findAncestorsWithClipPath',function(original,args){return r.bypassClips?[]:original.apply(this,args);});
+  hook('renderCursorOrSelection',function(original,args){
+   if(!enabled(r))return original.apply(this,args);
+   const ancestors=this.findAncestorsWithClipPath?.()||[];
+   if(!ancestors.some(owner=>owner.clipPath?.clipPath))return original.apply(this,args);
+   if(!ready(r)){clear();return;}
+   const key=JSON.stringify([r.token,canvas.viewportTransform,canvas.getRetinaScaling(),canvas.upperCanvasEl.width,canvas.upperCanvasEl.height]);
+   if(r.clipKey!==key){r.clipMask=clipMask(ancestors);r.clipKey=key;}
+   r.bypassClips=true;try{original.apply(this,args);}finally{r.bypassClips=false;}
+   const ctx=canvas.contextTop;ctx.save();try{ctx.setTransform(1,0,0,1,0,0);ctx.globalCompositeOperation='destination-in';ctx.drawImage(r.clipMask,0,0);}finally{ctx.restore();}
+  });
   hook('clearContextTop',function(original,args){if(enabled(r))clear();return original.apply(this,args);});
   hook('_renderCursor',function(original,args){
    if(!enabled(r))return original.apply(this,args);if(!ready(r))return;
@@ -88,6 +116,7 @@ export function attachNativeTextEditing(canvas,{frame,request,active,notify}){
   if(stopped)return;const all=new Set(),visit=items=>{for(const o of items){if(nativeText(o)){all.add(o);if(!records.has(o))wrap(o);}if(o.getObjects)visit(o.getObjects());}};visit(canvas.getObjects());
   for(const [object,r]of records)if(!all.has(object))restore(r);
   const object=canvas.getActiveObject(),r=records.get(object),source=active()?frame():null;
+  for(const [item,record]of records)if(item!==object){record.clipMask=null;record.clipKey=null;}
   if(!r||!source?.targets?.includes(object.id)){if(!r&&active())notify({phase:'idle'});return;}
   if(r.table&&r.token===source.token&&r.text===object.text){notify({phase:'ready',target:object.id,token:r.token,caretCount:r.table.carets.size,bandCount:r.table.bands.length});return;}
   if(pending?.r===r&&pending.source.token===source.token||r.requested===source.token&&r.requestedText===object.text&&r.requestGeneration===generation)return;
@@ -100,5 +129,5 @@ export function attachNativeTextEditing(canvas,{frame,request,active,notify}){
  const events={'mouse:down:before':down,'object:moving':key,'object:scaling':key,'object:rotating':key,'object:skewing':key,'object:resizing':key,'selection:created':sync,'selection:updated':sync,'selection:cleared':sync,'text:editing:entered':sync,'text:editing:exited':()=>{clear();sync();},'text:changed':input,'text:selection:changed':sync,'object:modified':changed,'after:render':()=>{const r=records.get(canvas.getActiveObject());if(ready(r)){r.object.updateTextareaPosition();r.object.renderCursorOrSelection();}}};
  for(const [name,handler]of Object.entries(events))canvas.on(name,handler);
  const document=canvas.upperCanvasEl.ownerDocument;document.addEventListener('keydown',key,true);document.addEventListener('compositionstart',key,true);
- return {sync,invalidate(){generation++;pending=null;for(const r of records.values()){r.table=null;r.token=null;r.requested=null;}clear();},dispose(){stopped=true;generation++;pending=null;for(const [name,handler]of Object.entries(events))canvas.off(name,handler);document.removeEventListener('keydown',key,true);document.removeEventListener('compositionstart',key,true);for(const r of [...records.values()])restore(r);clear();}};
+ return {sync,invalidate(){generation++;pending=null;for(const r of records.values()){r.table=null;r.token=null;r.requested=null;r.clipMask=null;r.clipKey=null;}clear();},dispose(){stopped=true;generation++;pending=null;for(const [name,handler]of Object.entries(events))canvas.off(name,handler);document.removeEventListener('keydown',key,true);document.removeEventListener('compositionstart',key,true);for(const r of [...records.values()])restore(r);clear();}};
 }

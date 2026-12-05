@@ -238,7 +238,7 @@ class DesignRaster{
       for(const positioned of prepared)for(const item of positioned){const [x,y]=item.offset;item.warpBounds=[bounds[0]-x,bounds[1]-y,bounds[2]-x,bounds[3]-y];}
      }
      for(const [lineIndex,line]of node.lines.entries()){
-      const positioned=prepared?.[lineIndex]||await prepareLine(lineIndex,line);
+      const positioned=prepared?.[lineIndex]||await prepareLine(lineIndex,line,retain);
       const flowLayers=flow?positioned.map(p=>p.created.layer):undefined;
       if(flow)for(const id of flowLayers)await execute('layer.setProps',{layer:id,visible:false});
       for(const {created,transform,layout,segment,warpBounds,offset}of positioned){

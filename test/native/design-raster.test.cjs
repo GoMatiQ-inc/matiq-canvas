@@ -495,3 +495,13 @@ test('Canceled retained editing-geometry queries release their read and rebuild 
  const pending=service.textGeometry({id,token:first.textToken,target:'cancel-geometry'});try{await entered;await service.cancel(id);}finally{release();}await assert.rejects(pending);
  assert.equal(service.busy,false);const fresh=await service.render(id,input,{retain:true});assert.equal(fresh.retained.update,'build');assert.notEqual(fresh.textToken,first.textToken);
 }));
+
+test('Retained editing geometry keeps empty objects and blank paragraph insertion lines',{timeout:15000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),node={kind:'text',textId:'blank-text',font:'blank-font',size:28,weight:400,italic:false,fill:'#102030',matrix:[1,0,0,1,30,60],lines:[{text:'',x:0,y:0}]},input={width:240,height:200,background:null,fonts:[{id:'blank-font',family:'Blank insertion fixture',base64:font.toString('base64')}],objects:[node]},id=randomUUID();
+ for(const lines of [[{text:'',x:0,y:0}],[{text:'',x:0,y:0},{text:'Canvas',x:0,y:38},{text:'',x:0,y:76}]]){
+  node.lines=lines;const frame=await service.render(id,input,{retain:true});assert.deepEqual(frame.textTargets,['blank-text'],'Keep an editable native source even when a line paints no glyphs.');
+  const geometry=await service.textGeometry({id,token:frame.textToken,target:'blank-text'});assert.deepEqual(geometry.lines.map(l=>l.line),lines.map((_,i)=>i));
+  for(const line of geometry.lines.filter(l=>!lines[l.line].text)){assert.equal(line.carets.length,1);assert.equal(line.carets[0].index,0);assert.equal(line.bands.length,0);assert(line.carets[0].path.every(p=>p.every(Number.isFinite)));assert(Math.hypot(line.carets[0].path[0][0]-line.carets[0].path.at(-1)[0],line.carets[0].path[0][1]-line.carets[0].path.at(-1)[1])>10,'Give an empty line a visible insertion height.');}
+  const exported=await service.render(randomUUID(),input);assert.equal(frame.base64,exported.base64,'Insertion-only lines must not add painted pixels.');
+ }
+}));
