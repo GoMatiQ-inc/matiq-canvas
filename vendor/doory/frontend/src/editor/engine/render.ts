@@ -3,7 +3,7 @@
  * JSON on a `StaticCanvas`, never from the live editing canvases, so selection handles, guides and rulers
  * can never leak into the output.
  */
-import { type FabricObject, Group, Pattern, Rect, StaticCanvas } from 'fabric'
+import { type FabricObject, Group, Pattern, Rect, StaticCanvas, util } from 'fabric'
 import type { DocObject, DocPage } from '@/types/document'
 import { safeLinkUrl } from './api/style'
 import { installBackground, buildBackground } from './objects/background'
@@ -21,6 +21,8 @@ export interface RenderOptions {
 }
 
 export interface PageSvgOptions {
+  /** Tool-owned document-space glyph markup for exact native text deformation. */
+  nativeText?: ReadonlyMap<string, string>
   /**
    * Print bleed in px. The SVG's `viewBox` becomes the page grown by the bleed on every side (`-b -b w+2b h+2b`):
    * the layout stays 1:1, objects hanging over the page edge continue into the bleed, and the page background is
@@ -149,6 +151,19 @@ export async function renderPageToSvg(page: DocPage, size: { width: number; heig
   const links: string[] = []
   let svg: string
   try {
+    if (options.nativeText) {
+      const visit = (objects: readonly FabricObject[]): void => {
+        for (const object of objects) {
+          const markup = options.nativeText!.get(asDory(object).id)
+          if (markup !== undefined) {
+            const inverse = object.group ? util.invertTransform(object.group.calcTransformMatrix()) : [1, 0, 0, 1, 0, 0]
+            object.toSVG = () => `<g transform="matrix(${inverse.join(' ')})">${markup}</g>`
+          }
+          if (object instanceof Group) visit(object.getObjects())
+        }
+      }
+      visit(canvas.getObjects())
+    }
     if (options.links) markLinks(canvas.getObjects(), links)
     const frame = { width: size.width + 2 * bleed, height: size.height + 2 * bleed }
     svg = canvas.toSVG({ width: `${frame.width}`, height: `${frame.height}`, viewBox: { x: -bleed, y: -bleed, ...frame }, suppressPreamble: options.bare === true })

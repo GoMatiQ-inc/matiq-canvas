@@ -207,3 +207,33 @@ pub fn flow_path(engine:&mut photocraft_automation::Headless,p:&Value)->Result<V
  engine.session.edit("Place native text flow segment",move|doc,_|{let photocraft_doc::LayerContent::Text(t)=&mut doc.layer_mut(id).unwrap().content else{unreachable!()};t.shape=shape;Ok(())}).map_err(|e|e.to_string())?;
  Ok(json!({"layer":id.0}))
 }
+
+/// Read document-space glyph paths without converting the editable source or its history.
+pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Value,String>{
+ use photocraft_text::render::PathEl;
+ let active=engine.session.active().ok_or("Open the design before reading SVG glyphs.")?;
+ let id=photocraft_doc::LayerId(p["layer"].as_u64().ok_or("Choose the owned SVG text source.")?);
+ let photocraft_doc::LayerContent::Text(t)=&active.doc.layer(id).ok_or("Restore the owned SVG text source.")?.content else{return Err("Keep an editable outline-font source before SVG export.".into());};
+ let values=p["matrix"].as_array().filter(|v|v.len()==6).ok_or("Supply the complete SVG glyph transform.")?;
+ let mut m=[0.;6];for(i,v)in values.iter().enumerate(){m[i]=v.as_f64().filter(|v|v.is_finite()&&v.abs()<=1_000_000.).ok_or("Keep the SVG glyph transform finite and bounded.")?;}
+ if (m[0]*m[3]-m[1]*m[2]).abs()<1e-12{return Err("Keep an invertible SVG glyph transform.".into());}
+ let mut text=photocraft_text::shared().lock().map_err(|_|"Reopen the native text engine.")?;let layout=text.layout(t,active.doc.resolution_dpi);
+ if !photocraft_text::render::supports_caret_masks(&layout){return Err("Choose outline-font glyphs before native SVG export; bitmap or color glyph fallback is unavailable.".into());}
+ let warp=if let Some(value)=p.get("warpBounds"){
+  let values=value.as_array().filter(|v|v.len()==4).ok_or("Supply four shared paragraph warp bounds.")?;let mut b=[0f32;4];
+  for(i,v)in values.iter().enumerate(){b[i]=v.as_f64().filter(|v|v.is_finite()&&v.abs()<=1_000_000.).ok_or("Keep paragraph warp bounds finite and bounded.")? as f32;}
+  if b[0]>=b[2]||b[1]>=b[3]{return Err("Keep paragraph warp bounds positive.".into());}
+  t.warp.as_ref().and_then(|w|photocraft_text::warp::Warp::new(w,b))
+ }else{photocraft_text::render::layout_deform(&layout,t)};
+ let mut paths=Vec::new();let mut count=0;
+ for outline in photocraft_text::render::outlines(&layout,&photocraft_geom::Affine{m},warp.as_ref()){
+  let mut path=String::new();
+  for element in outline{
+   count+=1;if count>250_000{return Err("Keep SVG text within 250,000 path commands; split the text before exporting.".into());}
+   let (command,points)=match element{PathEl::MoveTo(a)=>("M",vec![a]),PathEl::LineTo(a)=>("L",vec![a]),PathEl::QuadTo(a,b)=>("Q",vec![a,b]),PathEl::CurveTo(a,b,c)=>("C",vec![a,b,c]),PathEl::Close=>("Z",vec![])};
+   path.push_str(command);for point in points{for v in point{if !v.is_finite()||v.abs()>1_000_000.{return Err("Keep exported glyph coordinates finite and bounded.".into());}path.push_str(&format!("{v} "));}}
+  }
+  if !path.is_empty(){paths.push(path);}
+ }
+ Ok(json!({"paths":paths,"commands":count,"space":"document"}))
+}

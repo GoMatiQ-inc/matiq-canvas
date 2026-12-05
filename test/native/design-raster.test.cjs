@@ -569,3 +569,14 @@ test('Native hit coverage follows clipped glyphs, ancestor masks, counters and o
  }
  input.groups[0].opacity=0;const hidden=await service.render(id,input,{retain:true});assert.equal(hidden.retained.update,'pose');assert(hidden.hitBounds.every(r=>r.bounds===null&&r.spans.length===0));
 }));
+
+test('Native SVG outlines preserve deformed paragraph sources and reject stale targets',{timeout:20000},()=>fixture(async({service,engine,root})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),node={kind:'text',textId:'outlined-paragraph',font:'outline-font',size:32,weight:400,italic:false,fill:'#1463af',matrix:[1.1,.1,-.1,.9,35,55],warp:{warpStyle:'wave',bend:30,hDistort:8,vDistort:-5,vertical:true},lines:[{text:'one two',x:0,y:0,direction:'rtl',justifyWidth:220},{text:'three four',x:0,y:42,direction:'rtl',justifyWidth:220}]},input={width:260,height:160,background:null,fonts:[{id:'outline-font',family:'Outline fixture',base64:font.toString('base64')}],objects:[node]},before=structuredClone(input),retainedId=randomUUID(),preview=await service.render(retainedId,input,{retain:true}),retained=service.retained;
+ const layer=retained.textRows.get(node.textId)[0].layer,inspection=await retained.engine.request('doc.inspect');
+ for(const params of [{layer,matrix:[1,0,0,1,0,0],warpBounds:[0,0,NaN,1]},{layer,matrix:[1,0,0,0,0,0]},{layer:999999,matrix:[1,0,0,1,0,0]}])await assert.rejects(retained.engine.request('canvas.designTextOutlines',params));
+ assert.deepEqual(await retained.engine.request('doc.inspect'),inspection,'Readonly outline requests cannot change editable layers or geometry.');
+ const result=await service.render(randomUUID(),input,{outlineTargets:[node.textId]});assert.equal(result.base64,preview.base64);assert.equal(result.outlines.length,1);const paths=result.outlines[0].paths;assert(paths.length>5);assert(paths.every(d=>/^[MLQCZ0-9eE+ .-]+$/.test(d)&&d.includes('Z')));assert(paths.some(d=>d.includes('C')),'Retain deformed Bezier contours instead of tracing the raster.');
+ assert.equal(service.retained,retained);assert.equal(retained.result.textToken,preview.textToken);assert.deepEqual(input,before);
+ await assert.rejects(service.render(randomUUID(),input,{outlineTargets:['missing']}),/SVG text source/);await assert.rejects(service.render(randomUUID(),input,{retain:true,outlineTargets:[node.textId]}),/non-retained/);
+ assert.deepEqual((await engine.request('session.list')).documents,[]);assert.deepEqual((await fs.readdir(path.join(root,'design-jobs'))).sort(),[retainedId]);
+}));
