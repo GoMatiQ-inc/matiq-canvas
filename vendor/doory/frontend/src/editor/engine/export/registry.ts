@@ -56,6 +56,8 @@ export interface ExportFile {
 export interface ExportContext {
   /** Prepared native glyph markup, keyed by page and then text identity. */
   nativeTextPages?: ReadonlyMap<string, ReadonlyMap<string, string>>
+  /** Document-space wrappers for clipped ancestors; ordinary sibling fonts remain required. */
+  nativeGroupClipPages?: ReadonlyMap<string, ReadonlyMap<string, { before: string; after: string }>>
   engine: EditorEngine
   document: DoryDocument
   /** Pages to export, in document order, with their 0-based index in the document. */

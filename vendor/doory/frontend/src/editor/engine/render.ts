@@ -23,6 +23,8 @@ export interface RenderOptions {
 export interface PageSvgOptions {
   /** Tool-owned document-space glyph markup for exact native text deformation. */
   nativeText?: ReadonlyMap<string, string>
+  /** Prepared world-space clip wrappers applied to complete ancestor groups. */
+  nativeGroupClips?: ReadonlyMap<string, { before: string; after: string }>
   /**
    * Print bleed in px. The SVG's `viewBox` becomes the page grown by the bleed on every side (`-b -b w+2b h+2b`):
    * the layout stays 1:1, objects hanging over the page edge continue into the bleed, and the page background is
@@ -151,15 +153,25 @@ export async function renderPageToSvg(page: DocPage, size: { width: number; heig
   const links: string[] = []
   let svg: string
   try {
-    if (options.nativeText) {
+    if (options.nativeText || options.nativeGroupClips) {
       const visit = (objects: readonly FabricObject[]): void => {
         for (const object of objects) {
-          const markup = options.nativeText!.get(asDory(object).id)
+          const markup = options.nativeText?.get(asDory(object).id)
           if (markup !== undefined) {
             const inverse = object.group ? util.invertTransform(object.group.calcTransformMatrix()) : [1, 0, 0, 1, 0, 0]
             object.toSVG = () => `<g transform="matrix(${inverse.join(' ')})">${markup}</g>`
           }
-          if (object instanceof Group) visit(object.getObjects())
+          if (object instanceof Group) {
+            const clip = options.nativeGroupClips?.get(asDory(object).id)
+            if (clip) {
+              const svg = object.toSVG.bind(object)
+              const parent = object.group ? object.group.calcTransformMatrix() : [1, 0, 0, 1, 0, 0]
+              const inverse = object.group ? util.invertTransform(object.group.calcTransformMatrix()) : [1, 0, 0, 1, 0, 0]
+              object.clipPath = undefined
+              object.toSVG = (reviver) => '<g transform="matrix(' + inverse.join(' ') + ')">' + clip.before + '<g transform="matrix(' + parent.join(' ') + ')">' + svg(reviver) + '</g>' + clip.after + '</g>'
+            }
+            visit(object.getObjects())
+          }
         }
       }
       visit(canvas.getObjects())

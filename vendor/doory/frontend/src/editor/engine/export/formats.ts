@@ -67,7 +67,7 @@ async function svgFiles(ctx: ExportContext): Promise<ExportFile[]> {
     const { page, index } = ctx.pages[i]
     const size = pageSize(ctx.document, page)
     const nativeText = ctx.nativeTextPages?.get(page.id)
-    const svg = await renderPageToSvg(page, size, ctx.engine.loadContext, { nativeText })
+    const svg = await renderPageToSvg(page, size, ctx.engine.loadContext, { nativeText, nativeGroupClips: ctx.nativeGroupClipPages?.get(page.id) })
     const withFonts = await embedFontFaces(svg, svgFontObjects(page.objects, nativeText), (family) => ctx.engine.fonts.lookup(family))
     files.push({ blob: new Blob([withFonts], { type: 'image/svg+xml' }), filename: exportFilename(ctx, pageFilename(ctx.title, 'svg', index + 1, total, ctx.document.pages.length), 'svg', size, index) })
     ctx.onProgress((i + 1) / total)
@@ -156,7 +156,7 @@ export async function serverPdfFile(ctx: ExportContext, standard: 'pdf'|'pdfx4'=
     throwIfAborted(ctx.signal)
     const { page } = ctx.pages[i]
     // The SVG shows the bleed around the page (its viewBox starts at -bleed), so the server places it 1:1.
-    svgPages.push(await renderPageToSvg(page, pageSize(ctx.document, page), ctx.engine.loadContext, { bleed: bleedPx, links: true, bare: true, nativeText: ctx.nativeTextPages?.get(page.id) }))
+    svgPages.push(await renderPageToSvg(page, pageSize(ctx.document, page), ctx.engine.loadContext, { bleed: bleedPx, links: true, bare: true, nativeText: ctx.nativeTextPages?.get(page.id), nativeGroupClips: ctx.nativeGroupClipPages?.get(page.id) }))
     ctx.onProgress(((i + 1) / total) * 0.5, 'rendering')
   }
   // The first page's size is for servers that predate `sizes`; every page is also listed with its own.
