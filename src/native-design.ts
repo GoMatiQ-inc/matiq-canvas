@@ -161,10 +161,20 @@ function vectorGlyphPaint(paths:string[],fill:any,opacity:number,union=false){
   return '<defs>'+color.markup+maskMarkup+(union?'<clipPath id="'+clip+'" clipPathUnits="userSpaceOnUse">'+shapes+'</clipPath>':'')+'</defs><g opacity="'+opacity*(uniform?stops[0][4]:1)+'"'+(alpha?' mask="url(#'+mask+')"':'')+'>'+artwork+'</g>';
  }finally{dummy.dispose();}
 }
-const geometricClip=(clip:any):boolean=>!!clip&&clip.source===undefined&&!clip.children&&!clip.inverted&&Array.isArray(clip.subpaths)&&(!clip.clip||geometricClip(clip.clip));
+const geometricClip=(clip:any):boolean=>!!clip&&clip.source===undefined&&!clip.inverted&&(Array.isArray(clip.children)?clip.children.every(geometricClip):Array.isArray(clip.subpaths))&&(!clip.clip||geometricClip(clip.clip));
 function vectorClipWrapper(clips:any[]){
- // designDecorations has already resolved clip coordinates into document space.
- let before='',after='';const visit=(clip:any)=>{const id='canvas-clip-'+crypto.randomUUID(),d=nativePathD(clip);before='<defs><clipPath id="'+id+'" clipPathUnits="userSpaceOnUse"><path d="'+d+'" clip-rule="'+(clip.fillRule||'nonzero')+'"/></clipPath></defs><g clip-path="url(#'+id+')">'+before;after+='</g>';if(clip.clip)visit(clip.clip);};clips.forEach(visit);return {before,after};
+ // Clip definitions contain geometry directly; nested intersections use references on that geometry.
+ let defs='';
+ const define=(clip:any,outer?:string):string=>{
+  const id='canvas-clip-'+crypto.randomUUID();
+  const geometry=(node:any,intersection?:string):string=>{
+   const nested=node.clip?define(node.clip,intersection):intersection;
+   if(node.children)return node.children.map((child:any)=>geometry(child,nested)).join('');
+   return '<path d="'+nativePathD(node)+'" clip-rule="'+(node.fillRule||'nonzero')+'"'+(nested?' clip-path="url(#'+nested+')"':'')+'/>';
+  };
+  const shape=geometry(clip,outer);defs+='<clipPath id="'+id+'" clipPathUnits="userSpaceOnUse">'+shape+'</clipPath>';return id;
+ };
+ const ids=clips.map(clip=>define(clip));return {before:(defs?'<defs>'+defs+'</defs>':'')+ids.map(id=>'<g clip-path="url(#'+id+')">').join(''),after:'</g>'.repeat(ids.length)};
 }
 async function nativeVector(ctx:ExportContext,format:ExportFormat){
  if(format.extension==='pdf'&&!ctx.engine.adapter.exportPdf)throw Error('Restore the local print worker before exporting warped text to PDF.');
