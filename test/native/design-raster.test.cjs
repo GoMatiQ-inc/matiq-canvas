@@ -90,6 +90,52 @@ test('Native design clip masks intersect and invert without altering neighboring
  const clip=(x0,x1,inverted=false)=>({inverted,subpaths:[{closed:true,knots:[[x0,0],[x1,0],[x1,24],[x0,24]].map(anchor=>({anchor}))}]}),shape={kind:'rect',matrix:[1,0,0,1,16,12],width:32,height:24,fill:'#ffffff',clips:[clip(0,20),clip(10,32)]};
  const result=await service.render(randomUUID(),scene([shape]));assert.deepEqual(point(result,5,12),[0,0,0,255]);assert.deepEqual(point(result,15,12),[255,255,255,255]);assert.deepEqual(point(result,25,12),[0,0,0,255]);shape.clips=[clip(0,16,true)];const inverted=await service.render(randomUUID(),scene([shape]));assert.deepEqual(point(inverted,5,12),[0,0,0,255]);assert.deepEqual(point(inverted,25,12),[255,255,255,255]);
 }));
+test('Retained styled objects match fresh shadows and outlines after movement and opacity changes',{timeout:30000},()=>fixture(async({service})=>{
+ const shape={kind:'rect',matrix:[1,0,0,1,10,10],width:6,height:6,fill:'#e06090',styles:[{kind:'dropShadow',color:[0,.5,1,.7],size:3,distance:5,angle:180},{kind:'stroke',color:[0,1,0,1],size:2}]},input={...scene([shape]),background:'#405060'},id=randomUUID();
+ const first=await service.render(id,input,{retain:true}),pid=service.retained.engine.child.pid;
+ for(const [matrix,opacity]of [[[1,0,0,1,15,12],.6],[[1,0,0,1,-2,5],1],[[1,0,0,1,12,10],.4]]){
+  const next=structuredClone(input);Object.assign(next.objects[0],{matrix,opacity});const snapshot=structuredClone(next);
+  const preview=await service.render(id,next,{retain:true}),fresh=await service.render(randomUUID(),next);
+  assert.equal(preview.retained.update,'pose');assert.equal(service.retained.engine.child.pid,pid);assert.deepEqual(next,snapshot);
+  assert.deepEqual(decode(Buffer.from(preview.base64,'base64')).data,decode(Buffer.from(fresh.base64,'base64')).data,'Move styled geometry without moving or fading the effect twice.');
+ }
+ assert(first.base64.length>0);
+ for(const matrix of [[1,0,0,1,12.5,10],[.8,.3,-.3,.8,18,14],[1.4,0,0,.7,12,10]]){
+  const next=structuredClone(input);next.objects[0].matrix=matrix;const oldPid=service.retained.engine.child.pid;
+  const preview=await service.render(id,next,{retain:true}),fresh=await service.render(randomUUID(),next);
+  assert.equal(preview.retained.update,'build');assert.throws(()=>process.kill(oldPid,0),e=>e.code==='ESRCH');
+  assert.deepEqual(decode(Buffer.from(preview.base64,'base64')).data,decode(Buffer.from(fresh.base64,'base64')).data);
+  const translated=structuredClone(next);translated.objects[0].matrix[4]+=3;translated.objects[0].matrix[5]-=2;const reusedPid=service.retained.engine.child.pid;
+  const moved=await service.render(id,translated,{retain:true}),reference=await service.render(randomUUID(),translated);
+  assert.equal(moved.retained.update,'pose');assert.equal(service.retained.engine.child.pid,reusedPid);
+  assert.deepEqual(decode(Buffer.from(moved.base64,'base64')).data,decode(Buffer.from(reference.base64,'base64')).data,'Keep the original subpixel phase and affine geometry during integer translation.');
+ }
+}));
+
+test('Retained styled text and Photo sources reuse integer translations with exact fresh pixels',{timeout:30000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),styles=[{kind:'dropShadow',color:[.2,.5,.8,.7],size:2,distance:4,angle:130}];
+ const text={kind:'text',font:'fixture',size:12,weight:400,italic:false,fill:'#e06090',matrix:[1,0,0,1,2,2],lines:[{text:'Hi',x:0,y:12}],styles};
+ for(const node of [text,{...text,textId:'styled-warp',warp:{warpStyle:'arc',bend:25}},{...image({source}),styles}]){
+  const input={...scene([node]),fonts:node.kind==='text'?[{id:'fixture',family:'Fixture',base64:font.toString('base64')}]:[]},id=randomUUID(),snapshot=structuredClone(node);
+  await service.render(id,input,{retain:true});const pid=service.retained.engine.child.pid;
+  for(const [dx,dy]of [[4,3],[-2,1],[0,0]]){
+   const next=structuredClone(input);next.objects[0].matrix[4]+=dx;next.objects[0].matrix[5]+=dy;
+   const preview=await service.render(id,next,{retain:true}),fresh=await service.render(randomUUID(),next);
+   assert.equal(preview.retained.update,'pose');assert.equal(service.retained.engine.child.pid,pid);
+   assert.deepEqual(decode(Buffer.from(preview.base64,'base64')).data,decode(Buffer.from(fresh.base64,'base64')).data);
+  }
+  assert.deepEqual(node,snapshot);await service.closePreview(id);
+ }
+}));
+
+test('Clipped styled movement keeps rebuilding coverage instead of translating document-space masks',{timeout:10000},()=>fixture(async({service})=>{
+ const clip={subpaths:[{closed:true,knots:[[0,0],[14,0],[14,24],[0,24]].map(anchor=>({anchor}))}]},node={kind:'rect',matrix:[1,0,0,1,10,10],width:10,height:10,fill:'#e06090',styles:[{kind:'dropShadow',color:[0,.5,1,1],size:2,distance:3,angle:180}],clips:[clip]},input=scene([node]),id=randomUUID();
+ await service.render(id,input,{retain:true});const pid=service.retained.engine.child.pid,next=structuredClone(input);next.objects[0].matrix[4]+=5;
+ const preview=await service.render(id,next,{retain:true}),fresh=await service.render(randomUUID(),next);
+ assert.equal(preview.retained.update,'build');assert.throws(()=>process.kill(pid,0),e=>e.code==='ESRCH');
+ assert.deepEqual(decode(Buffer.from(preview.base64,'base64')).data,decode(Buffer.from(fresh.base64,'base64')).data);
+}));
+
 test('Native design shadows and outlines render outside their source geometry',{timeout:10000},()=>fixture(async({service})=>{
  const shape={kind:'rect',matrix:[1,0,0,1,10,10],width:4,height:4,fill:'#ffffff',styles:[{kind:'dropShadow',color:[1,0,0,1],size:0,distance:8,angle:180}]},result=await service.render(randomUUID(),scene([shape]));assert.deepEqual(point(result,18,10),[255,0,0,255]);assert.deepEqual(point(result,10,10),[255,255,255,255]);shape.styles=[{kind:'stroke',color:[0,1,0,1],size:3}];const outline=await service.render(randomUUID(),scene([shape]));assert(point(outline,7,10)[1]>200);
 }));
