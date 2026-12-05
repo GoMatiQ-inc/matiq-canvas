@@ -8,7 +8,7 @@ import {buildFill} from '@/editor/engine/objects/fills';
 import {outputResample} from './photo-resample.mjs';
 import {primaryFamily} from '@/editor/engine/text/fontStack';
 import {embeddedDataBlob} from './local-bytes.mjs';
-import {Color,util} from 'fabric';
+import {Color,Gradient,Path,Rect,util} from 'fabric';
 import {deserializeObjects,getExtraProps} from '@/editor/engine/serialization';
 import {pageSize} from '@/editor/engine/docOps';
 import {stillObjects} from '@/editor/engine/render';
@@ -145,6 +145,20 @@ async function prepare(ctx:ExportContext,page:any,size:any,scale:number){
 export async function prepareViewportScene(engine:any,document:any,page:any,signal:AbortSignal){
  return prepare({engine,document,signal,options:{transparent:false,pngColors:'full',optimize:false}} as ExportContext,page,pageSize(document,page),1);
 }
+function vectorGlyphPaint(paths:string[],fill:any,opacity:number){
+ const shapes=paths.map(d=>'<path d="'+d+'" clip-rule="nonzero"/>').join('');
+ if(typeof fill==='string'){const [r,g,b,a]=new Color(fill).getSource();return '<g fill="rgb('+[r,g,b].join(',')+')" opacity="'+a*opacity+'" fill-rule="nonzero">'+shapes+'</g>';}
+ if(!paths.length)return '<g/>';
+ const outline=new Path(paths.join(' '),{strokeWidth:0}),box=outline.getBoundingRect();outline.dispose();const bounds={x:box.left-1,y:box.top-1,width:box.width+2,height:box.height+2},rect=Object.entries(bounds).map(([k,v])=>k+'="'+v+'"').join(' ');
+ let stops=fill.stops.map((s:number[])=>[...s]).sort((a:number[],b:number[])=>a[0]-b[0]),coords:any;
+ if(fill.kind==='linear'){const [x1,y1,x2,y2]=fill.coords;if((x2-x1)**2+(y2-y1)**2<=1e-20)throw Error('Choose a nondegenerate gradient before vector export, or use PNG.');coords={x1,y1,x2,y2};}
+ else{const [x1,y1,x2,y2,r1,r2]=fill.coords,dr=r2-r1;if(dr<=0||Math.hypot(x2-x1,y2-y1)>=dr)throw Error('Use forward nested radial circles before vector export, or choose PNG.');coords={x1:x1-r1/dr*(x2-x1),y1:y1-r1/dr*(y2-y1),x2,y2,r1:0,r2};if(r1){const shift=r1/r2;stops=stops.map((s:number[])=>[shift+(1-shift)*s[0],...s.slice(1)]);stops.unshift([0,...stops[0].slice(1)]);}}
+ const prefix='canvas-vector-'+crypto.randomUUID(),clip=prefix+'-clip',mask=prefix+'-alpha',dummy=new Rect({width:0,height:0,strokeWidth:0});
+ const make=(alpha:boolean)=>{const gradient=new Gradient({id:prefix+(alpha?'-opacity':'-color'),type:fill.kind,gradientUnits:'pixels',coords,gradientTransform:fill.matrix,colorStops:stops.map((s:number[])=>({offset:s[0],color:alpha?'rgba(255,255,255,'+s[4]+')':'rgb('+s.slice(1,4).map(v=>Math.round(v*255)).join(',')+')'}))} as any);return {id:'SVGID_'+gradient.id,markup:gradient.toSVG(dummy).replace('<'+fill.kind+'Gradient ','<'+fill.kind+'Gradient color-interpolation="sRGB" ')};};
+ try{const color=make(false),uniform=stops.every((s:number[])=>s[4]===stops[0][4]),alpha=uniform?null:make(true),maskMarkup=alpha?alpha.markup+'<mask id="'+mask+'" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" '+rect+' style="mask-type:alpha"><rect '+rect+' fill="url(#'+alpha.id+')"/></mask>':'';
+  return '<defs>'+color.markup+maskMarkup+'<clipPath id="'+clip+'" clipPathUnits="userSpaceOnUse">'+shapes+'</clipPath></defs><g opacity="'+opacity*(uniform?stops[0][4]:1)+'" clip-path="url(#'+clip+')"><rect '+rect+' fill="url(#'+color.id+')"'+(alpha?' mask="url(#'+mask+')"':'')+'/></g>';
+ }finally{dummy.dispose();}
+}
 async function nativeVector(ctx:ExportContext,format:ExportFormat){
  if(format.extension==='pdf'&&!ctx.engine.adapter.exportPdf)throw Error('Restore the local print worker before exporting warped text to PDF.');
  await bridge.request('design-cancel');
@@ -156,14 +170,14 @@ async function nativeVector(ctx:ExportContext,format:ExportFormat){
   const refused=(reason:string)=>{throw Error('Warped text SVG/PDF needs '+reason+'. Choose PNG for this appearance while vector support is completed.');};
   if(scene.masks?.some((n:any)=>n.warp&&n.warp.warpStyle!=='none'&&(n.warp.bend||n.warp.hDistort||n.warp.vDistort)))refused('unwarped clipping sources');
   if(!nodes.length)refused('a visible text object rather than a warped clipping source');
-  for(const n of nodes){const i=scene.objects.indexOf(n);if(!n.textId||typeof n.fill!=='string'||n.stroke?.width||n.styles?.length||n.clips?.length||n.backgrounds?.length||n.underline||n.strikethrough||n.blend!=='normal'||n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined||r.color!==n.fill||r.underline||r.strikethrough)))refused('solid fill without character paints, strokes, effects or masks');if(scene.groups.some((g:any)=>g.start<=i&&i<g.end&&(!g.hitId||g.clips?.length||g.styles?.length||g.blend&&g.blend!=='normal')))refused('ancestor groups without effects, masks or object backgrounds');}
-  if(format.extension==='pdf')for(const n of nodes){const i=scene.objects.indexOf(n);if(n.opacity<1||new Color(n.fill).getSource()[3]<1||scene.groups.some((g:any)=>g.start<=i&&i<g.end&&g.opacity<1))refused('opaque text and ancestor groups until print transparency blending is connected');}
+  for(const n of nodes){const i=scene.objects.indexOf(n);if(!n.textId||!(typeof n.fill==='string'||['linear','radial'].includes(n.fill?.kind))||n.stroke?.width||n.styles?.length||n.clips?.length||n.backgrounds?.length||n.underline||n.strikethrough||n.blend!=='normal'||n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined||typeof n.fill==='string'&&r.color!==n.fill||r.underline||r.strikethrough)))refused('solid or gradient fill without character paints, strokes, effects or masks');if(scene.groups.some((g:any)=>g.start<=i&&i<g.end&&(!g.hitId||g.clips?.length||g.styles?.length||g.blend&&g.blend!=='normal')))refused('ancestor groups without effects, masks or object backgrounds');}
+  if(format.extension==='pdf')for(const n of nodes){const i=scene.objects.indexOf(n);if(n.opacity<1||(typeof n.fill==='string'?new Color(n.fill).getSource()[3]<1:n.fill.stops.some((s:number[])=>s[4]<1))||scene.groups.some((g:any)=>g.start<=i&&i<g.end&&g.opacity<1))refused('opaque text and ancestor groups until print transparency blending is connected');}
   const id=crypto.randomUUID();ctx.signal.throwIfAborted();let cancellation=Promise.resolve(),cancelError:Error|undefined;const cancel=()=>{cancellation=bridge.request('design-cancel',{id}).catch((error:Error)=>{cancelError=error;});};ctx.signal.addEventListener('abort',cancel,{once:true});
   try{
    const result=await bridge.request('design-raster',{id,scene,outlineTargets:nodes.map((n:any)=>n.textId)});ctx.signal.throwIfAborted();
    if(!Array.isArray(result.outlines)||result.outlines.length!==nodes.length)throw Error('Update the native vector worker before exporting deformed text.');
    const nativeText=new Map<string,string>();
-   for(const n of nodes){const row=result.outlines.find((r:any)=>r.target===n.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native vector glyph paths before exporting.');const [r,g,b,a]=new Color(n.fill).getSource();nativeText.set(n.textId,'<g fill="rgb('+[r,g,b].join(',')+')" opacity="'+a*n.opacity+'" fill-rule="nonzero">'+row.paths.map((d:string)=>'<path d="'+d+'"/>').join('')+'</g>');}
+   for(const n of nodes){const row=result.outlines.find((r:any)=>r.target===n.textId);if(!row||!Array.isArray(row.paths)||row.paths.some((d:any)=>typeof d!=='string'||!/^[MLQCZ0-9eE+ .-]*$/.test(d)))throw Error('Restore native vector glyph paths before exporting.');nativeText.set(n.textId,vectorGlyphPaint(row.paths,n.fill,n.opacity));}
    nativeTextPages.set(page.id,nativeText);ctx.onProgress((position+1)/ctx.pages.length*.4,'rendering');
   }catch(error){if(ctx.signal.aborted)throw new DOMException('Vector export canceled. Your design remains open.','AbortError');throw error;}finally{ctx.signal.removeEventListener('abort',cancel);await cancellation;try{await bridge.request('design-cancel',{id});cancelError=undefined;}catch(error){cancelError=error as Error;}if(cancelError)throw Error('Vector export cleanup needs recovery. Keep Canvas open and retry: '+cancelError.message);}
  }

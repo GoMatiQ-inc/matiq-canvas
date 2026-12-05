@@ -580,3 +580,9 @@ test('Native SVG outlines preserve deformed paragraph sources and reject stale t
  await assert.rejects(service.render(randomUUID(),input,{outlineTargets:['missing']}),/SVG text source/);await assert.rejects(service.render(randomUUID(),input,{retain:true,outlineTargets:[node.textId]}),/non-retained/);
  assert.deepEqual((await engine.request('session.list')).documents,[]);assert.deepEqual((await fs.readdir(path.join(root,'design-jobs'))).sort(),[retainedId]);
 }));
+
+test('Native gradient text retains editable geometry and SVG outlines beside its painted layer',{timeout:20000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),fill={kind:'linear',matrix:[1,0,0,1,0,0],coords:[0,0,200,0],stops:[[0,1,0,0,1],[1,0,0,1,.5]]},node={kind:'text',textId:'gradient-edit',font:'gradient-font',size:42,weight:400,italic:false,fill,matrix:[1,0,0,1,30,85],warp:{warpStyle:'arc',bend:45},lines:[{text:'OO fi',x:0,y:0}]},input={width:260,height:140,background:null,fonts:[{id:'gradient-font',family:'Gradient editable fixture',base64:font.toString('base64')}],objects:[node]},snapshot=structuredClone(input),id=randomUUID(),frame=await service.render(id,input,{retain:true}),geometry=await service.textGeometry({id,token:frame.textToken,target:node.textId});
+ assert(geometry.lines[0].carets.length>2);const hit=await service.hitText({id,token:frame.textToken,target:node.textId,x:60,y:65});assert(Number.isInteger(hit.index));
+ const result=await service.render(randomUUID(),input,{outlineTargets:[node.textId]});assert(result.outlines[0].paths.length>2);assert.equal(result.base64,frame.base64);assert.deepEqual(input,snapshot);
+}));

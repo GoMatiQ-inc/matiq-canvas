@@ -285,7 +285,9 @@ class DesignRaster{
        if(fillResult.reference){const merged=await execute('canvas.mergeGlyphPaints',{reference:fillResult.reference,parts:contributions});fillLayers.splice(0,fillLayers.length,merged.layer);await execute('layer.moveTo',{layer:merged.layer,target:created.layer,position:'above'});}
        await execute('layer.setProps',{layer:created.layer,visible:false});
       }else{
-       await execute('type.edit',{layer:created.layer,transform});if(node.fill&&typeof node.fill==='object')await entry.engine.request(node.fill.kind==='pattern'?'canvas.designPattern':'canvas.designGradient',node.fill.kind==='pattern'?{layer:created.layer,pattern:node.fill,path:sources.get(patternKey(node.fill))}:{layer:created.layer,gradient:node.fill});fillLayers.push(created.layer);
+       await execute('type.edit',{layer:created.layer,transform});let filled=created.layer;
+       if(node.fill&&typeof node.fill==='object'){filled=(await execute('layer.duplicate',{layer:created.layer,inPlace:true})).layer;await entry.engine.request(node.fill.kind==='pattern'?'canvas.designPattern':'canvas.designGradient',node.fill.kind==='pattern'?{layer:filled,pattern:node.fill,path:sources.get(patternKey(node.fill))}:{layer:filled,gradient:node.fill});await execute('layer.setProps',{layer:created.layer,visible:false});}
+       fillLayers.push(filled);
       }
       if(!fillLayers.length&&!strokeLayers.length)fillLayers.push(created.layer);textLayers.push(...(node.strokeFirst?[...strokeLayers,...fillLayers]:[...fillLayers,...strokeLayers]));
 
