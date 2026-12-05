@@ -156,7 +156,17 @@ function vectorGlyphPaint(paths:string[],fill:any,opacity:number,union=false,til
   const tile=tiles.get(fill.vectorTile);if(!tile)throw Error('Restore the processed native pattern tile before vector export.');
   const prefix='canvas-pattern-'+crypto.randomUUID(),clip=prefix+'-clip',pattern=prefix+'-paint';let image=images.get(tile.id),definition='';
   if(!image){image=prefix+'-image';images.set(tile.id,image);definition='<image id="'+image+'" x="0" y="0" width="'+tile.width+'" height="'+tile.height+'" href="data:image/png;base64,'+tile.base64+'"/>';}
-  return '<defs>'+definition+'<pattern id="'+pattern+'" patternUnits="userSpaceOnUse" patternContentUnits="userSpaceOnUse" width="'+tile.width+'" height="'+tile.height+'" patternTransform="matrix('+fill.matrix.join(' ')+')"><use href="#'+image+'"/></pattern><clipPath id="'+clip+'" clipPathUnits="userSpaceOnUse"><path d="'+paths.join(' ')+'" clip-rule="nonzero"/></clipPath></defs><g opacity="'+opacity+'" clip-path="url(#'+clip+')"><rect '+rect+' fill="url(#'+pattern+')"/></g>';
+  const cell={x:0,y:0,width:tile.width,height:tile.height};
+  if(fill.repeat!=='repeat'){
+   const [a,b,c,d,e,f]=fill.matrix,det=a*d-b*c;if(Math.abs(det)<1e-12)throw Error('Keep an invertible pattern transform before vector export.');
+   const corners=[bounds.x,bounds.x+bounds.width].flatMap(x=>[bounds.y,bounds.y+bounds.height].map(y=>[(d*(x-e)-c*(y-f))/det,(-b*(x-e)+a*(y-f))/det]));
+   for(const [axis,extent,index]of [['x','width',0],['y','height',1]] as const)if(fill.repeat==='no-repeat'||fill.repeat===(index?'repeat-x':'repeat-y')){
+    const lo=Math.min(0,...corners.map(p=>p[index]))-tile[extent],hi=Math.max(tile[extent],...corners.map(p=>p[index]))+tile[extent];
+    if(!Number.isFinite(lo)||!Number.isFinite(hi)||Math.max(Math.abs(lo),Math.abs(hi),hi-lo)>1e9)throw Error('Reduce the pattern transform or move it closer to the text before vector export, or choose PNG.');
+    cell[axis]=lo;cell[extent]=hi-lo;
+   }
+  }
+  return '<defs>'+definition+'<pattern id="'+pattern+'" patternUnits="userSpaceOnUse" patternContentUnits="userSpaceOnUse" x="'+cell.x+'" y="'+cell.y+'" width="'+cell.width+'" height="'+cell.height+'" patternTransform="matrix('+fill.matrix.join(' ')+')"><use x="'+(-cell.x)+'" y="'+(-cell.y)+'" href="#'+image+'"/></pattern><clipPath id="'+clip+'" clipPathUnits="userSpaceOnUse"><path d="'+paths.join(' ')+'" clip-rule="nonzero"/></clipPath></defs><g opacity="'+opacity+'" clip-path="url(#'+clip+')"><rect '+rect+' fill="url(#'+pattern+')"/></g>';
  }
  let stops=fill.stops.map((s:number[])=>[...s]).sort((a:number[],b:number[])=>a[0]-b[0]),coords:any;
  if(fill.kind==='linear'){const [x1,y1,x2,y2]=fill.coords;if((x2-x1)**2+(y2-y1)**2<=1e-20)throw Error('Choose a nondegenerate gradient before vector export, or use PNG.');coords={x1,y1,x2,y2};}
@@ -216,7 +226,7 @@ async function nativeVector(ctx:ExportContext,format:ExportFormat){
   const refused=(reason:string)=>{throw Error('Warped text SVG/PDF needs '+reason+'. Choose PNG for this appearance while vector support is completed.');};
   const characterPaints=(n:any)=>n.kind==='text'&&n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined||(n.fill===null||typeof n.fill==='string')&&r.color!==(n.fill??'#00000000')));
   const tiles=new Map<string,any>(),images=new Map<string,string>(),tileSources=new Map<string,string>();
-  const vectorPaint=(p:any)=>typeof p==='string'||['linear','radial'].includes(p?.kind)||p?.kind==='pattern'&&p.repeat==='repeat'&&Array.isArray(p.matrix)&&p.matrix.length===6&&p.matrix.every(Number.isFinite);
+  const vectorPaint=(p:any)=>typeof p==='string'||['linear','radial'].includes(p?.kind)||p?.kind==='pattern'&&['repeat','repeat-x','repeat-y','no-repeat'].includes(p.repeat)&&Array.isArray(p.matrix)&&p.matrix.length===6&&p.matrix.every(Number.isFinite);
   const alphas=(p:any):number[]=>typeof p==='string'?[new Color(p).getSource()[3]]:p.kind==='pattern'?(tiles.has(p.vectorTile)?[tiles.get(p.vectorTile).alphaMin/255,tiles.get(p.vectorTile).alphaMax/255]:[1]):p.stops.map((s:number[])=>s[4]);
   const glyphPaint=(paths:string[],fill:any,opacity:number,union=false)=>vectorGlyphPaint(paths,fill,opacity,union,tiles,images);
   const unsupportedBackgrounds=(n:any,allowCharacterPaints=false)=>n.backgrounds?.some((b:any)=>b.decoration!=='overline'||(!allowCharacterPaints||!characterPaints(n))&&JSON.stringify(b.fill)!==JSON.stringify(n.fill));
@@ -232,7 +242,7 @@ async function nativeVector(ctx:ExportContext,format:ExportFormat){
   if(!nodes.length&&!maskNodes.some((n:any)=>n.warp&&hasTextWarp([{canvasTextWarp:n.warp}])))refused('a retained outline-font text object or clipping source');
   for(const n of clippedObjects)if(!n.objectId||n.styles?.length||n.clips.some((c:any)=>!geometricClip(c,sourceMasks)))refused('identified objects without effects or unsupported masks');
   for(const g of clippedGroups)if(!g.hitId||g.styles?.length||g.blend&&g.blend!=='normal'||g.clips.some((c:any)=>!geometricClip(c,sourceMasks)))refused('ancestor groups without effects or unsupported masks');
-  for(const n of nodes){const i=scene.objects.indexOf(n);if(!n.textId||n.fill!==null&&!vectorPaint(n.fill)||n.stroke?.width&&!vectorPaint(n.stroke.color)||n.styles?.length||n.clips?.some((c:any)=>!geometricClip(c,sourceMasks))||unsupportedBackgrounds(n,true)||n.blend!=='normal'||n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined&&r.fill!==null&&!vectorPaint(r.fill)||r.stroke?.width&&!vectorPaint(r.stroke.color))))refused('supported solid, gradient or repeating local pattern paints without effects or unsupported masks');if(scene.groups.some((g:any)=>g.start<=i&&i<g.end&&(!g.hitId||g.clips?.some((c:any)=>!geometricClip(c,sourceMasks))||g.styles?.length||g.blend&&g.blend!=='normal')))refused('ancestor groups without effects, masks or object backgrounds');}
+  for(const n of nodes){const i=scene.objects.indexOf(n);if(!n.textId||n.fill!==null&&!vectorPaint(n.fill)||n.stroke?.width&&!vectorPaint(n.stroke.color)||n.styles?.length||n.clips?.some((c:any)=>!geometricClip(c,sourceMasks))||unsupportedBackgrounds(n,true)||n.blend!=='normal'||n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined&&r.fill!==null&&!vectorPaint(r.fill)||r.stroke?.width&&!vectorPaint(r.stroke.color))))refused('supported solid, gradient or local pattern paints without effects or unsupported masks');if(scene.groups.some((g:any)=>g.start<=i&&i<g.end&&(!g.hitId||g.clips?.some((c:any)=>!geometricClip(c,sourceMasks))||g.styles?.length||g.blend&&g.blend!=='normal')))refused('ancestor groups without effects, masks or object backgrounds');}
   for(const n of nodes)for(const paint of [n.fill,n.stroke?.color,...n.lines.flatMap((l:any)=>(l.runs||[]).flatMap((r:any)=>[r.fill,r.stroke?.color])),...(n.backgrounds||[]).map((b:any)=>b.fill)])if(paint?.kind==='pattern'){
    const key=JSON.stringify(paint.graph);if(!tileSources.has(key))tileSources.set(key,'tile-'+crypto.randomUUID());paint.vectorTile=tileSources.get(key);
   }
