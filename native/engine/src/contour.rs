@@ -19,3 +19,12 @@ pub fn sample(params:&Value)->Result<Value,String>{
  let samples:Vec<_>=(0..256).map(|i|{let index=(i*(lut.len()-1)+127)/255;json!([index as f64/(lut.len()-1) as f64,lut[index]])}).collect();
  Ok(json!({"samples":samples}))
 }
+
+
+// Read-only samples from the RAW development interpolation, independent of effect contours.
+pub fn raw_sample(params:&Value)->Result<Value,String>{
+ let values=params["points"].as_array().filter(|p|p.len()<=16).ok_or("Use at most sixteen RAW curve points.")?;
+ let points:Vec<[f32;2]>=serde_json::from_value(Value::Array(values.clone())).map_err(|_|"Give every RAW curve point a numeric input and output.".to_string())?;
+ photocraft_algo::camera_raw::validate_curve(&points)?;
+ Ok(json!({"samples":photocraft_algo::camera_raw::curve_lut(&points,256)}))
+}

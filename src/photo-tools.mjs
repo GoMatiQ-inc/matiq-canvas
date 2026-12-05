@@ -80,6 +80,7 @@ export const workflowFields={
  'Color range':[choice('sample','Sampled range','sampled colors',['sampled colors','reds','greens','blues','highlights','midtones','shadows']),number('fuzziness','Fuzziness',40,0,200),flag('invert','Invert selection')],
  'RAW develop':[number('exposure','Develop exposure',0,-5,5),number('temperature','Temperature',5500,2000,50000),number('tint','Tint',0,-150,150),number('highlights','Highlights',0,-100,100),number('shadows','Shadows',0,-100,100),number('whites','Whites',0,-100,100),number('blacks','Blacks',0,-100,100),choice('demosaic','Demosaic','RCD',['RCD','AMaZE','AHD']),choice('lens','Lens corrections','embedded profile',['embedded profile','manual','none']),number('denoise','Luminance denoise',0,0,100),
   ...['contrast','texture','clarity','dehaze','vibrance','saturation'].map(id=>number(id,'Develop '+id,0,-100,100)),
+  ...[['curveHighlights','Curve highlights'],['curveLights','Curve lights'],['curveDarks','Curve darks'],['curveShadows','Curve shadows']].map(([id,label])=>number(id,label,0,-100,100)),
   number('sharpenAmount','Develop sharpening',0,0,150),number('sharpenRadius','Sharpening radius',1,.5,3),number('sharpenDetail','Sharpening detail',25,0,100),number('sharpenMasking','Sharpening masking',0,0,100),
   number('noiseLuminanceDetail','Luminance detail',50,0,100),number('noiseColor','Color denoise',0,0,100),number('noiseColorDetail','Color detail',50,0,100),
   number('grainAmount','Grain amount',0,0,100),number('grainSize','Grain size',25,0,100),number('grainRoughness','Grain roughness',50,0,100),

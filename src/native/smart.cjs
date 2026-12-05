@@ -1,3 +1,4 @@
+const {rawCurve,rawCurveKeys,rawSplits}=require('../photo-raw-curve.mjs');
 const {perspectiveSettings}=require('./perspective.cjs');
 const {displacementMap}=require('./displacement.cjs');
 const {number}=require('./paint.cjs'),{nativeColor}=require('./color.cjs');
@@ -49,6 +50,8 @@ function nativeFilter(operation,{depth=32,colors=nativeColor,origin=[0,0],mapDoc
   case 'RAW develop':id='cameraRaw';if(s.demosaic||s.lens)throw Error('RAW decoding options belong to the native import workflow; use the retained source with its verified decoder settings.');params={exposure:n('exposure',0,-5,5),temperature:n('temperature',0,-100,100),tint:n('tint',0,-100,100),highlights:n('highlights',0,-100,100),shadows:n('shadows',0,-100,100),whites:n('whites',0,-100,100),blacks:n('blacks',0,-100,100),noiseLuminance:n('denoise',0,0,100)};
    for(const key of ['contrast','texture','clarity','dehaze','vibrance','saturation'])params[key]=n(key,0,-100,100);
    for(const [key,fallback,min,max]of [['sharpenAmount',0,0,150],['sharpenRadius',1,.5,3],['sharpenDetail',25,0,100],['sharpenMasking',0,0,100],['noiseLuminanceDetail',50,0,100],['noiseColor',0,0,100],['noiseColorDetail',50,0,100],['grainAmount',0,0,100],['grainSize',25,0,100],['grainRoughness',50,0,100],['vignetteAmount',0,-100,100],['vignetteMidpoint',50,0,100],['vignetteRoundness',0,-100,100],['vignetteFeather',50,0,100],['vignetteHighlights',0,0,100]])params[key]=n(key,fallback,min,max);
+   for(const key of ['curveHighlights','curveLights','curveDarks','curveShadows'])params[key]=n(key,0,-100,100);
+   params.curveSplits=rawSplits(s.curveSplits);for(const key of rawCurveKeys)params[key]=rawCurve(s[key]);
    params.vignetteStyle=choice('vignetteStyle','highlightPriority',['highlightPriority','colorPriority','paintOverlay']);params.seed=0;break;
   default:throw Error('The '+operation.label+' smart operation is not connected yet. Its exact settings remain retained.');
  }
