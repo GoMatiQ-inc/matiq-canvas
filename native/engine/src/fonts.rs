@@ -75,6 +75,19 @@ fn glyph_paint_spans(layout:&photocraft_text::TextLayout,text:&str)->Vec<std::op
  }).collect()
 }
 
+fn glyph_paint_bands(layout:&photocraft_text::TextLayout,span:&std::ops::Range<usize>,ranges:&[std::ops::Range<usize>],offsets:&[usize])->Result<Vec<(usize,[f64;2])>,String>{
+ let mut clusters:Vec<_>=layout.clusters.iter().filter(|c|c.range.start<span.end&&c.range.end>span.start&&c.advance>0.).collect();clusters.sort_by(|a,b|a.x.total_cmp(&b.x));
+ if clusters.is_empty(){return Err("Restore measured caret clusters before dividing a shaped glyph.".into());}
+ let low=clusters.iter().map(|c|f64::from(c.x)).fold(f64::INFINITY,f64::min);let high=clusters.last().map_or(low,|c|f64::from(c.x)+f64::from(c.advance));
+ let character_at=|byte:usize|offsets.partition_point(|&b|b<byte);let mut parts=Vec::new();
+ for (i,range) in ranges.iter().enumerate().filter(|(_,r)|r.start<span.end&&r.end>span.start){for (ci,c) in clusters.iter().enumerate(){
+  let a=c.range.start.max(span.start).max(range.start);let b=c.range.end.min(span.end).min(range.end);if a>=b{continue;}
+  let n=character_at(c.range.end)-character_at(c.range.start);if n==0{continue;}let a=(character_at(a)-character_at(c.range.start)) as f64/n as f64;let b=(character_at(b)-character_at(c.range.start)) as f64/n as f64;
+  let x=f64::from(c.x);let advance=clusters.get(ci+1).map_or(f64::from(c.advance),|next|f64::from(next.x)-x);let (a,b)=if c.rtl{(x+advance*(1.-b),x+advance*(1.-a))}else{(x+advance*a,x+advance*b)};
+  parts.push((i,[if a<=low+1e-6{-1e9}else{a},if b>=high-1e-6{1e9}else{b}]));if parts.len()>64{return Err("Keep one shaped glyph within sixty-four paint regions.".into());}
+ }}Ok(parts)
+}
+
 pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:bool)->Result<Value,String>{
  use photocraft_doc::{Layer,LayerContent,LayerId,ShapeLayer,Path,PathOp,vector::{Knot,Subpath}};
  use photocraft_text::render::{glyph_outlines,PathEl};
@@ -117,18 +130,7 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
  for (glyph,span) in layout.glyphs.iter().zip(&spans){
   let span=span.clone();
   let first=ranges.partition_point(|r|r.end<=span.start);let last=ranges.partition_point(|r|r.start<span.end);if first>=last{continue;}if last-first!=1||ranges[first].start>span.start||ranges[first].end<span.end{
-   let mut clusters:Vec<_>=layout.clusters.iter().filter(|c|c.range.start<span.end&&c.range.end>span.start&&c.advance>0.).collect();clusters.sort_by(|a,b|a.x.total_cmp(&b.x));
-   if clusters.is_empty(){return Err("Restore measured caret clusters before dividing a shaped glyph.".into());}
-   let low=clusters.iter().map(|c|f64::from(c.x)).fold(f64::INFINITY,f64::min);let high=clusters.last().map_or(low,|c|f64::from(c.x)+f64::from(c.advance));
-   let character_at=|byte:usize|offsets.partition_point(|&b|b<byte);
-   let mut parts=Vec::new();
-   for i in first..last{for (ci,c) in clusters.iter().enumerate(){
-    let a=c.range.start.max(span.start).max(ranges[i].start);let b=c.range.end.min(span.end).min(ranges[i].end);if a>=b{continue;}
-    let n=character_at(c.range.end)-character_at(c.range.start);if n==0{continue;}let a=(character_at(a)-character_at(c.range.start)) as f64/n as f64;let b=(character_at(b)-character_at(c.range.start)) as f64/n as f64;
-    let x=f64::from(c.x);let advance=clusters.get(ci+1).map_or(f64::from(c.advance),|next|f64::from(next.x)-x);let (a,b)=if c.rtl{(x+advance*(1.-b),x+advance*(1.-a))}else{(x+advance*a,x+advance*b)};
-    parts.push(json!({"range":group_for[i],"band":[if a<=low+1e-6{-1e9}else{a},if b>=high-1e-6{1e9}else{b}]}));
-   }}
-   if parts.len()>64{return Err("Keep one shaped glyph within sixty-four paint regions.".into());}
+   let parts:Vec<_>=glyph_paint_bands(&layout,&span,&ranges,&offsets)?.into_iter().map(|(i,band)|json!({"range":group_for[i],"band":band})).collect();
    if let Some(bend)=warps.iter().flatten().find(|w|matches!(w.place_glyph(0.),photocraft_text::warp::Placement::Bend)){
     if !filled{
      selected.glyphs=vec![*glyph];selected.glyph_ranges=vec![span.clone()];selected.decorations.clear();
@@ -266,8 +268,13 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
   fill_paths=Some(vec![Vec::new();ranges.len()]);let spans=glyph_paint_spans(&layout,&t.text);let mut outlines=Vec::new();
   for glyph in photocraft_text::render::glyph_outlines(&layout,&photocraft_geom::Affine{m},warp.as_ref()){
    let span=&spans[glyph.glyph_index];let first=ranges.partition_point(|r|r.end<=span.start);let last=ranges.partition_point(|r|r.start<span.end);if first>=last{continue;}
-   if last-first!=1||ranges[first].start>span.start||ranges[first].end<span.end{return Err("This divided glyph needs native vector paint partitions. Keep its styled text and choose PNG until that export is connected.".into());}
-   outlines.push((glyph.elements,Some(first)));
+   if last-first!=1||ranges[first].start>span.start||ranges[first].end<span.end{
+    let mut selected=layout.clone();selected.glyphs=vec![layout.glyphs[glyph.glyph_index]];selected.glyph_ranges=vec![span.clone()];selected.decorations.clear();
+    for (range,band) in glyph_paint_bands(&layout,span,&ranges,&offsets)?{
+     let elements=photocraft_text::render::caret_outlines(&selected,&photocraft_geom::Affine{m},warp.as_ref(),band,250_000).ok_or("Keep divided vector glyph contours finite and within 250000 commands.")?;
+     if !elements.is_empty(){outlines.push((elements,Some(range)));}
+    }
+   }else{outlines.push((glyph.elements,Some(first)));}
   }outlines
  }else{photocraft_text::render::painted_outlines(&layout,&photocraft_geom::Affine{m},warp.as_ref()).into_iter().map(|path|(path,None)).collect()};
  let mut paths=Vec::new();let mut count=0;
