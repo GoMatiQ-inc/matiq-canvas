@@ -908,8 +908,8 @@ Lens blur retains six iris shapes, blade curvature, iris rotation, highlight
 brightness/threshold, uniform or Gaussian noise, monochromatic noise and optional
 transparency depth with focal distance/inversion. Its deterministic seed, editable
 settings, targets, selection masks and opacity use the existing native smart-filter
-path. Radius is bounded to the native command's 0–100 range. Named-channel and
-layer-mask depth sources are not connected.
+path. Radius is bounded to the native command's 0–100 range. Saved alpha-channel
+and target pixel-mask depth are connected through portable snapshots below.
 
 Smart sharpen now retains noise reduction (0–100, default 10) alongside amount
 and radius. Gaussian/motion blur-removal models remain unsupported and fail
@@ -1182,6 +1182,17 @@ remain qualification/implementation work.
 
 The shared renderer covers the explicit channel picker, missing-choice guard,
 focus changes, Cancel/edit/history, rename/reopening, unrelated siblings, Apply
-and PNG export. Layer-mask depth and PSD depth interoperability are not connected
-by this slice. Final actual desktop/platform, broad import fuzzing and independent
+and PNG export. Target layer-mask depth is described below; PSD depth
+interoperability remains unconnected. Final actual desktop/platform, broad import fuzzing and independent
 rendering qualification remain pending.
+
+
+Layer-mask Lens Blur depth uses the same bounded scalar snapshot format. The
+native read requires exactly one layer or channel source and does not change
+the active session. Graph replay captures each target pixel mask before filter
+wrapping, then translates its document rectangle for nested filter scopes.
+The dialog requires a single target for mask depth; the backend rejects missing
+targets or pixel masks. Disabled masks remain available as explicit raw depth
+coverage, matching the retained engine's layer-mask depth semantics.
+Saved native projects retain depth independently of the original mask.
+PSD depth interoperability and large/deep-document performance remain pending.
