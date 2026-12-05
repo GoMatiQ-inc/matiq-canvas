@@ -34,3 +34,5 @@ The native worker includes the pinned PhotoCraft engine crate in vendor/photocra
 Layer-style contour preset data and its bounded point-selection procedure derive from PhotoCraft layer_style.rs and io/src/effects_map.rs at revision 45066c48292e92229ada3459a83453439514c83d, under the retained MIT OR Apache-2.0 terms in licenses/native. scripts/build-style-contours.py regenerates the attributed data; Canvas integration remains under the MatiQ No-Sale License.
 
 The vendored PhotoCraft engine also resolves and embeds bevel texture patterns through its existing pattern library path. This scoped modification retains the original MIT OR Apache-2.0 terms and upstream notices.
+
+The vendored PhotoCraft engine contains a scoped Lens Blur depth-snapshot extension so saved channel depth survives smart-filter replay. Original engine component terms remain MIT OR Apache-2.0; Canvas-owned IPC and graph integration remain under the MatiQ No-Sale License.

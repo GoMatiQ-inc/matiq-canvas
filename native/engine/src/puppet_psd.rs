@@ -81,9 +81,9 @@ fn item(doc: &Document, smart: &SmartObject, index: usize) -> Result<Value, Engi
 }
 
 
-type Rewrite = fn(&mut Document,u32,&mut u64) -> Result<usize,EngineError>;
+pub(crate) type Rewrite = fn(&mut Document,u32,&mut u64) -> Result<usize,EngineError>;
 
-fn rewrite_sources(doc: &mut Document, depth:u32, remaining:&mut u64, rewrite:Rewrite) -> Result<usize,EngineError> {
+pub(crate) fn rewrite_sources(doc: &mut Document, depth:u32, remaining:&mut u64, rewrite:Rewrite) -> Result<usize,EngineError> {
     let snapshot=doc.clone();let mut updates=Vec::new();let mut count=0;
     for (_,_,layer) in snapshot.walk() {
         let LayerContent::Smart(smart)=&layer.content else {continue};

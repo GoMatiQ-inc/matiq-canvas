@@ -252,7 +252,7 @@ fn lens_blur_uses_the_layer_mask_as_depth() {
 /// #7400: an alpha channel is a Lens Blur depth source, by name or index, as Photoshop lists
 /// the document's channels in Depth Map › Source. A missing channel is an error that changes
 /// nothing, and on a Smart Object (whose smart filters re-render without the channels) it is
-/// refused instead of silently blurring without depth.
+/// retained as a self-contained snapshot rather than silently losing depth.
 #[test]
 fn lens_blur_reads_an_alpha_channel_as_depth() {
     let mut s = session();
@@ -287,11 +287,11 @@ fn lens_blur_reads_an_alpha_channel_as_depth() {
     s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
     let doc = s.active().unwrap().doc.clone();
     let past = s.active().unwrap().history.past_len();
-    let e = s.execute("filter.blur.lensBlur", json!({"radius": 6, "depthMap": "channel", "depthChannel": "Depth Map"})).unwrap_err().to_string();
-    assert!(e.contains("Smart Object"), "{e}");
+    s.execute("filter.blur.lensBlur", json!({"radius": 6, "depthMap": "channel", "depthChannel": "Depth Map"})).unwrap();
+    assert_ne!(pixels(&s), before, "the retained channel depth must blur the Smart Object");
     let st = s.active().unwrap();
-    assert!(std::sync::Arc::ptr_eq(&doc, &st.doc), "no smart filter was added");
-    assert_eq!(st.history.past_len(), past, "no history step");
+    assert!(!std::sync::Arc::ptr_eq(&doc, &st.doc), "retain the added smart filter");
+    assert_eq!(st.history.past_len(), past + 1, "record the editable filter");
 }
 
 #[test]

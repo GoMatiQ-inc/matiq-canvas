@@ -203,6 +203,7 @@ pub(crate) fn apply_filter_to_surface_in(
     // Replays bypass command dispatch; nested paths must still obey the requesting session's
     // authority, including adjustment LUTs and plug-ins, before any resolver can read them.
     crate::jobs::authorize_render_command(id, params)?;
+    if id == "filter.blur.lensBlur" { crate::lens_depth::validate_stored(params).map_err(EngineError::Other)?; }
     // Liquify / Puppet Warp / Perspective Warp smart filters (distort_cmds).
     if let Some(out) = crate::distort_cmds::apply_to_surface(id, params, surf, canvas) {
         return Ok(Some(out));
@@ -268,6 +269,7 @@ fn edits_transparency(filter: &FilterParams, layer: &Layer) -> bool {
 
 pub(crate) fn run_filter(s: &mut Session, id: &str, p: &Value) -> Result<Value> {
     validate_params(id, p)?;
+    if id == "filter.blur.lensBlur" { crate::lens_depth::validate(p).map_err(EngineError::Other)?; }
     // Session state some filters read (colours) becomes explicit params; external inputs resolve here.
     let mut prepared = crate::filters_ext::prepare(s, id, p);
     if id == "filter.distort.displace" {
@@ -336,16 +338,16 @@ pub(crate) fn run_filter(s: &mut Session, id: &str, p: &Value) -> Result<Value> 
             let surf = match &mut l.content {
                 LayerContent::Raster(surf) => surf,
                 LayerContent::Smart(_) => {
-                    // A smart filter re-renders from its params alone, without the document's
-                    // channels, so Lens Blur's alpha-channel depth would be lost (#7400).
-                    if matches!(fp, FilterParams::LensBlur { depth: algo::DepthSource::Channel, .. }) {
-                        return Err(EngineError::Other("Lens Blur can't read an alpha channel as depth on a Smart Object: rasterize the layer first".into()));
-                    }
                     // A smart filter re-renders from its params alone: a Displace map read from an
                     // open document, which the re-render can't read again, is kept in them, as
                     // Photoshop embeds it (#7423). A `mapPath` stays a path, read next to the
                     // document on each re-render.
                     let params = match &fp {
+                        FilterParams::LensBlur { depth: algo::DepthSource::Channel | algo::DepthSource::LayerMask, depth_map, .. } => {
+                            let map = depth_map.as_ref().ok_or_else(|| EngineError::Other("Restore the Lens Blur depth source before adding its smart filter.".into()))?;
+                            crate::lens_depth::embed(&params, map).map_err(EngineError::Other)?
+                        }
+
                         FilterParams::Displace { map: Some(map), .. }
                             if photocraft_io::smart_map::displace_embedded_map(&params).is_none() && crate::filters_ext::map_path(&params).is_none() =>
                         {

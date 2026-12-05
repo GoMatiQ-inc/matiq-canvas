@@ -8,6 +8,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod actions_record;
+pub mod lens_depth;
 pub mod adjust_params;
 mod allocation;
 pub mod build_info;

@@ -30,6 +30,7 @@ pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Rend
         }
     };
     let active = engine.session.active().ok_or("Open an image before rendering.")?;
+    crate::lens_depth::validate(engine)?;
     let doc = &active.doc;
     // An isolated opaque backdrop preserves the compositor's glyph and layer blending.
     let matte_doc=matte.then(||{let mut copy=(**doc).clone();copy.layers.insert(0,photocraft_doc::Layer::new("Raster white matte",photocraft_doc::LayerContent::Fill(photocraft_doc::Fill::Solid(photocraft_color::Color::rgb(1.,1.,1.)))));copy});

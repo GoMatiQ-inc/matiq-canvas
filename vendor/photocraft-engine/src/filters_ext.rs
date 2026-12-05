@@ -377,7 +377,7 @@ fn lens_blur(p: &Value) -> FilterParams {
         distribution: if s(p, "distribution", "uniform") == "gaussian" { Distribution::Gaussian } else { Distribution::Uniform },
         monochromatic: b(p, "monochromatic", false),
         seed: seed(p),
-        depth_map: None,
+        depth_map: crate::lens_depth::decode(p),
     }
 }
 
@@ -519,6 +519,7 @@ fn map_from_document(doc: &Document, layer: Option<u64>) -> Option<algo::Image> 
 /// depth from (`depthChannel`, an index or a name).
 pub(crate) fn resolve(s: &Session, fp: &mut FilterParams, p: &Value) -> Result<()> {
     if let FilterParams::LensBlur { depth: DepthSource::Channel, depth_map, .. } = fp {
+        if depth_map.is_some() { return Ok(()); }
         let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
         let channel = p
             .get("depthChannel")

@@ -1154,3 +1154,34 @@ their messages remain visible to callers. Focused native tests cover multiple
 open documents, PNG/PSD/native/TIFF export, success/failure restoration and
 controlled real-engine interleaving. Existing RAW/PSD and saved-path regressions
 remain required; final actual standalone/Solutions qualification is deferred.
+
+
+## Saved-channel Lens Blur depth
+
+Lens Blur can now explicitly choose a retained saved alpha channel by stable
+identity. Renaming the channel preserves the reference; missing/deleted/spot
+channels fail visibly. The filter retains a bounded, versioned snapshot of its
+scalar samples as little-endian f32 data, avoiding image gamma conversion and
+byte-depth quantization. No model or external tool is required.
+
+The scoped native engine extension stores that snapshot with the editable smart
+filter and validates it during command/replay. Canvas captures depth before
+entering nested filter documents and translates its pixel origin to their source
+coordinates. Focused checks compare a nonuniform offset depth filter with the
+same document-space raster operation, exercise nested targets/siblings, and
+reopen the native project in a fresh worker after deleting the original channel.
+A corrupt persisted snapshot now fails before returning cached pixels.
+
+Pre-render validation reuses the existing bounded embedded-document reader
+(eight levels, 128 MiB per source, shared 256 MiB decode budget). A weak document
+cache avoids repeated validation without retaining closed documents; native
+document copy-on-write invalidates its weak reference before edits. Bounds are
+currently one megapixel per depth snapshot and 24 MiB of encoded depth data per
+photo's active Lens Blur stack. Larger-depth and broad cache/performance behavior
+remain qualification/implementation work.
+
+The shared renderer covers the explicit channel picker, missing-choice guard,
+focus changes, Cancel/edit/history, rename/reopening, unrelated siblings, Apply
+and PNG export. Layer-mask depth and PSD depth interoperability are not connected
+by this slice. Final actual desktop/platform, broad import fuzzing and independent
+rendering qualification remain pending.
