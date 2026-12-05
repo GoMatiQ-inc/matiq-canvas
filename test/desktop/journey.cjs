@@ -194,7 +194,9 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await realesrganJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_REALESRGAN_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await textEntryJourney(page,{folder:config.exports,navigation:shell});
    await warpClipsJourney(page,{folder:config.exports,navigation:shell,maskWarpOnly:true});
+   await warpClipsJourney(page,{folder:config.exports,navigation:shell,decorationsOnly:true});
    await warpVectorJourney(page,{folder:config.exports,syntheticOnly:true});
+   await warpVectorJourney(page,{folder:config.exports,decoratedOnly:true});
    await fontStylesJourney(page,{folder:config.exports,navigation:shell});
    await designBlendsJourney(page,{folder:config.exports,navigation:shell});
    await objectBackgroundsJourney(page,{folder:config.exports,navigation:shell});

@@ -46,6 +46,18 @@ pub fn design_info(engine:&photocraft_automation::Headless,p:&Value)->Result<Val
 }
 
 
+fn justify_decorations(text:&mut photocraft_text::TextEngine,t:&photocraft_doc::TextLayer,dpi:f32,layout:&mut photocraft_text::TextLayout)->bool{
+ let justified=t.paragraph_runs().iter().any(|r|r.style.align==photocraft_doc::text::TextAlign::JustifyAll);
+ if justified&&layout.lines.len()==1&&!layout.decorations.is_empty(){
+  // The upstream last-line justification moves glyphs/clusters after emitting decorations.
+  let mut flat=t.clone();flat.paragraphs=t.paragraph_runs();for r in &mut flat.paragraphs{r.style.align=photocraft_doc::text::TextAlign::Left;}let base=text.layout(&flat,dpi);
+  let actual:BTreeMap<_,_>=layout.clusters.iter().map(|c|((c.range.start,c.range.end),c.x)).collect();let mut stops:Vec<_>=base.clusters.iter().filter_map(|c|actual.get(&(c.range.start,c.range.end)).map(|&x|(c.x,x))).collect();stops.sort_by(|a,b|a.0.total_cmp(&b.0));if let Some(last)=base.clusters.iter().max_by(|a,b|a.x.total_cmp(&b.x)){if let Some(&x)=actual.get(&(last.range.start,last.range.end)){stops.push((last.x+last.advance,x+last.advance));}}
+  let map=|x:f32|{let i=stops.partition_point(|(a,_)|*a<=x).saturating_sub(1);let (a,b)=stops[i];if let Some(&(c,d))=stops.get(i+1).filter(|(c,_)|*c>a){b+(x-a)*(d-b)/(c-a)}else{b+x-a}};
+  for d in &mut layout.decorations{d.x0=map(d.x0);d.x1=map(d.x1);}
+ }
+ justified
+}
+
 pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:bool)->Result<Value,String>{
  use photocraft_doc::{Layer,LayerContent,LayerId,ShapeLayer,Path,PathOp,vector::{Knot,Subpath}};
  use photocraft_text::render::{glyph_outlines,PathEl};
@@ -56,14 +68,7 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
  let mut ranges=Vec::new();let mut end=0;for range in input{let a=range["start"].as_u64().ok_or("Supply a character stroke start.")? as usize;let b=range["end"].as_u64().ok_or("Supply a character stroke end.")? as usize;if a<end||a>=b||b>=offsets.len(){return Err("Supply ordered nonoverlapping character stroke ranges.".into());}ranges.push(offsets[a]..offsets[b]);end=b;}
  let mut group_for=Vec::with_capacity(input.len());for (i,range) in input.iter().enumerate(){let group=match range.get("group"){None=>i,Some(v)=>v.as_u64().and_then(|n|usize::try_from(n).ok()).ok_or("Choose a valid native paint group.")?};if group>i||group<i&&group_for[group]!=group{return Err("Keep native paint groups anchored at their first range.".into());}group_for.push(group);}
  let mut text=photocraft_text::shared().lock().map_err(|_|"Reopen the native text engine.")?;let mut layout=text.layout(t,active.doc.resolution_dpi);
- let justified=filled&&t.paragraph_runs().iter().any(|r|r.style.align==photocraft_doc::text::TextAlign::JustifyAll);
- if justified&&layout.lines.len()==1&&!layout.decorations.is_empty(){
-  // The upstream last-line justification moves glyphs/clusters after emitting decorations.
-  let mut flat=t.clone();flat.paragraphs=t.paragraph_runs();for r in &mut flat.paragraphs{r.style.align=photocraft_doc::text::TextAlign::Left;}let base=text.layout(&flat,active.doc.resolution_dpi);
-  let actual:BTreeMap<_,_>=layout.clusters.iter().map(|c|((c.range.start,c.range.end),c.x)).collect();let mut stops:Vec<_>=base.clusters.iter().filter_map(|c|actual.get(&(c.range.start,c.range.end)).map(|&x|(c.x,x))).collect();stops.sort_by(|a,b|a.0.total_cmp(&b.0));if let Some(last)=base.clusters.iter().max_by(|a,b|a.x.total_cmp(&b.x)){if let Some(&x)=actual.get(&(last.range.start,last.range.end)){stops.push((last.x+last.advance,x+last.advance));}}
-  let map=|x:f32|{let i=stops.partition_point(|(a,_)|*a<=x).saturating_sub(1);let (a,b)=stops[i];if let Some(&(c,d))=stops.get(i+1).filter(|(c,_)|*c>a){b+(x-a)*(d-b)/(c-a)}else{b+x-a}};
-  for d in &mut layout.decorations{d.x0=map(d.x0);d.x1=map(d.x1);}
- }
+ let justified=if filled{justify_decorations(&mut text,t,active.doc.resolution_dpi,&mut layout)}else{false};
  let bounds=if let Some(value)=p.get("warpBounds"){
   if matches!(t.shape,photocraft_doc::text::TextShape::Path {..}){return Err("Choose paragraph preset warp separately from text on a path.".into());}
   let values=value.as_array().filter(|v|v.len()==4).ok_or("Supply four finite paragraph warp bounds.")?;
@@ -217,7 +222,8 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
  let values=p["matrix"].as_array().filter(|v|v.len()==6).ok_or("Supply the complete SVG glyph transform.")?;
  let mut m=[0.;6];for(i,v)in values.iter().enumerate(){m[i]=v.as_f64().filter(|v|v.is_finite()&&v.abs()<=1_000_000.).ok_or("Keep the SVG glyph transform finite and bounded.")?;}
  if (m[0]*m[3]-m[1]*m[2]).abs()<1e-12{return Err("Keep an invertible SVG glyph transform.".into());}
- let mut text=photocraft_text::shared().lock().map_err(|_|"Reopen the native text engine.")?;let layout=text.layout(t,active.doc.resolution_dpi);
+ let mut text=photocraft_text::shared().lock().map_err(|_|"Reopen the native text engine.")?;let mut layout=text.layout(t,active.doc.resolution_dpi);justify_decorations(&mut text,t,active.doc.resolution_dpi,&mut layout);
+ if layout.decorations.len()>10000{return Err("Keep SVG text decorations within ten thousand spans.".into());}
  if !photocraft_text::render::supports_caret_masks(&layout){return Err("Choose outline-font glyphs before native SVG export; bitmap or color glyph fallback is unavailable.".into());}
  let warp=if let Some(value)=p.get("warpBounds"){
   let values=value.as_array().filter(|v|v.len()==4).ok_or("Supply four shared paragraph warp bounds.")?;let mut b=[0f32;4];
@@ -226,7 +232,7 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
   t.warp.as_ref().and_then(|w|photocraft_text::warp::Warp::new(w,b))
  }else{photocraft_text::render::layout_deform(&layout,t)};
  let mut paths=Vec::new();let mut count=0;
- for outline in photocraft_text::render::outlines(&layout,&photocraft_geom::Affine{m},warp.as_ref()){
+ for outline in photocraft_text::render::painted_outlines(&layout,&photocraft_geom::Affine{m},warp.as_ref()){
   let mut path=String::new();
   for element in outline{
    count+=1;if count>250_000{return Err("Keep SVG text within 250,000 path commands; split the text before exporting.".into());}
@@ -235,5 +241,5 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
   }
   if !path.is_empty(){paths.push(path);}
  }
- Ok(json!({"paths":paths,"commands":count,"space":"document"}))
+ Ok(json!({"paths":paths,"commands":count,"space":"document","paintContours":true}))
 }

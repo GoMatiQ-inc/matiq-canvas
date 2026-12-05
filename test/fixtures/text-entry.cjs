@@ -11,11 +11,11 @@ const {warpEditingJourney,enterNativeTextAtPixel,assertNativeEditingPixels}=requ
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{decode}=require('fast-png'),{readyNativeDesign:ready}=require('./backgrounds.cjs');
 async function textEntryJourney(page,{folder,navigation=page}){
  await page.evaluate(async()=>{await window.canvasDesktop.photo.save();await window.canvasDesign.create('Text entry proof',260,140);});await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Text entry proof'&&window.canvasDesign.engine()?.activeView());await navigation.getByRole('button',{name:'Editor',exact:true}).click();
- if(process.env.CANVAS_UI_VECTOR_CLIPS_ONLY==='1'){await warpClipsJourney(page,{folder,navigation,maskWarpOnly:process.env.CANVAS_UI_MASK_WARP_ONLY==='1'});return;}
+ if(process.env.CANVAS_UI_VECTOR_CLIPS_ONLY==='1'){await warpClipsJourney(page,{folder,navigation,maskWarpOnly:process.env.CANVAS_UI_MASK_WARP_ONLY==='1',decorationsOnly:process.env.CANVAS_UI_DECORATED_MASKS_ONLY==='1'});return;}
  if(process.env.CANVAS_UI_EMPTY_VECTOR_ONLY==='1'){await emptyVectorJourney(page,{folder,navigation});return;}
  if(process.env.CANVAS_UI_GRADIENT_ONLY==='1'){await warpGradientsJourney(page,{folder});return;}
  if(process.env.CANVAS_UI_PDF_ONLY==='1'){await warpPdfJourney(page,{folder});return;}
- if(process.env.CANVAS_UI_VECTOR_ONLY==='1'){await warpVectorJourney(page,{folder,syntheticOnly:process.env.CANVAS_UI_SYNTHETIC_VECTOR_ONLY==='1'});return;}
+ if(process.env.CANVAS_UI_VECTOR_ONLY==='1'){await warpVectorJourney(page,{folder,syntheticOnly:process.env.CANVAS_UI_SYNTHETIC_VECTOR_ONLY==='1',decoratedOnly:process.env.CANVAS_UI_DECORATED_VECTOR_ONLY==='1'});return;}
  await warpVectorJourney(page,{folder});
  await emptyVectorJourney(page,{folder,navigation});
  await warpClipsJourney(page,{folder,navigation});

@@ -613,3 +613,9 @@ test('Clipped shapes and images expose native pixel hit coverage and bounded ide
  for(const hitIds of [Array(66).fill('x'),[''],['x'.repeat(201)],[1]])assert.throws(()=>validateScene({...input,objects:[{...input.objects[0],hitIds}]}),/hit identities/);
  }
 }));
+
+test('Decorated text mask outlines include painted spans and reject older vector workers',{timeout:20000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')),mask={kind:'text',textId:'decorated-mask',font:'exact',size:18,weight:400,italic:false,fill:'#ffffff',matrix:[1,0,0,1,0,0],lines:[{text:'OO',x:1,y:19}],underline:true,strikethrough:true,warp:{warpStyle:'arc',bend:30}},input={...scene([{kind:'rect',width:32,height:24,fill:'#ffffff',matrix:[1,0,0,1,16,12],clips:[{source:0}]}]),background:null,fonts:[{id:'exact',family:'Decoration font',base64:font.toString('base64')}],masks:[mask]};
+ const result=await service.render(randomUUID(),input,{outlineTargets:['decorated-mask']});assert(result.outlines[0].paths.length>=4,'Include underline and strikethrough contours alongside both glyphs.');
+ const request=PhotoEngine.prototype.request;try{PhotoEngine.prototype.request=async function(name,params){const result=await request.call(this,name,params);if(name==='canvas.designTextOutlines')delete result.paintContours;return result;};await assert.rejects(service.render(randomUUID(),input,{outlineTargets:['decorated-mask']}),/Update the native vector worker/);}finally{PhotoEngine.prototype.request=request;}
+}));

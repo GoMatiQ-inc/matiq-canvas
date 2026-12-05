@@ -981,6 +981,29 @@ pub fn outlines(layout: &TextLayout, transform: &Affine, warp: Option<&Warp>) ->
     glyph_outlines(layout, transform, warp).into_iter().map(|g| g.elements).collect()
 }
 
+
+/// Visible glyph and decoration contours for tool-owned vector paint export.
+/// Plain outline conversion keeps its existing glyph-only contract.
+pub fn painted_outlines(layout: &TextLayout, transform: &Affine, warp: Option<&Warp>) -> Vec<Vec<PathEl>> {
+    let mut paths = outlines(layout, transform, warp);
+    for d in &layout.decorations {
+        let (mut x0, mut y0, mut x1, mut y1) = (d.x0 as f64, d.y0 as f64, d.x1 as f64, d.y1 as f64);
+        if let Some(w) = warp {
+            if layout.vertical {
+                let Some((a, b)) = w.clip_decoration(y0, y1) else { continue };
+                y0 = a; y1 = b;
+            } else {
+                let Some((a, b)) = w.clip_decoration(x0, x1) else { continue };
+                x0 = a; x1 = b;
+            }
+        }
+        let point = |x, y| { if warp.is_some() { [x, y] } else { let (a, b) = Xform(transform.m).apply(x, y); [a, b] } };
+        let rectangle = vec![PathEl::MoveTo(point(x0, y0)), PathEl::LineTo(point(x1, y0)), PathEl::LineTo(point(x1, y1)), PathEl::LineTo(point(x0, y1)), PathEl::Close];
+        paths.push(if let Some(w) = warp { deform_outline(rectangle, w, transform) } else { rectangle });
+    }
+    paths
+}
+
 #[cfg(test)]
 mod tests {
     use super::{MAX_PIXELS, fits_raster_budget, fits_tile_budget, rect_from_bounds, zeroed};
