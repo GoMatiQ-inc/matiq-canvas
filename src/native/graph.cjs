@@ -165,7 +165,7 @@ class GraphRenderer{
     for(const value of ['#243d2d','#ffffff','#000000'])collect(value);
     for(const stroke of [...(graph.strokes||[]),...(graph.pixelLayers||[]).flatMap(l=>l.strokes||[])]){collect(stroke.color||'#243d2d');nativeStroke(stroke,{depth,colors:collect});}
     for(const vector of graph.vectorLayers||[])nativeVector(vector,{depth,colors:collect});
-    for(const operation of graph.operations||[]){if(operation.enabled===false)continue;if(operation.label==='Layer styles')nativeStyle(operation,{depth,colors:collect});else if(operation.tool==='gradient'&&operation.label==='Gradient')nativeGradient(operation,{depth,colors:collect});}
+    for(const operation of graph.operations||[]){if(operation.enabled===false)continue;if(operation.label==='Layer styles')nativeStyle(operation,{depth,colors:collect});else if(operation.tool==='gradient'&&operation.label==='Gradient')nativeGradient(operation,{depth,colors:collect});else if(operation.label==='Halftone')nativeFilter(operation,{depth,colors:collect});}
     for(const adjustment of graph.adjustments||[])if(adjustment.enabled!==false)nativeAdjustment(adjustment,{color:value=>collect(value)});
     if(smart?.params.color)collect(smart.params.color);
     const keys=[...retained],result=await this.engine.request('canvas.rgbSwatches',{colors:keys});
@@ -409,7 +409,7 @@ class GraphRenderer{
    };
    let smartLayer,smartLayerMasked=false;
    for(const operation of graph.operations||[]){
-    if(operation.enabled===false||operation.label==='Image color and depth'||operation.label==='Layer styles'||operation.label==='Image size and resampling')continue;if(operation.tool==='gradient'&&operation.label==='Gradient'){const gradient=nativeGradient(operation,{depth,colors:workingColor}),layer=await execute('layer.new.layer',{name:operation.label||'Gradient',opacity:gradient.opacity});await placeOnTop(layer.layer);if(!await selection(operation.selection?.source,layer.layer))continue;await execute(gradient.command,gradient.params);await clearSelection();smartLayer=null;smartLayerMasked=false;continue;}const filter=nativeFilter(operation);
+    if(operation.enabled===false||operation.label==='Image color and depth'||operation.label==='Layer styles'||operation.label==='Image size and resampling')continue;if(operation.tool==='gradient'&&operation.label==='Gradient'){const gradient=nativeGradient(operation,{depth,colors:workingColor}),layer=await execute('layer.new.layer',{name:operation.label||'Gradient',opacity:gradient.opacity});await placeOnTop(layer.layer);if(!await selection(operation.selection?.source,layer.layer))continue;await execute(gradient.command,gradient.params);await clearSelection();smartLayer=null;smartLayerMasked=false;continue;}const filter=nativeFilter(operation,{depth,colors:workingColor});
     if(operation.target){
      const t=operation.target,key=t.kind==='base'?'base':t.kind+':'+t.id,location=filterTargets.get(key);if(!location)throw Error('Restore the filter target layer before applying its effects.');
      await insideFilterTarget(location,async({scope,origin})=>{

@@ -869,3 +869,18 @@ Focused checks use the existing native UI preflight with
 `CANVAS_UI_TEXT_ENTRY_ONLY=1 CANVAS_UI_VECTOR_ONLY=1 CANVAS_UI_SHADOW_VECTOR_ONLY=1`.
 `CANVAS_UI_VECTOR_CASE` accepts the individual `shadow-*` cases; retain failed
 fidelity cases rather than loosening their limits.
+
+
+## Editable Halftone smart filter
+
+Photo's existing Halftone control now uses the pinned native gallery's dot, line
+and circle patterns. Pattern size (1–12), contrast (0–50), opaque foreground and
+background colors, filter opacity, selected drawable target and selection mask
+remain in the editable graph/native checkpoint. Colors use the same bit-depth
+and working-profile conversion as other native painting. Use filter opacity or
+a mask for transparency. Unsupported values fail before modifying active work.
+
+Native development checks cover three distinct patterns, exact checkpoint
+reopening/replay and palette preservation at 8-bit, 16-bit and float sRGB plus
+float Display P3. The upstream gallery implements its own approximations;
+this does not claim pixel equivalence with Adobe's filters.

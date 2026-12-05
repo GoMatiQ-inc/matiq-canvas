@@ -1,5 +1,5 @@
-const {number}=require('./paint.cjs');
-function nativeFilter(operation){
+const {number}=require('./paint.cjs'),{nativeColor}=require('./color.cjs');
+function nativeFilter(operation,{depth=32,colors=nativeColor}={}){
  const target=operation.target;if(target!==undefined&&(!target||!['base','pixel','vector','native'].includes(target.kind)||target.kind==='native'&&!Number.isSafeInteger(target.id)||['pixel','vector'].includes(target.kind)&&typeof target.id!=='string'))throw Error('Choose a retained drawable target layer or All layers for this smart filter.');
  const s=operation.settings||{},n=(key,fallback,min,max)=>number(s[key],fallback,min,max,key),choice=(key,fallback,values)=>{const value=s[key]??fallback;if(!values.includes(value))throw Error('Choose a supported '+operation.label+' '+key+'.');return value;};
  let id,params={};
@@ -23,6 +23,7 @@ function nativeFilter(operation){
   case 'Emboss':id='stylize.emboss';params={angle:n('angle',0,-180,180),height:n('height',3,1,100),amount:n('amount',50,1,500)};break;
   case 'Find edges':id='stylize.findEdges';break;
   case 'Oil paint':id='stylize.oilPaint';params={stylization:n('stylization',5,.1,10),cleanliness:n('cleanliness',5,.1,10),scale:n('scale',1,.1,10),lighting:s.lighting??true};break;
+  case 'Halftone':id='gallery.halftonePattern';params={size:n('radius',4,1,12),contrast:n('contrast',5,0,50),patternType:choice('pattern','dot',['dot','line','circle']),foreground:colors(s.foreground||'#000000',depth),background:colors(s.background||'#ffffff',depth)};if(params.foreground[3]!==1||params.background[3]!==1)throw Error('Choose opaque Halftone palette colors; use filter opacity or its mask for transparency.');break;
   case 'Mosaic':id='pixelate.mosaic';params={cellSize:n('cell',12,2,200)};break;
   case 'RAW develop':id='cameraRaw';if(s.demosaic||s.lens)throw Error('RAW decoding options belong to the native import workflow; use the retained source with its verified decoder settings.');params={exposure:n('exposure',0,-5,5),temperature:n('temperature',0,-100,100),tint:n('tint',0,-100,100),highlights:n('highlights',0,-100,100),shadows:n('shadows',0,-100,100),whites:n('whites',0,-100,100),blacks:n('blacks',0,-100,100),noiseLuminance:n('denoise',0,0,100)};break;
   default:throw Error('The '+operation.label+' smart operation is not connected yet. Its exact settings remain retained.');

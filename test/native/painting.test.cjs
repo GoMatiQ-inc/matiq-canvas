@@ -395,3 +395,25 @@ test('Photo vector copies preserve selection-masked filter alignment',{timeout:2
  const graph={source,vectorLayers:[{id:'shape',name:'Selection source',type:'shape',shape:'rect',x:8,y:8,w:16,h:16,fill:'#ff0000'}],operations:[{label:'Gaussian blur',target:{kind:'vector',id:'shape'},settings:{radius:3,useSelection:true},selection:{source:'data:image/png;base64,'+Buffer.from(encode({width:64,height:48,channels:4,data:coverage})).toString('base64')}}]};
  duplicatePhotoLayer(graph,'vector','shape','copy');const result=await renderer.render({id:'selection-copy',graph}),record=await store.read('graphs',result.nativeProject.id),opened=await engine.request('doc.open',{path:record.checkpoint}),execute=(command,params={})=>engine.request('engine.execute',{command,params});try{const layers=(await engine.request('doc.inspect')).layers,frames=[];for(const name of ['Selection source','Selection source copy']){const isolated=await execute('layer.duplicate',{layer:layers.find(l=>l.name===name).id,document:'new'});try{frames.push((await engine.request('canvas.render',{maxSide:4096})).base64);}finally{await engine.request('doc.close',{index:isolated.document});await execute('document.activate',{document:opened.index});}}assert.equal(frames[1],frames[0],'Copied target coverage must stay aligned with the layer geometry.');}finally{await engine.request('doc.close',{index:opened.index});}
 }));
+
+
+test('Halftone dot, line and circle patterns retain native settings, colors and exact reopen pixels',{timeout:30000},()=>fixture(async({renderer,store,engine,source})=>{
+ const outputs=new Set();
+ for(const pattern of ['dot','line','circle']){
+  const graph={source,strokes:[stroke('pencil')],operations:[{label:'Halftone',settings:{radius:4,contrast:15,pattern,foreground:'#204080',background:'#e0c080'},opacity:100}]},snapshot=structuredClone(graph),result=await renderer.render({id:'halftone-'+pattern,graph}),record=await store.read('graphs',result.nativeProject.id);
+  assert.deepEqual(graph,snapshot);outputs.add(result.base64);await engine.request('doc.open',{path:record.checkpoint});
+  const smart=(await engine.request('doc.inspect')).layers.find(l=>l.kind==='Smart Object');assert.equal(smart.smartFilters.length,1);assert.equal(smart.smartFilters[0].command,'filter.gallery.halftonePattern');assert.equal(smart.smartFilters[0].params.patternType,pattern);assert.equal(smart.smartFilters[0].params.size,4);assert.equal(smart.smartFilters[0].params.contrast,15);
+  assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,result.base64);await engine.request('doc.close');
+  const png=decode(Buffer.from(result.base64,'base64'));assert(png.data.some((v,i)=>i%4!==3&&v!==[64,128,96][i%4]));assert.equal((await renderer.render({id:'halftone-repeat-'+pattern,graph})).base64,result.base64);
+ }assert.equal(outputs.size,3,'Keep all three requested halftone patterns distinct.');
+}));
+
+
+test('Halftone palettes respect bit depth and bundled working profiles and reject invalid settings',{timeout:30000},()=>fixture(async({renderer,source})=>{
+ for(const [depth,profile]of [['8-bit','sRGB'],['16-bit','sRGB'],['32-bit float','sRGB'],['32-bit float','Display P3']]){
+  const graph={source,operations:[{label:'Image color and depth',settings:{model:'RGB',profile,depth}},{label:'Halftone',settings:{radius:5,pattern:'circle',foreground:'#408060',background:'#408060'}}]},result=await renderer.render({id:'halftone-color-'+depth+profile,graph}),png=decode(Buffer.from(result.base64,'base64'));
+  for(let i=0;i<png.data.length;i++)assert(Math.abs(png.data[i]-[64,128,96,255][i%4])<=1,'Retain the chosen palette through '+depth+' '+profile+' rendering.');
+ }
+ const {nativeFilter}=require('../../src/native/smart.cjs');
+ for(const settings of [{radius:0},{radius:13},{contrast:51},{pattern:'unknown'},{foreground:'not a color'},{background:'#gg0000'},{foreground:'#40806080'}])assert.throws(()=>nativeFilter({label:'Halftone',settings}),/Choose|radius|contrast/);
+}));

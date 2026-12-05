@@ -1,6 +1,6 @@
-const assert=require('node:assert/strict'),{createHash}=require('node:crypto'),{expect}=require('playwright/test');
+const fs=require('node:fs/promises'),path=require('node:path'),{decode}=require('fast-png'),assert=require('node:assert/strict'),{createHash}=require('node:crypto'),{expect}=require('playwright/test');
 const hash=value=>createHash('sha256').update(value).digest('hex');
-async function filterTargetsJourney(page,{navigation=page}={}){
+async function filterTargetsJourney(page,{navigation=page,halftoneOnly=false,folder}={}){
  await page.evaluate(async()=>{await window.canvasDesktop.photo.save();await window.canvasDesign.save();await window.canvasDesign.create('Layer filter integration',120,80);});
  await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Layer filter integration'&&window.canvasDesign.engine()?.activeView());
  await navigation.getByRole('button',{name:'Editor',exact:true}).click();
@@ -10,6 +10,23 @@ async function filterTargetsJourney(page,{navigation=page}={}){
  await page.evaluate(()=>{const p=window.canvasDesktop.photo,n=p.editor.activeImage();n.pixelLayers=[{id:'filter-paint',name:'Filter paint',strokes:[{tool:'pencil',points:[{x:24,y:40}],size:24,color:'#ff0000',opacity:100,settings:{hardness:100}}]}];n.vectorLayers=[{id:'unaffected-shape',type:'shape',shape:'rect',name:'Unaffected shape',x:70,y:16,w:32,h:48,fill:'#00ff00'}];n.layerOrder=['pixel:filter-paint','vector:unaffected-shape'];n.operations=[];p.state.selectedPixel='filter-paint';p.state.selectedVector=null;p.state.selectedAdjustment=null;p.state.dirty=true;p.editor.render();});
  await page.getByRole('button',{name:'Preview native result',exact:true}).click();
  const ready=()=>page.waitForFunction(()=>{const p=window.canvasDesktop.photo;return !p.state.previewing&&p.state.nativePreview?.graph===JSON.stringify(p.editor.activeImage());}),frame=()=>page.evaluate(()=>window.canvasDesktop.photo.state.nativePreview.source),pixel=(x,y)=>page.evaluate(async({x,y})=>{const i=new Image();i.src=window.canvasDesktop.photo.state.nativePreview.source;await i.decode();const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const ctx=c.getContext('2d');ctx.drawImage(i,0,0);return [...ctx.getImageData(x,y,1,1).data];},{x,y});
+ await ready();
+ if(halftoneOnly){
+  const before=hash(await frame()),edge=await pixel(70,40),frames=[];
+  for(const pattern of ['dot','line','circle']){
+   if(!frames.length){await page.locator('.photo-depth-menu').getByRole('button',{name:'Filter',exact:true}).click();await page.locator('#dialog-content').getByRole('button',{name:'Halftone',exact:true}).click();}else await page.locator('#layer-list .photo-operation-row').getByRole('button',{name:'Halftone',exact:true}).click();
+   await page.getByRole('combobox',{name:'Filter target',exact:true}).selectOption('pixel:filter-paint');await page.getByRole('spinbutton',{name:'Pattern size',exact:true}).fill('5');await page.getByRole('spinbutton',{name:'Pattern contrast',exact:true}).fill('15');await page.getByRole('combobox',{name:'Pattern',exact:true}).selectOption(pattern);await page.getByLabel('Pattern foreground',{exact:true}).fill('#204080');await page.getByLabel('Pattern background',{exact:true}).fill('#e0c080');
+   await page.getByRole('button',{name:frames.length?'Update operation':'Add editable operation',exact:true}).click();await ready();frames.push(hash(await frame()));assert.notEqual(frames.at(-1),before);assert.deepEqual(await pixel(70,40),edge,'Halftone must preserve its independent vector sibling.');
+  }assert.equal(new Set(frames).size,3,'Keep dot, line and circle visually distinct.');
+  await page.locator('#undo').click();await ready();assert.equal(hash(await frame()),frames[1]);await page.locator('#redo').click();await ready();assert.equal(hash(await frame()),frames[2]);
+  await page.evaluate(()=>window.canvasDesktop.photo.save());await page.reload();await navigation.getByRole('button',{name:'Photo',exact:true}).click();await ready();assert.equal(hash(await frame()),frames[2]);
+  const operation=await page.evaluate(()=>window.canvasDesktop.photo.editor.activeImage().operations.at(-1));assert.equal(operation.settings.pattern,'circle');assert.equal(operation.settings.foreground,'#204080');assert.deepEqual(operation.target,{kind:'pixel',id:'filter-paint'});
+  await page.getByRole('button',{name:'Apply preview to design',exact:true}).click();await page.waitForFunction(()=>!window.canvasDesktop.photo.state.applying);await expect(page.locator('#page-editor')).toBeVisible();await page.evaluate(()=>window.canvasDesign.save());
+  const retained=await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects.find(o=>o.canvasPhoto?.graph)?.canvasPhoto.graph);assert.equal(retained.operations.at(-1).settings.pattern,'circle');assert.equal(retained.operations.at(-1).settings.foreground,'#204080');
+  const files=await page.evaluate(()=>window.canvasDesign.export('png',{transparent:true})),png=decode(await fs.readFile(path.join(folder,files[0].filename)));assert.equal(png.width,120);assert.equal(png.height,80);let blue=0;for(let i=0;i<png.data.length;i+=4)if(png.data[i+2]>png.data[i+1]+15&&png.data[i+2]>png.data[i]+20)blue++;assert(blue>5,'Render the Halftone palette into the actual design PNG export.');
+  console.log('Halftone UI: dot/line/circle controls, explicit colors/size/contrast, selected-layer sibling preservation, edit/undo/redo, real reload, native Apply to design and actual PNG export passed.');
+  return frames[2];
+ }
  await ready();const before=hash(await frame()),edge=await pixel(70,40),paintEdge=await pixel(12,40);
  await page.locator('.photo-depth-menu').getByRole('button',{name:'Filter',exact:true}).click();await page.locator('#dialog-content').getByRole('button',{name:'Gaussian blur',exact:true}).click();await expect(page.getByRole('combobox',{name:'Filter target',exact:true})).toHaveValue('pixel:filter-paint');await page.getByRole('spinbutton',{name:'Radius',exact:true}).fill('4');await page.getByRole('button',{name:'Add editable operation',exact:true}).click();await ready();
  assert.deepEqual(await pixel(70,40),edge,'A layer filter must preserve unrelated vector edges.');assert.notDeepEqual(await pixel(12,40),paintEdge,'The chosen pixel edge must actually be filtered.');const filtered=hash(await frame());
