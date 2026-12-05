@@ -1,3 +1,4 @@
+const {displacementMap}=require('./displacement.cjs');
 const {photoOutputOptions}=require('../photo-output.mjs');
 const {Inpaint}=require('./inpaint.cjs'),lamaManifest=require('../../models/lama-fp32.json');
 const depthManifest=require('../../models/depth-anything-v2-small.json');
@@ -57,6 +58,7 @@ async function activate(host,options={}){
  function serializePhoto(operation){const result=photoTail.then(operation);photoTail=result.then(()=>{},()=>{});return result;}
  async function photoAction(value){return serializePhoto(async()=>{
   switch(value.action){
+   case 'import-displacement-map':{const chosen=await dialogs().showOpenDialog(host.window,{title:'Choose displacement map — '+hostName,properties:['openFile'],filters:[{name:'Opaque 8-bit PNG map',extensions:['png']}]});if(chosen.canceled)return {canceled:true};const file=chosen.filePaths[0],stat=await fs.stat(file);if(!stat.isFile()||stat.size>8*1024*1024)throw Error('Choose a regular displacement-map PNG below 8 MiB.');const source='data:image/png;base64,'+(await fs.readFile(file)).toString('base64'),map=displacementMap(source);return {source,name:path.basename(file),width:map.width,height:map.height};}
    case 'import-file':{if(nativeDirty)throw Error('Save the open native session before importing another image.');const chosen=await dialogs().showOpenDialog(host.window,{title:'Import PSD or RAW — '+hostName,properties:['openFile'],filters:[{name:'Local images and projects',extensions:['psd','psb','pcraft','ora','dng','cr2','cr3','nef','arw','raf','orf','rw2','tif','tiff','png','jpg','jpeg','webp','bmp']}]});if(chosen.canceled)return {canceled:true};return nativeFiles.import(chosen.filePaths[0]);}
    case 'redecode-raw':{if(nativeDirty)throw Error('Save the open native session before decoding RAW again.');return nativeFiles.redecode(value.id,value.demosaic);}
    case 'accept-import':return nativeFiles.accept(value.id);

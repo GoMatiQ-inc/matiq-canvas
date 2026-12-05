@@ -21,7 +21,7 @@ export function liquifyWorkspace({root,values,image,state,preview}){
  }
  function at(e){const p=view.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(view.getScreenCTM().inverse());}
  function held(current){
-  if(stroke!==current)return;if(!view.isConnected){stroke=null;return;}const now=performance.now();
+  if(stroke!==current)return;if(!view.isConnected||!root.closest('dialog')?.open){stroke=null;return;}const now=performance.now();
   if(now-last>=50){const p=stroke.points.at(-1);if(!append(p[0],p[1],p[2],now))return;}
   requestAnimationFrame(()=>held(current));
  }
@@ -38,7 +38,7 @@ export function liquifyWorkspace({root,values,image,state,preview}){
  const refresh=button('Preview Liquify',async()=>{
   if(stroke)throw Error('Release the brush before previewing Liquify.');if(!values.strokes.length)throw Error('Record a Liquify stroke before previewing.');
   const snapshot=JSON.stringify(values),stamp=version;refresh.disabled=true;status.textContent='Rendering native Liquify preview…';
-  try{const result=await preview({label:'Liquify',settings:clone(values)});if(!view.isConnected)return;if(stamp!==version||snapshot!==JSON.stringify(values)||captured!==JSON.stringify(image)){status.textContent='Photo or settings changed. Preview the current strokes again.';return;}photo.setAttribute('href','data:'+result.mime+';base64,'+result.base64);marks.replaceChildren();root.querySelector('[role=alert]')?.remove();status.textContent='Native preview ready. Add or update the operation to retain these strokes.';}catch(error){if(status.isConnected)status.textContent=error.message;throw error;}finally{refresh.disabled=false;}
+  try{const result=await preview({label:'Liquify',settings:clone(values)});if(!view.isConnected||!root.closest('dialog')?.open)return;if(stamp!==version||snapshot!==JSON.stringify(values)||captured!==JSON.stringify(image)){status.textContent='Photo or settings changed. Preview the current strokes again.';return;}photo.setAttribute('href','data:'+result.mime+';base64,'+result.base64);marks.replaceChildren();root.querySelector('[role=alert]')?.remove();status.textContent='Native preview ready. Add or update the operation to retain these strokes.';}catch(error){if(status.isConnected)status.textContent=error.message;throw error;}finally{refresh.disabled=false;}
  });
  root.append(el('p','Drag on the photo to deform it. Freeze and thaw strokes affect subsequent strokes in this operation. Pen pressure and time held are retained. Cancel discards dialog changes.'),view,count,undo,clear,refresh,status);draw();return ()=>{if(stroke)throw Error('Release the Liquify brush before applying.');};
 }

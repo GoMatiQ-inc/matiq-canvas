@@ -946,3 +946,24 @@ operation editing, history/reopening, Apply and actual PNG export. These checks
 use synthetic mouse input; physical pen hardware and final desktop qualification
 remain pending. Preview is explicitly requested rather than rendered on every
 pointer move. Face-aware/global Liquify tools are not connected by this slice.
+
+
+## Portable Displace maps
+
+Displace now accepts an explicitly chosen opaque 8-bit grayscale/RGB PNG map,
+up to one megapixel, 4096 pixels per side and 8 MiB. Red/gray controls horizontal
+movement and green/gray controls vertical movement. Horizontal/vertical scale,
+Stretch/Tile fitting, Repeat/Wrap edges, targets, masks and opacity remain editable.
+The original PNG is embedded in the graph. At most four distinct maps are opened
+as owned native documents below the photo; the existing engine embeds their map
+channels into each smart filter and strips temporary document references. Cleanup
+closes only owned session-tail documents and restores the prior active document.
+No external map path is stored in the filter, and no additional software/model is
+installed. Preview uses the existing ephemeral graph path; Cancel preserves work.
+
+Development checks cover native/PSD reopening after map-cache removal, numeric map
+preservation across working depth/profile changes, multiple maps, nested filters,
+selection masks, independent layers and preservation of another open document on
+injected failure. Shared UI checks exercise the local chooser, preview, settings,
+history/reopening after deleting the chosen file, Apply, actual PNG export and
+portable project backup/import. Final actual-shell qualification remains pending.

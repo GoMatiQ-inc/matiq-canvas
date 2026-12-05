@@ -1,3 +1,4 @@
+const {displacementMap}=require('./displacement.cjs');
 const {placementKey:photoPlacementKey}=require('../photo-placement.mjs');
 const {retainedPixelAnchor}=require('../photo-imported-layers.mjs');
 const {photoLayerBlend}=require('../photo-layer-blends.mjs');
@@ -153,8 +154,10 @@ class GraphRenderer{
   if(!imported)await writeAtomicFile(source,bytes);
   // Persist the exact requested graph before touching the engine; failed work stays recoverable.
   if(!ephemeral&&!historyCapture&&!samplingCapture&&!sceneCapture)await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'pending'});
-  const previousSession=await this.engine.request('session.list');let document,primaryError,regionSelection,capturedSource;
+  const previousSession=await this.engine.request('session.list');let document,primaryError,regionSelection,capturedSource;const mapDocuments=new Map(),ownedMaps=[];
   try{
+   const sources=[...new Set((graph.operations||[]).filter(o=>o.enabled!==false&&o.label==='Displace').map(o=>o.settings.mapSource))];if(sources.length>4)throw Error('Use at most four distinct displacement maps in one photo.');
+   for(const source of sources){const map=displacementMap(source),file=path.join(this.root,'originals','displace-'+map.hash+'.png');await writeAtomicFile(file,map.bytes);const before=await this.engine.request('session.list'),opened=await this.engine.request('doc.open',{path:file});if(opened.index!==before.documents.length)throw Error('Preserve the photo: the displacement map did not append its owned document.');ownedMaps.push(opened.index);mapDocuments.set(source,opened.index);const info=await this.engine.request('doc.inspect');if(info.width!==map.width||info.height!==map.height)throw Error('Restore matching native displacement-map dimensions.');}
    const opened=await this.engine.request('doc.open',{path:imported?.checkpoint||source});document=opened.index;if(opened.warnings?.length)throw Error('Review native import warnings before applying Photo: '+opened.warnings.join('; '));if(Math.max(opened.width,opened.height)>4096)throw Error('This native integration currently supports originals up to 4096 pixels per side. The original is retained; larger-image tiling still requires qualification.');
    const execute=async(command,params={})=>{try{return await this.engine.request('engine.execute',{command,params});}catch(error){throw Error(command+': '+error.message,{cause:error});}};
    await restoreImportedClipping(this.engine,imported);
@@ -409,7 +412,7 @@ class GraphRenderer{
    };
    let smartLayer,smartLayerMasked=false;
    for(const operation of graph.operations||[]){
-    if(operation.enabled===false||operation.label==='Image color and depth'||operation.label==='Layer styles'||operation.label==='Image size and resampling')continue;if(operation.tool==='gradient'&&operation.label==='Gradient'){const gradient=nativeGradient(operation,{depth,colors:workingColor}),layer=await execute('layer.new.layer',{name:operation.label||'Gradient',opacity:gradient.opacity});await placeOnTop(layer.layer);if(!await selection(operation.selection?.source,layer.layer))continue;await execute(gradient.command,gradient.params);await clearSelection();smartLayer=null;smartLayerMasked=false;continue;}const filter=nativeFilter(operation,{depth,colors:workingColor});
+    if(operation.enabled===false||operation.label==='Image color and depth'||operation.label==='Layer styles'||operation.label==='Image size and resampling')continue;if(operation.tool==='gradient'&&operation.label==='Gradient'){const gradient=nativeGradient(operation,{depth,colors:workingColor}),layer=await execute('layer.new.layer',{name:operation.label||'Gradient',opacity:gradient.opacity});await placeOnTop(layer.layer);if(!await selection(operation.selection?.source,layer.layer))continue;await execute(gradient.command,gradient.params);await clearSelection();smartLayer=null;smartLayerMasked=false;continue;}const filter=nativeFilter(operation,{depth,colors:workingColor,mapDocument:mapDocuments.get(operation.settings?.mapSource)});
     if(operation.target){
      const t=operation.target,key=t.kind==='base'?'base':t.kind+':'+t.id,location=filterTargets.get(key);if(!location)throw Error('Restore the filter target layer before applying its effects.');
      await insideFilterTarget(location,async({scope,origin})=>{
@@ -421,7 +424,7 @@ class GraphRenderer{
       const filtered=(await execute('layer.smartObjects.convertToSmartObject')).layer;await retainFilterContainer(filtered,scope,selected,layer);if(!scope.length)remapped.set(layer,filtered);
       if(operation.settings?.useSelection&&!operation.selection?.source)throw Error('Save a selection before applying a selection-masked smart filter.');
       const coverage=operation.settings?.useSelection?operation.selection.source:null;
-      if(await selection(coverage,filtered,origin)){const scopedFilter=nativeFilter(operation,{depth,colors:workingColor,origin});await execute(scopedFilter.command,scopedFilter.params);await execute('layer.smartFilter.blendingOptions',{layer:filtered,opacity:filter.opacity});}await clearSelection();await execute('layer.setProps',{layer:filtered,visible:current.visible!==false,opacity:current.opacity,blend:state?.blend==='passThrough'?'normal':state?.blend??'normal'});
+      if(await selection(coverage,filtered,origin)){const scopedFilter=nativeFilter(operation,{depth,colors:workingColor,origin,mapDocument:mapDocuments.get(operation.settings?.mapSource)});await execute(scopedFilter.command,scopedFilter.params);await execute('layer.smartFilter.blendingOptions',{layer:filtered,opacity:filter.opacity});}await clearSelection();await execute('layer.setProps',{layer:filtered,visible:current.visible!==false,opacity:current.opacity,blend:state?.blend==='passThrough'?'normal':state?.blend??'normal'});
      });
      smartLayer=null;smartLayerMasked=false;continue;
     }
@@ -452,6 +455,8 @@ class GraphRenderer{
   }catch(error){primaryError=error;throw error;}finally{
    const errors=[];
    if(document!==undefined)try{await this.engine.request('doc.close',{index:document});if(previousSession?.active!==null&&previousSession?.active!==undefined)await this.engine.request('engine.execute',{command:'document.activate',params:{document:previousSession.active}});}catch(error){errors.push(error);}
+   for(const index of ownedMaps.reverse())try{const state=await this.engine.request('session.list');if(state.documents.length!==index+1)throw Error('Preserve the photo: the owned displacement-map document is no longer the session tail.');await this.engine.request('doc.close',{index});}catch(error){errors.push(error);}
+   if(ownedMaps.length&&previousSession?.active!==null&&previousSession?.active!==undefined)try{await this.engine.request('engine.execute',{command:'document.activate',params:{document:previousSession.active}});}catch(error){errors.push(error);}
    if((primaryError||errors.length)&&capturedSource)try{await this.store.remove('history',capturedSource.id);await fs.rm(capturedSource.checkpoint,{force:true});}catch(error){errors.push(error);}
    if(errors.length)throw new AggregateError([...(primaryError?[primaryError]:[]),...errors],'Photo processing cleanup failed. Preserve the saved graph and retry after restoring local storage: '+errors.map(error=>error.message).join('; '));
   }
