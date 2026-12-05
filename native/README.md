@@ -912,7 +912,8 @@ path. Radius is bounded to the native command's 0–100 range. Saved alpha-chann
 and target pixel-mask depth are connected through portable snapshots below.
 
 Smart sharpen now retains noise reduction (0–100, default 10) alongside amount
-and radius. Gaussian/motion blur-removal models remain unsupported and fail
+and radius. Gaussian mode uses the retained Gaussian-based algorithm; true
+lens/motion deblurring remains unsupported and fails
 explicitly; the pinned command does not expose those models. No new engine, model
 or dependency is required.
 
@@ -1249,3 +1250,19 @@ without Canvas metadata use native geometry and default bicubic interpolation.
 Tests force a filter edit/re-render after import rather than trusting PSD
 appearance caches. Photoshop/other external-application rendering remains an
 independent qualification requirement; same-engine round trips do not prove it.
+
+
+## Gaussian Smart Sharpen and legacy setting correction
+
+The retained native Smart Sharpen algorithm is Gaussian-based, with noise
+reduction; its PSD writer likewise emits Gaussian removal. New Photo operations
+now default to that supported Gaussian choice. Previous saved Lens-labelled
+settings keep their original processing/pixels and are explicitly labelled
+Legacy Gaussian when edited. They are not presented as actual lens deconvolution.
+Saved unconnected requests remain visible rather than silently selecting another
+mode. True lens/motion deblurring remain unconnected.
+
+Lens Blur itself, including embedded depth, has no PSD smart-filter equivalent
+in the retained writer. PSD export continues to fail explicitly, preserving the
+native checkpoint/session; PNG and editable native exports remain available.
+No invented Adobe descriptor or silent filter drop was introduced.
