@@ -3,7 +3,7 @@ use photocraft_doc::{ColorMode, Document, FillRule, NamedPath, Path, PathOp, Sam
 use serde_json::{Value, json};
 use std::{collections::HashSet,sync::Arc};
 
-fn encoded(path: &Path) -> Value {
+pub(crate) fn encoded(path: &Path) -> Value {
     json!({"subpaths":path.subpaths.iter().map(|sub| json!({
         "closed":sub.closed,"op":match sub.op {PathOp::Combine=>"combine",PathOp::Subtract=>"subtract",PathOp::Intersect=>"intersect",PathOp::Exclude=>"exclude",PathOp::Join=>"join"},
         "knots":sub.knots.iter().map(|k| json!({"anchor":[k.anchor.x,k.anchor.y],"in":[k.in_ctrl.x,k.in_ctrl.y],"out":[k.out_ctrl.x,k.out_ctrl.y],"smooth":k.smooth})).collect::<Vec<_>>()

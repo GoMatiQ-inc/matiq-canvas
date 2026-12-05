@@ -55,7 +55,7 @@ function validateScene(scene){
    if(!Array.isArray(node.path?.subpaths)||!node.path.subpaths.length||node.path.subpaths.length>1000)throw Error('Restore bounded native path subpaths.');
    let count=0;for(const sub of node.path.subpaths){if(typeof sub.closed!=='boolean'||!Array.isArray(sub.knots)||sub.knots.length<2)throw Error('Restore native path knots and closure.');count+=sub.knots.length;for(const knot of sub.knots)for(const key of ['anchor','in','out'])if(key==='anchor'||knot[key]!==undefined){if(!Array.isArray(knot[key])||knot[key].length!==2||knot[key].some(v=>!Number.isFinite(v)||Math.abs(v)>100000))throw Error('Restore finite native Bézier anchors and handles.');}}if(count>10000)throw Error('Export at most ten thousand native path knots.');
   }else if(node.kind==='text'){
-   if(node.warp!==undefined){textWarpParams(node.warp);if(node.curve)throw Error('Choose a preset warp or a text path for this native text object.');}
+   if(node.warp!==undefined){const p=textWarpParams(node.warp);if(node.curve&&p.style!=='none'&&(p.bend||p.horizontalDistortion||p.verticalDistortion))throw Error('Choose a preset warp or a text path for this native text object.');}
    validateSynthesis(node);
    if(!fonts.has(node.font)||!Array.isArray(node.lines)||node.lines.length>1000||node.lines.some(l=>typeof l.text!=='string'||l.text.length>100000||![l.x,l.y].every(Number.isFinite)))throw Error('Supply exact local fonts and bounded positioned text lines.');
    if(node.warp&&node.lines.reduce((n,l)=>n+[...l.text].length,0)>200000)throw Error('Keep paragraph warp below 200000 shaped characters per object.');
@@ -199,9 +199,9 @@ class DesignRaster{
   }else if(this.retained?.id===id)throw Error('Use a distinct job ID for exports and retained previews.');
   const root=path.join(this.root,id),entry={id,root,captured:[],canceled:false,settled:false,engine:new PhotoEngine({binary:this.binary,root,label:'design',renderMode:this.photoEngine.renderMode})};this.active.set(id,entry);
   entry.layers=new Map();entry.textRows=new Map();const strokePaths=new Map(),strokePaints=new Map();let strokeBytes=0;const captured=entry.captured,check=()=>{if(entry.canceled)throw Error('Design PNG export canceled. Your design remains open.');},execute=(command,params={})=>command.startsWith('canvas.')?entry.engine.request(command,params):entry.engine.request('engine.execute',{command,params});
-  const captureStroke=async(layer,node,fill)=>{
+  const captureStroke=async(layer,node,fill,region)=>{
    if(!outlineTargets?.includes(node.textId))return;
-   const {path:shape}=await execute('shape.info',{layer});validateNativePath(shape);
+   let result;if(region?.band){try{result=await execute('canvas.designStrokeContours',{layer,...region});}catch(error){if(/unknown (method|command)|unsupported method/i.test(error.message))throw Error('Update the native divided-stroke worker before vector export, or choose PNG.',{cause:error});throw error;}if(result.strokeClipContours!==true)throw Error('Update the native divided-stroke worker before vector export, or choose PNG.');}else result=await execute('shape.info',{layer});const shape=result.path;validateNativePath(shape);
    if(shape.inverted||shape.fillRule!=='nonzero'||shape.subpaths.some(s=>!s.closed||!['combine','join'].includes(s.op)))throw Error('Keep expanded vector strokes as closed, nonzero union contours before SVG/PDF export.');
    const paths=strokePaths.get(node.textId)||[],start=paths.length;for(const sub of shape.subpaths){const d=nativePathD({...shape,subpaths:[sub]});strokeBytes+=Buffer.byteLength(d);if(strokeBytes>16*1024*1024)throw Error('Keep expanded vector strokes below sixteen MiB; split the page before exporting.');paths.push(d);}strokePaths.set(node.textId,paths);if(paths.length>start&&node.lines.some(l=>(l.runs||[]).some(r=>Object.hasOwn(r,'stroke')))){const parts=strokePaints.get(node.textId)||[];parts.push({fill,indices:Array.from({length:paths.length-start},(_,i)=>start+i)});strokePaints.set(node.textId,parts);}
   };
@@ -272,11 +272,10 @@ class DesignRaster{
       const strokeLayers=[],ranges=textStrokeRanges(node,line)??(flow||node.warp?(node.stroke?[{start:0,end:[...line.text].length,stroke:node.stroke}]:[]):null),strokes=ranges===null?(node.stroke?[{stroke:node.stroke}]:[]):ranges;
       const shapedResult=ranges?.length?await entry.engine.request('canvas.designGlyphStrokes',{layer:created.layer,matrix:transform,ranges:paintRangeGroups(ranges,'stroke'),flowLayers,warpBounds}):{layers:[],partitions:[]},shaped=shapedResult.layers;
       if(shapedResult.partitions?.length){
-       if(outlineTargets?.includes(node.textId))throw Error('Use a single stroke paint across each glyph before vector export; divided stroke contours need native clipping.');
        const contributions=[];
        const paintStroke=async(layer,item,region)=>{
         const stroke=item.stroke;await execute('shape.edit',{layer,fill:null,stroke:{width:stroke.width,color:nativeColor('#ffffffff',32),cap:stroke.cap||'butt',join:stroke.join||'miter',miterLimit:stroke.miterLimit||4,dashes:stroke.dashes||[],dashOffset:stroke.dashOffset||0}});
-        await execute('canvas.designStroke',{layer,matrix:transform,uniform:!!stroke.uniform,deform:shapedResult.deform,...(shapedResult.deform?{band:region?.band}:{})});const coverage=(await execute('layer.duplicate',{layer,inPlace:true})).layer;
+        await execute('canvas.designStroke',{layer,matrix:transform,uniform:!!stroke.uniform,deform:shapedResult.deform,...(shapedResult.deform?{band:region?.band}:{})});await captureStroke(layer,node,stroke.color,shapedResult.deform?undefined:region);const coverage=(await execute('layer.duplicate',{layer,inPlace:true})).layer;
         const fill=stroke.color,paint=typeof fill==='string'?{kind:'linear',matrix:[1,0,0,1,0,0],coords:[0,0,1,0],stops:[[0,...nativeColor(fill,8)]]}:fill;
         await execute(paint.kind==='pattern'?'canvas.designPattern':'canvas.designGradient',paint.kind==='pattern'?{layer,pattern:paint,path:sources.get(patternKey(paint))}:{layer,gradient:paint});contributions.push({layer,coverage,...(shapedResult.deform?{}:region)});
        };

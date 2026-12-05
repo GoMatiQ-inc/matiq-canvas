@@ -193,18 +193,22 @@ function vectorClipWrapper(clips:any[],frame:{x:number;y:number;width:number;hei
  };
  const ids=clips.map(clip=>define(clip));return {before:(defs?'<defs>'+defs+'</defs>':'')+ids.map(id=>'<g clip-path="url(#'+id+')">').join(''),after:'</g>'.repeat(ids.length)};
 }
+function hasPathStrokes(objects:any[],depth=0):boolean{
+ if(depth>64)throw Error('Keep native path-stroke groups within sixty-four levels.');
+ return objects.some(o=>!!o.path&&['text','i-text','textbox'].includes(o.type)&&Object.values<any>(o.styles||{}).some(line=>Object.values<any>(line||{}).some(style=>style.stroke!==undefined&&style.stroke!==(o.stroke??null)||style.strokeWidth!==undefined&&style.strokeWidth!==(o.strokeWidth??1)))||Array.isArray(o.objects)&&hasPathStrokes(o.objects,depth+1));
+}
 async function nativeVector(ctx:ExportContext,format:ExportFormat){
  if(format.extension==='pdf'&&!ctx.engine.adapter.exportPdf)throw Error('Restore the local print worker before exporting warped text to PDF.');
  await bridge.request('design-cancel');
  const nativeTextPages=new Map<string,ReadonlyMap<string,string>>(),nativeGroupClipPages=new Map<string,ReadonlyMap<string,{before:string;after:string}>>();
  for(const [position,{page}]of ctx.pages.entries()){
-  if(!hasTextWarp(page.objects))continue;
+  if(!hasTextWarp(page.objects)&&!hasPathStrokes(page.objects))continue;
   const size=pageSize(ctx.document,page),scene=await prepare({...ctx,options:{...ctx.options,pngColors:'full',optimize:false}} as ExportContext,page,size,1);
   const bleed=(ctx.options.bleedMm||0)*96/25.4,clipFrame={x:-bleed,y:-bleed,width:size.width+2*bleed,height:size.height+2*bleed};
-  const nodes=scene.objects.filter((n:any)=>n.kind==='text'&&n.warp&&n.warp.warpStyle!=='none'&&(n.warp.bend||n.warp.hDistort||n.warp.vDistort));
+  const characterStrokes=(n:any)=>n.kind==='text'&&n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.stroke!==undefined));
+  const nodes=scene.objects.filter((n:any)=>n.kind==='text'&&(n.curve&&characterStrokes(n)||n.warp&&n.warp.warpStyle!=='none'&&(n.warp.bend||n.warp.hDistort||n.warp.vDistort)));
   const refused=(reason:string)=>{throw Error('Warped text SVG/PDF needs '+reason+'. Choose PNG for this appearance while vector support is completed.');};
   const characterPaints=(n:any)=>n.kind==='text'&&n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.fill!==undefined||(n.fill===null||typeof n.fill==='string')&&r.color!==(n.fill??'#00000000')));
-  const characterStrokes=(n:any)=>n.kind==='text'&&n.lines.some((l:any)=>(l.runs||[]).some((r:any)=>r.stroke!==undefined));
   const vectorPaint=(p:any)=>typeof p==='string'||['linear','radial'].includes(p?.kind),alphas=(p:any):number[]=>typeof p==='string'?[new Color(p).getSource()[3]]:p.stops.map((s:number[])=>s[4]);
   const unsupportedBackgrounds=(n:any,allowCharacterPaints=false)=>n.backgrounds?.some((b:any)=>b.decoration!=='overline'||(!allowCharacterPaints||!characterPaints(n))&&JSON.stringify(b.fill)!==JSON.stringify(n.fill));
   const sourceMasks=(scene.masks||[]).map((n:any,index:number)=>{
@@ -266,7 +270,7 @@ export async function configureNativeDesign(){
   return files;
  }
  for(const format of exportFormats.list())if(format.id!=='png')exportFormats.register({...format,...(format.id==='avif'?{available:()=>true,description:'Local AVIF export with native compositing, quality and transparency.'}:{}),...(format.id==='jpg'?{controls:{...format.controls,progressive:true}}:{}),run:async ctx=>{
-  if(['svg','pdf','pdf-server','pdfx4'].includes(format.id)&&ctx.pages.some(({page})=>hasTextWarp(page.objects)))return nativeVector(ctx,format);
+  if(['svg','pdf','pdf-server','pdfx4'].includes(format.id)&&ctx.pages.some(({page})=>hasTextWarp(page.objects)||hasPathStrokes(page.objects)))return nativeVector(ctx,format);
   if(format.id==='avif'||(format.id==='jpg'&&ctx.options.progressive))return raster(ctx,format);
   if(ctx.pages.some(({page})=>hasTextWarp(page.objects))){
    if(format.id==='jpg'||format.id==='webp')return raster(ctx,format);

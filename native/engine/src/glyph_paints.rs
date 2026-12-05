@@ -74,7 +74,7 @@ pub(crate) fn clip_polygon(mut polygon:Vec<(f64,f64)>,region:&CaretRegion)->Vec<
  }
  polygon
 }
-fn stroke_reference(doc:&photocraft_doc::Document,layers:&[(LayerId,LayerId,Option<CaretRegion>)])->Result<Vec<f32>,String>{
+fn stroke_path(doc:&photocraft_doc::Document,layers:&[(LayerId,LayerId,Option<CaretRegion>)])->Result<photocraft_doc::Path,String>{
  use photocraft_doc::{Path,PathOp,vector::{Knot,Subpath}};
  let mut path=Path::new(Vec::new());let mut points=0;let mut processed=0;
  for (_,mask,region) in layers{
@@ -87,7 +87,20 @@ fn stroke_reference(doc:&photocraft_doc::Document,layers:&[(LayerId,LayerId,Opti
    path.subpaths.push(Subpath{closed:true,knots:polygon.into_iter().map(|(x,y)|Knot::corner(x,y)).collect(),op:if first{PathOp::Combine}else{PathOp::Join}});first=false;
   }
  }
- Ok(photocraft_vector::path_coverage(&path,doc.bounds()))
+ Ok(path)
+}
+fn stroke_reference(doc:&photocraft_doc::Document,layers:&[(LayerId,LayerId,Option<CaretRegion>)])->Result<Vec<f32>,String>{
+ Ok(photocraft_vector::path_coverage(&stroke_path(doc,layers)?,doc.bounds()))
+}
+/// Read the same frame-clipped stroke contours as native shared-paint coverage.
+pub fn stroke_contours(engine:&Headless,p:&Value)->Result<Value,String>{
+ let doc=&engine.session.active().ok_or("Open the native design before reading stroke contours.")?.doc;
+ let layer=LayerId(p["layer"].as_u64().ok_or("Choose the owned expanded stroke layer.")?);
+ let LayerContent::Shape(shape)=&doc.layer(layer).ok_or("Restore the owned expanded stroke layer.")?.content else{return Err("Choose an expanded stroke shape before reading its contours.".into());};
+ if shape.stroke.is_some()||shape.path.inverted||shape.path.fill_rule!=photocraft_doc::FillRule::NonZero||shape.path.subpaths.iter().any(|s|!s.closed||!matches!(s.op,photocraft_doc::PathOp::Combine|photocraft_doc::PathOp::Join)){return Err("Keep expanded stroke contours closed, nonzero and unstyled before reading their caret cuts.".into());}
+ let region=caret_region(p)?.ok_or("Supply the original caret frame and band before clipping stroke contours.")?;
+ let path=stroke_path(doc,&[(layer,layer,Some(region))])?;
+ Ok(json!({"path":crate::saved_paths::encoded(&path),"strokeClipContours":true}))
 }
 fn join_paints(engine:&mut Headless,p:&Value)->Result<Value,String>{
  let stroke=p["stroke"]==true;let reference=if stroke{None}else{Some(LayerId(p["reference"].as_u64().ok_or("Supply original shaped-line coverage.")?))};
