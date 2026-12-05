@@ -1299,3 +1299,26 @@ RAW development exposes light/color, presence, sharpening, luminance/color denoi
 RAW tone controls include four parametric bands with three ordered split positions and independent composite/red/green/blue point curves. The draft editor supports exact coordinates, pointer/keyboard movement, Escape rollback, add/remove/reset and up to sixteen points per channel. Its blue graph samples the retained native RAW interpolation through a bounded read-only request; it does not reuse layer-effect contour interpolation. Valid edits can apply while the graph is sampling. Integer curve settings retain fresh-worker PSD replay at 8-, 16- and 32-bit depth; fractional curve coordinates that PSD would round refuse explicitly while native projects retain them. Independent external-application qualification remains unfinished.
 
 RAW color controls connect eight HSL bands, shadow/midtone/highlight/global grading wheels, blending/balance, shadow tint and red/green/blue primary calibration. Compact selectors preserve other bands/ranges; the grading picker supports pointer/keyboard movement, Escape rollback and reset. Hue 360 wraps to 0. The existing native algorithm handles processing and preserves alpha. HSL/grading settings retain fresh-worker PSD replay at 8-, 16- and 32-bit depth; calibration remains editable in native projects while the retained writer explicitly refuses its unverified PSD mapping. Independent application interoperability and calibration PSD mapping remain unfinished.
+
+## Font contour coverage and linear design text
+
+Ordinary and styled outline text now use the existing PhotoCraft vector rasterizer
+for the nonzero fill rule. Overlapping font contours are united before pixel area
+is averaged; adding signed areas and clamping afterward could turn a partially
+covered pixel fully opaque. Counters and reflected text retain their winding.
+Coverage accepts at most 200,000 line segments per color pass and reserves a
+conservative 64 MiB geometry allowance within the existing raster memory budget.
+Oversized text refuses visibly before a blank preview/export can replace valid work;
+the source session remains retained and a subsequent valid render can proceed.
+Color-glyph painting keeps its existing separate coverage implementation.
+
+The isolated design worker uses a fixed linear text-blending operation because
+design RGB inputs are already linear. PhotoCraft's encoded-RGB text gamma would
+otherwise transform edge colors a second time. This operation accepts no paths
+or color-setting overrides; ambient color-settings automation remains disabled.
+Photo's own worker settings are independent.
+
+Regression checks cover overlapping rectangles, holes, reflection, invalid and
+excessive geometry, variable-font pixels, retained/fresh rendering and independent
+float64 source-over color formulas. These corrections do not qualify SVG/PDF
+edge fidelity, desktop packaging or a release.

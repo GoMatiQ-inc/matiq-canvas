@@ -37,8 +37,8 @@ const MAX_PASS_PIXELS: u64 = MAX_PIXELS * 4;
 const MAX_RASTER_BYTES: u64 = if cfg!(target_pointer_width = "64") { 4 << 30 } else { 1 << 30 };
 
 /// Whether a `w` x `h` render's peak working bytes fit `max_bytes`: the f32 accumulator and the
-/// output surface (both `stride` deep), plus the coverage buffers live at the peak. A pass peaks
-/// inside `Coverage::finish`, which holds its accumulator and the vector it builds beside it.
+/// output surface (both stride deep), plus the coverage buffers live at the peak. Glyph
+/// contour storage has a separate conservative allowance at the call site.
 /// Faux bold draws its thickened outlines in that same pass; a `bold` render is still budgeted
 /// one buffer higher, as when it was stamped into a buffer of its own, which leaves it headroom.
 /// `false` when the arithmetic overflows, so an absurd size is refused rather than wrapping.
@@ -710,7 +710,7 @@ fn rasterize_many_caret_passes(
     let Some(acc_bytes) = (w as u64).checked_mul(h as u64).and_then(|n| n.checked_mul((stride * size_of::<f32>()) as u64)) else {
         return nothing(format);
     };
-    if !fits_raster_budget(w, h, stride, format.sample, any_bold, MAX_RASTER_BYTES) || !fits_tile_budget(rect, format, acc_bytes, MAX_RASTER_BYTES) {
+    if !fits_raster_budget(w, h, stride, format.sample, any_bold, MAX_RASTER_BYTES - crate::raster::GLYPH_GEOMETRY_BYTES) || !fits_tile_budget(rect, format, acc_bytes, MAX_RASTER_BYTES - crate::raster::GLYPH_GEOMETRY_BYTES) {
         return nothing(format);
     }
     // Premultiplied accumulation.
@@ -744,7 +744,7 @@ fn rasterize_many_caret_passes(
         };
         pass_pixels = total;
         let xf = Xform([1.0, 0.0, 0.0, 1.0, -sub.x0 as f64, -sub.y0 as f64]).mul(&xf);
-        let Some(mut cov) = Coverage::try_new(sw, sh) else {
+        let Some(mut cov) = crate::raster::GlyphCoverage::try_new(sw, sh) else {
             return nothing(format);
         };
         for warp in warps { draw_caret(layout, &xf, &mut cov, Some(pass), *warp, band); }
@@ -1040,6 +1040,45 @@ mod tests {
     use super::{MAX_PIXELS, fits_raster_budget, fits_tile_budget, rect_from_bounds, zeroed};
     use photocraft_color::{PixelFormat, SampleType};
     use photocraft_geom::Rect;
+
+
+    #[test]
+    fn warped_raster_segments_follow_exported_contours() {
+        use super::*;
+        use photocraft_doc::text::{CharStyle, TextRun, TextWarp};
+        let mut engine=crate::TextEngine::new();
+        engine.fonts.register_font_data_as(include_bytes!("../../designcraft/assets/fonts/Inter-Regular.ttf").to_vec(),"WarpGeometry");
+        let mut layer=photocraft_doc::TextLayer { text:"OO AA".into(),runs:vec![TextRun{len:5,style:CharStyle{font_family:"WarpGeometry".into(),size_pt:42.,..Default::default()}}],..Default::default() };
+        layer.warp=Some(TextWarp{style:"warpArc".into(),value:45.,horizontal:true,..Default::default()});
+        let layout=engine.layout(&layer,72.);
+        let warp=layout_deform(&layout,&layer).unwrap();
+        struct Lines(Vec<((f64,f64),(f64,f64))>);
+        impl LineSink for Lines { fn line(&mut self,a:(f64,f64),b:(f64,f64)){self.0.push((a,b));} }
+        let mut raster=Lines(Vec::new());
+        draw(&layout,&Xform::IDENTITY,&mut raster,None,Some(&warp));
+        let mut vector=Vec::new();
+        for path in painted_outlines(&layout,&Affine::IDENTITY,Some(&warp)){
+            let mut last=[0.,0.];let mut first=last;
+            for el in path{
+                match el{
+                    PathEl::MoveTo(p)=>{last=p;first=p;}
+                    PathEl::LineTo(p)=>{vector.push((last,p));last=p;}
+                    PathEl::Close=>{vector.push((last,first));last=first;}
+                    PathEl::QuadTo(c,p)=>{
+                        let a=last;
+                        for i in 1..=32{let t=i as f64/32.;let m=1.-t;let b=[m*m*a[0]+2.*m*t*c[0]+t*t*p[0],m*m*a[1]+2.*m*t*c[1]+t*t*p[1]];vector.push((last,b));last=b;}
+                    }
+                    PathEl::CurveTo(c,d,p)=>{
+                        let a=last;
+                        for i in 1..=32{let t=i as f64/32.;let m=1.-t;let b=[m*m*m*a[0]+3.*m*m*t*c[0]+3.*m*t*t*d[0]+t*t*t*p[0],m*m*m*a[1]+3.*m*m*t*c[1]+3.*m*t*t*d[1]+t*t*t*p[1]];vector.push((last,b));last=b;}
+                    }
+                }
+            }
+        }
+        let distance=|p:(f64,f64),a:[f64;2],b:[f64;2]|{let dx=b[0]-a[0];let dy=b[1]-a[1];let den=dx*dx+dy*dy;let t=if den>0.{((p.0-a[0])*dx+(p.1-a[1])*dy)/den}else{0.}.clamp(0.,1.);(p.0-a[0]-t*dx).hypot(p.1-a[1]-t*dy)};
+        let error=raster.0.iter().flat_map(|(a,b)|[a,b]).map(|p|vector.iter().map(|(a,b)|distance(*p,*a,*b)).fold(f64::INFINITY,f64::min)).fold(0.,f64::max);
+        assert!(error<0.05,"Keep native warped raster vertices within 0.05 px of exported geometry; observed {error} px.");
+    }
 
     /// Verifies underline and strikethrough decoration drawing bounds clip strictly to the text shape's explicit path span.
     #[test]

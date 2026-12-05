@@ -78,6 +78,54 @@ pub fn rect_to(sink: &mut impl LineSink, xf: &Xform, x0: f64, y0: f64, x1: f64, 
     }
 }
 
+/// Bounded font contours filled with the vector engine's actual nonzero rule.
+/// Summing signed pixel areas and clamping afterward overfills overlapping glyph contours.
+pub(crate) const GLYPH_GEOMETRY_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) struct GlyphCoverage {
+    width: usize,
+    height: usize,
+    polygons: Vec<Vec<(f64, f64)>>,
+    edges: usize,
+    failed: bool,
+}
+impl GlyphCoverage {
+    pub(crate) fn try_new(width: usize, height: usize) -> Option<Self> {
+        width.checked_mul(height)?;
+        if width > i32::MAX as usize || height > i32::MAX as usize { return None; }
+        Some(Self { width, height, polygons: Vec::new(), edges: 0, failed: false })
+    }
+    pub(crate) fn finish(self) -> Option<Vec<f32>> {
+        if self.failed { return None; }
+        let mut out = Vec::new();
+        out.try_reserve_exact(self.width.checked_mul(self.height)?).ok()?;
+        out.resize(self.width * self.height, 0.);
+        let mut raster = photocraft_vector::raster::Rasterizer::new(false);
+        raster.add_component(&self.polygons, photocraft_doc::PathOp::Combine, photocraft_doc::FillRule::NonZero);
+        drop(self.polygons);
+        raster.render_into(photocraft_geom::Rect::new(0, 0, self.width as i32, self.height as i32), &mut out);
+        Some(out)
+    }
+}
+impl LineSink for GlyphCoverage {
+    fn line(&mut self, a: (f64, f64), b: (f64, f64)) {
+        if self.failed { return; }
+        if self.edges >= 200_000 || ![a.0, a.1, b.0, b.1].iter().all(|v| v.is_finite()) {
+            self.failed = true; return;
+        }
+        let same = |a: (f64, f64), b: (f64, f64)| (a.0-b.0).abs() <= 1e-9 && (a.1-b.1).abs() <= 1e-9;
+        let new_contour = self.polygons.last().is_none_or(|p| p.len() > 2 && same(p[0], *p.last().unwrap()) || !same(*p.last().unwrap(), a));
+        if new_contour {
+            if self.polygons.try_reserve(1).is_err() { self.failed = true; return; }
+            let mut points = Vec::new();
+            if points.try_reserve(2).is_err() { self.failed = true; return; }
+            points.push(a); self.polygons.push(points);
+        }
+        let points = self.polygons.last_mut().unwrap();
+        if points.try_reserve(1).is_err() { self.failed = true; return; }
+        points.push(b); self.edges += 1;
+    }
+}
+
 /// Coverage accumulation buffer of `width × height` pixels.
 pub struct Coverage {
     pub width: usize,
@@ -254,6 +302,36 @@ mod tests {
 
     fn sum(v: &[f32]) -> f32 {
         v.iter().sum()
+    }
+
+    #[test]
+    fn overlapping_contours_use_nonzero_area_before_pixel_averaging() {
+        let mut cov = GlyphCoverage::try_new(1, 1).unwrap();
+        rect_to(&mut cov, &Xform::IDENTITY, 0., 0., 0.5, 1.);
+        rect_to(&mut cov, &Xform::IDENTITY, 0.25, 0., 0.75, 1.);
+        let area = cov.finish().unwrap()[0];
+        assert!((area - 0.75).abs() < 1e-6, "Keep the overlapping font contours' union at 75% coverage, observed {area}.");
+    }
+
+    #[test]
+    fn glyph_nonzero_fill_preserves_holes_under_reflection() {
+        for xf in [Xform::IDENTITY, Xform([-1., 0., 0., 1., 1., 0.])] {
+            let mut cov = GlyphCoverage::try_new(1, 1).unwrap();
+            rect_to(&mut cov, &xf, 0., 0., 1., 1.);
+            rect_to(&mut cov, &xf, 0.75, 0., 0.25, 1.);
+            assert!((cov.finish().unwrap()[0] - 0.5).abs() < 1e-6, "Preserve the half-pixel counter with either contour orientation.");
+        }
+    }
+
+    #[test]
+    fn glyph_coverage_refuses_nonfinite_or_excessive_geometry() {
+        assert!(GlyphCoverage::try_new(i32::MAX as usize + 1, 1).is_none());
+        let mut cov = GlyphCoverage::try_new(1, 1).unwrap();
+        cov.line((f64::NAN, 0.), (0., 1.));
+        assert!(cov.finish().is_none());
+        let mut cov = GlyphCoverage::try_new(1, 1).unwrap();
+        for _ in 0..=200_000 { cov.line((0., 0.), (1., 1.)); }
+        assert!(cov.finish().is_none(), "Refuse text coverage above its bounded geometry budget.");
     }
 
     #[test]

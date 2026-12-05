@@ -27,7 +27,27 @@ async function textWarpJourney(page,{folder,navigation=page}={}){
  const flat=await capture();await page.getByTestId('ed-text-warp').click();await page.getByTestId('ed-text-warp-preset').selectOption('arc');await page.waitForFunction(()=>window.canvasDesign.getDocument().pages[0].objects[0].canvasTextWarp?.warpStyle==='arc');const arc=await capture();assert(!Buffer.from(arc.data).equals(Buffer.from(flat.data)),'Warp actual glyph pixels from toolbar input.');
  await page.getByTestId('ed-text-warp-bend').fill('-35');await page.getByTestId('ed-text-warp-bend').press('Enter');const negative=await capture();assert(!Buffer.from(negative.data).equals(Buffer.from(arc.data)));await page.evaluate(()=>window.canvasDesign.engine().undo());same((await capture()).data,arc.data,'Warp bend undo');await page.evaluate(()=>window.canvasDesign.engine().redo());same((await capture()).data,negative.data,'Warp bend redo');
  await page.getByTestId('ed-text-warp-horizontal').fill('12');await page.getByTestId('ed-text-warp-horizontal').press('Enter');await page.getByTestId('ed-text-warp-vertical').fill('-8');await page.getByTestId('ed-text-warp-vertical').press('Enter');await page.getByRole('combobox',{name:'Text warp orientation'}).selectOption('vertical');await page.getByTestId('ed-text-warp-preset').selectOption('twist');await capture();await page.keyboard.press('Escape');
- for(const format of ['svg','pdf'])await assert.rejects(page.evaluate(format=>window.canvasDesign.export(format),format),/Warped text.*PNG/,'Refuse an export path that would discard deformation.');
+ const exportSnapshot=await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument())),vectorFrame=await capture();
+ const svgFiles=await page.evaluate(()=>window.canvasDesign.export('svg')),svg=await fs.readFile(path.join(folder,svgFiles[0].filename),'utf8');
+ assert(svg.includes('<path ')&&!/<(?:text|image)\\b/.test(svg),'Export deformed glyph contours without unwarped text or raster fallback.');
+ const vectorProof=await page.evaluate(async svg=>{
+  const read=async src=>{const image=new Image();image.src=src;await image.decode();const c=document.createElement('canvas');c.width=image.width;c.height=image.height;const x=c.getContext('2d');x.drawImage(image,0,0);return {width:c.width,height:c.height,data:x.getImageData(0,0,c.width,c.height).data};};
+  const a=await read('data:image/svg+xml;base64,'+btoa(unescape(encodeURIComponent(svg)))),b=await read(window.canvasDesign.nativePreview().source);
+  let pixels=0,sum=0,max=0,alpha=0;const bounds=()=>[Infinity,Infinity,-Infinity,-Infinity],aBounds=bounds(),bBounds=bounds();
+  for(let i=0;i<a.data.length;i+=4){
+   const x=i/4%a.width,y=Math.floor(i/4/a.width),extend=(r)=>{r[0]=Math.min(r[0],x);r[1]=Math.min(r[1],y);r[2]=Math.max(r[2],x);r[3]=Math.max(r[3],y);};
+   if(a.data[i+3]>8)extend(aBounds);if(b.data[i+3]>8)extend(bBounds);if(!a.data[i+3]&&!b.data[i+3])continue;
+   pixels++;alpha=Math.max(alpha,Math.abs(a.data[i+3]-b.data[i+3]));
+   for(let c=0;c<3;c++){const e=Math.abs(a.data[i+c]*a.data[i+3]/255-b.data[i+c]*b.data[i+3]/255);sum+=e;max=Math.max(max,e);}
+  }
+  return {width:a.width,height:a.height,pixels,mean:sum/(pixels*3),max,alpha,aBounds,bBounds};
+ },svg);
+ console.log('Text warp SVG contour proof:',JSON.stringify(vectorProof));
+ assert.equal(vectorProof.width,vectorFrame.width);assert.equal(vectorProof.height,vectorFrame.height);
+ assert(vectorProof.pixels>100&&vectorProof.mean<3&&vectorProof.max<40&&vectorProof.alpha<60&&vectorProof.aBounds.every((n,i)=>Math.abs(n-vectorProof.bBounds[i])<=1),'Preserve native warped contours and bounded edge differences in SVG.');
+ await assert.rejects(page.evaluate(()=>window.canvasDesign.export('pdf')),/opaque text.*transparency/,'Refuse unqualified print transparency while retaining editable deformation.');
+ assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument())),exportSnapshot,'Vector export and print refusal must not mutate the editable warp.');
+
  await page.evaluate(async()=>{const e=window.canvasDesign.engine(),d=structuredClone(e.getDocument()),o=d.pages[0].objects[0];o.styles=[{start:0,end:1,style:{fill:'#ff000099',stroke:'#ff000099'}},{start:1,end:2,style:{fill:'#00ff0099',stroke:'#00ff0099'}}];o.scaleX=1.2;o.scaleY=.9;o.angle=8;await e.applyDocument(d,{label:'Paint divided warped glyph'});});await page.waitForFunction(()=>window.canvasDesign.engine().activeView().getById('warp-text')?.angle===8);const mixed=await capture();let red=0,green=0;for(let i=0;i<mixed.data.length;i+=4)if(mixed.data[i+3]>30){if(mixed.data[i]>mixed.data[i+1])red++;if(mixed.data[i+1]>mixed.data[i])green++;}assert(red>10&&green>10,'Keep both shaped paint regions.');
  await page.evaluate(()=>window.canvasDesign.engine().select(['warp-text']));await page.getByTestId('ed-glyph-stroke').click();await page.getByRole('checkbox',{name:'Scale stroke with text',exact:true}).uncheck();await page.keyboard.press('Escape');const uniform=await capture();
  await page.evaluate(()=>window.canvasDesign.save());await page.reload();await navigation.getByRole('button',{name:'Editor',exact:true}).click();await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Text warp proof'&&window.canvasDesign.engine()?.activeView());same((await capture()).data,uniform.data,'Save and reopen editable warp metadata and paints');assert.equal(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].canvasTextWarp.warpStyle),'twist');

@@ -779,3 +779,49 @@ test('Warped vector export returns owned cropped shadows alongside glyph paths',
  await assert.rejects(service.render(randomUUID(),input,{outlineTargets:['shadow-vector','shadow-vector'],shadowFrame:{x:0,y:0,width:64,height:40}}),/bounded SVG text identities/);
  await assert.rejects(service.render(randomUUID(),input,{outlineTargets:['shadow-vector'],shadowFrame:{x:0,y:0,width:4096,height:4096}}),/shadow frame/);assert.deepEqual(input,snapshot);
 }));
+
+test('Variable-font overlaps retain analytic edge coverage in fresh and retained native design renders',{timeout:15000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'));
+ for(const reflected of [false,true]){
+  const node={kind:'text',textId:'overlap-coverage',font:'exact',size:42,weight:400,italic:false,fill:'#1463af',matrix:[reflected?-1:1,0,0,1,130,70],lines:[{text:'OO AA',x:-67.306640625,y:13.19388}],warp:{warpStyle:'arc',bend:45}};
+  const input={width:260,height:140,background:null,fonts:[{id:'exact',family:'Overlap coverage fixture',base64:font.toString('base64')}],objects:[node]},snapshot=structuredClone(input);
+  const preview=await service.render(randomUUID(),input,{retain:true}),fresh=await service.render(randomUUID(),input,{outlineTargets:['overlap-coverage']});
+  assert.deepEqual(input,snapshot);assert.deepEqual(decode(Buffer.from(preview.base64,'base64')).data,decode(Buffer.from(fresh.base64,'base64')).data);
+  // Independent 128× area sampling of the exported contour gives 196.55 and 163.97.
+  // The overlapping TrueType contours must not turn the first partial pixel fully opaque.
+  for(const [x,y,expected]of [[151,51,197],[191,54,164]]){
+   const alpha=point(fresh,reflected?259-x:x,y)[3];
+   assert(Math.abs(alpha-expected)<=3,'Preserve analytic nonzero font coverage at '+x+','+y+'; observed alpha '+alpha+', expected '+expected+'.');
+  }
+  assert(fresh.outlines[0].paths.length===4,'Keep all four visible glyphs as vector contours.');
+  const background={kind:'rect',width:260,height:140,matrix:[1,0,0,1,130,70],fill:'#eed080'};
+  const composite=await service.render(randomUUID(),{...input,objects:[background,node]});
+  const linear=v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
+  for(const [x,y]of [[151,51],[191,54]]){
+   const at=reflected?259-x:x,alpha=point(fresh,at,y)[3]/255,actual=point(composite,at,y);
+   for(let c=0;c<3;c++){
+    const expected=srgb(linear([238,208,128][c]/255)*(1-alpha)+linear([20,99,175][c]/255)*alpha);
+    assert(Math.abs(actual[c]-expected)<=2,'Blend design text and shapes in the same linear color space; observed '+actual[c]+', expected '+expected+'.');
+   }
+  }
+ }
+}));
+
+test('Design linear text setup is fixed and keeps ambient color-settings access denied',{timeout:10000},()=>fixture(async({engine})=>{
+ await assert.rejects(engine.request('canvas.designLinearText',{workingRgb:'/tmp/unowned.icc'}),/without color settings or paths/);
+ await assert.rejects(engine.request('canvas.designLinearText',{blendTextGamma:1.45}),/without color settings or paths/);
+ assert.deepEqual(await engine.request('canvas.designLinearText',{}),{blendTextGamma:1});
+ assert.deepEqual(await engine.request('canvas.designLinearText',{}),{blendTextGamma:1});
+ await assert.rejects(engine.request('engine.execute',{command:'edit.colorSettings',params:{blendTextGamma:1}}),/ambient filesystem paths.*disabled/);
+}));
+
+test('Native design text coverage limits refuse visibly and retain the source session',{timeout:15000},()=>fixture(async({service,engine})=>{
+ const original=await engine.request('doc.new',{width:8,height:8,mode:'rgb',depth:32,background:'transparent'}),before=await engine.request('session.list');
+ const font=await fs.readFile(path.resolve(__dirname,'../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'));
+ const input={width:260,height:140,background:null,fonts:[{id:'exact',family:'Coverage budget fixture',base64:font.toString('base64')}],objects:[{kind:'text',textId:'coverage-budget',font:'exact',size:42,weight:400,italic:false,fill:'#1463af',matrix:[1,0,0,1,0,50],lines:[{text:'O'.repeat(4000),x:0,y:0}]}]},snapshot=structuredClone(input);
+ await assert.rejects(service.render(randomUUID(),input),/native coverage budget/);
+ assert.deepEqual(input,snapshot);assert.deepEqual(await engine.request('session.list'),before);
+ input.objects[0].lines[0].text='O';const valid=await service.render(randomUUID(),input);
+ assert(decode(Buffer.from(valid.base64,'base64')).data.some((v,i)=>i%4===3&&v>0),'A rejected text render must not block the next valid design.');
+ await engine.request('doc.close',{index:original.document});
+}));

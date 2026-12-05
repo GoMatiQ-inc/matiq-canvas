@@ -2,6 +2,17 @@ use serde_json::{Value, json};
 use std::{fs, path::Path, collections::{BTreeMap,BTreeSet}, sync::{Mutex,OnceLock}};
 static DESIGN_FONTS:OnceLock<Mutex<BTreeMap<String,Vec<u8>>>>=OnceLock::new();
 
+/// Keep the isolated design worker's already-linear RGB coverage in linear light.
+/// This fixed operation accepts no paths or user color-setting overrides.
+pub fn linear_design_text(engine: &mut photocraft_automation::Headless, params: &Value) -> Result<Value, String> {
+    if !params.is_null() && !params.as_object().is_some_and(|p| p.is_empty()) {
+        return Err("Use the fixed linear design text operation without color settings or paths.".into());
+    }
+    engine.session.color.settings.blend_text_gamma = 1.;
+    photocraft_compose::psblend::set_text_gamma(1.);
+    Ok(json!({"blendTextGamma":1}))
+}
+
 /// Register only a retained local font inside this worker's authorized data directory.
 pub fn register(root: &Path, params: &Value) -> Result<Value, String> {
     let name = params["path"].as_str().ok_or("Choose a retained local font file.")?;
@@ -41,6 +52,9 @@ pub fn design_info(engine:&photocraft_automation::Headless,p:&Value)->Result<Val
  for face in layout.glyphs.iter().map(|g|g.face as usize).collect::<BTreeSet<_>>(){let bytes=layout.faces.get(face).ok_or("Restore valid native glyph faces.")?.font.data.as_ref();if !allowed.iter().any(|a|a.as_slice()==bytes){return Err("The selected local font lacks this script. Import or select a font covering the text; native layout will not silently substitute a system face.".into());}}
  for (glyph,range) in layout.glyphs.iter().zip(&layout.glyph_ranges){if glyph.id==0&&t.text.get(range.clone()).is_some_and(|s|s.chars().any(|c|!c.is_whitespace()&&!matches!(c,'\u{200c}'|'\u{200d}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))){return Err("The selected local font is missing a text glyph. Import a covering font before native export.".into());}}
  let warp=photocraft_text::render::layout_deform(&layout,t);
+ if t.cache.as_ref().is_none_or(|cache|cache.content_bounds().is_empty()) && layout.styles.iter().any(|style|style.color.alpha>0.) && !photocraft_text::render::ink_rect_warped(&layout,&t.transform,warp.as_ref()).is_empty(){
+  return Err("Reduce the text length, size or deformation to fit the native coverage budget; the original design remains retained.".into());
+ }
  let at=|n:usize|t.text[..n.min(t.text.len())].chars().count();
  Ok(json!({"bounds":layout.bounds(),"caretMasks":photocraft_text::render::supports_caret_masks(&layout),"lines":layout.lines.iter().map(|l|json!({"baseline":l.baseline,"x0":l.x0,"x1":l.x1})).collect::<Vec<_>>(),"clusters":layout.clusters.iter().map(|c|json!({"start":at(c.range.start),"end":at(c.range.end),"x":c.x,"advance":c.advance,"line":c.line,"rtl":c.rtl,"frame":warp.as_ref().and_then(|w|match w.place_glyph(f64::from(c.x+c.advance/2.)){photocraft_text::warp::Placement::Frame(m)=>Some(m),_=>None}),"visible":!warp.as_ref().is_some_and(|w|matches!(w.place_glyph(f64::from(c.x+c.advance/2.)),photocraft_text::warp::Placement::Hidden))})).collect::<Vec<_>>()}))
 }

@@ -233,6 +233,8 @@ class DesignRaster{
     sources.set(index,file);
    }}finally{if(previous.active!==null&&previous.active!==undefined)await this.photoEngine.request('engine.execute',{command:'document.activate',params:{document:previous.active}});}
    const fonts=new Map();let fontBytes=0;for(const font of scene.fonts){check();const bytes=Buffer.from(font.base64,'base64');if(bytes.length>8*1024*1024)throw Error('Choose a native design font below eight MiB.');const file=path.join(root,createHash('sha256').update(bytes).digest('hex')+'.font');await writeAtomicFile(file,bytes);const alias='CanvasExport_'+createHash('sha256').update(font.id).update(bytes).digest('hex'),registered=await entry.engine.request('canvas.registerFont',{path:file,alias});if(!Number.isSafeInteger(registered.byteLength))throw Error('Restore the verified native font decoder before design export.');fontBytes+=registered.byteLength;if(fontBytes>64*1024*1024)throw Error('Export fewer font faces; expanded font data exceeds sixty-four MiB.');const family=registered.families.includes(alias)?alias:null;if(!family)throw Error('Restore the exact isolated font face before native export.');fonts.set(font.id,family);}
+   // Design inputs are already linear RGB; encoded-RGB text gamma would apply a second color transform.
+   await entry.engine.request('canvas.designLinearText',{});
    check();const page=await entry.engine.request('doc.new',{width:scene.width,height:scene.height,mode:'rgb',depth:32,background:'transparent'});
    if(scene.background!==null)await execute('edit.fill',{contents:'color',color:nativeColor(scene.background,32),opacity:100,mode:'normal'});
    for(const [index,node]of nodes){
@@ -315,7 +317,9 @@ class DesignRaster{
        if(fillResult.reference){const merged=await execute('canvas.mergeGlyphPaints',{reference:fillResult.reference,parts:contributions});fillLayers.splice(0,fillLayers.length,merged.layer);await execute('layer.moveTo',{layer:merged.layer,target:created.layer,position:'above'});}
        await execute('layer.setProps',{layer:created.layer,visible:false});
       }else{
-       await execute('type.edit',{layer:created.layer,transform});let filled=created.layer;
+       await execute('type.edit',{layer:created.layer,transform});
+       await entry.engine.request('canvas.designTextInfo',{layer:created.layer,aliases:[...new Set([fonts.get(node.font),...(line.runs||[]).map(r=>fonts.get(r.font))])]});
+       let filled=created.layer;
        if(node.fill&&typeof node.fill==='object'){filled=(await execute('layer.duplicate',{layer:created.layer,inPlace:true})).layer;await entry.engine.request(node.fill.kind==='pattern'?'canvas.designPattern':'canvas.designGradient',node.fill.kind==='pattern'?{layer:filled,pattern:node.fill,path:sources.get(patternKey(node.fill))}:{layer:filled,gradient:node.fill});await execute('layer.setProps',{layer:created.layer,visible:false});}
        fillLayers.push(filled);
       }
