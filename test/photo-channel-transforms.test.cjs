@@ -4,14 +4,14 @@ test('Channel transforms retain their position between strokes and copy caller-o
 });
 test('Invalid channel transforms fail before mutation and malformed replay positions refuse',()=>{
  const channel={strokes:[{id:'paint'}]},before=structuredClone(channel);
- for(const action of [{matrix:[0,0,0,0,0,0]},{settings:{transform:'puppet warp'}},{dx:NaN}]){assert.throws(()=>addChannelTransform(channel,action),/invertible|Free Transform|horizontal movement/);assert.deepEqual(channel,before);}
+ for(const action of [{matrix:[0,0,0,0,0,0]},{settings:{transform:'puppet warp'}},{dx:NaN}]){assert.throws(()=>addChannelTransform(channel,action),/invertible|Free Transform|Puppet Warp|horizontal movement/);assert.deepEqual(channel,before);}
  for(const transforms of [null,{},[{after:-1}],[{after:2}],[{after:1},{after:0}],Array.from({length:4097},()=>({after:0}))])assert.throws(()=>validateChannelTransforms({...channel,transforms}),/saved-channel transforms|4096/);
 });
 
 test('Channel projective settings retain editable corner coordinates and reject crossing or unsupported warps',()=>{
  const channel={strokes:[]};for(const settings of [{transform:'perspective',perspectiveX:20},{transform:'distort',tlX:25,trX:75}])addChannelTransform(channel,{settings});
  assert.deepEqual(channel.transforms.map(t=>t.settings.transform),['perspective','distort']);
- for(const settings of [{transform:'distort',tlX:100,trX:0},{transform:'perspective',perspectiveX:80,perspectiveY:80},{transform:'puppet warp'}]){const before=structuredClone(channel);assert.throws(()=>addChannelTransform(channel,{settings}),/non-crossing|finite|Free Transform/);assert.deepEqual(channel,before);}
+ for(const settings of [{transform:'distort',tlX:100,trX:0},{transform:'perspective',perspectiveX:80,perspectiveY:80},{transform:'puppet warp'}]){const before=structuredClone(channel);assert.throws(()=>addChannelTransform(channel,{settings}),/non-crossing|finite|Free Transform|Puppet Warp/);assert.deepEqual(channel,before);}
 });
 
 test('Channel mesh settings are copied, retain stroke timing and validate every control point',()=>{
@@ -37,4 +37,9 @@ test('Imported component moves preserve copied identities and refuse locked ance
  const {addImportedComponentMove}=require('../src/photo-channels.mjs'),{duplicateImportedLayer}=require('../src/photo-imported-layers.mjs'),image={importedLayers:[{id:1,name:'Parent',kind:'Group',parent:null},{id:2,name:'Ink',kind:'Pixel',parent:1},{id:3,name:'Text',kind:'Type',parent:null}]};
  duplicateImportedLayer(image,2);const id=image.nativeTarget;addImportedComponentMove(image,id,'blue',2,0);assert.equal(image.nativeEdits.at(-1).layer,id);const before=structuredClone(image);assert.throws(()=>addImportedComponentMove(image,3,'red',1,0),/raster/);assert.deepEqual(image,before);
  image.nativeLayerChanges=[{id:1,locked:true}];const locked=structuredClone(image);assert.throws(()=>addImportedComponentMove(image,id,'red',1,0),/Unlock Parent/);assert.deepEqual(image,locked);
+});
+
+test('Saved-channel Puppet pins retain editable geometry and reject invalid settings before mutation',()=>{
+ const pins=[{src:[25,50],dst:[35,50],rotate:null,depth:2}],channel={strokes:[{}]};addChannelTransform(channel,{settings:{transform:'puppet warp',puppetPins:pins,puppetMode:'rigid',puppetDensity:'fewer',puppetExpansion:0}});pins[0].dst[0]=99;assert.equal(channel.transforms[0].settings.puppetPins[0].dst[0],35);assert.equal(channel.transforms[0].after,1);
+ for(const settings of [{puppetPins:[]},{puppetPins:[{src:[0,0],dst:[1,1],depth:.5}]},{puppetPins:[{src:[NaN,0],dst:[1,1]}]},{puppetMode:'other',puppetPins:[{src:[0,0],dst:[1,1]}]}]){const before=structuredClone(channel);assert.throws(()=>addChannelTransform(channel,{settings:{transform:'puppet warp',...settings}}));assert.deepEqual(channel,before);}
 });

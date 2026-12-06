@@ -133,6 +133,15 @@ guards as component strokes. Other alpha tools and spot-channel controls remain
 unfinished. Display/selection coverage uses 8-bit PNGs; this does not qualify full
 high-precision mask UI, HDR matting or a final release.
 
+Saved-channel Puppet Warp reuses the native solver and scalar-mask renderer with
+1–64 editable pins, mode, mesh density, expansion, rotation and depth. Pin coordinates
+span the original channel canvas. Preview, Apply, reopening settings, Cancel and Undo
+retain the graph; later channel paint keeps its ordering. RGB and neighboring
+alpha/spot coverage stay separate, including native PSD/TIFF output. Native admission
+requires finite 0–1 coverage inside the original canvas, bounded source/output regions
+up to four megapixels/4096 per side and a 256 MiB working-memory budget. Unsupported
+signed, extended, off-canvas or oversized sources refuse before changing retained data.
+
 Blur and Sharpen now expose their native Strength controls alongside Smudge.
 Remove's explicit enclosed-area choice reaches native replay: enabled repairs
 the area inside a closed stroke; disabled removes only the brushed region.

@@ -136,7 +136,7 @@ test('Saved-channel affine transforms replay between strokes without changing RG
 }));
 test('Saved-channel transform replay rejects unordered strokes and unsupported modes before native edits',()=>{
  const {validateGraph}=require('../../src/native/graph.cjs'),selection={source:png(new Uint8Array(width*height*4)),width,height},channel={id:'invalid',name:'Invalid',selection,strokes:[]};
- for(const transforms of [[{after:1,dx:2}],[{after:0,settings:{transform:'puppet warp'}}],[{after:0,matrix:[0,0,0,0,0,0]}]])assert.throws(()=>validateGraph({source,channels:[{...channel,transforms}]}),/stroke order|Free Transform|invertible/);
+ for(const transforms of [[{after:1,dx:2}],[{after:0,settings:{transform:'puppet warp'}}],[{after:0,matrix:[0,0,0,0,0,0]}]])assert.throws(()=>validateGraph({source,channels:[{...channel,transforms}]}),/stroke order|Free Transform|Puppet Warp|invertible/);
 });
 test('Saved-channel scale, quarter-turn and flip preserve scalar coverage through native affine replay',{timeout:15000},()=>fixture(async({renderer})=>{
  const {addChannelTransform}=require('../../src/photo-channels.mjs'),mask=Uint8Array.from({length:width*height*4},(_,i)=>{const p=Math.floor(i/4),x=p%width,y=Math.floor(p/width);return i%4===3?(x>=8&&x<16&&y>=8&&y<16?180:0):255;}),selection={source:png(mask),width,height},baseline=await renderer.render({id:'channel-affine-unmoved',graph:{source}});
@@ -216,4 +216,15 @@ test('Imported copied raster components replay through group identities and enfo
  assert.deepEqual(at(before,26,16),[64,128,96,255]);assert.deepEqual(at(after,26,16),[255,128,96,255]);assert.deepEqual(at(after,45,6),[255,0,0,255]);for(let i=0;i<after.data.length;i++)if(i%4!==0)assert.equal(after.data[i],before.data[i]);
  const captured=structuredClone(graph);assert.throws(()=>addImportedComponentMove(graph,copy,'red',1,0),/Unlock/);assert.deepEqual(graph,captured);const bad=structuredClone(graph);bad.nativeEdits.push({kind:'moveComponent',layer:copy,component:'red',dx:1,dy:0});await assert.rejects(renderer.render({id:'import-component-locked-refusal',graph:bad}),/Unlock/);
  for(const format of ['psd','tiff']){const exported=await files.export(result.nativeProject,format),saved=path.join(root,'import-component-result.'+format);await fs.writeFile(saved,exported.bytes);const opened=await engine.request('doc.open',{path:saved});try{const frame=await engine.request('canvas.render',{maxSide:4096});assert.deepEqual(decode(Buffer.from(frame.base64,'base64')).data,after.data);}finally{await engine.request('doc.close',{index:opened.index});}}
+}));
+
+test('Saved-channel Puppet replay keeps scalar coverage, later paint, RGB and neighboring channels through PSD/TIFF',{timeout:30000},()=>fixture(async({root,engine,renderer,files})=>{
+ const {addChannelTransform}=require('../../src/photo-channels.mjs'),selection={source:png(Uint8Array.from({length:width*height*4},(_,i)=>{const p=Math.floor(i/4),x=p%width,y=Math.floor(p/width);return i%4===3?(x>=8&&x<16&&y>=8&&y<16?180:0):255;})),width,height};
+ for(const [depth,mode]of [['8-bit','rigid'],['16-bit','normal'],['32-bit float','distort']]){
+  const channel={id:'puppet',name:'Puppet coverage',selection},neighbor={id:'neighbor',name:'Retained alpha',selection},ink={id:'ink',name:'Retained ink',selection,spot:{color:'#ff6600',solidity:40}},graph={source,channels:[channel,neighbor,ink],operations:[{label:'Image color and depth',settings:{model:'RGB',profile:'sRGB',depth}}]},before=await renderer.render({id:'puppet-before-'+depth,graph,channelView:ink.id});
+  addChannelTransform(channel,{settings:{transform:'puppet warp',puppetPins:[{src:[18.75,25],dst:[34.375,25],rotate:null,depth:2}],puppetMode:mode,puppetDensity:'fewer',puppetExpansion:0,interpolation:'nearest'}});channel.strokes=[{tool:'pencil',points:[{x:4,y:4}],size:4,color:'#ffffff',coverageColor:'scalar',settings:{hardness:100}}];
+  const captured=structuredClone(graph),result=await renderer.render({id:'puppet-after-'+depth,graph,channelView:channel.id});assert.deepEqual(graph,captured);assert.equal(result.base64,before.base64);const alpha=decode(Buffer.from(result.channelPreview.coverage.split(',')[1],'base64')),at=(x,y)=>alpha.data[(y*width+x)*4+3];assert.equal(at(20,12),180);assert.equal(at(10,10),0);assert.equal(at(4,4),255);
+  const retained=await renderer.render({id:'puppet-ink-'+depth,graph,channelView:ink.id});assert.equal(retained.channelPreview.coverage,before.channelPreview.coverage);
+  for(const format of ['psd','tiff']){const exported=await files.export(result.nativeProject,format),file=path.join(root,'puppet-coverage-'+depth+'.'+format);await fs.writeFile(file,exported.bytes);const opened=await engine.request('doc.open',{path:file});try{assert.equal((await coverage(engine,0))(20,12),180);assert.equal((await coverage(engine,0))(4,4),255);assert.equal((await coverage(engine,1))(12,12),180);}finally{await engine.request('doc.close',{index:opened.index});}}
+ }
 }));

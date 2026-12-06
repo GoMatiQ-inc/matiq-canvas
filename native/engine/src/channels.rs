@@ -88,6 +88,46 @@ pub fn warp(engine: &mut Headless, params: &Value) -> Result<Value, String> {
 }
 
 
+/// Deform one saved scalar channel with the existing Puppet solver and mask sampler.
+pub fn puppet(engine:&mut Headless,params:&Value)->Result<Value,String>{
+    use photocraft_algo::{puppet::{deform,render_mask,ITERATIONS},transform::Interp};
+    let keys=["channel","rect","pins","mode","density","expansion","interpolation"];
+    if !params.as_object().is_some_and(|p|p.keys().all(|key|keys.contains(&key.as_str()))){return Err("Use only saved-channel Puppet Warp parameters.".into());}
+    let index=params["channel"].as_u64().and_then(|v|usize::try_from(v).ok()).ok_or("Choose a saved alpha channel index.")?;
+    let doc=&engine.session.active().ok_or("Open a photo before warping a channel.")?.doc;
+    if doc.selection.is_some(){return Err("Deselect the image selection before warping the whole saved channel.".into());}
+    let channel=doc.channels.get(index).ok_or("Choose an existing saved channel.")?;
+    let bounds=doc.bounds();let rect=[f64::from(bounds.x0),f64::from(bounds.y0),f64::from(bounds.x1),f64::from(bounds.y1)];
+    if !params["rect"].as_array().is_some_and(|v|v.len()==4&&v.iter().zip(rect).all(|(v,n)|v.as_f64()==Some(n))){return Err("Use the full original channel canvas for Puppet Warp pins.".into());}
+    for key in ["mode","density","interpolation"]{if params.get(key).is_some_and(|v|!v.is_string()){return Err(format!("Choose a listed channel Puppet {key}."));}}
+    if params.get("expansion").is_some_and(|v|!v.as_f64().is_some_and(|v|v.is_finite()&&(-200.0..=200.0).contains(&v))){return Err("Set channel mesh expansion between -200 and 200 pixels.".into());}
+    let warp=photocraft_engine::distort_cmds::puppet_params("canvas.alphaPuppet",params).map_err(|e|e.to_string())?;
+    if warp.pins.is_empty()||warp.pins.len()>64||warp.pins.iter().any(|p|p.src.iter().chain(&p.dst).any(|v|v.abs()>100000.0)||p.rotate.is_some_and(|v|v.abs()>180.0)||!(-1000..=1000).contains(&p.depth)){return Err("Keep 1–64 channel pins within 100000 pixels, rotation within 180 degrees and depth within 1000.".into());}
+    let interpolation=match params["interpolation"].as_str().unwrap_or("nearest"){"nearest"=>Interp::Nearest,"bilinear"=>Interp::Bilinear,"bicubic"=>Interp::Bicubic,_=>return Err("Choose nearest, bilinear or bicubic channel interpolation.".into())};
+    let size=|w:f64,h:f64|->Result<u64,String>{if w<=0.0||h<=0.0||w>4096.0||h>4096.0||w*h>4_194_304.0{return Err("Keep channel Puppet Warp regions within four megapixels and 4096 pixels per side.".into());}Ok((w*h) as u64)};
+    let source_pixels=size(f64::from(bounds.width()),f64::from(bounds.height()))?;
+    let surface=&channel.surface;let source=surface.content_bounds();
+    if surface.channels()!=1{return Err("Restore a single scalar saved-channel plane.".into());}
+    if !source.is_empty()&&!bounds.contains_rect(&source){return Err("Restore channel coverage inside the original canvas before Puppet Warp; off-canvas coverage remains retained.".into());}
+    let valid=|v:f32|v.is_finite()&&(0.0..=1.0).contains(&v);
+    if surface.default_pixel().iter().any(|v|!valid(*v)){return Err("Use channel coverage from zero to one before Puppet Warp; signed or extended values remain retained.".into());}
+    for y in source.y0..source.y1{for x in source.x0..source.x1{if !valid(surface.sample_channel(x,y,0)){return Err("Use channel coverage from zero to one before Puppet Warp; signed or extended values remain retained.".into());}}}
+    if warp.is_identity()||source.is_empty(){return Ok(json!({"channel":index,"changed":false}));}
+    let source_bytes=source_pixels.saturating_mul(64)+32*1024*1024;
+    if source_bytes>256*1024*1024{return Err("Reduce channel Puppet Warp dimensions to fit its 256 MiB working budget.".into());}
+    let _source_memory=photocraft_raster::memory::try_reserve_operation(source_bytes).map_err(|e|e.to_string())?;
+    let (solver,vertices,order)=deform(surface,bounds,&warp,ITERATIONS);
+    if solver.mesh.tris.is_empty(){return Err("Reduce negative expansion to retain a nonempty channel Puppet mesh.".into());}
+    let mut out=[f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY];
+    for point in solver.mesh.verts.iter().chain(&vertices){if point.iter().any(|v|!v.is_finite()||v.abs()>100000.0){return Err("Reduce the Puppet pin offsets to retain finite bounded output.".into());}out=[out[0].min(point[0]),out[1].min(point[1]),out[2].max(point[0]),out[3].max(point[1])];}
+    let output_pixels=size(out[2].ceil()-out[0].floor()+4.0,out[3].ceil()-out[1].floor()+4.0)?;
+    let output_bytes=output_pixels.saturating_mul(64);if source_bytes+output_bytes>256*1024*1024{return Err("Reduce channel Puppet Warp dimensions to fit its 256 MiB working budget.".into());}
+    let _output_memory=photocraft_raster::memory::try_reserve_operation(output_bytes).map_err(|e|e.to_string())?;
+    let moved=render_mask(surface,&solver.mesh,&vertices,&order,interpolation);
+    engine.session.edit("Puppet Warp saved channel",move |doc,_|{doc.channels.get_mut(index).ok_or_else(||photocraft_engine::EngineError::Other("Restore the saved-channel target.".into()))?.surface=moved;Ok(())}).map_err(|e|e.to_string())?;
+    Ok(json!({"channel":index,"changed":true}))
+}
+
 /// Shift one stored RGB component within the original canvas, leaving alpha and masks intact.
 pub fn move_component(engine:&mut Headless,params:&Value)->Result<Value,String>{
     use photocraft_doc::{ColorMode,LayerContent,LayerId};
@@ -130,6 +170,27 @@ mod tests{
   let mut engine=Headless::new();engine.session.add_document(Document::new("Channel default",Size::new(2,2),ColorMode::Rgb,SampleType::F32),None);
   engine.command_run("channel.new",json!({"name":"Coverage","fill":"black"})).unwrap();
   engine.session.edit("Owned scalar default",|doc,_|{doc.channels[0].surface=Surface::with_default(PixelFormat::new(ColorMode::Grayscale,SampleType::F32,false),&[value]);Ok(())}).unwrap();engine
+ }
+ fn puppet_engine(default:f32)->Headless{
+  let mut e=Headless::new();e.session.add_document(Document::new("Puppet coverage",Size::new(64,48),ColorMode::Rgb,SampleType::F32),None);
+  e.command_run("channel.new",json!({"name":"Coverage","fill":"black"})).unwrap();
+  e.session.edit("Synthetic scalar coverage",|doc,_|{doc.channels[0].surface=Surface::with_default(PixelFormat::new(ColorMode::Grayscale,SampleType::F32,false),&[default]);doc.channels[0].surface.fill_rect(photocraft_doc::Rect::new(8,8,16,16),&[0.75]);doc.channels.push(doc.channels[0].clone());Ok(())}).unwrap();e
+ }
+ fn puppet_move(dx:f64)->Value{json!({"channel":0,"rect":[0,0,64,48],"pins":[{"src":[12,12],"dst":[12.0+dx,12.0],"rotate":null,"depth":0}],"mode":"rigid","density":"fewer","expansion":0,"interpolation":"nearest"})}
+ #[test]fn channel_puppet_preserves_scalar_background_neighbors_and_undo(){
+  for default in [0.0,0.5,1.0]{let mut e=puppet_engine(default);let before=preview(&e,&json!({"channel":0})).unwrap();
+   assert_eq!(puppet(&mut e,&puppet_move(10.0)).unwrap()["changed"],true);let doc=&e.session.active().unwrap().doc;
+   assert_eq!(doc.channels[0].surface.default_pixel()[0],default);assert_eq!(doc.channels[0].surface.sample_channel(20,12,0),0.75);assert_eq!(doc.channels[0].surface.sample_channel(10,10,0),default);assert_eq!(preview(&e,&json!({"channel":1})).unwrap(),before);
+   e.command_run("edit.undo",json!({})).unwrap();assert_eq!(preview(&e,&json!({"channel":0})).unwrap(),before);
+  }
+ }
+ #[test]fn invalid_channel_puppet_refuses_before_mutation(){
+  let mut e=puppet_engine(0.5);let before=preview(&e,&json!({"channel":0})).unwrap();
+  let mut unknown=puppet_move(10.0);unknown["layer"]=json!(1);let mut rect=puppet_move(10.0);rect["rect"]=json!([0,0,32,24]);let mut empty=puppet_move(10.0);empty["pins"]=json!([]);
+  let mut depth=puppet_move(10.0);depth["pins"][0]["depth"]=json!(i32::MIN);
+  let mut wrong_type=puppet_move(10.0);wrong_type["density"]=json!(3);let mut expansion=puppet_move(10.0);expansion["expansion"]=json!("3");
+  for params in [unknown,rect,empty,depth,wrong_type,expansion,puppet_move(99980.0)]{assert!(puppet(&mut e,&params).is_err());assert_eq!(preview(&e,&json!({"channel":0})).unwrap(),before);}
+  for value in [-0.5,1.5]{let mut e=puppet_engine(value);assert!(puppet(&mut e,&puppet_move(10.0)).unwrap_err().contains("zero to one"));assert_eq!(e.session.active().unwrap().doc.channels[0].surface.default_pixel()[0],value);}
  }
  #[test]fn preview_reports_the_native_scalar_background_without_changing_it(){
   for(value,byte)in [(0.0,0),(0.5,128),(1.0,255),(-0.5,0),(2.0,255)]{
