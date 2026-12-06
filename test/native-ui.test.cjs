@@ -100,7 +100,7 @@ test(process.env.CANVAS_UI_DEBLUR_ONLY==='1'?'Focused real renderer deblur prefl
   if(process.env.CANVAS_UI_SHAPE_STROKE_ONLY==='1'){await shapeStrokeJourney(page,{folder:exports});assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_PATH_FILLS_ONLY==='1'){await designPathFillsJourney(page,{folder:exports});assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_PATTERN_CONTROLS_ONLY==='1'){await patternControlsJourney(page,{folder:exports});assert.deepEqual(errors,[]);return;}
-  if(process.env.CANVAS_UI_IMPORTED_DUPLICATES_ONLY==='1'){await importedDuplicatesJourney(page,{folder:exports,binary,chooseFile(file){choice=file;}});assert.deepEqual(errors,[]);return;}
+  if(process.env.CANVAS_UI_IMPORTED_DUPLICATES_ONLY==='1'){await importedDuplicatesJourney(page,{folder:exports,binary,control:previewControl,chooseFile(file){choice=file;}});assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_LAYER_BLENDS_ONLY==='1'){await layerBlendsJourney(page,{folder:exports,binary,chooseFile(file){choice=file;}});assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_IMAGE_OPACITY_ONLY==='1'){await imageOpacityJourney(page,{folder:exports,binary});assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_WORKING_PROFILES_ONLY==='1'){await workingProfilesJourney(page,{folder:exports,binary,chooseFile(file){choice=file;}});assert.deepEqual(errors,[]);return;}
