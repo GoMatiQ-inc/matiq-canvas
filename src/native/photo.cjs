@@ -12,6 +12,7 @@ class PhotoEngine {
     this.starting=(async()=>{
       await fs.access(this.binary,1).catch(error=>{throw Error('The native '+this.label+' engine is unavailable. Install the verified Canvas package for this target: '+error.message);});
       await fs.mkdir(this.root,{recursive:true,mode:0o700});
+      if(this.failure)throw this.failure;
       const env={...process.env};delete env.PHOTOCRAFT_CONTROL_PORT;delete env.PHOTOCRAFT_CONTROL_TOKEN;
       const child=spawn(this.binary,this.args,{stdio:['pipe','pipe','pipe'],env,windowsHide:true});this.child=child;
       this.exited=new Promise(resolve=>child.once('close',resolve));
@@ -40,7 +41,21 @@ class PhotoEngine {
     return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.fail(Error('The native operation timed out. Recover the last checkpoint; do not repeat an unconfirmed edit.'));this.child.kill();},this.timeout);this.pending.set(id,{resolve,reject,timer,method});this.child.stdin.write(line,error=>{if(error)this.fail(Error('Native command delivery failed: '+error.message));});});
   }
   get busy(){return this.pending.size>0;}
+  // Only disposable job owners call abort; active Photo sessions retain normal save/close.
+  async abort(error){
+    if(this.aborting)return this.aborting;
+    this.stopping=true;this.fail(error);
+    this.aborting=(async()=>{
+      if(this.starting)try{await this.starting;}catch(startError){if(startError!==error)throw startError;}
+      const child=this.child;if(!child)return;
+      const wait=async milliseconds=>{let timer;try{return await Promise.race([this.exited.then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),milliseconds);})]);}finally{clearTimeout(timer);}};
+      if(!this.closed){child.kill('SIGTERM');if(!await wait(250)){child.kill('SIGKILL');if(!await wait(5000))throw Error('The canceled native worker has not stopped. Keep Canvas open and retry cleanup.');}}
+      await this.exited;this.child=null;
+    })();
+    try{await this.aborting;}finally{this.aborting=null;}
+  }
   async dispose(){
+    if(this.aborting)await this.aborting;
     if(!this.child)return;if(this.busy)throw Error('Wait for native processing before closing Canvas.');
     this.stopping=true;this.child.stdin.end();let timer;
     try{await Promise.race([this.exited,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('The native engine has not stopped. Canvas must stay open; retry closing after recovery.')),5000);})]);}

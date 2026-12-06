@@ -8,3 +8,11 @@ test('Native operation errors remain visible and permit a subsequent request',{t
 test('Malformed replies fail every pending request and stop the owned worker',{timeout:5000},()=>fixture(async engine=>{const results=await Promise.allSettled([engine.request('invalid'),engine.request('other')]);assert(results.every(result=>result.status==='rejected'));await assert.rejects(engine.request('next'),/invalid response/);}));
 test('Timeouts retain an explicit unknown-edit recovery instruction',{timeout:5000},()=>fixture(async engine=>{await assert.rejects(engine.request('hang'),/do not repeat an unconfirmed edit/);assert.equal(engine.busy,false);},80));
 test('Unexpected worker exit never leaves a live transport success state',{timeout:5000},()=>fixture(async engine=>{await assert.rejects(engine.request('exit'),/engine exited/);await assert.rejects(engine.request('next'),/engine exited/);}));
+test('Cancel during worker startup rejects the pending request without leaving a process',{timeout:5000},()=>fixture(async engine=>{
+ const pending=engine.request('hang'),rejected=assert.rejects(pending,/canceled/);
+ await engine.abort(Error('Owned job canceled.'));await rejected;assert.equal(engine.child,null);assert.equal(engine.busy,false);await assert.rejects(engine.request('next'),/canceled/);
+}));
+test('Concurrent owned-worker aborts settle requests once and verify shutdown',{timeout:5000},()=>fixture(async engine=>{
+ await engine.request('ready');const pid=engine.child.pid,pending=engine.request('hang'),rejected=assert.rejects(pending,/canceled/);
+ await Promise.all([engine.abort(Error('Owned job canceled.')),engine.abort(Error('Owned job canceled.'))]);await rejected;assert.equal(engine.child,null);assert.throws(()=>process.kill(pid,0),e=>e.code==='ESRCH');await engine.abort(Error('Owned job canceled.'));
+}));
