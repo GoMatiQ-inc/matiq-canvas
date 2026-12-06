@@ -505,14 +505,14 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
  async function smartObjectAction(settings){
   const n=activeImage(),layer=importedTarget(n);if(!layer)throw Error('Select a retained imported layer before using a smart-object action.');
   if(!compositeView(state.channel))throw Error('Select RGB composite before using smart-object actions.');
-  if(settings.linked)throw Error('Choose embedded contents. Linked source management is not connected; the retained original is unchanged.');
+  if(settings.linked&&!['replace contents','relink local source','refresh local source'].includes(settings.action))throw Error('Choose Replace contents or Relink local source to link a chosen file.');
   if(settings.action==='convert to smart object')return convertSmartLayer(n,layer.id);
   if(settings.action==='embed contents')return preflightSmartLayer(n,image=>embedImportedSmart(image,layer.id),'Embed smart-object contents');
   if(settings.action==='reset transforms')return preflightSmartLayer(n,image=>resetImportedSmart(image,layer.id),'Reset smart-object transform');
   if(settings.action==='new smart object via copy')return preflightSmartLayer(n,image=>duplicateImportedLayer(image,layer.id,{independent:true}),'Independent smart-object copy');
   if(settings.action==='edit contents'&&onEditContents&&layer.kind==='Smart Object')return onEditContents(n,layer.id);
-  if(settings.action==='replace contents'&&onReplaceContents&&layer.kind==='Smart Object')return onReplaceContents(n,layer.id);
-  throw Error('Choose a supported smart-object action for this retained layer. Local-source relinking remains unconnected.');
+  if(['replace contents','relink local source','refresh local source'].includes(settings.action)&&onReplaceContents&&layer.kind==='Smart Object')return onReplaceContents(n,layer.id,{linked:!!settings.linked||settings.action!=='replace contents',refresh:settings.action==='refresh local source'});
+  throw Error('Choose a supported smart-object action for this retained layer. Select a smart object to edit, replace, relink or refresh its contents.');
  }
  depth=mountPhotoDepth({state,page,smartObjectAction,activeImage,edit,render,renderScene,setTool,point,appendImageStroke,context,onLocalSelection,legacyTools:tools,applyCrop,finishPath,showAdjustments,onResize,onComponent,insertVector,transformLayer,previewTransform,previewOperation,fillPoint,captureHistory,prepareRetouch,applyRegion,selectImage,captureSelection,prepareWorkPath,captureVectorMask,changeVectorMask,changeImageSelection,cancelSelection,changeChannel,cancelComponent,applyComponentStroke,prepareRefinement,applyRefinement,finishRefinement});
  return {render,renderScene,panel,select,setTool,activeImage,page,addText,showAdjustments,depth,changeImageSelection,

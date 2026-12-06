@@ -59,3 +59,7 @@ test('Smart-object replacement retains a portable immutable source reference and
  for(const [id,reference]of [[2,ref],[4,{id:'../outside',sourceHash:'b'.repeat(64)}],[4,{id:'missing',sourceHash:'bad'}]]){const before=structuredClone(graph);assert.throws(()=>replaceImportedContents(graph,id,reference));assert.deepEqual(graph,before);}
  graph.nativeLayerChanges=[{id:1,locked:true}];const before=structuredClone(graph);assert.throws(()=>replaceImportedContents(graph,4,ref),/Unlock/);assert.deepEqual(graph,before);
 });
+
+test('Local-source link intent is explicit, portable and validated before mutation',()=>{
+ const {replaceImportedContents}=require('../src/photo-imported-layers.mjs'),image={importedLayers:[{id:1,kind:'Smart Object',name:'Linked',parent:null}]},reference={id:'source-id',sourceHash:'a'.repeat(64)};replaceImportedContents(image,1,reference,{linked:true});assert.equal(image.nativeEdits.at(-1).linked,true);assert.deepEqual(image.nativeEdits.at(-1).nativeSource,reference);const before=structuredClone(image);assert.throws(()=>replaceImportedContents(image,1,reference,{linked:'yes'}),/whether to link/);assert.deepEqual(image,before);
+});

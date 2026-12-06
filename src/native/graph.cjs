@@ -76,7 +76,7 @@ function validateGraph(graph){
     if(!Number.isSafeInteger(action.layer)||!Array.isArray(action.masks)||action.masks.length>4096||new Set(action.masks.map(m=>m?.layer)).size!==action.masks.length||action.masks.some(m=>!Number.isSafeInteger(m?.layer)||typeof m.enabled!=='boolean'))throw Error('Restore the retained smart-object conversion and mask states.');
    }
    else if(action.kind==='ungroup'){if(!Number.isSafeInteger(action.layer))throw Error('Choose a retained imported group before ungrouping.');}
-   else if(action.kind==='replaceContents'){const ref=action.nativeSource;if(!Number.isSafeInteger(action.layer)||!ref||typeof ref.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(ref.id)||typeof ref.sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(ref.sourceHash))throw Error('Restore a retained local smart-object replacement reference.');}
+   else if(action.kind==='replaceContents'){if(action.linked!==undefined&&typeof action.linked!=='boolean')throw Error('Choose an explicit local-source link state.');const ref=action.nativeSource;if(!Number.isSafeInteger(action.layer)||!ref||typeof ref.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(ref.id)||typeof ref.sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(ref.sourceHash))throw Error('Restore a retained local smart-object replacement reference.');}
    else if(action.kind==='reparent'){if(!Number.isSafeInteger(action.layer)||action.parent!==null&&!Number.isSafeInteger(action.parent))throw Error('Choose a retained layer and a parent group or image root.');}
    else if(action.kind==='move'){if(!Number.isSafeInteger(action.layer)||!Number.isSafeInteger(action.target)||action.layer===action.target||!['above','below'].includes(action.position))throw Error('Choose two retained sibling layers and an above or below position.');}
    else if(action.kind==='transform'){if(!(action.layer==='base'||Number.isSafeInteger(action.layer)))throw Error('Choose a retained layer for the imported transform.');try{transformParams(action);}catch(error){throw Error('Invalid imported transform: '+error.message);}}
@@ -196,6 +196,7 @@ class GraphRenderer{
    const historyStrokes=[...(graph.strokes||[]),...(graph.pixelLayers||[]).flatMap(l=>l.strokes||[])].some(s=>['historyBrush','artHistoryBrush'].includes(s.variant||s.tool));
    const originalHistory=historyStrokes?(await execute('history.newSnapshot',{name:'Saved original'})).snapshot:null,originalLayers=new Map([['base',baseLayer],...nativeLayers(original.layers).map(l=>['native:'+l.id,l.id])]),boundHistory=new Map();
    const knownNative=new Set(imported?nativeLayers(original.layers).map(layer=>layer.id):[]),deletedLayers=new Set(),remapped=new Map(),resolveLayer=id=>{while(remapped.has(id))id=remapped.get(id);return id;};
+   const smartLinkPeers=async layer=>{const states=await this.engine.request('canvas.layerStates'),contents=states.find(state=>state.id===layer)?.smartContentsId;if(typeof contents!=='string')throw Error('Restore exact smart-object contents identities before linking sources.');const ids=new Set(states.filter(state=>state.smartContentsId===contents).map(state=>state.id));return [...layerIds].filter(([key,id])=>key.startsWith('native:')&&ids.has(resolveLayer(id))).map(([key])=>key);};
    let selectionActive=original.hasSelection;
    const clearSelection=async()=>{if(selectionActive){if((await this.engine.request('doc.inspect')).hasSelection)await execute('select.deselect');selectionActive=false;}};
    const placeMask=async(source,origin=[0,0])=>{
@@ -237,7 +238,7 @@ class GraphRenderer{
     }
     if(!frame&&reference&&action.settings)frame=(await this.engine.request('canvas.layerStates')).find(state=>state.id===layer)?.bounds;if(reference&&frame){transformInputs[reference[0]]||=[];transformInputs[reference[0]][reference[1]]=[...frame];}const {command='edit.transform',...params}=transformParams(action,frame);let matrix=null;if(captureMatrix&&(params.matrix||mode==='free transform'))matrix=relativeAffine(params,params.matrix?null:frame||(await this.engine.request('canvas.layerStates')).find(state=>state.id===layer)?.bounds);await execute('layer.select',{layer});await execute(command,{...(command==='edit.transform'?{layers:[layer]}:{layer}),...(params.matrix?{rect:[0,0,opened.width,opened.height]}:{}),...params});return matrix;
    };
-   const unstyleable=new Set(nativeLayers(original.layers).filter(layer=>layer.kind==='Adjustment').map(layer=>layer.id)),layerIds=new Map([['base',baseLayer]]),workPathTransforms=Object.create(null),transformInputs=Object.create(null),nativeTransformCounts=new Map(),retainedPathGeometry=new Map();if(imported)for(const layer of nativeLayers(original.layers))layerIds.set('native:'+layer.id,layer.id);
+   const unstyleable=new Set(nativeLayers(original.layers).filter(layer=>layer.kind==='Adjustment').map(layer=>layer.id)),layerIds=new Map([['base',baseLayer]]),smartLinks=new Map(),workPathTransforms=Object.create(null),transformInputs=Object.create(null),nativeTransformCounts=new Map(),retainedPathGeometry=new Map();if(imported)for(const layer of nativeLayers(original.layers))layerIds.set('native:'+layer.id,layer.id);
    const applyVectorMask=async(layer,mask)=>{
     layer=resolveLayer(layer);await clearSelection();const tree=nativeLayers((await this.engine.request('doc.inspect')).layers),current=tree.find(item=>item.id===layer);
     if(!current)throw Error('Restore the selected layer before changing its vector mask.');
@@ -267,7 +268,7 @@ class GraphRenderer{
       if(action.independentContents&&(source.kind!=='Smart Object'||members.length!==1))throw Error('Choose one retained smart object for independent contents.');
       const copy=action.independentContents?await this.engine.request('canvas.smartObjectAction',{layer,action:'independent-copy'}):await execute('layer.duplicate',{layer,inPlace:true,name:action.name});if(action.independentContents)await execute('layer.setProps',{layer:copy.layer,name:action.name});const copied=nativeLayers((await this.engine.request('doc.inspect')).layers).find(item=>item.id===copy.layer);if(!copied)throw Error('The native copy did not return its new layer identity.');
       const copies=nativeLayers([copied]);if(copies.length!==members.length)throw Error('Preserve the source: its copied layer tree changed unexpectedly.');
-      for(const member of action.members){const sourceId=resolveLayer(member.source),index=members.findIndex(item=>item.id===sourceId),actual=copies[index];if(!actual||!Number.isSafeInteger(actual.id))throw Error('Restore the native identity of every copied member.');knownNative.add(member.id);remapped.set(member.id,actual.id);if(maskLayers.has(sourceId))maskLayers.add(actual.id);layerIds.set('native:'+member.id,actual.id);if(actual.kind==='Adjustment')unstyleable.add(actual.id);}
+      for(const member of action.members){const sourceId=resolveLayer(member.source),index=members.findIndex(item=>item.id===sourceId),actual=copies[index];if(!actual||!Number.isSafeInteger(actual.id))throw Error('Restore the native identity of every copied member.');if(smartLinks.has('native:'+member.source))smartLinks.set('native:'+member.id,smartLinks.get('native:'+member.source));knownNative.add(member.id);remapped.set(member.id,actual.id);if(maskLayers.has(sourceId))maskLayers.add(actual.id);layerIds.set('native:'+member.id,actual.id);if(actual.kind==='Adjustment')unstyleable.add(actual.id);}
      }
      else if(action.kind==='group'){
       const tree=nativeLayers((await this.engine.request('doc.inspect')).layers),source=tree.find(item=>item.id===layer);if(!source||tree.length>=4096||knownNative.has(action.id))throw Error('Restore a unique source and keep the native group within 4096 layers.');
@@ -277,7 +278,7 @@ class GraphRenderer{
       knownNative.add(action.id);remapped.set(action.id,group.layer);layerIds.set('native:'+action.id,group.layer);
      }
      else if(action.kind==='embedSmart'){
-      await unlockedSmartContents(this.engine,layer);const changed=await this.engine.request('canvas.smartObjectAction',{layer,action:'embed'});if(changed.warnings?.length)throw Error('Embedding requires supported native filters: '+changed.warnings.join('; '));
+      await unlockedSmartContents(this.engine,layer);const peers=await smartLinkPeers(layer);const changed=await this.engine.request('canvas.smartObjectAction',{layer,action:'embed'});for(const key of peers)smartLinks.delete(key);if(changed.warnings?.length)throw Error('Embedding requires supported native filters: '+changed.warnings.join('; '));
      }
      else if(action.kind==='resetSmart'){
       const tree=nativeLayers((await this.engine.request('doc.inspect')).layers),source=tree.find(item=>item.id===layer),states=await this.engine.request('canvas.layerStates');if(source?.kind!=='Smart Object')throw Error('Choose a retained native smart object before resetting its transform.');
@@ -313,6 +314,7 @@ class GraphRenderer{
       await unlockedSmartContents(this.engine,layer);
       const replacement=await this.store.read('imports',action.nativeSource.id);if(!replacement||replacement.sourceHash!==action.nativeSource.sourceHash||!replacement.acceptedWarnings)throw Error('Import and explicitly review the retained replacement source before applying it.');
       const changed=await this.engine.request('doc.replaceSmartObject',{layer,path:replacement.checkpoint});if(changed.warnings?.length)throw Error('Replacement requires supported native filters: '+changed.warnings.join('; '));
+      for(const key of await smartLinkPeers(layer)){if(action.linked)smartLinks.set(key,{id:action.nativeSource.id,sourceHash:action.nativeSource.sourceHash});else smartLinks.delete(key);}
      }
      else if(action.kind==='reparent'){
       const doc=await this.engine.request('doc.inspect'),tree=nativeLayers(doc.layers),source=tree.find(item=>item.id===layer),parent=action.parent===null?null:resolveLayer(action.parent),destination=tree.find(item=>item.id===parent);
@@ -518,7 +520,7 @@ class GraphRenderer{
    const revision=randomUUID(),checkpoint=path.join(this.root,'projects',key,revision+'.pcraft');await fs.mkdir(path.dirname(checkpoint),{recursive:true,mode:0o700});
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'});if(saved.warnings?.length)throw Error('The native checkpoint reported warnings: '+saved.warnings.join('; '));
    const preview=await this.engine.request('canvas.render',{maxSide:4096});
-   await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'saved',revision,checkpoint,layerIds:Object.fromEntries([...layerIds].map(([key,id])=>[key,resolveLayer(id)])),profile:color.profile||'sRGB',depth});
+   await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'saved',revision,checkpoint,smartLinks:Object.fromEntries([...smartLinks].filter(([key])=>layerIds.has(key))),layerIds:Object.fromEntries([...layerIds].map(([key,id])=>[key,resolveLayer(id)])),profile:color.profile||'sRGB',depth});
    return {...preview,layerBounds,layerMasks,vectorMasks,workPathTransforms,transformInputs,importedChannelInventory,importedSpotInventory,spotChannels,...(channelPreview?{channelPreview}:{}),nativeProject:{id:key,revision,depth,profile:color.profile||'sRGB',sourceHash}};
   }catch(error){primaryError=error;throw error;}finally{
    const errors=[];

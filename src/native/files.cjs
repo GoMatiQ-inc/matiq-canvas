@@ -19,10 +19,11 @@ async function unlockedSmartContents(engine,layer){
 }
 class NativeFiles{
  constructor({engine,root,store}){this.engine=engine;this.root=root;this.store=store;}
- async import(source,{demosaic='ahd',displayName,expectedSourceHash}={}){
+ async import(source,{demosaic='ahd',displayName,expectedSourceHash,linked=false}={}){
+  if(typeof linked!=='boolean')throw Error('Choose whether to retain a local source link.');if(linked)source=await fs.realpath(source);
   if(!['ahd','mhc','bilinear'].includes(demosaic))throw Error('Choose AHD, MHC or bilinear RAW decoding.');
   const stat=await fs.stat(source);if(!stat.isFile()||stat.size>128*1024*1024)throw Error('Choose a regular native image/project below 128 MiB for this workflow.');
-  const bytes=await fs.readFile(source),sourceHash=createHash('sha256').update(bytes).digest('hex');if(expectedSourceHash&&sourceHash!==expectedSourceHash)throw Error('The retained RAW original has changed. Preserve its backup before decoding again.');const id=randomUUID(),directory=path.join(this.root,'imports',id),original=path.join(directory,'original'+path.extname(source).toLowerCase()),checkpoint=path.join(directory,'checkpoint.pcraft');await writeAtomicFile(original,bytes);
+  const bytes=await fs.readFile(source);if(bytes.length>128*1024*1024)throw Error('Keep this local source below 128 MiB.');const sourceHash=createHash('sha256').update(bytes).digest('hex');if(expectedSourceHash&&sourceHash!==expectedSourceHash)throw Error(linked?'The local source changed while reading. Preserve its snapshot and retry after saving the source.':'The retained RAW original has changed. Preserve its backup before decoding again.');const id=randomUUID(),directory=path.join(this.root,'imports',id),original=path.join(directory,'original'+path.extname(source).toLowerCase()),checkpoint=path.join(directory,'checkpoint.pcraft');await writeAtomicFile(original,bytes);
   const previous=await this.engine.request('session.list');let opened,primaryError;
   try{
    opened=await this.engine.request('canvas.openImage',{path:original,demosaic});appendedDocument(previous,opened);if(Math.max(opened.width,opened.height)>4096)throw Error('This linked native workflow currently supports originals up to 4096 pixels per side. Your imported original remains retained.');
@@ -32,9 +33,23 @@ class NativeFiles{
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'}),warnings=[...(opened.warnings||[]),...(saved.warnings||[])];
    if(info.mode==='Rgb')await this.engine.request('canvas.convertRgbProfile',{profile:'srgb',depth:32,intent:'relative',bpc:true});else{await this.engine.request('engine.execute',{command:'image.mode.bits32'});await this.engine.request('engine.execute',{command:'edit.convertToProfile',params:{profile:'srgb',intent:'relative',bpc:true}});}
    const preview=await this.engine.request('canvas.render',{maxSide:4096});
-   const record={id,original,checkpoint,sourceHash,name:displayName||path.basename(source),...(opened.rawDecode?{rawDecode:opened.rawDecode}:{}),width:opened.width,height:opened.height,depth:info.depth,workingProfile,layers:info.layers,layerStates,clippingRestored:true,paths:paths.map(({nativePath,...reference})=>reference),warnings,acceptedWarnings:!warnings.length};await this.store.write('imports',id,record);
+   const record={id,original,checkpoint,sourceHash,...(linked?{localSource:source}:{}),name:displayName||path.basename(source),...(opened.rawDecode?{rawDecode:opened.rawDecode}:{}),width:opened.width,height:opened.height,depth:info.depth,workingProfile,layers:info.layers,layerStates,clippingRestored:true,paths:paths.map(({nativePath,...reference})=>reference),warnings,acceptedWarnings:!warnings.length};await this.store.write('imports',id,record);
    return {...(record.rawDecode?{rawDecode:record.rawDecode}:{}),paths,nativePathsManaged:true,channels:(info.channels?.alpha||[]).filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),spotChannels:(info.channels?.alpha||[]).filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot})),nativeSource:{id,sourceHash},name:record.name,width:record.width,height:record.height,depth:record.depth,workingProfile:record.workingProfile,layers:nativeLayers(record.layers).map(layer=>({depth:layer.depth,parent:layer.parent,id:layer.id,name:layer.name,kind:layer.kind,blend:layerStates.find(state=>state.id===layer.id)?.blend,hasMask:layer.hasMask,...(layerStates.find(state=>state.id===layer.id)?.mask?{maskEnabled:layerStates.find(state=>state.id===layer.id).mask.enabled,maskLinked:layerStates.find(state=>state.id===layer.id).mask.linked}:{}),visible:layer.visible,locked:layerStates.find(state=>state.id===layer.id)?.locked,opacity:layer.opacity,bounds:layer.bounds})),warnings,preview};
   }catch(error){primaryError=error;throw error;}finally{await closeFileDocument(this.engine,opened,previous,primaryError);}
+ }
+ async linkedSource(project,target,{refresh=false}={}){
+  const graph=await this.store.read('graphs',project?.id);
+  if(!graph||graph.status!=='saved'||graph.revision!==project?.revision||graph.sourceHash!==project.sourceHash||!Number.isSafeInteger(target)||!Number.isSafeInteger(graph.layerIds?.['native:'+target]))throw Error('Save the retained smart-object target before refreshing its local source.');
+  const reference=graph.smartLinks?.['native:'+target],record=reference?await this.store.read('imports',reference.id):null;
+  if(!record||record.sourceHash!==reference.sourceHash)throw Error('Relink a local source to this smart object before refreshing it.');
+  if(typeof record.localSource!=='string')throw Error('Relink the local source on this device. The portable project retains its embedded snapshot.');
+  if(!refresh)return {linked:true,name:record.name,sourceHash:record.sourceHash};
+  let current;
+  try{const stat=await fs.stat(record.localSource);if(!stat.isFile()||stat.size>128*1024*1024)throw Error('Use a regular source below 128 MiB.');current=await fs.readFile(record.localSource);if(current.length>128*1024*1024)throw Error('Use a source below 128 MiB.');}
+  catch(error){throw Error('The linked local source is unavailable. Preserve the current snapshot and relink a readable file below 128 MiB.',{cause:error});}
+  const sourceHash=createHash('sha256').update(current).digest('hex');
+  if(sourceHash===record.sourceHash)return {unchanged:true,name:record.name};
+  return this.import(record.localSource,{linked:true,expectedSourceHash:sourceHash,demosaic:record.rawDecode?.demosaic||'ahd'});
  }
  async graphImport(project,name){
   const record=await this.store.read('graphs',project?.id);
@@ -64,7 +79,8 @@ class NativeFiles{
  async redecode(id,demosaic){
   if(!['ahd','mhc','bilinear'].includes(demosaic))throw Error('Choose AHD, MHC or bilinear RAW decoding.');
   const record=await this.store.read('imports',id);if(!record?.rawDecode)throw Error('Reimport the original RAW file before choosing its sensor decoder.');
-  return this.import(record.original,{demosaic,displayName:record.name,expectedSourceHash:record.sourceHash});
+  const result=await this.import(record.original,{demosaic,displayName:record.name,expectedSourceHash:record.sourceHash});
+  if(record.localSource){const next=await this.store.read('imports',result.nativeSource.id);await this.store.write('imports',next.id,{...next,localSource:record.localSource});}return result;
  }
  async accept(id){const record=await this.store.read('imports',id);if(!record)throw Error('Reopen the retained native import before accepting its warnings.');record.acceptedWarnings=true;await this.store.write('imports',id,record);return {accepted:true};}
  async export(project,format,settings){
