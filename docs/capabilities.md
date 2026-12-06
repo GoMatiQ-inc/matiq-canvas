@@ -455,10 +455,14 @@ capability and release deliverables.
 
 Photo Properties exposes Edit shape appearance for retained native shapes, including shapes
 inside smart-object contents. Preview and Apply use the existing native shape command through
-the typed edit journal. Solid/None fill and stroke choices, stroke width, opacity, alignment,
+the typed edit journal. Solid/Gradient/None fill and stroke choices, stroke width, opacity, alignment,
 caps, joins, miter limit, dash lengths and offset preserve editable geometry. Keep existing
-retains imported gradient and pattern paint while changing stroke styles; this dialog does
-not yet edit gradient stops or pattern transforms. Locked ancestors refuse changes.
+retains imported gradient and pattern paint while changing stroke styles. Gradient replacement
+supports linear, radial, angle, reflected and diamond styles; color-stop alpha, opacity stops,
+segment midpoints, scale, angle, offsets, reverse, dither and alignment. It reuses the effect
+stop editor with native shape limits. Choosing Gradient explicitly replaces paint using the
+displayed sRGB swatches; Keep avoids SDR quantization of imported HDR paint. Pattern transforms
+are not yet edited by this dialog. Locked ancestors refuse changes.
 
 The read-only picker converts its temporary native document to 8-bit sRGB before reading
 swatches; Apply converts chosen sRGB colors into the graph's working profile/depth. The source

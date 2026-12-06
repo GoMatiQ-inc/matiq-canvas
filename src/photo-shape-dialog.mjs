@@ -1,14 +1,15 @@
+import {effectGradientStops} from './effect-gradient-stops.mjs';
 import {shapeAppearanceDraft,shapeAppearancePatch} from './photo-shape.mjs';
 import {$,el,button,input,message,openDialog,closeDialog,actions,validateNumericInputs} from './ui.mjs';
 export async function shapeAppearance({read,current,apply,preview,editContents}){
  const root=openDialog('Shape appearance','Loading the retained shape…'),heading=root.firstElementChild,owns=()=>$('#action-dialog').open&&root.firstElementChild===heading&&current();actions(root,button('Cancel',closeDialog));
  const info=await read();if(!owns()){message('Shape appearance canceled. Current edits remain unchanged.');return;}
  if(info.smart){root.append(el('p','Open smart-object contents to edit this transformed shape.'));if(editContents)actions(root,button('Edit contents',()=>{closeDialog();return editContents();}));return;}
- root.replaceChildren(heading,el('p','Keep existing paint retains imported gradients and patterns. Shape geometry stays editable.'));
- const values=shapeAppearanceDraft(info),grid=el('div',undefined,'field-grid'),controls=new Map(),fields=[
- ['fillMode','Shape fill','select',[['keep','Keep existing'],['solid','Solid color'],['none','None']]],
+ root.replaceChildren(heading,el('p','Keep existing paint retains imported gradients and patterns. Gradient replaces the paint using the displayed sRGB stops. Shape geometry stays editable.'));
+ let gradientValidators=[];const gradientPanes=el('div',undefined,'field-grid');gradientPanes.style.gridColumn='1/-1';const values=shapeAppearanceDraft(info),grid=el('div',undefined,'field-grid'),controls=new Map(),fields=[
+ ['fillMode','Shape fill','select',[['keep','Keep existing'],['solid','Solid color'],['gradient','Gradient'],['none','None']]],
  ['fillColor','Shape fill color','color'],['fillOpacity','Shape fill opacity (%)','number',null,0,100],
- ['strokeMode','Shape stroke paint','select',[['keep','Keep existing'],['solid','Solid color'],['none','None']]],
+ ['strokeMode','Shape stroke paint','select',[['keep','Keep existing'],['solid','Solid color'],['gradient','Gradient'],['none','None']]],
  ['strokeColor','Shape stroke color','color'],['strokePaintOpacity','Shape stroke color opacity (%)','number',null,0,100],
  ['width','Shape stroke width','number',null,0,1000000],['opacity','Shape stroke opacity (%)','number',null,0,100],
  ['align','Shape stroke alignment','select',[['inside','Inside'],['center','Center'],['outside','Outside']]],
@@ -16,8 +17,21 @@ export async function shapeAppearance({read,current,apply,preview,editContents})
  ['join','Shape stroke join','select',[['miter','Miter'],['round','Round'],['bevel','Bevel']]],
  ['miterLimit','Shape stroke miter limit','number',null,1,500],['dashes','Shape stroke dashes (widths)','text'],['dashOffset','Shape stroke dash offset','number',null,-1000000,1000000]];
  const sync=()=>{for(const [key,control]of controls){control.disabled=key.startsWith('fill')&&key!=='fillMode'?values.fillMode!=='solid':['strokeColor','strokePaintOpacity'].includes(key)?values.strokeMode!=='solid':!['fillMode','strokeMode'].includes(key)&&(values.strokeMode==='none'||!info.stroke&&values.strokeMode==='keep');}};
- for(const [key,label,type,options,min,max]of fields){const field=input(label,values[key],value=>{values[key]=value;sync();},type,options),control=field.querySelector('input,select');if(type==='number'){control.step='any';control.min=min;control.max=max;}controls.set(key,control);grid.append(field);}root.append(grid);sync();
- const patch=()=>{validateNumericInputs(grid);const draft={...values};for(const [key,control]of controls)if(!control.disabled)draft[key]=control.type==='number'?control.valueAsNumber:control.value;return shapeAppearancePatch(info,draft);};
+
+ function drawGradients(){
+  gradientPanes.replaceChildren();gradientValidators=[];
+  for(const side of ['fill','stroke'])if(values[side+'Mode']==='gradient'){
+   const g=values[side+'Gradient'],prefix='Shape '+side,group=el('section',undefined,'field-grid');group.style.gridColumn='1/-1';group.append(el('h3',prefix+' gradient'));gradientPanes.append(group);
+   for(const [key,label,type,min,max]of [['style','style','select'],['angle','angle','number',-360,360],['scale','scale (%)','number',1,1000],['offsetX','offset X (%)','number',-1000,1000],['offsetY','offset Y (%)','number',-1000,1000],['midpoints','midpoints (%)','text']]){
+    const field=input(prefix+' gradient '+label,g[key],value=>g[key]=value,type,type==='select'?['linear','radial','angle','reflected','diamond'].map(v=>[v,v]):undefined);if(type==='number'){const control=field.querySelector('input');control.min=min;control.max=max;control.step='any';}group.append(field);
+   }
+   for(const key of ['reverse','dither','align'])group.append(input(prefix+' gradient '+key,String(g[key]),value=>g[key]=value==='true','select',[['true','Yes'],['false','No']]));
+   group.append(el('p','Midpoints: one value from 5 to 95 per adjacent color pair, or leave blank for defaults.'));
+   gradientValidators.push(effectGradientStops(group,g,{prefix,alpha:true,limit:1024}));
+  }
+ }
+ for(const [key,label,type,options,min,max]of fields){const field=input(label,values[key],value=>{values[key]=value;sync();if(['fillMode','strokeMode'].includes(key))drawGradients();},type,options),control=field.querySelector('input,select');if(type==='number'){control.step='any';control.min=min;control.max=max;}controls.set(key,control);grid.append(field);}grid.append(gradientPanes);root.append(grid);sync();drawGradients();
+ const patch=()=>{validateNumericInputs(grid);for(const validate of gradientValidators)validate();const draft={...values};for(const [key,control]of controls)if(!control.disabled)draft[key]=control.type==='number'?control.valueAsNumber:control.value;return shapeAppearancePatch(info,draft);};
  let pending=false;const picture=el('img');picture.style.maxWidth='100%';picture.hidden=true;root.append(picture);
  const execute=async commit=>{if(pending)return;if(!owns())throw Error('The shape target changed. Reopen Shape appearance.');const change=patch();if(!Object.keys(change).length){if(commit)closeDialog();return;}pending=true;grid.inert=true;applyButton.disabled=true;previewButton.disabled=true;
   try{if(commit){await apply(change);if($('#action-dialog').open&&root.firstElementChild===heading)closeDialog();}else{const result=await preview(change);if(owns()){picture.src='data:'+result.mime+';base64,'+result.base64;picture.hidden=false;}}}finally{pending=false;grid.inert=false;applyButton.disabled=false;previewButton.disabled=false;}

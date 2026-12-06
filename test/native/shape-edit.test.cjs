@@ -24,3 +24,15 @@ test('Shape picker reads sRGB swatches from linear and wide-gamut working docume
   close(read.fill,'#4080bf');close(read.stroke.fill,'#bf8040');assert.equal(read.stroke.fill.slice(7),'80');assert.deepEqual(current,before);assert.deepEqual((await a.engine.request('session.list')).documents,[]);
  }
 }));
+test('Native shape gradients retain color/opacity ramps, placement, editable geometry and portable replay',{timeout:30000},()=>fixture(async({open})=>{
+ const a=await open('gradients'),b=await open('portable-gradient'),{layer,info,file,graph}=await source(a),original=await fs.readFile(file);
+ const gradient={stops:[[0,'#4080bf80'],[.4,'#00ff00'],[1,'#bf8040']],opacityStops:[[0,25],[1,90]],midpoints:[.3,.7],angle:-35,scale:125,offset:[12,-4],reverse:true,dither:true,align:false};
+ for(const style of ['linear','radial','angle','reflected','diamond']){
+  const current=structuredClone(graph);editImportedShape(current,layer,{fill:{gradient:{...gradient,style}},stroke:{width:4,paint:{gradient:{...gradient,style}}}});
+  const result=await a.renderer.render({id:'shape-gradient-'+style,graph:current}),native=await inspect(a,result,layer),read=await a.renderer.render({id:'shape-gradient-read-'+style,graph:current,shapeInspect:layer});assert.deepEqual(native.path,info.path);assert.equal(read.fill.gradient.style,style);assert.deepEqual(read.stroke.fill,read.fill);assert.equal(read.fill.gradient.angle,-35);assert.equal(read.fill.gradient.scale,125);assert.deepEqual(read.fill.gradient.offset,[12,-4]);assert.equal(read.fill.gradient.reverse,true);assert.equal(read.fill.gradient.dither,true);assert.equal(read.fill.gradient.align,false);assert.equal(read.fill.gradient.stops[0][1],'#4080bf80');
+  for(const [i,stop]of read.fill.gradient.opacityStops.entries())assert(Math.abs(stop[1]-gradient.opacityStops[i][1]/100)<1e-6);
+  for(const [i,value]of read.fill.gradient.midpoints.entries())assert(Math.abs(value-gradient.midpoints[i])<1e-6);
+  if(style==='diamond'){const document={pages:[{objects:[{canvasPhoto:{graph:current}}]}]},bundle=await a.archive.export(document),restored=await b.archive.restore(document,bundle),portable=await b.renderer.render({id:'portable-gradient',graph:restored.document.pages[0].objects[0].canvasPhoto.graph});assert.equal(portable.base64,result.base64);await b.archive.finish(restored.token,true);}
+ }
+ assert.deepEqual(await fs.readFile(file),original);
+}));
