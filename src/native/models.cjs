@@ -1,4 +1,4 @@
-const fs=require('node:fs/promises'),path=require('node:path'),{createHash}=require('node:crypto'),{Worker}=require('node:worker_threads');
+const fs=require('node:fs/promises'),path=require('node:path'),{createHash}=require('node:crypto'),{ModelProcess}=require('./model-process.cjs');
 const {writeAtomicFile,syncDirectory}=require('./atomic-file.cjs');
 const pinned=require('../../models/sam2.1-tiny.json');
 class LocalModels{
@@ -24,13 +24,13 @@ class LocalModels{
    if(alreadyInstalled)await fs.rm(stage,{recursive:true,force:true});else await fs.rename(stage,target);await syncDirectory(path.dirname(target));state.status='ready';await progress();return await this.state();
   }catch(error){state.status=operation.cancel?'canceled':'failed';state.error=error.message;try{await progress();}catch(writeError){throw new AggregateError([error,writeError],'Model installation failed and progress could not be saved. Preserve the model files and retry.');}throw error;}finally{this.installing=null;}
  }
- async cancel(){if(this.installing?.committing)return {requested:false,reason:'Installation is finishing. Wait for it, then choose Remove if needed.'};if(this.pending)this.pending.cancel=true;if(this.installing)this.installing.cancel=true;if(this.worker){const running=this.worker;this.worker=null;running.canceled=true;await running.worker.terminate();}return {requested:true};}
+ async cancel(){if(this.installing?.committing)return {requested:false,reason:'Installation is finishing. Wait for it, then choose Remove if needed.'};if(this.pending)this.pending.cancel=true;if(this.installing)this.installing.cancel=true;if(this.worker){const running=this.worker;running.canceled=true;await running.worker.terminate();}return {requested:true};}
  async remove(){if(this.busy)throw Error('Cancel and finish the local model operation before removing it.');await fs.rm(path.join(this.root,this.manifest.id),{recursive:true,force:true});await fs.rm(path.join(this.root,'.staging-'+this.manifest.id),{recursive:true,force:true});await writeAtomicFile(path.join(this.root,'progress.json'),Buffer.from(JSON.stringify({model:this.manifest.id,status:'removed'})));return {removed:true};}
  async run(entry,data,{timeout=90000,label='Local selection'}={}){
   if(this.busy)throw Error('Finish or cancel the current local model operation first.');const pending={cancel:false};this.pending=pending;try{await this.verify(this.directory());if(pending.cancel)throw Error(label+' canceled. Your original remains retained.');
-   return await new Promise((resolve,reject)=>{const worker=new Worker(path.join(__dirname,entry),{workerData:{root:this.directory(),...data}}),running={worker};let settled=false;this.worker=running;
-    const finish=(error,result)=>{if(settled)return;settled=true;clearTimeout(timer);if(this.worker===running)this.worker=null;if(error)reject(error);else resolve(result);},timer=setTimeout(()=>{worker.terminate().then(()=>finish(Error(label+' exceeded its time limit and was stopped. Your original remains retained.'))).catch(finish);},timeout);
-    worker.once('message',result=>{running.result=result;});worker.once('error',error=>{running.error=error;});worker.once('exit',code=>{if(running.canceled)finish(Error(label+' canceled. Your original image is retained.'));else if(running.error)finish(running.error);else if(running.result?.error)finish(Error(running.result.error));else if(code!==0||!running.result)finish(Error(label+' stopped before producing a verified result. Preserve the image and retry.'));else finish(null,running.result);});
+   return await new Promise((resolve,reject)=>{const worker=new ModelProcess(path.join(__dirname,entry),{workerData:{root:this.directory(),...data}}),running={worker};let settled=false;this.worker=running;
+    const finish=(error,result)=>{if(settled)return;settled=true;clearTimeout(timer);if(this.worker===running)this.worker=null;if(error)reject(error);else resolve(result);},timer=setTimeout(()=>{running.timedOut=true;worker.terminate().catch(error=>{running.error=error;});},timeout);
+    worker.once('message',result=>{running.result=result;});worker.once('error',error=>{running.error=error;});worker.once('exit',code=>{if(running.timedOut)finish(Error(label+' exceeded its time limit and was stopped. Your original remains retained.'));else if(running.canceled)finish(Error(label+' canceled. Your original image is retained.'));else if(running.error)finish(running.error);else if(running.result?.error)finish(Error(running.result.error));else if(code!==0||!running.result)finish(Error(label+' stopped before producing a verified result. Preserve the image and retry.'));else finish(null,running.result);});
    });
   }finally{this.pending=null;}
  }

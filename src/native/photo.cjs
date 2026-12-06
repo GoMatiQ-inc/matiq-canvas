@@ -1,5 +1,18 @@
 const {spawn} = require('node:child_process');
 const fs = require('node:fs/promises');
+// Confirm an owned child's exit before releasing its files or accepting a canceled job.
+async function stopOwnedProcess(child,exited,isClosed){
+  const wait=async milliseconds=>{let timer;try{return await Promise.race([exited.then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),milliseconds);})]);}finally{clearTimeout(timer);}};
+  if(!isClosed()){
+    child.kill();
+    if(!await wait(250)){
+      const pid=child.pid;if(!Number.isSafeInteger(pid)||pid<=0)throw Error('The owned native worker has no confirmed process identity. Keep Canvas open and retry cleanup.');
+      try{process.kill(pid,'SIGKILL');}catch(error){if(error.code!=='ESRCH')throw error;}
+      if(!await wait(5000))throw Error('The canceled native worker has not stopped. Keep Canvas open and retry cleanup.');
+    }
+  }
+  await exited;
+}
 class PhotoEngine {
   constructor({binary, root, timeout = 120000, args, label = "photo", renderMode = "cpu"}) {
     this.renderMode=renderMode;this.renderInfo=null;
@@ -48,9 +61,7 @@ class PhotoEngine {
     this.aborting=(async()=>{
       if(this.starting)try{await this.starting;}catch(startError){if(startError!==error)throw startError;}
       const child=this.child;if(!child)return;
-      const wait=async milliseconds=>{let timer;try{return await Promise.race([this.exited.then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),milliseconds);})]);}finally{clearTimeout(timer);}};
-      if(!this.closed){child.kill('SIGTERM');if(!await wait(250)){child.kill('SIGKILL');if(!await wait(5000))throw Error('The canceled native worker has not stopped. Keep Canvas open and retry cleanup.');}}
-      await this.exited;this.child=null;
+      await stopOwnedProcess(child,this.exited,()=>this.closed);this.child=null;
     })();
     try{await this.aborting;}finally{this.aborting=null;}
   }
@@ -63,4 +74,4 @@ class PhotoEngine {
     this.child=null;
   }
 }
-module.exports={PhotoEngine};
+module.exports={PhotoEngine,stopOwnedProcess};

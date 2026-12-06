@@ -1990,3 +1990,26 @@ resources and remains retryable after a failure. Both host adapter modes permit
 cancellation after setup reopens while continuing to gate new native work.
 This does not yet qualify physical abort for every Photo/model operation,
 all operating systems, or actual installed desktop shells.
+
+
+### Optional model process isolation
+
+SAM, Depth, LaMa and Real-ESRGAN execution now uses an owned process around the
+existing model worker modules. A synchronous native-call probe demonstrated
+that worker-thread termination alone could remain pending until its outer
+watchdog stopped the probe. Process cancellation and timeouts use the same bounded,
+exit-confirmed shutdown as disposable Design and Print workers.
+
+Completion is accepted only after the model worker finishes and its process
+exits. Startup cancellation sends no work; concurrent cancellation shares
+shutdown. Installation/removal stay blocked while a process is active. Existing
+explicit model consent, pinned-file verification, local data, preview/apply
+boundaries and retained original images remain in force. No model is downloaded.
+
+Node transport and real local inference/cancellation/recovery checks pass for all
+four models. The desktop route uses Electron utilityProcess, with no external
+Node installation. Its focused Linux Electron check currently cannot start
+because this development host has no usable Electron sandbox helper/user-namespace
+configuration. The probe is preserved as failed evidence; full Electron, actual
+standalone/Solutions and platform qualification remain pending. This is not a
+qualified model/runtime release.
