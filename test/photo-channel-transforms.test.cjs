@@ -18,3 +18,8 @@ test('Channel mesh settings are copied, retain stroke timing and validate every 
  const {defaultWarpMesh}=require('../src/photo-transform.mjs'),meshPoints=defaultWarpMesh(),channel={strokes:[{}]};addChannelTransform(channel,{settings:{transform:'warp',warpStyle:'custom',meshPoints}});meshPoints[0][0]=99;assert.equal(channel.transforms[0].settings.meshPoints[0][0],0);assert.equal(channel.transforms[0].after,1);
  for(const points of [[],Array(16).fill([NaN,0]),Array(16).fill([1001,0])])assert.throws(()=>addChannelTransform(channel,{settings:{transform:'warp',warpStyle:'custom',meshPoints:points}}),/sixteen finite/);
 });
+
+test('Original component nudges validate and join the ordered journal without mutating invalid drafts',()=>{
+ const {addBaseComponentMove}=require('../src/photo-channels.mjs'),image={strokes:[]};addBaseComponentMove(image,'red',10,0);assert.deepEqual(image.nativeEdits,[{kind:'moveComponent',layer:'base',component:'red',dx:10,dy:0}]);const before=structuredClone(image);
+ for(const [color,dx,dy]of [['cyan',1,0],['red',0.5,0],['blue',NaN,0],['green',100001,0]]){assert.throws(()=>addBaseComponentMove(image,color,dx,dy));assert.deepEqual(image,before);}assert.throws(()=>addBaseComponentMove({...image,locked:true},'red',1,0),/Unlock/);
+});

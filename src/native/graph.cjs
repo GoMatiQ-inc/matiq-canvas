@@ -1,4 +1,4 @@
-const {validateChannelTransforms}=require('../photo-channels.mjs');
+const {validateChannelTransforms,baseComponentMove,componentIndex}=require('../photo-channels.mjs');
 const {patternTile}=require('./pattern-tile.cjs');
 const {displacementMap}=require('./displacement.cjs');
 const {placementKey:photoPlacementKey}=require('../photo-placement.mjs');
@@ -80,6 +80,7 @@ function validateGraph(graph){
    else if(action.kind==='replaceContents'){if(action.linked!==undefined&&typeof action.linked!=='boolean')throw Error('Choose an explicit local-source link state.');const ref=action.nativeSource;if(!Number.isSafeInteger(action.layer)||!ref||typeof ref.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(ref.id)||typeof ref.sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(ref.sourceHash))throw Error('Restore a retained local smart-object replacement reference.');}
    else if(action.kind==='reparent'){if(!Number.isSafeInteger(action.layer)||action.parent!==null&&!Number.isSafeInteger(action.parent))throw Error('Choose a retained layer and a parent group or image root.');}
    else if(action.kind==='move'){if(!Number.isSafeInteger(action.layer)||!Number.isSafeInteger(action.target)||action.layer===action.target||!['above','below'].includes(action.position))throw Error('Choose two retained sibling layers and an above or below position.');}
+   else if(action.kind==='moveComponent'){if(action.layer!=='base'||graph.locked)throw Error('Choose an unlocked original raster before moving its component.');baseComponentMove(action.component,action.dx,action.dy);}
    else if(action.kind==='transform'){if(!(action.layer==='base'||Number.isSafeInteger(action.layer)))throw Error('Choose a retained layer for the imported transform.');try{transformParams(action);}catch(error){throw Error('Invalid imported transform: '+error.message);}}
    else if(action.kind==='vectorMask'){if(!(action.layer==='base'||Number.isSafeInteger(action.layer)))throw Error('Choose a retained vector mask layer.');if(action.mask!==null)vectorMaskParams(action.mask);}
    else if(action.kind==='delete'){if(!Number.isSafeInteger(action.layer))throw Error('Choose a retained imported layer to delete.');}
@@ -334,6 +335,7 @@ class GraphRenderer{
       const states=await this.engine.request('canvas.layerStates');for(let item=source;item;item=tree.find(l=>l.id===item.parent))if(states.find(state=>state.id===item.id)?.locked)throw Error('Unlock '+item.name+' before arranging it.');
       await execute('layer.moveTo',{layer,target:target.id,position:action.position});
      }
+     else if(action.kind==='moveComponent')await this.engine.request('canvas.moveComponent',{layer,component:componentIndex(action.component),dx:action.dx,dy:action.dy});
      else if(action.kind==='vectorMask')await applyVectorMask(layer,action.mask);
      else if(action.kind==='delete'){
       const doc=await this.engine.request('doc.inspect'),target=nativeLayers(doc.layers).find(item=>item.id===layer);if(!target)throw Error('Restore the retained layer before deleting it; it may already be deleted.');

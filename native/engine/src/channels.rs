@@ -88,6 +88,39 @@ pub fn warp(engine: &mut Headless, params: &Value) -> Result<Value, String> {
 }
 
 
+/// Shift one stored RGB component within the original canvas, leaving alpha and masks intact.
+pub fn move_component(engine:&mut Headless,params:&Value)->Result<Value,String>{
+    use photocraft_doc::{ColorMode,LayerContent,LayerId};
+    if !params.as_object().is_some_and(|p|p.keys().all(|k|["layer","component","dx","dy"].contains(&k.as_str()))){return Err("Use only a raster target, RGB component and whole-pixel offsets.".into());}
+    let id=LayerId(params["layer"].as_u64().ok_or("Choose the original raster target.")?);
+    let component=params["component"].as_u64().filter(|n|*n<3).ok_or("Choose Red, Green or Blue.")? as usize;
+    let offset=|key:&str|params[key].as_i64().filter(|n|(-100000..=100000).contains(n)).map(|n|n as i32).ok_or("Use whole-pixel component movement within 100000 pixels.");
+    let (dx,dy)=(offset("dx")?,offset("dy")?);
+    let doc=&engine.session.active().ok_or("Open a photo before moving a component.")?.doc;
+    if doc.selection.is_some(){return Err("Deselect the image selection before moving the whole component.".into());}
+    let locks=doc.effective_locks(id);if locks.all||locks.pixels||locks.position{return Err("Unlock the raster target before moving its component.".into());}
+    let layer=doc.layer(id).ok_or("Restore the original raster target.")?;
+    let LayerContent::Raster(source)=&layer.content else{return Err("Component nudges currently require the original raster; keep smart, text and shape layers retained.".into());};
+    if source.format().mode!=ColorMode::Rgb{return Err("Choose RGB color before moving Red, Green or Blue.".into());}
+    let bounds=doc.bounds();let pixels=u64::from(bounds.width())*u64::from(bounds.height());
+    if bounds.width()>4096||bounds.height()>4096||pixels>4_194_304{return Err("Use component nudges within four megapixels and 4096 pixels per side.".into());}
+    if dx==0&&dy==0{return Ok(json!({"layer":id.0,"changed":false}));}
+    let channels=source.channels();let _working=photocraft_raster::memory::try_reserve_operation(pixels*channels as u64*4*3).map_err(|e|e.to_string())?;
+    let mut data=source.read_region(bounds);
+    for y in bounds.y0..bounds.y1{for x in bounds.x0..bounds.x1{
+        let (sx,sy)=(x-dx,y-dy);
+        let value=if sx>=bounds.x0&&sx<bounds.x1&&sy>=bounds.y0&&sy<bounds.y1{source.sample_channel(sx,sy,component)}else{0.0};
+        if !value.is_finite(){return Err("Restore finite component samples before moving; the source remains retained.".into());}
+        let i=((y-bounds.y0) as usize*bounds.width() as usize+(x-bounds.x0) as usize)*channels+component;if !data[i].is_finite(){return Err("Restore finite component samples before moving; the source remains retained.".into());}data[i]=value;
+    }}
+    let mut moved=source.clone();moved.try_write_region(bounds,&data).map_err(|e|e.to_string())?;moved.prune();
+    engine.session.edit("Move RGB component",move |doc,_|{
+        doc.layer_mut(id).ok_or(photocraft_engine::EngineError::NoLayer(id))?.content=LayerContent::Raster(moved);Ok(())
+    }).map_err(|e|e.to_string())?;
+    Ok(json!({"layer":id.0,"changed":true}))
+}
+
+
 #[cfg(test)]
 mod tests{
  use super::*;
@@ -135,6 +168,29 @@ mod tests{
    let mut e=engine(0.5);e.session.edit("Extended sample",|doc,_|{doc.channels[0].surface.fill_rect(Rect::new(0,0,1,1),&[value]);Ok(())}).unwrap();
    assert!(warp(&mut e,&mesh(1.0)).unwrap_err().contains("zero to one"));assert_eq!(e.session.active().unwrap().doc.channels[0].surface.sample_channel(0,0,0),value);
   }
+ }
+
+
+ fn rgb_engine()->(Headless,u64){
+  use photocraft_doc::{Layer,LayerContent,LayerMask,Rect};
+  let mut e=Headless::new();let mut doc=Document::new("Component",Size::new(3,1),ColorMode::Rgb,SampleType::F32);
+  let mut surface=Surface::new(PixelFormat::new(ColorMode::Rgb,SampleType::F32,true));surface.write_region(Rect::new(0,0,3,1),&[1.4,0.3,0.4,0.5,0.2,0.6,0.8,1.0,-0.2,0.7,0.9,0.25]);
+  let mut layer=Layer::new("Raster",LayerContent::Raster(surface));let mut mask=LayerMask::reveal_all();mask.surface.fill_rect(Rect::new(0,0,1,1),&[0.25]);layer.mask=Some(mask);let id=layer.id;doc.layers.push(layer);e.session.add_document(doc,None);e.session.set_active_layer(Some(id));(e,id.0)
+ }
+ #[test]fn component_nudge_preserves_hdr_other_components_alpha_mask_and_undo(){
+  use photocraft_doc::{LayerId,Rect};
+  for component in 0..3{
+   let(mut e,id)=rgb_engine();let before=e.session.active().unwrap().doc.layer(LayerId(id)).unwrap().surface().unwrap().read_region(Rect::new(0,0,3,1));let mask_before=e.session.active().unwrap().doc.layer(LayerId(id)).unwrap().mask.as_ref().unwrap().surface.sample_channel(0,0,0);
+   move_component(&mut e,&json!({"layer":id,"component":component,"dx":1,"dy":0})).unwrap();
+   let doc=&e.session.active().unwrap().doc;let layer=doc.layer(LayerId(id)).unwrap();let after=layer.surface().unwrap().read_region(Rect::new(0,0,3,1));
+   for x in 0..3{for k in 0..4{assert_eq!(after[x*4+k],if k==component{if x==0{0.0}else{before[(x-1)*4+k]}}else{before[x*4+k]});}}
+   assert_eq!(layer.mask.as_ref().unwrap().surface.sample_channel(0,0,0),mask_before);e.command_run("edit.undo",json!({})).unwrap();assert_eq!(e.session.active().unwrap().doc.layer(LayerId(id)).unwrap().surface().unwrap().read_region(Rect::new(0,0,3,1)),before);
+  }
+ }
+ #[test]fn invalid_component_nudges_refuse_without_changing_samples(){
+  use photocraft_doc::{LayerId,Rect};
+  let(mut e,id)=rgb_engine();let before=e.session.active().unwrap().doc.layer(LayerId(id)).unwrap().surface().unwrap().read_region(Rect::new(0,0,3,1));
+  for params in [json!({"layer":id,"component":3,"dx":1,"dy":0}),json!({"layer":id,"component":0,"dx":0.5,"dy":0}),json!({"layer":id,"component":0,"dx":100001,"dy":0}),json!({"layer":id,"component":0,"dx":1,"dy":0,"path":"ignored"})]{assert!(move_component(&mut e,&params).is_err());assert_eq!(e.session.active().unwrap().doc.layer(LayerId(id)).unwrap().surface().unwrap().read_region(Rect::new(0,0,3,1)),before);}
  }
 
  #[test]fn nonfinite_background_refuses_preview(){assert!(preview(&engine(f32::NAN),&json!({"channel":0})).unwrap_err().contains("finite alpha coverage"));}

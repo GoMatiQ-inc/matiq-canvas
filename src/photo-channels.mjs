@@ -1,3 +1,4 @@
+import {nativeJournal} from './photo-layer-order.mjs';
 import {transformParams} from './photo-transform.mjs';
 export const componentPaintTools=Object.freeze(['brush','pencil','erase','blur','sharpen','smudge','dodge','burn','sponge']);
 const components={red:0,green:1,blue:2};
@@ -27,4 +28,12 @@ export function validateChannelTransforms(channel){
 }
 export function addChannelTransform(channel,action){
  validateChannelTransforms(channel);const next={...structuredClone(action),after:channel.strokes?.length||0},transforms=[...(channel.transforms||[]),next];validateChannelTransforms({...channel,transforms});channel.transforms=transforms;return next;
+}
+
+export function baseComponentMove(component,dx,dy){
+ componentIndex(component);if(component===undefined||![dx,dy].every(n=>Number.isInteger(n)&&Math.abs(n)<=100000))throw Error('Choose one RGB component and whole-pixel offsets within 100000 pixels.');
+ return {kind:'moveComponent',layer:'base',component,dx,dy};
+}
+export function addBaseComponentMove(image,component,dx,dy){
+ const action=baseComponentMove(component,dx,dy);if(image.locked)throw Error('Unlock the original image before moving its component.');if(dx||dy)nativeJournal(image).push(action);return action;
 }
