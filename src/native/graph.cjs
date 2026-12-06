@@ -63,12 +63,16 @@ function validateGraph(graph){
   const seen=new Set(),copyIds=new Set();for(const action of graph.nativeEdits){
    if(['paint','mask'].includes(action.kind)){const key=action.kind+':'+action.id,stroke=(action.kind==='paint'?graph.strokes:graph.mask)?.find(stroke=>stroke.id===action.id);if(typeof action.id!=='string'||!stroke||seen.has(key)||!(stroke.nativeLayer==='base'||Number.isSafeInteger(stroke.nativeLayer)))throw Error('Restore each imported edit stroke and its original layer exactly once.');seen.add(key);}
    else if(action.kind==='duplicate'){
-    if(!Number.isSafeInteger(action.layer)||typeof action.name!=='string'||!action.name.length||action.name.length>10000||!Array.isArray(action.members)||!action.members.length||action.members.length>4096||action.members[0].source!==action.layer)throw Error('Restore a complete named imported layer copy.');
+    if(action.independentContents!==undefined&&typeof action.independentContents!=='boolean'||!Number.isSafeInteger(action.layer)||typeof action.name!=='string'||!action.name.length||action.name.length>10000||!Array.isArray(action.members)||!action.members.length||action.members.length>4096||action.members[0].source!==action.layer)throw Error('Restore a complete named imported layer copy.');
     const ids=new Set(),sources=new Set();for(const member of action.members){if(!Number.isSafeInteger(member.source)||member.source<0&&!copyIds.has(member.source)||!Number.isSafeInteger(member.id)||member.id>=0||copyIds.has(member.id)||ids.has(member.id)||sources.has(member.source))throw Error('Restore unique copied layer identities and existing source members.');ids.add(member.id);sources.add(member.source);}for(const id of ids)copyIds.add(id);if(copyIds.size>4096)throw Error('Keep at most 4096 copied imported layer identities.');
    }
    else if(action.kind==='group'){
     if(!Number.isSafeInteger(action.layer)||action.layer<0&&!copyIds.has(action.layer)||!Number.isSafeInteger(action.id)||action.id>=0||copyIds.has(action.id)||typeof action.name!=='string'||!action.name.trim()||action.name!==action.name.trim()||action.name.length>120)throw Error('Restore a unique imported group identity, existing source and name of 1–120 characters.');
     copyIds.add(action.id);if(copyIds.size>4096)throw Error('Keep at most 4096 created imported layer identities.');
+   }
+   else if(action.kind==='resetSmart'){if(!Number.isSafeInteger(action.layer))throw Error('Choose a retained smart object before resetting its transform.');}
+   else if(action.kind==='convertSmart'){
+    if(!Number.isSafeInteger(action.layer)||!Array.isArray(action.masks)||action.masks.length>4096||new Set(action.masks.map(m=>m?.layer)).size!==action.masks.length||action.masks.some(m=>!Number.isSafeInteger(m?.layer)||typeof m.enabled!=='boolean'))throw Error('Restore the retained smart-object conversion and mask states.');
    }
    else if(action.kind==='ungroup'){if(!Number.isSafeInteger(action.layer))throw Error('Choose a retained imported group before ungrouping.');}
    else if(action.kind==='replaceContents'){const ref=action.nativeSource;if(!Number.isSafeInteger(action.layer)||!ref||typeof ref.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(ref.id)||typeof ref.sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(ref.sourceHash))throw Error('Restore a retained local smart-object replacement reference.');}
@@ -259,7 +263,8 @@ class GraphRenderer{
       const tree=nativeLayers((await this.engine.request('doc.inspect')).layers),source=tree.find(item=>item.id===layer);if(!source)throw Error('Restore the source layer before duplicating it.');
       const members=nativeLayers([source]),memberIds=new Set(members.map(item=>item.id)),expected=[...knownNative].filter(id=>memberIds.has(resolveLayer(id)));
       if(tree.length+members.length>4096||expected.length!==action.members.length||action.members.some(member=>!expected.includes(member.source)||knownNative.has(member.id)))throw Error('Restore exactly the copied source subtree and keep at most 4096 native layers.');
-      const copy=await execute('layer.duplicate',{layer,inPlace:true,name:action.name}),copied=nativeLayers((await this.engine.request('doc.inspect')).layers).find(item=>item.id===copy.layer);if(!copied)throw Error('The native copy did not return its new layer identity.');
+      if(action.independentContents&&(source.kind!=='Smart Object'||members.length!==1))throw Error('Choose one retained smart object for independent contents.');
+      const copy=action.independentContents?await this.engine.request('canvas.smartObjectAction',{layer,action:'independent-copy'}):await execute('layer.duplicate',{layer,inPlace:true,name:action.name});if(action.independentContents)await execute('layer.setProps',{layer:copy.layer,name:action.name});const copied=nativeLayers((await this.engine.request('doc.inspect')).layers).find(item=>item.id===copy.layer);if(!copied)throw Error('The native copy did not return its new layer identity.');
       const copies=nativeLayers([copied]);if(copies.length!==members.length)throw Error('Preserve the source: its copied layer tree changed unexpectedly.');
       for(const member of action.members){const sourceId=resolveLayer(member.source),index=members.findIndex(item=>item.id===sourceId),actual=copies[index];if(!actual||!Number.isSafeInteger(actual.id))throw Error('Restore the native identity of every copied member.');knownNative.add(member.id);remapped.set(member.id,actual.id);if(maskLayers.has(sourceId))maskLayers.add(actual.id);layerIds.set('native:'+member.id,actual.id);if(actual.kind==='Adjustment')unstyleable.add(actual.id);}
      }
@@ -269,6 +274,27 @@ class GraphRenderer{
       const group=await execute('layer.groupLayers',{layer,name:action.name,mode:'passThrough'}),created=nativeLayers((await this.engine.request('doc.inspect')).layers).find(item=>item.id===group.layer);
       if(!created||created.kind!=='Group'||created.parent!==source.parent||created.children?.length!==1||created.children[0].id!==layer)throw Error('Restore the original hierarchy: the native group did not retain its selected child and parent.');
       knownNative.add(action.id);remapped.set(action.id,group.layer);layerIds.set('native:'+action.id,group.layer);
+     }
+     else if(action.kind==='resetSmart'){
+      const tree=nativeLayers((await this.engine.request('doc.inspect')).layers),source=tree.find(item=>item.id===layer),states=await this.engine.request('canvas.layerStates');if(source?.kind!=='Smart Object')throw Error('Choose a retained native smart object before resetting its transform.');
+      for(let item=source;item;item=tree.find(parent=>parent.id===item.parent)){const state=states.find(s=>s.id===item.id);if(typeof state?.locked!=='boolean'||state.locked)throw Error('Unlock '+item.name+' before resetting its transform.');}
+      await this.engine.request('canvas.smartObjectAction',{layer,action:'reset-transform'});
+     }
+     else if(action.kind==='convertSmart'){
+      const tree=nativeLayers((await this.engine.request('doc.inspect')).layers),source=tree.find(item=>item.id===layer),states=await this.engine.request('canvas.layerStates');
+      if(!source||!['Pixel','Shape','Type','Group'].includes(source.kind))throw Error('Choose a retained native pixel, shape, type layer or group before converting.');
+      const members=nativeLayers([source]),ids=new Set(members.map(item=>item.id)),hidden=new Set(members.filter(item=>item.id!==layer).map(item=>item.id));
+      for(const member of members)for(let item=member;item;item=tree.find(parent=>parent.id===item.parent)){const state=states.find(s=>s.id===item.id);if(typeof state?.locked!=='boolean'||state.locked)throw Error('Unlock '+item.name+' before converting it to a smart object.');}
+      if(members.some(item=>item.linkGroup!==null&&item.linkGroup!==undefined||item.artboard||item.advancedBlending||item.blendIf||item.channels))throw Error('Keep the retained layer to preserve linked, artboard or advanced blending settings.');
+      if(states.find(state=>state.id===layer)?.blend==='passThrough'&&members.some(item=>item.id!==layer&&(item.kind==='Adjustment'||!['normal','passThrough'].includes(states.find(state=>state.id===item.id)?.blend))))throw Error('Keep the pass-through group to retain its children’s blending with outside layers.');
+      if((graph.operations||[]).some(op=>op.target?.kind==='native'&&hidden.has(resolveLayer(op.target.id))))throw Error('Keep the group to retain operations targeting its children.');
+      for(const pixel of graph.pixelLayers||[]){const anchor=retainedPixelAnchor(graph,pixel);if(anchor?.kind==='native'&&(hidden.has(resolveLayer(anchor.id))||resolveLayer(anchor.id)===layer&&anchor.position==='into'))throw Error('Move refinements outside this group before converting.');}
+      for(const mask of action.masks){const target=resolveLayer(mask.layer);if(!ids.has(target))throw Error('Restore masks belonging to the converted layer subtree.');await ensureMask(target);await execute('layer.layerMask.enabled',{layer:target,enabled:mask.enabled});}
+      const converted=await execute('layer.smartObjects.convertToSmartObject',{layer});if(!Number.isSafeInteger(converted.layer))throw Error('The native smart object did not return a stable layer identity.');
+      const after=nativeLayers((await this.engine.request('doc.inspect')).layers),created=after.find(item=>item.id===converted.layer);
+      if(created?.kind!=='Smart Object'||created.parent!==source.parent||after.some(item=>ids.has(item.id)))throw Error('Restore the retained layer: conversion did not preserve its parent and embedded subtree.');
+      for(const id of knownNative)if(hidden.has(resolveLayer(id)))knownNative.delete(id);for(const [key,id]of layerIds)if(hidden.has(resolveLayer(id)))layerIds.delete(key);for(const id of ids)maskLayers.delete(id);
+      if(ids.has(baseLayer))baseLayer=converted.layer;remapped.set(layer,converted.layer);for(const [key,id]of layerIds)if(id===layer)layerIds.set(key,converted.layer);await execute('layer.setProps',{layer:converted.layer,name:source.name});
      }
      else if(action.kind==='ungroup'){
       const tree=nativeLayers((await this.engine.request('doc.inspect')).layers),group=tree.find(item=>item.id===layer),states=await this.engine.request('canvas.layerStates'),state=states.find(item=>item.id===layer);

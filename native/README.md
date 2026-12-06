@@ -1516,3 +1516,35 @@ the review is processing. Contents Apply also retains the child graph and histor
 after a canceled parent preview or a pre-write parent-draft save error, allowing
 an explicit retry. These focused checks do not qualify all filesystem failure or
 platform lifecycle cases.
+
+### Converting retained layers to smart objects
+
+Properties and Layer → Smart object → Convert to smart object convert retained
+pixel, shape, type layers and supported groups using the existing native command.
+The same Layer workflow opens or replaces retained contents. Conversion preflights
+the proposed native graph before adding history; an empty-layer refusal or canceled
+preview leaves the current graph and history unchanged. Logical layer identity,
+outer appearance and original import remain retained. Masks move into the editable
+embedded source with their conversion-time state; subsequent outer masks stay
+separate. Converted objects support contents editing, undo/redo and portable replay.
+
+Conversion refuses locked members/ancestors, linked/artboard/advanced blending
+settings, child-targeted operations and refinements that would become hidden inside
+a converted group. Pass-through groups with adjustment or non-normal children also
+refuse to preserve their interaction with outside layers. Move those dependent
+edits before converting; unsupported choices do not silently flatten them. Local-source relinking remains unconnected.
+
+The focused masked pixel, shape and group samples retain exact pixels. Editable
+type retains text, font, size and bounds, but the tiny type sample has a native
+antialiased-edge difference up to six channel levels. This is a retained fidelity
+finding, not a relaxed release oracle or a claim that type conversion is qualified.
+Independent text/interop and final desktop/platform qualification remain required.
+
+Reset Transform and New Smart Object via Copy share the same captured-graph
+preflight and history path. Reset restores intrinsic scale/orientation at the
+current placement center while retaining smart filters. Independent copies retain
+their own contents identity, so replacing a copy leaves the original unchanged.
+These two actions use a selected-layer, embedded-contents native scope. It admits
+only the exact requested operation/target and restores the original authorization
+gate on success or failure. Nested path checks and general ambient-command denials
+remain in force; external linked sources require explicit embedding/replacement.
