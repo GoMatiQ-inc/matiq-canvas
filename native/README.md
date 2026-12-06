@@ -1508,3 +1508,11 @@ keeps the original parent and current draft. The editor admits at most eight
 nested contents levels and retains the existing import, dimensions, graph-size
 and supported-filter limits. It does not grant ambient native file commands.
 Final standalone/Solutions and platform qualification remain separate.
+
+Import warning acceptance stays bound to its original review and Photo document.
+Canceling that review prevents a late acceptance reply from opening or applying
+it, and a newer review remains open. Open/Apply cannot be submitted twice while
+the review is processing. Contents Apply also retains the child graph and history
+after a canceled parent preview or a pre-write parent-draft save error, allowing
+an explicit retry. These focused checks do not qualify all filesystem failure or
+platform lifecycle cases.

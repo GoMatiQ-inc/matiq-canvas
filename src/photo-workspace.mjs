@@ -102,7 +102,7 @@ export function mountPhoto(_root,{request,context,onApply,onBack,onComponent,onI
  function nativeImportReview(result,onAccepted,acceptLabel){
   const root=openDialog('Native import review',result.name+' · '+result.width+' × '+result.height+' · '+result.depth+'-bit · '+result.layers.length+' native layers retained.'),pane=el('section');root.append(pane);
   for(const layer of result.layers)pane.append(el('p',layer.name+' · '+layer.kind));for(const path of result.paths||[])pane.append(el('p',path.name+' · Editable saved path'+(path.clipping?' · Clipping path':'')));for(const channel of result.channels||[])pane.append(el('p',channel.name+' · Editable alpha channel'));for(const channel of result.spotChannels||[])pane.append(el('p',channel.name+' · Spot ink retained'));
-  let accepted=!result.warnings.length;
+  const reviewDocument=state.doc,active=()=>pane.isConnected&&$('#action-dialog').open,current=()=>active()&&state.doc===reviewDocument;let accepted=!result.warnings.length,opening=false;
   if(result.rawDecode){
    if(result.rawDecode.stage==='preview')pane.append(el('p','Using the embedded preview: sensor decoding did not complete. Try another method or review the warnings before opening.'));const preview=el('img');preview.alt='RAW decode preview';preview.src='data:'+result.preview.mime+';base64,'+result.preview.base64;preview.style.cssText='max-width:100%;max-height:240px;object-fit:contain';let demosaic=result.rawDecode.demosaic;
    const choice=input('RAW demosaic method',demosaic,value=>demosaic=value,'select',[['ahd','AHD · edge-aware'],['mhc','MHC · gradient-corrected'],['bilinear','Bilinear · fast']]),decode=button('Preview RAW decode',async()=>{
@@ -113,7 +113,17 @@ export function mountPhoto(_root,{request,context,onApply,onBack,onComponent,onI
    });pane.append(preview,choice,decode,el('p','Preview another decoding method before opening. Each choice retains the original RAW bytes; nothing downloads.'));
   }
   if(result.warnings.length){for(const warning of result.warnings)pane.append(el('p',warning));const label=el('label',undefined,'check-row'),check=el('input');check.type='checkbox';check.setAttribute('aria-label','Accept the listed native import warnings');check.onchange=()=>accepted=check.checked;label.append(check,el('span','Accept the listed native import warnings'));pane.append(label);}
-  const open=button(acceptLabel||(onAccepted?'Replace contents':'Open in design'),async()=>{if(!accepted)throw Error('Review and explicitly accept the listed import warnings before opening.');if(result.warnings.length)await request({action:'accept-import',id:result.nativeSource.id});if(onAccepted){await onAccepted(result);closeDialog();return;}const node=image({source:'data:image/png;base64,'+result.preview.base64,name:result.name,sourceName:result.name,nativeWidth:result.width,nativeHeight:result.height,x:0,y:0,w:result.width,h:result.height});Object.assign(node,{paths:result.paths||[],nativePathsManaged:result.nativePathsManaged===true,nativeSource:result.nativeSource,importedLayers:result.layers,channels:result.channels||[],spotChannels:result.spotChannels||[],nativeTarget:result.layers.find(layer=>layer.kind==='Pixel'&&!layer.locked)?.id});const colorSettings=importedColorSettings(result);if(colorSettings)node.operations=[{id:uid('operation'),label:'Image color and depth',settings:colorSettings,enabled:true,opacity:100}];await onInsert(node,result.preview);closeDialog();message('Native import ready in Photo. Apply updates its design image.');},'primary');
+  const open=button(acceptLabel||(onAccepted?'Replace contents':'Open in design'),async()=>{
+   if(opening)return;if(!current()){message('Import review canceled. Current edits remain unchanged.');return;}if(!accepted)throw Error('Review and explicitly accept the listed import warnings before opening.');
+   opening=true;open.disabled=true;pane.inert=true;
+   try{
+    if(result.warnings.length)await request({action:'accept-import',id:result.nativeSource.id});
+    if(!current()){message('Import review canceled. Current edits remain unchanged.');return;}
+    if(onAccepted){await onAccepted(result);if(active())closeDialog();return;}
+    const node=image({source:'data:image/png;base64,'+result.preview.base64,name:result.name,sourceName:result.name,nativeWidth:result.width,nativeHeight:result.height,x:0,y:0,w:result.width,h:result.height});Object.assign(node,{paths:result.paths||[],nativePathsManaged:result.nativePathsManaged===true,nativeSource:result.nativeSource,importedLayers:result.layers,channels:result.channels||[],spotChannels:result.spotChannels||[],nativeTarget:result.layers.find(layer=>layer.kind==='Pixel'&&!layer.locked)?.id});const colorSettings=importedColorSettings(result);if(colorSettings)node.operations=[{id:uid('operation'),label:'Image color and depth',settings:colorSettings,enabled:true,opacity:100}];await onInsert(node,result.preview);if(active())closeDialog();message('Native import ready in Photo. Apply updates its design image.');
+   }catch(error){if(active())throw error;message('The canceled import failed; its retained source remains available. '+error.message,true);}
+   finally{opening=false;pane.inert=false;if(active())open.disabled=false;}
+  },'primary');
   if(onAccepted)root.append(el('p',acceptLabel==='Edit contents'?'Open the retained contents in Photo. The parent stays unchanged until Apply contents to parent.':'Replace embedded contents. Shared instances update together; transforms and filters stay retained.'));
   actions(root,button('Cancel',closeDialog),open);
  }
