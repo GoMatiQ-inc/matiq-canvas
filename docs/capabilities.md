@@ -503,10 +503,10 @@ an empty replacement. Ordinary non-pattern shape rendering retains its existing 
 Photo's shape appearance dialog can reuse a pattern already present in that shape's fill
 or stroke and edit scale, rotation, origin link and pixel offsets. Keep remains the default.
 Native float noise is rounded for display only; the retained draft value changes on user
-input. New shape-pattern asset import and separate imported Pattern Fill Properties controls
-remain unfinished. The current PSD decoder represents tested pattern shapes as editable
+input. New shape-pattern asset import remains unfinished; Pattern Fill placement controls are
+connected as described below. The current PSD decoder represents tested pattern shapes as editable
 Pattern Fill layers with vector masks; the path and tested paint metadata/color survive,
-but those Fill-layer Properties controls still need integration.
+and Pattern Fill placement is editable through the controls below.
 
 RGB working-profile/depth conversion now stages document pattern texels with their individual
 sample types and preserves asset IDs and alpha. Native Fill rasterization also retains the
@@ -517,3 +517,26 @@ tested PSD paint/vector-geometry round trips and the renderer's Preview/Apply/Un
 save/reopen/Apply to Design workflow. These are development checks; independent PSD oracles,
 other color modes, large-document performance, GPU and installed-shell/release qualification
 remain required.
+
+
+### Imported Pattern Fill placement
+
+Photo Properties now exposes Edit pattern placement for retained Pattern Fill layers, including
+pattern shapes the current PSD decoder represents as Fill plus vector mask. Current native
+classification drives availability, so older saved graphs need no reimport or destructive
+migration. Solid and gradient Fill layers do not show these pattern controls. Preview/export
+state carries the classification; Properties refreshes when it changes without replacing
+actively edited input fields. Full pattern metadata is read only for the selected layer.
+
+The dialog reuses the tool-owned shape placement controls with Pattern Fill labels and Keep
+as its default. Typed journal edits send only changed scale, angle, link and offsets. Asset
+identity, vector/pixel masks and other layer appearance remain retained. Current target and
+ancestor locks are checked; native replay also refuses incorrect source kinds. No-op Apply
+and Preview/Cancel leave graph/history unchanged. Copied targets edit independently and
+portable replay retains their placement and masks.
+
+Focused native/renderer checks cover PSD import, legacy graph metadata, distinct solid/
+gradient/pattern classification, read-only inspection, placement, validation, locks, copied
+targets, exact portable replay, Undo/Redo, save/reopen and Apply to Design. Pattern asset
+replacement/import, solid/gradient Fill editing and full installed-shell/release qualification
+remain outstanding.

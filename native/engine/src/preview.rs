@@ -81,8 +81,18 @@ pub fn layer_states(engine: &Headless) -> Result<Value, String> {
         let effective = active.doc.effective_locks(layer.id);
         let bounds = photocraft_engine::transform_cmds::transform_bounds(&active.doc, layer);
         let blend=format!("{:?}",layer.blend);
-        json!({"id":layer.id.0, "smartContentsId":match &layer.content{photocraft_doc::LayerContent::Smart(sm)=>Some(sm.contents_id.0.to_string()),_=>None}, "blend":format!("{}{}",&blend[..1].to_ascii_lowercase(),&blend[1..]), "bounds":[bounds.x0,bounds.y0,bounds.x1,bounds.y1], "locked":layer.locks.all, "positionLocked":effective.all || effective.position, "pixelsLocked":effective.all || effective.pixels, "mask":layer.mask.as_ref().map(|mask| json!({"enabled":mask.enabled,"linked":mask.linked}))})
+        json!({"id":layer.id.0, "fillKind":match &layer.content{photocraft_doc::LayerContent::Fill(photocraft_doc::Fill::Pattern{..})=>Some("pattern"),photocraft_doc::LayerContent::Fill(photocraft_doc::Fill::Gradient{..})=>Some("gradient"),photocraft_doc::LayerContent::Fill(photocraft_doc::Fill::Solid(_))=>Some("solid"),_=>None}, "smartContentsId":match &layer.content{photocraft_doc::LayerContent::Smart(sm)=>Some(sm.contents_id.0.to_string()),_=>None}, "blend":format!("{}{}",&blend[..1].to_ascii_lowercase(),&blend[1..]), "bounds":[bounds.x0,bounds.y0,bounds.x1,bounds.y1], "locked":layer.locks.all, "positionLocked":effective.all || effective.position, "pixelsLocked":effective.all || effective.pixels, "mask":layer.mask.as_ref().map(|mask| json!({"enabled":mask.enabled,"linked":mask.linked}))})
     }).collect::<Vec<_>>()))
+}
+
+pub fn pattern_fill_info(engine: &Headless, params: &Value) -> Result<Value, String> {
+    if !params.is_object() || params.as_object().unwrap().keys().any(|k| k != "layer") { return Err("Read one retained Pattern Fill layer.".into()); }
+    let id = params["layer"].as_u64().map(photocraft_doc::LayerId).ok_or("Choose an exact Pattern Fill layer identity.")?;
+    let doc = &engine.session.active().ok_or("Open the source before reading pattern placement.")?.doc;
+    let layer = doc.layer(id).ok_or("Restore the retained Pattern Fill layer.")?;
+    let photocraft_doc::LayerContent::Fill(photocraft_doc::Fill::Pattern { name, id, scale, angle, link, phase }) = &layer.content else { return Err("Choose a retained Pattern Fill source.".into()); };
+    if name.len() > 1024 || id.len() > 1024 { return Err("Preserve the source: this pattern metadata exceeds the editing limits.".into()); }
+    Ok(json!({"name":layer.name,"patternFill":true,"fill":{"pattern":name,"id":id,"scale":scale*100.0,"angle":angle,"link":link,"phase":[phase.0,phase.1]},"stroke":null}))
 }
 
 #[cfg(test)]

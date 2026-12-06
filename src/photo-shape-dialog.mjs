@@ -1,3 +1,4 @@
+import {patternFillChanges} from './photo-pattern-fill.mjs';
 import {effectGradientStops} from './effect-gradient-stops.mjs';
 import {shapeAppearanceDraft,shapeAppearancePatch} from './photo-shape.mjs';
 import {$,el,button,input,message,openDialog,closeDialog,actions,validateNumericInputs} from './ui.mjs';
@@ -5,7 +6,7 @@ export async function shapeAppearance({read,current,apply,preview,editContents})
  const root=openDialog('Shape appearance','Loading the retained shape…'),heading=root.firstElementChild,owns=()=>$('#action-dialog').open&&root.firstElementChild===heading&&current();actions(root,button('Cancel',closeDialog));
  const info=await read();if(!owns()){message('Shape appearance canceled. Current edits remain unchanged.');return;}
  if(info.smart){root.append(el('p','Open smart-object contents to edit this transformed shape.'));if(editContents)actions(root,button('Edit contents',()=>{closeDialog();return editContents();}));return;}
- root.replaceChildren(heading,el('p','Keep existing paint retains imported gradients and patterns. Gradient replaces the paint using the displayed sRGB stops. Shape geometry stays editable.'));
+ if(info.patternFill)heading.textContent='Pattern Fill appearance';root.replaceChildren(heading,el('p',info.patternFill?'Placement changes preserve the retained pattern asset and masks.':'Keep existing paint retains imported gradients and patterns. Gradient replaces the paint using the displayed sRGB stops. Shape geometry stays editable.'));
  let gradientValidators=[];const gradientPanes=el('div',undefined,'field-grid');gradientPanes.style.gridColumn='1/-1';const values=shapeAppearanceDraft(info),grid=el('div',undefined,'field-grid'),controls=new Map(),fields=[
  ['fillMode','Shape fill','select',[['keep','Keep existing'],['solid','Solid color'],['gradient','Gradient'],...(values.patterns.length?[['pattern','Retained pattern']]:[]),['none','None']]],
  ['fillColor','Shape fill color','color'],['fillOpacity','Shape fill opacity (%)','number',null,0,100],
@@ -21,13 +22,13 @@ export async function shapeAppearance({read,current,apply,preview,editContents})
  function drawGradients(){
   gradientPanes.replaceChildren();gradientValidators=[];
   for(const side of ['fill','stroke'])if(values[side+'Mode']==='pattern'){
-   const paint=values[side+'Pattern'],prefix='Shape '+side,group=el('section',undefined,'field-grid');group.style.gridColumn='1/-1';group.append(el('h3',prefix+' retained pattern'),el('p','The original pattern asset and identity remain embedded. Offsets are in image pixels.'));
+   const paint=values[side+'Pattern'],prefix='Shape '+side,name=label=>info.patternFill?'Pattern '+label:prefix+' pattern '+label,group=el('section',undefined,'field-grid');group.style.gridColumn='1/-1';group.append(el('h3',prefix+' retained pattern'),el('p','The original pattern asset and identity remain embedded. Offsets are in image pixels.'));
    const patterns=[...new Map(values.patterns.map(p=>[p.id+'|'+p.pattern,p])).values()];
-   group.append(input(prefix+' pattern source',paint.id+'|'+paint.pattern,value=>{values[side+'Pattern']=structuredClone(patterns.find(p=>p.id+'|'+p.pattern===value));drawGradients();},'select',patterns.map(p=>[p.id+'|'+p.pattern,p.pattern])));
+   if(info.patternFill)group.append(el('p','Pattern: '+paint.pattern));else group.append(input(prefix+' pattern source',paint.id+'|'+paint.pattern,value=>{values[side+'Pattern']=structuredClone(patterns.find(p=>p.id+'|'+p.pattern===value));drawGradients();},'select',patterns.map(p=>[p.id+'|'+p.pattern,p.pattern])));
    for(const [key,label,min,max]of [['scale','scale (%)',1,1000],['angle','angle',-180,180],['phaseX','offset X',-10000000,10000000],['phaseY','offset Y',-10000000,10000000]]){
-    const index=key==='phaseX'?0:key==='phaseY'?1:null,field=input(prefix+' pattern '+label,Number((index===null?paint[key]:paint.phase[index]).toPrecision(7)),value=>{if(index===null)paint[key]=value;else paint.phase[index]=value;},'number'),control=field.querySelector('input');control.min=min;control.max=max;control.step='any';group.append(field);
+    const index=key==='phaseX'?0:key==='phaseY'?1:null,field=input(name(label),Number((index===null?paint[key]:paint.phase[index]).toPrecision(7)),value=>{if(index===null)paint[key]=value;else paint.phase[index]=value;},'number'),control=field.querySelector('input');control.min=min;control.max=max;control.step='any';group.append(field);
    }
-   group.append(input(prefix+' pattern link',String(paint.link),value=>paint.link=value==='true','select',[['true','Linked to layer'],['false','Image origin']]));gradientPanes.append(group);
+   group.append(input(name('link'),String(paint.link),value=>paint.link=value==='true','select',[['true','Linked to layer'],['false','Image origin']]));gradientPanes.append(group);
   }
   for(const side of ['fill','stroke'])if(values[side+'Mode']==='gradient'){
    const g=values[side+'Gradient'],prefix='Shape '+side,group=el('section',undefined,'field-grid');group.style.gridColumn='1/-1';group.append(el('h3',prefix+' gradient'));gradientPanes.append(group);
@@ -39,11 +40,11 @@ export async function shapeAppearance({read,current,apply,preview,editContents})
    gradientValidators.push(effectGradientStops(group,g,{prefix,alpha:true,limit:1024}));
   }
  }
- for(const [key,label,type,options,min,max]of fields){const field=input(label,values[key],value=>{values[key]=value;sync();if(['fillMode','strokeMode'].includes(key))drawGradients();},type,options),control=field.querySelector('input,select');if(type==='number'){control.step='any';control.min=min;control.max=max;}controls.set(key,control);grid.append(field);}grid.append(gradientPanes);root.append(grid);sync();drawGradients();
- const patch=()=>{validateNumericInputs(grid);for(const validate of gradientValidators)validate();const draft={...values};for(const [key,control]of controls)if(!control.disabled)draft[key]=control.type==='number'?control.valueAsNumber:control.value;return shapeAppearancePatch(info,draft);};
+ for(const [key,label,type,options,min,max]of fields.filter(f=>!info.patternFill||f[0]==='fillMode')){const field=input(info.patternFill?'Pattern paint':label,values[key],value=>{values[key]=value;sync();if(['fillMode','strokeMode'].includes(key))drawGradients();},type,info.patternFill?[['keep','Keep existing'],['pattern','Retained pattern']]:options),control=field.querySelector('input,select');if(type==='number'){control.step='any';control.min=min;control.max=max;}controls.set(key,control);grid.append(field);}grid.append(gradientPanes);root.append(grid);sync();drawGradients();
+ const patch=()=>{validateNumericInputs(grid);for(const validate of gradientValidators)validate();const draft={...values};for(const [key,control]of controls)if(!control.disabled)draft[key]=control.type==='number'?control.valueAsNumber:control.value;return info.patternFill?(draft.fillMode==='keep'?{}:patternFillChanges(info,draft.fillPattern)):shapeAppearancePatch(info,draft);};
  let pending=false;const picture=el('img');picture.style.maxWidth='100%';picture.hidden=true;root.append(picture);
  const execute=async commit=>{if(pending)return;if(!owns())throw Error('The shape target changed. Reopen Shape appearance.');const change=patch();if(!Object.keys(change).length){if(commit)closeDialog();return;}pending=true;grid.inert=true;applyButton.disabled=true;previewButton.disabled=true;
   try{if(commit){await apply(change);if($('#action-dialog').open&&root.firstElementChild===heading)closeDialog();}else{const result=await preview(change);if(owns()){picture.src='data:'+result.mime+';base64,'+result.base64;picture.hidden=false;}}}finally{pending=false;grid.inert=false;applyButton.disabled=false;previewButton.disabled=false;}
  };
- const previewButton=button('Preview shape',()=>execute(false)),applyButton=button('Apply shape appearance',()=>execute(true),'primary');actions(root,button('Cancel',closeDialog),previewButton,applyButton);
+ const previewButton=button(info.patternFill?'Preview pattern':'Preview shape',()=>execute(false)),applyButton=button(info.patternFill?'Apply pattern placement':'Apply shape appearance',()=>execute(true),'primary');actions(root,button('Cancel',closeDialog),previewButton,applyButton);
 }
