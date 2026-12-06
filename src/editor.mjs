@@ -6,7 +6,7 @@ import {duplicatePhotoLayer} from './photo-duplicate.mjs';
 import {ungroupImportedLayer} from './photo-ungroup.mjs';
 import {retainedImportedLayers,importedSubtree,duplicateImportedLayer,arrangeImportedLayer,moveImportedLayer,reparentImportedLayer,groupImportedLayer,retainedPixelParent} from './photo-imported-layers.mjs';
 import {photoLayerBlend,photoLayerBlendOptions} from './photo-layer-blends.mjs';
-import {componentForView,channelViewMatrix,alphaChannelForView,compositeView,addChannelTransform,validateChannelTransforms,addBaseComponentMove,addPixelComponentMove} from './photo-channels.mjs';
+import {componentForView,channelViewMatrix,alphaChannelForView,compositeView,addChannelTransform,validateChannelTransforms,addBaseComponentMove,addPixelComponentMove,addImportedComponentMove} from './photo-channels.mjs';
 import {refinementGraph,nativeJournal} from './photo-refinement.mjs';
 import {nativePreviewSource} from './project-native-refs.mjs';
 import {photoLayers} from './photo-layer-order.mjs';
@@ -287,11 +287,12 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
   const moving=[...svg.children].find(child=>['image','g'].includes(child.tagName.toLowerCase()));moving?.setAttribute('transform','translate('+gesture.dx+' '+gesture.dy+')');
  }
  function componentMoveSnapshot(){
-  const snapshot=captureSelection();if(!['base','pixel'].includes(snapshot.target.kind)||state.paintTarget==='mask')throw Error('Select original or pixel-layer pixels before moving a component; other target types are still being connected.');
+  const snapshot=captureSelection();if(!['base','pixel','native'].includes(snapshot.target.kind)||state.paintTarget==='mask')throw Error('Select original, pixel-layer or imported raster pixels before moving a component; other target types are still being connected.');
   const pixel=snapshot.target.kind==='pixel'?snapshot.image.pixelLayers?.find(layer=>layer.id===snapshot.target.id):null;if(snapshot.target.kind==='pixel'&&!pixel)throw Error('Restore the selected pixel layer before moving its component.');
-  if(pixel?pixel.locked:snapshot.image.locked)throw Error('Unlock the selected raster before moving its component.');if(state.imageSelection?.imageId===snapshot.image.id)throw Error('Deselect the image selection before moving the whole component.');return snapshot;
+  if(snapshot.target.kind==='native')addImportedComponentMove(clone(snapshot.graph),snapshot.target.id,componentForView(state.channel),0,0);
+  else if(pixel?pixel.locked:snapshot.image.locked)throw Error('Unlock the selected raster before moving its component.');if(state.imageSelection?.imageId===snapshot.image.id)throw Error('Deselect the image selection before moving the whole component.');return snapshot;
  }
- function appendComponentMove(image,target,component,dx,dy){return target.kind==='pixel'?addPixelComponentMove(image,target.id,component,dx,dy):addBaseComponentMove(image,component,dx,dy);}
+ function appendComponentMove(image,target,component,dx,dy){return target.kind==='pixel'?addPixelComponentMove(image,target.id,component,dx,dy):target.kind==='native'?addImportedComponentMove(image,target.id,component,dx,dy):addBaseComponentMove(image,component,dx,dy);}
  function componentDragCurrent(g){
   return state.doc.id===g.documentId&&state.scopeImage===g.image.id&&activeImage()===g.image&&state.channel===g.view&&scale===g.scale&&JSON.stringify(g.image)===g.captured&&JSON.stringify(state.imageSelection||null)===g.selection&&JSON.stringify([state.selectedPixel,state.selectedVector,state.selectedAdjustment,state.paintTarget])===g.focus;
  }

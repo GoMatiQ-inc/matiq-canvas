@@ -1,4 +1,5 @@
 import {nativeJournal} from './photo-layer-order.mjs';
+import {retainedImportedLayers} from './photo-imported-layers.mjs';
 import {transformParams} from './photo-transform.mjs';
 export const componentPaintTools=Object.freeze(['brush','pencil','erase','blur','sharpen','smudge','dodge','burn','sponge']);
 const components={red:0,green:1,blue:2};
@@ -42,4 +43,11 @@ export function addBaseComponentMove(image,component,dx,dy){
 export function addPixelComponentMove(image,id,component,dx,dy){
  const params=componentMoveParams(component,dx,dy),pixel=image.pixelLayers?.find(layer=>layer.id===id);if(!pixel)throw Error('Restore the selected pixel layer before moving its component.');if(pixel.locked)throw Error('Unlock the selected pixel layer before moving its component.');if((pixel.moves?.length||0)>=4096)throw Error('Keep at most 4096 pixel layer moves.');
  const action={after:pixel.strokes?.length||0,afterMask:pixel.mask?.length||0,...params};if(dx||dy){pixel.moves||=[];pixel.moves.push(action);}return action;
+}
+
+export function addImportedComponentMove(image,id,component,dx,dy){
+ const params=componentMoveParams(component,dx,dy),layers=retainedImportedLayers(image),source=layers.find(layer=>layer.id===id);
+ if(!Number.isSafeInteger(id)||!source||!['Pixel','Background'].includes(source.kind))throw Error('Select a retained imported raster before moving a component.');
+ const visited=new Set();for(let layer=source;layer;layer=layers.find(parent=>parent.id===layer.parent)){if(visited.has(layer.id))throw Error('Restore acyclic imported layer parents before moving a component.');visited.add(layer.id);if(layer.locked)throw Error('Unlock '+layer.name+' before moving its component.');}
+ const action={kind:'moveComponent',layer:id,...params};if(dx||dy)nativeJournal(image).push(action);return action;
 }

@@ -106,13 +106,13 @@ changed targets preserve the earlier graph. Color-component edits keep the other
 components and image alpha unchanged. The component Eraser paints the retained
 white background swatch. Layer-mask painting keeps its separate mask target.
 RGB component nudging and Move-tool dragging now connect original and generated
-pixel layers. Native previews and committed edits share the same ordered replay;
+pixel and imported raster layers. Native previews and committed edits share the same ordered replay;
 component moves preserve other color planes, image alpha, layer masks and neighboring
 layers. Undo, saved locked layers, Photo Apply, portable projects and native PSD/TIFF
 round trips retain these edits. Reset layer transforms retains independent component
 moves. The current native admission remains RGB, whole-pixel offsets, no active
 image selection and a bounded canvas of at most 4 million pixels/4096 per side.
-Imported, vector, adjustment and smart-object component targets, selection-scoped
+Vector, adjustment and smart-object component targets, selection-scoped
 moves, other component tools/transforms and color-sampling selections remain
 unfinished; select RGB composite for their existing whole-image workflows.
 

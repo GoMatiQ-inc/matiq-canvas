@@ -32,3 +32,9 @@ test('Pixel component replay rejects mixed geometry and invalid component parame
  const {validateGraph}=require('../src/native/graph.cjs'),pixel={id:'p',strokes:[],moves:[]},source='data:image/png;base64,'+Buffer.from(require('fast-png').encode({width:1,height:1,channels:4,data:new Uint8Array([0,0,0,255])})).toString('base64');assert.doesNotThrow(()=>validateGraph({source,pixelLayers:[pixel]}));
  for(const move of [{after:0,component:'cyan',dx:1,dy:0},{after:0,component:'red',dx:.5,dy:0},{after:0,component:'red',dx:1,dy:0,matrix:[1,0,0,1,0,0]}])assert.throws(()=>validateGraph({source,pixelLayers:[{...pixel,moves:[move]}]}));
 });
+
+test('Imported component moves preserve copied identities and refuse locked ancestors and non-raster targets',()=>{
+ const {addImportedComponentMove}=require('../src/photo-channels.mjs'),{duplicateImportedLayer}=require('../src/photo-imported-layers.mjs'),image={importedLayers:[{id:1,name:'Parent',kind:'Group',parent:null},{id:2,name:'Ink',kind:'Pixel',parent:1},{id:3,name:'Text',kind:'Type',parent:null}]};
+ duplicateImportedLayer(image,2);const id=image.nativeTarget;addImportedComponentMove(image,id,'blue',2,0);assert.equal(image.nativeEdits.at(-1).layer,id);const before=structuredClone(image);assert.throws(()=>addImportedComponentMove(image,3,'red',1,0),/raster/);assert.deepEqual(image,before);
+ image.nativeLayerChanges=[{id:1,locked:true}];const locked=structuredClone(image);assert.throws(()=>addImportedComponentMove(image,id,'red',1,0),/Unlock Parent/);assert.deepEqual(image,locked);
+});

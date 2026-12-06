@@ -1,4 +1,4 @@
-const {validateChannelTransforms,baseComponentMove,componentIndex,componentMoveParams}=require('../photo-channels.mjs');
+const {validateChannelTransforms,componentIndex,componentMoveParams}=require('../photo-channels.mjs');
 const {patternTile}=require('./pattern-tile.cjs');
 const {displacementMap}=require('./displacement.cjs');
 const {placementKey:photoPlacementKey}=require('../photo-placement.mjs');
@@ -80,7 +80,7 @@ function validateGraph(graph){
    else if(action.kind==='replaceContents'){if(action.linked!==undefined&&typeof action.linked!=='boolean')throw Error('Choose an explicit local-source link state.');const ref=action.nativeSource;if(!Number.isSafeInteger(action.layer)||!ref||typeof ref.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(ref.id)||typeof ref.sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(ref.sourceHash))throw Error('Restore a retained local smart-object replacement reference.');}
    else if(action.kind==='reparent'){if(!Number.isSafeInteger(action.layer)||action.parent!==null&&!Number.isSafeInteger(action.parent))throw Error('Choose a retained layer and a parent group or image root.');}
    else if(action.kind==='move'){if(!Number.isSafeInteger(action.layer)||!Number.isSafeInteger(action.target)||action.layer===action.target||!['above','below'].includes(action.position))throw Error('Choose two retained sibling layers and an above or below position.');}
-   else if(action.kind==='moveComponent'){if(action.layer!=='base')throw Error('Choose the original raster for this recorded component move.');baseComponentMove(action.component,action.dx,action.dy);}
+   else if(action.kind==='moveComponent'){if(action.layer!=='base'&&!Number.isSafeInteger(action.layer))throw Error('Choose a retained raster for this recorded component move.');componentMoveParams(action.component,action.dx,action.dy);}
    else if(action.kind==='transform'){if(!(action.layer==='base'||Number.isSafeInteger(action.layer)))throw Error('Choose a retained layer for the imported transform.');try{transformParams(action);}catch(error){throw Error('Invalid imported transform: '+error.message);}}
    else if(action.kind==='vectorMask'){if(!(action.layer==='base'||Number.isSafeInteger(action.layer)))throw Error('Choose a retained vector mask layer.');if(action.mask!==null)vectorMaskParams(action.mask);}
    else if(action.kind==='delete'){if(!Number.isSafeInteger(action.layer))throw Error('Choose a retained imported layer to delete.');}
