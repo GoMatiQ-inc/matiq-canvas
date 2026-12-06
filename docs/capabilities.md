@@ -120,8 +120,13 @@ workflow affect the outer smart instance. Live dragging uses native composites w
 changing history until release; Escape retains the original. Properties directs source
 geometry and color edits into contents. Separate masks, replacement, source refresh,
 embedding, independent copies and portable restoration use stable vector targets.
-Retained refinements with imported placement, generated text conversion fidelity and
-independent copies of an original smart instance remain unfinished.
+Original-image smart objects also support independent copies through a retained native
+layer checkpoint. Their contents, scalar/vector masks, appearance and placement stay
+editable; copying preserves neighboring layers and source history. Native preflight
+commits the copy, cancellation removes its pending checkpoint, and a draft-save failure
+retains referenced data for retry. The new copy uses the same smart pixel contents,
+transform, source and portable-save workflow. Retained refinements with imported
+placement and generated text conversion fidelity remain unfinished.
 
 RGB component painting connects Red, Green and Blue to native Brush, Pencil,
 Eraser, Blur, Sharpen, Smudge, Dodge, Burn and Sponge operations. A stroke retains its component, coverage, layer and brush options.

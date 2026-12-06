@@ -14,7 +14,7 @@ export function projectNativeRefs(document){
   const walk=value=>{if(!value||typeof value!=='object')return;
    if(value.kind==='replaceContents')add('imports',value.nativeSource);
    if(value.historySource?.kind==='snapshot')add('history',value.historySource);
-   add('history',value.sampleSource);add('history',value.nativeLayerSource);add('history',value.nativeMaskSource);
+   add('history',value.nativeSmartSource);add('history',value.sampleSource);add('history',value.nativeLayerSource);add('history',value.nativeMaskSource);
    for(const [key,child]of Object.entries(value))if(!['nativeSource','historySnapshots','nativeProject','modelOriginalGraph'].includes(key)){if(Array.isArray(child))child.forEach(walk);else walk(child);}
   };walk(graph);
  };

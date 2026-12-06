@@ -1,6 +1,7 @@
+import {photoLayerBlend} from './photo-layer-blends.mjs';
 import {vectorSmartAction} from './photo-vector-smart.mjs';
 import {pixelSmartAction} from './photo-pixel-smart.mjs';
-import {nativeJournal} from './photo-layer-order.mjs';
+import {photoLayers,nativeJournal} from './photo-layer-order.mjs';
 import {retainedImportedLayers,importedSubtree,retainedPixelAnchor} from './photo-imported-layers.mjs';
 export function convertImportedSmart(image,id){
  const tree=retainedImportedLayers(image),source=tree.find(layer=>layer.id===id),members=importedSubtree(tree,id),ids=new Set(members.map(layer=>layer.id)),hidden=new Set(members.filter(layer=>layer.id!==id).map(layer=>layer.id));
@@ -37,4 +38,16 @@ export function convertBaseSmart(image){
  if(image.nativeSource||baseIsSmart(image))throw Error('Select an unconverted original image before converting it to a smart object.');
  if(image.locked)throw Error('Unlock the original image before converting it.');
  const action={kind:'convertSmart',layer:'base',masks:image.maskPresent||image.mask?.length?[{layer:'base',enabled:image.maskEnabled!==false}]:[]};nativeJournal(image).push(action);image.maskPresent=false;image.maskEnabled=true;delete image.nativeProject;return action;
+}
+
+
+export function copyOriginalSmart(image,result,id){
+ if(!baseIsSmart(image))throw Error('Convert the original image before making an independent smart-object copy.');
+ if(image.locked)throw Error('Unlock the original smart object before copying it.');
+ if(typeof id!=='string'||!id.length||image.pixelLayers?.some(layer=>layer.id===id))throw Error('Choose a unique pixel-layer identity for the original copy.');
+ if((image.pixelLayers?.length||0)>=128)throw Error('Keep at most 128 native pixel layers per linked image.');
+ const ref=result?.reference;if(!ref||typeof ref.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(ref.id)||ref.layer!=='base')throw Error('Capture the retained original smart object before copying it.');
+ if(!Number.isFinite(result.opacity)||result.opacity<0||result.opacity>100||typeof result.visible!=='boolean'||typeof result.maskPresent!=='boolean'||typeof result.maskEnabled!=='boolean')throw Error('Restore the captured original appearance and mask state before copying it.');
+ const order=photoLayers(image).map(entry=>entry.key),layer={id,name:'Original image copy',nativeSmartSource:{id:ref.id,layer:'base'},visible:result.visible,opacity:result.opacity,blend:photoLayerBlend(result.blend),strokes:[],moves:[],maskPresent:result.maskPresent,maskEnabled:result.maskEnabled};
+ image.pixelLayers||=[];image.pixelLayers.push(layer);image.layerOrder=['pixel:'+id,...order];delete image.nativeProject;return layer;
 }

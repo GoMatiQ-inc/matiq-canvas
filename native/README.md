@@ -1573,7 +1573,7 @@ The existing Photo contents editor, captured Apply/undo, portable source referen
 private local-link records serve this target as well as imported smart objects.
 Current original locks refuse contents opening/refresh; new direct pixel painting requires
 Edit contents and rejects during graph validation. Generated pixel/shape workflows are
-described below; original-instance independent copy remains unfinished. These development checks do not
+described below; independent original copies use the retained-layer workflow below. These development checks do not
 qualify installed desktop shells or release artifacts.
 
 
@@ -1613,3 +1613,23 @@ the native command. Source geometry/color controls move into Edit contents after
 Generated text conversion retains its existing fidelity hold; linked work paths refuse
 conversion to preserve their identity. These development checks do not qualify final installed
 shells, large-image performance or release artifacts.
+
+
+### Original-image independent smart copies
+
+New smart object via copy captures the original smart layer into an owned pending history
+checkpoint without resolving it to a paint target. The existing retained-layer copier has a
+strict smart-object mode: restore only the declared layer from the matching original/dimensions,
+retain its scalar/vector masks and appearance, then use the scoped native independent-copy
+command. A generated pixel owner references this immutable nativeSmartSource; no imported
+inventory or whole-scene rebase is fabricated. Portable reference traversal retains/remaps it.
+
+The copied layer reuses smart pixel contents/replacement/source management and native transforms.
+Original and generated smart pixel dragging now share the same native queue as converted vectors;
+no temporary preview mutates the graph. Pending captures block quit until committed or canceled.
+Cancellation removes only the pending source; cleanup failure retains its receipt for retry.
+If graph mutation succeeds but draft persistence fails, finalization keeps the referenced
+checkpoint so Save can retry without losing the copy. Saved source edits replay before final
+original visibility is applied, retaining earlier mask strokes when the original is hidden.
+These are development checks; final installed shells, artifacts and release qualification remain
+unfinished.

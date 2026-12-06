@@ -2,7 +2,7 @@ export function pixelSmartKey(target){
  if(!target||target.kind!=='pixel'||typeof target.id!=='string'||!target.id.length||target.id.length>100)throw Error('Choose a retained generated pixel-layer target.');
  return 'pixel:'+target.id;
 }
-export function pixelIsSmart(layer){return (layer?.moves||[]).some(move=>move.kind==='convertSmart');}
+export function pixelIsSmart(layer){return !!layer?.nativeSmartSource||(layer?.moves||[]).some(move=>move.kind==='convertSmart');}
 export function sourceReference(reference){
  if(!reference||typeof reference.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(reference.id)||typeof reference.sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(reference.sourceHash))throw Error('Import and review a retained local replacement before applying it.');
  return {id:reference.id,sourceHash:reference.sourceHash};
