@@ -1655,3 +1655,21 @@ Puppet conversion projects the resulting Smart Object in the layer list, so its 
 is edited through contents. Focused development tests cover native replay, independent copies,
 masks, portable saves, working profiles and depths, Preview/Apply, Undo/Redo and contents Apply.
 Final installed standalone/Solutions and release qualification remain outstanding.
+
+
+### Retained native text content
+
+Photo Properties exposes Edit retained text for imported Type layers. The shared tool-owned
+dialog reads source text, previews an isolated proposal, and applies text/anti-aliasing edits
+through the native journal with Undo/Redo. The native changed-span replacement preserves
+unchanged character and paragraph styles, text shape, transforms and masks. Explicit layer
+names remain stable. Copied targets edit independently; locked ancestors refuse changes.
+No-op Apply, Preview and Cancel do not mutate the graph or history. Current-target/dialog
+identity checks discard late responses. Existing native font warnings remain visible.
+
+This content dialog does not expose imported run/font/paragraph formatting controls yet.
+It accepts up to one million UTF-16 units of well-formed text without null characters and
+uses the existing native anti-aliasing choices. It installs no fonts. Focused checks cover
+mixed styles, Unicode, paragraph/transform retention, portable native replay, copied targets,
+locks, Preview/Cancel/Apply, Undo/Redo, save/reopen, Apply to Design and native PNG export.
+These development checks do not qualify installed desktop shells or release artifacts.
