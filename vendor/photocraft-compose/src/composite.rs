@@ -543,9 +543,9 @@ fn composite_layer_effects(layer: &Layer, clipped: &[Layer], backdrop: &mut Buff
 }
 
 /// The coverage-mixing gamma of a layer: the text blending gamma
-/// ([`psblend::set_text_gamma`], Photoshop's default 1.45) for type layers, else 1.
+/// ([`psblend::set_text_gamma`], Photoshop's default 1.45) for Type layers and explicitly\n/// retained converted-Type coverage; ordinary Smart Objects and raster layers use 1.
 pub fn text_gamma(layer: &Layer) -> f32 {
-    if matches!(layer.content, LayerContent::Text(_)) { psblend::text_gamma() } else { 1.0 }
+    if matches!(layer.content, LayerContent::Text(_)) || matches!(layer.content,LayerContent::Smart(_)) && layer.psd_blocks.iter().any(|(key,data)|key==b"MqTG"&&data.as_slice()==b"Canvas text coverage v1\0") { psblend::text_gamma() } else { 1.0 }
 }
 
 /// A stroked shape layer with visible clipped layers: Photoshop draws the shape's vector stroke

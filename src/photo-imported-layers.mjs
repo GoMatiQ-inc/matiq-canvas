@@ -30,7 +30,7 @@ export function retainedImportedLayers(image={}){
   }
   if((action.kind==='convertSmart'||action.kind==='transform'&&action.settings?.transform==='puppet warp')&&action.layer!=='base'){
    const source=layers.find(l=>l.id===action.layer);if(action.kind==='transform'&&source?.kind==='Smart Object')continue;if(!source||!['Pixel','Shape','Type','Group'].includes(source.kind))throw Error('Restore the retained layer before converting it to a smart object.');
-   const hidden=new Set(importedSubtree(layers,source.id).filter(l=>l.id!==source.id).map(l=>l.id));layers=layers.filter(l=>!hidden.has(l.id)).map(l=>l.id===source.id?{...l,kind:'Smart Object',blend:l.blend==='passThrough'?'normal':l.blend,hasMask:false,hasVectorMask:false,maskPresent:false,maskEnabled:true,maskLinked:true}:l);
+   const hidden=new Set(importedSubtree(layers,source.id).filter(l=>l.id!==source.id).map(l=>l.id));layers=layers.filter(l=>!hidden.has(l.id)).map(l=>l.id===source.id?{...l,kind:'Smart Object',blend:l.blend==='passThrough'?'normal':l.blend,...(action.appearanceVersion===1&&l.kind==='Type'?{}:{hasMask:false,hasVectorMask:false,maskPresent:false,maskEnabled:true,maskLinked:true})}:l);
   }
   if(action.kind==='ungroup'){
    const source=layers.find(l=>l.id===action.layer);if(source?.kind!=='Group')throw Error('Restore the retained group before ungrouping its children.');

@@ -2,7 +2,7 @@ use super::rendering::{refresh_or_fail, unapplied_filters};
 use super::source::{SourceImage, buffer_to_surface, cache_key, cache_put, source_bytes};
 use super::{
     Affine, Arc, BlendMode, Document, EngineError, Homography, Layer, LayerContent, LayerId, PLACED_KEYS, Rect, Result, Session, Size, SmartContentsId,
-    SmartObject, SmartSource, Surface, Value, encode_source, json, layer_param, other, source_box, translate_surface,
+    SmartObject, SmartSource, Surface, Value, bad, encode_source, json, layer_param, other, source_box, translate_surface,
 };
 use photocraft_algo::transform::Interp;
 
@@ -185,17 +185,36 @@ fn any_layer(l: &Layer, f: &dyn Fn(&Layer) -> bool) -> bool {
     f(l) || l.children().is_some_and(|c| c.iter().any(|c| any_layer(c, f)))
 }
 
+// The fixed 24-byte, versioned value includes PSD tagged-block padding explicitly.
+pub(super) fn has_text_coverage(layer:&Layer)->bool{
+    matches!(layer.content,LayerContent::Smart(_))&&layer.psd_blocks.iter().any(|(key,data)|key==b"MqTG"&&data.as_slice()==b"Canvas text coverage v1\0")
+}
+pub(super) fn set_text_coverage(layer:&mut Layer,enabled:bool){
+    layer.psd_blocks.retain(|(key,data)|!(key==b"MqTG"&&data.as_slice()==b"Canvas text coverage v1\0"));
+    if enabled{layer.psd_blocks.push((*b"MqTG",Arc::new(b"Canvas text coverage v1\0".to_vec())));}
+}
+pub(super) fn text_contents(doc:&Document)->bool{
+    let mut visible=doc.layers.iter().filter(|layer|layer.visible&&!matches!(&layer.content,LayerContent::Raster(surface) if surface.content_bounds().is_empty()));
+    visible.next().is_some_and(|layer|matches!(layer.content,LayerContent::Text(_)))&&visible.next().is_none()
+}
+
 /// Builds the smart-object layer replacing `l` in `doc`: the layer (with its mask, effects and
 /// fill opacity) becomes a nested document cropped to its rendered bounds; visibility, opacity,
 /// blend mode, clipping and label stay on the smart layer. The cache is the exact composite, so
 /// the document looks the same before and after.
 pub fn layer_to_smart(doc: &Document, l: &Layer) -> Result<Layer> {
+    layer_to_smart_with(doc,l,false)
+}
+
+fn layer_to_smart_with(doc:&Document,l:&Layer,preserve_type_appearance:bool)->Result<Layer>{
+    let text_appearance=preserve_type_appearance&&matches!(l.content,LayerContent::Text(_));
     let background = doc.is_background(l.id);
     let mut inner = l.clone();
     inner.visible = true;
     inner.opacity = 1.0;
     inner.clipped = false;
     inner.locks = Default::default();
+    if text_appearance{inner.effects=Default::default();inner.fill_opacity=1.;inner.mask=None;inner.vector_mask=None;}
     if !(inner.is_group() && inner.blend == BlendMode::PassThrough) {
         inner.blend = BlendMode::Normal;
     }
@@ -211,6 +230,8 @@ pub fn layer_to_smart(doc: &Document, l: &Layer) -> Result<Layer> {
     out.blend = if l.blend == BlendMode::PassThrough { BlendMode::Normal } else { l.blend };
     out.clipped = l.clipped;
     out.label = l.label;
+    if text_appearance{out.effects=l.effects.clone();out.fill_opacity=l.fill_opacity;out.mask=l.mask.clone();out.vector_mask=l.vector_mask.clone();out.advanced=l.advanced.clone();out.blend_if=l.blend_if.clone();out.excluded_channels=l.excluded_channels;}
+    set_text_coverage(&mut out,matches!(l.content,LayerContent::Text(_)));
     if !background {
         out.locks = l.locks;
     }
@@ -266,6 +287,7 @@ pub fn layers_to_smart(doc: &Document, name: &str, layers: Vec<Layer>) -> Result
 }
 
 pub(super) fn convert(s: &mut Session, p: &Value) -> Result<Value> {
+    let preserve_type_appearance=match p.get("preserveTypeAppearance"){None=>true,Some(v)=>v.as_bool().ok_or_else(||bad("layer.smartObjects.convertToSmartObject","choose an explicit Type appearance mode"))?};
     let ids = match crate::commands::explicit_layer(s, p)? {
         Some(id) => vec![id],
         None => crate::layer_multi_cmds::selected(s),
@@ -275,7 +297,7 @@ pub(super) fn convert(s: &mut Session, p: &Value) -> Result<Value> {
         let top = *ids.last().ok_or_else(|| other("no layer selected"))?;
         let l = doc.layer(top).ok_or(EngineError::NoLayer(top))?;
         let so = if ids.len() == 1 {
-            layer_to_smart(doc, l)?
+            layer_to_smart_with(doc,l,preserve_type_appearance)?
         } else {
             let children = ids.iter().map(|id| doc.layer(*id).cloned().ok_or(EngineError::NoLayer(*id))).collect::<Result<Vec<_>>>()?;
             layers_to_smart(doc, &l.name, children)?

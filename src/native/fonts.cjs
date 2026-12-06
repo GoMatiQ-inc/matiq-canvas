@@ -21,4 +21,4 @@ class NativeFonts{
   this.ready.add(family);
  }
 }
-module.exports={NativeFonts};
+module.exports={NativeFonts,bundledFamilies:Object.keys(bundled)};

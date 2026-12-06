@@ -2,7 +2,7 @@ const fs=require('node:fs/promises'),path=require('node:path'),{createHash,rando
 const {projectNativeRefs,remapProjectNative}=require('../project-native-refs.mjs');
 const {writeAtomicFile}=require('./atomic-file.cjs');
 const {nativeLayers}=require('./files.cjs');
-const {NativeFonts}=require('./fonts.cjs');
+const {NativeFonts,bundledFamilies}=require('./fonts.cjs');
 const {photoFontAssets}=require('../photo-fonts.mjs');
 const {readSavedPaths,restoreImportedClipping}=require('./saved-paths.cjs');
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -11,7 +11,7 @@ const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const fields=['schema','kind','id','name','createdAt','width','height','depth','sourceHash','layers','layerStates','warnings','acceptedWarnings','scope','targetKey','crop','rawDecode'];
 function references(document){const refs=projectNativeRefs(document),unique=new Map();for(const {kind,ref}of refs){if(typeof ref.id!=='string'||!UUID.test(ref.id))throw Error('Restore a valid retained Photo source identity before backing up this project.');const key=kind+':'+ref.id;unique.set(key,{kind,id:ref.id});}if(unique.size>512)throw Error('Keep at most 512 native sources in one project backup.');return [...unique.values()];}
 class NativeProjectArchive{
- constructor({engine,root,store}){this.engine=engine;this.root=root;this.store=store;this.pending=new Map();}
+ constructor({engine,root,store}){this.engine=engine;this.root=root;this.store=store;this.pending=new Map();this.fonts=new NativeFonts({engine,root});}
  async export(document){
   const records=[],entries={};let total=0;
   for(const {kind,id}of references(document)){
@@ -36,7 +36,7 @@ class NativeProjectArchive{
   const token=randomUUID(),stage=path.join(this.root,'archive-staging',token),created=[],replacements=new Map(),wanted=new Set(refs.map(r=>r.kind+':'+r.id)),entries=new Set();let total=0,previous;
   const cleanup=async()=>{const results=await Promise.allSettled(created.map(async item=>{await this.store.remove(item.kind,item.id);if(item.kind==='imports')await fs.rm(item.directory,{recursive:true,force:true});else await fs.rm(item.checkpoint,{force:true});}));const errors=results.filter(r=>r.status==='rejected').map(r=>r.reason);if(errors.length)throw new AggregateError(errors,'Project restore cleanup failed. Preserve local data and retry cleanup before importing again.');};
   try{
-   const fonts=new NativeFonts({engine:this.engine,root:this.root});for(const face of photoFontAssets(document))await fonts.ensureAsset(face);
+   if(refs.length)for(const family of bundledFamilies)await this.fonts.ensure(family);for(const face of photoFontAssets(document))await this.fonts.ensureAsset(face);
    previous=await this.engine.request('session.list');
    for(const item of bundle.records){
     const {kind,id,record,files}=item||{},key=kind+':'+id;if(!wanted.delete(key)||!record||record.id!==id||!HASH.test(record.sourceHash)||![8,16,32].includes(record.depth)||!Number.isInteger(record.width)||!Number.isInteger(record.height)||record.width<1||record.height<1||record.width>4096||record.height>4096)throw Error('This project backup has invalid native source metadata.');

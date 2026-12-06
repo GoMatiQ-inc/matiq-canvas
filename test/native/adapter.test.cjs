@@ -29,6 +29,11 @@ for(const mode of ['standalone','hosted']){
 
 
 
+
+ test(mode+': versioned Type conversion stays setup-gated and preserves actual preview pixels',{timeout:30000},()=>fixture(mode,async({request,instance})=>{
+  const {encode}=require('fast-png'),{convertVectorSmart}=require('../../src/photo-vector-smart.mjs'),graph={source:'data:image/png;base64,'+Buffer.from(encode({width:120,height:80,channels:4,data:Uint8Array.from({length:120*80*4},(_,i)=>[30,40,50,255][i%4])})).toString('base64'),vectorLayers:[{id:'words',name:'Words',type:'text',text:'Type',font:'Inter',size:24,x:4,y:4,w:110,h:65,color:'#208040'}]};
+  await assert.rejects(request('photo',{action:'preview-graph',id:'gated-type',graph}),/Complete setup/);await complete(request);const before=await request('photo',{action:'preview-graph',id:'type-before',graph});convertVectorSmart(graph,'words');assert.equal(graph.vectorLayers[0].transforms[0].appearanceVersion,1);const after=await request('photo',{action:'preview-graph',id:'type-after',graph});assert.equal(after.base64,before.base64);assert.equal((await instance.status()).busy,false);await request('setup',{command:'reopen'});await assert.rejects(request('photo',{action:'preview-graph',id:'gated-type-again',graph}),/Complete setup/);
+ }));
  test(mode+': PAT chooser is setup-gated, names its host and preserves unsaved native work',{timeout:30000},async()=>{
   let chosen,seen,calls=0;await fixture(mode,async({request,root})=>{
    await assert.rejects(request('photo',{action:'import-pattern-tile'}),/Complete setup/);assert.equal(calls,0);await complete(request);assert.deepEqual(await request('photo',{action:'import-pattern-tile'}),{canceled:true});assert.equal(seen.title,'Choose pattern tile — '+(mode==='standalone'?'Canvas':'MatiQ Solutions'));assert(seen.filters[0].extensions.includes('pat'));

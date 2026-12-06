@@ -6,13 +6,12 @@ export function vectorSmartKey(target){
 export function vectorIsSmart(layer){return (layer?.transforms||[]).some(action=>action.kind==='convertSmart');}
 export function convertVectorSmart(image,id){
  const layer=image.vectorLayers?.find(layer=>layer.id===id);
- if(!layer||vectorIsSmart(layer))throw Error('Select an unconverted generated shape or unlinked path.');
+ if(!layer||vectorIsSmart(layer))throw Error('Select unconverted generated text, a shape or an unlinked path.');
  if(layer.locked)throw Error('Unlock '+layer.name+' before converting it.');
- if(layer.type==='text')throw Error('Keep editable text while smart-object text-edge fidelity is being resolved.');
- if(!['shape','path'].includes(layer.type)||layer.sourcePath)throw Error('Keep the linked work path or make an unlinked shape before converting it.');
+ if(!['shape','path','text'].includes(layer.type)||layer.sourcePath)throw Error('Keep the linked work path or make an unlinked shape before converting it.');
  if((layer.transforms?.length||0)>=4096)throw Error('Keep at most 4096 vector transforms.');
- const action={kind:'convertSmart',afterMask:layer.mask?.length||0,maskPresent:!!(layer.maskPresent||layer.mask?.length),maskEnabled:layer.maskEnabled!==false};
- layer.transforms||=[];layer.transforms.push(action);layer.maskPresent=false;layer.maskEnabled=true;delete image.nativeProject;return action;
+ const action={kind:'convertSmart',...(layer.type==='text'?{appearanceVersion:1}:{}),afterMask:layer.mask?.length||0,maskPresent:!!(layer.maskPresent||layer.mask?.length),maskEnabled:layer.maskEnabled!==false};
+ layer.transforms||=[];layer.transforms.push(action);if(action.appearanceVersion===1)layer.maskPresent=action.maskPresent;else{layer.maskPresent=false;layer.maskEnabled=true;}delete image.nativeProject;return action;
 }
 export function vectorSmartAction(image,target,action){
  vectorSmartKey(target);const layer=image.vectorLayers?.find(layer=>layer.id===target.id);

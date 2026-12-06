@@ -78,3 +78,21 @@ mod tests{
   engine.session.edit("Owned external-source fixture",|doc,_|{let LayerContent::Smart(smart)=&mut doc.layer_mut(id).unwrap().content else{panic!()};smart.source=SmartSource::Linked{path:"/outside/never-read".into()};Ok(())}).unwrap();let before=engine.session.active().unwrap().doc.clone();for name in ["reset-transform","embed"]{assert!(action(&mut engine,&json!({"action":name,"layer":id.0})).unwrap_err().contains("linked source"));}assert!(std::sync::Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));assert!(BOUND.with(|slot|slot.get().is_none()));
  }
 }
+
+
+#[cfg(test)]
+mod coverage_tests {
+ use photocraft_doc::{Layer,LayerContent,PixelFormat};
+ use photocraft_compose::{text_gamma,psblend};
+
+#[test]
+fn converted_type_gamma_tag_is_narrow_and_versioned(){
+    let source=photocraft_doc::SmartSource::Embedded{file_name:"type.pcraft".into(),bytes:std::sync::Arc::new(Vec::new())};
+    let mut layer=Layer::new("Smart",LayerContent::Smart(photocraft_doc::SmartObject::new(source,photocraft_geom::Affine::IDENTITY,None)));
+    assert_eq!(text_gamma(&layer),1.);
+    layer.psd_blocks.push((*b"MqTG",std::sync::Arc::new(b"unrecognized".to_vec())));assert_eq!(text_gamma(&layer),1.);
+    layer.psd_blocks[0].1=std::sync::Arc::new(b"Canvas text coverage v1\0".to_vec());assert_eq!(text_gamma(&layer),psblend::text_gamma());
+    layer.content=LayerContent::Raster(photocraft_raster::Surface::new(PixelFormat::RGBA32F));assert_eq!(text_gamma(&layer),1.);
+}
+
+}

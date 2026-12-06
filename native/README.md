@@ -1910,7 +1910,7 @@ registrations now reuse the existing native face instead of duplicating it.
 No OS font installation, download, dependency, model or license change is
 introduced. This does not qualify recovery of an original missing imported font,
 font collections, arbitrary variable axes, independent PSD font interoperability,
-the native Type-to-Smart gamma hold, or final real desktop/platform release.
+independent Type/Smart interoperability, or final real desktop/platform release.
 
 
 ### Local PAT pattern-library selection
@@ -1949,3 +1949,28 @@ entry selection in shape, Fill, painting and effect workflows, plus the existing
 PNG neighbor. This adds a local file catalog; reusable preset-library management,
 broader PAT interoperability and final actual desktop/platform/release
 qualification remain open.
+
+
+### Editable Type to Smart appearance
+
+Generated and imported Type can convert to editable Smart contents while retaining
+exact rendered pixels in the focused native checks. New graph actions explicitly
+use appearance version one: effects, fill opacity, bitmap/vector masks and blend
+controls remain on the outer Smart layer. Unversioned saved graph actions retain
+their legacy ownership behavior.
+
+A narrowly recognized, aligned 24-byte Canvas coverage record preserves Type
+coverage blending on converted Smart layers without changing global text gamma
+or ordinary raster/Smart blending. Copies retain it; text-only edited contents
+keep it, while replacement by pixel/mixed contents clears it. Unknown records are
+not treated as authorization to change rendering.
+
+Focused checks cover 8/16/32-bit documents across four working profiles, masks,
+opacity, shadows, overlay and stroke, curved justified RTL Type, native PSD
+reopening, copies, contents editing, undo/redo, movement, portable reopening and
+Design PNG output. Fresh-worker portable restore registers bundled and embedded
+local fonts before native checkpoints open. These are Canvas-reader PSD checks;
+independent PSD consumers and mixed-source interoperability remain unqualified.
+The Auto-render check used software Vulkan (llvmpipe), not physical GPU performance
+qualification. Final actual desktop shells, platform and release qualification
+remain deferred until the remaining implementation is complete.

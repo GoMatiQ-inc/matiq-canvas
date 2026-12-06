@@ -1,5 +1,5 @@
 use super::filters::{smart, smart_mut};
-use super::placing::detach_psd;
+use super::placing::{detach_psd,has_text_coverage,set_text_coverage,text_contents};
 use super::rendering::{refresh, refresh_or_fail, unapplied_filters};
 use super::source::{authorized_source_bytes, source_bytes};
 use super::{
@@ -32,12 +32,17 @@ pub(super) fn set_source(
 
 // Keep the shared-instance transaction out of the per-command source-builder instantiations.
 fn set_shared_source(s: &mut Session, id: LayerId, label: &str, keep_psd: bool, new: SmartSource) -> Result<Value> {
+    let doc=&s.active().ok_or(EngineError::NoDocument)?.doc;
+    let marked=instances(doc,smart(doc,id)?.contents_id).iter().any(|id|doc.layer(*id).is_some_and(has_text_coverage));
+    let text_source=if marked{match &new{SmartSource::Embedded{file_name,bytes}=>text_contents(&decode_source(file_name,bytes)?),SmartSource::Linked{..}=>false}}else{false};
     let (parent, contents_id, changed, warnings) = s.edit(label, |doc, _| {
         let contents_id = smart(doc, id)?.contents_id;
         let changed = instances(doc, contents_id);
         let mut warnings = std::collections::BTreeSet::new();
         for &instance in &changed {
+            let keep_text=doc.layer(instance).is_some_and(has_text_coverage)&&text_source;
             smart_mut(doc, instance)?.source = new.clone();
+            set_text_coverage(doc.layer_mut(instance).ok_or(EngineError::NoLayer(instance))?,keep_text);
             if !keep_psd {
                 detach_psd(doc.layer_mut(instance).ok_or(EngineError::NoLayer(instance))?);
             }
@@ -149,6 +154,7 @@ pub fn commit_child(s: &mut Session, index: usize) -> Result<bool> {
             return Err(other("the smart object's instances were removed"));
         }
         for id in ids {
+            let keep_text=doc.layer(id).is_some_and(has_text_coverage)&&text_contents(&child);
             let sm = smart_mut(doc, id)?;
             let name = match &sm.source {
                 SmartSource::Embedded { file_name, .. } => file_name.as_str(),
@@ -156,6 +162,7 @@ pub fn commit_child(s: &mut Session, index: usize) -> Result<bool> {
             };
             let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
             sm.source = SmartSource::Embedded { file_name: format!("{stem}.pcraft"), bytes: bytes.clone() };
+            set_text_coverage(doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?,keep_text);
             detach_psd(doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?);
             refresh_or_fail(doc, id)?;
         }

@@ -19,10 +19,10 @@ test('Conversion refuses hidden native targets, locked ancestors and invalid mas
  const graph=structuredClone(original);convertImportedSmart(graph,ink.id);assert((await a.renderer.render({id:'valid-retry',graph})).nativeProject);
 }));
 
-test('Type conversion retains editable text/font/size and bounds while reporting native edge differences',{timeout:40000},()=>fixture(async({open})=>{
+test('Type conversion retains exact pixels, editable text/font/size and bounds',{timeout:40000},()=>fixture(async({open})=>{
  const a=await open('source'),graph=await source(a),words=graph.importedLayers.find(l=>l.kind==='Type'),original=await a.store.read('imports',graph.nativeSource.id),text=nativeLayers(original.layers).find(l=>l.id===words.id).text;assert.equal(text.text,'Copy');
  const before=await a.renderer.render({id:'type-before',graph});convertImportedSmart(graph,words.id);const after=await a.renderer.render({id:'type-after',graph}),record=await a.store.read('graphs',after.nativeProject.id),opened=await a.engine.request('doc.open',{path:record.checkpoint});try{const converted=nativeLayers((await a.engine.request('doc.inspect')).layers).find(l=>l.id===record.layerIds['native:'+words.id]);assert.equal(converted.kind,'Smart Object');assert.deepEqual(converted.bounds,words.bounds);}finally{await a.engine.request('doc.close',{index:opened.index});}
- const contents=await a.files.openContents(after.nativeProject,words.id),embedded=await a.store.read('imports',contents.nativeSource.id),inner=nativeLayers(embedded.layers).find(l=>l.kind==='Type');assert(inner);assert.deepEqual(inner.text,text);const x=pixels(before),y=pixels(after);let maximum=0;for(let i=0;i<x.length;i++)maximum=Math.max(maximum,Math.abs(x[i]-y[i]));console.log('Retained native type-conversion edge difference (not a release fidelity qualification): '+maximum);
+ const contents=await a.files.openContents(after.nativeProject,words.id),embedded=await a.store.read('imports',contents.nativeSource.id),inner=nativeLayers(embedded.layers).find(l=>l.kind==='Type');assert(inner);assert.deepEqual(inner.text,text);const x=pixels(before),y=pixels(after);let maximum=0;for(let i=0;i<x.length;i++)maximum=Math.max(maximum,Math.abs(x[i]-y[i]));assert.deepEqual(y,x,'Retain exact Type conversion pixels; largest channel difference '+maximum);
 }));
 
 test('Linked sources and zero-valued link metadata refuse conversion without losing the import',{timeout:40000},()=>fixture(async({open})=>{
