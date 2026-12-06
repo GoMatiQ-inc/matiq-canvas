@@ -1575,3 +1575,17 @@ Current original locks refuse contents opening/refresh; new direct pixel paintin
 Edit contents and rejects during graph validation. Generated pixel/vector conversion and
 original-instance independent copy remain unfinished. These development checks do not
 qualify installed desktop shells or release artifacts.
+
+
+### Generated pixel smart objects
+
+A generated pixel layer records conversion at its existing stroke/mask history position.
+The same move history then retains outer transforms, reviewed replacements, reset and
+embedding; source pixels require Edit contents after conversion. Current outer mask flags
+are separate from the conversion-time source mask state. Contents and source-link operations
+resolve the stable `{kind: "pixel", id}` target through saved backend layer maps. Portable
+reference traversal retains and remaps replacements nested in that history. Current locked
+instances still replay their earlier edits while refusing new contents operations.
+This route currently admits ordinary generated pixels; retained refinement placements and
+generated vectors still require integration. Existing native binaries and dependencies are
+reused, and final installed desktop/release qualification remains unfinished.

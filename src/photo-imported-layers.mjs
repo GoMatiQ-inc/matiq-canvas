@@ -1,3 +1,4 @@
+import {pixelSmartAction,sourceReference} from './photo-pixel-smart.mjs';
 import {nativeJournal} from './photo-layer-order.mjs';
 export function importedSubtree(layers,id){
  const ids=new Set([id]);for(const layer of layers)if(ids.has(layer.parent))ids.add(layer.id);
@@ -108,9 +109,10 @@ export function groupImportedLayer(image,id,name='Group'){
 
 export function replaceImportedContents(image,id,reference,{linked=false}={}){
  if(typeof linked!=='boolean')throw Error('Choose whether to link the replacement to a local source.');
+ if(id?.kind==='pixel')return pixelSmartAction(image,id,{kind:'replaceContents',nativeSource:reference,...(linked?{linked:true}:{})});
  const tree=retainedImportedLayers(image),layer=id==='base'&&!image.nativeSource&&(image.nativeEdits||[]).some(a=>a.kind==='convertSmart'&&a.layer==='base')?{name:'Original image',kind:'Smart Object',locked:!!image.locked}:tree.find(l=>l.id===id);
  if(layer?.kind!=='Smart Object')throw Error('Select a retained smart object before replacing its contents.');
  for(let item=layer;item;item=tree.find(l=>l.id===item.parent))if(item.locked)throw Error('Unlock '+item.name+' before replacing its contents.');
- if(!reference||typeof reference.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(reference.id)||typeof reference.sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(reference.sourceHash))throw Error('Import and review a retained local replacement before applying it.');
+ sourceReference(reference);
  nativeJournal(image).push({kind:'replaceContents',layer:id,nativeSource:{id:reference.id,sourceHash:reference.sourceHash},...(linked?{linked:true}:{})});if(id!=='base')image.nativeTarget=id;delete image.nativeProject;return true;
 }

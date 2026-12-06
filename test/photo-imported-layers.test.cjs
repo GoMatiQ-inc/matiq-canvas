@@ -63,3 +63,7 @@ test('Smart-object replacement retains a portable immutable source reference and
 test('Local-source link intent is explicit, portable and validated before mutation',()=>{
  const {replaceImportedContents}=require('../src/photo-imported-layers.mjs'),image={importedLayers:[{id:1,kind:'Smart Object',name:'Linked',parent:null}]},reference={id:'source-id',sourceHash:'a'.repeat(64)};replaceImportedContents(image,1,reference,{linked:true});assert.equal(image.nativeEdits.at(-1).linked,true);assert.deepEqual(image.nativeEdits.at(-1).nativeSource,reference);const before=structuredClone(image);assert.throws(()=>replaceImportedContents(image,1,reference,{linked:'yes'}),/whether to link/);assert.deepEqual(image,before);
 });
+
+test('Portable native references include replacement sources inside generated pixel history',()=>{
+ const {projectNativeRefs,remapProjectNative}=require('../src/project-native-refs.mjs'),ref={id:'pixel-replacement',sourceHash:'a'.repeat(64)},document={pages:[{objects:[{canvasPhoto:{graph:{pixelLayers:[{id:'paint',moves:[{kind:'replaceContents',nativeSource:ref}]}]}}}]}]},refs=projectNativeRefs(document);assert.equal(refs.length,1);assert.equal(refs[0].kind,'imports');const next=remapProjectNative(document,new Map([['imports:pixel-replacement','restored-source']]));assert.equal(next.pages[0].objects[0].canvasPhoto.graph.pixelLayers[0].moves[0].nativeSource.id,'restored-source');assert.equal(ref.id,'pixel-replacement');
+});

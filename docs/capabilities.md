@@ -106,8 +106,14 @@ and Apply returns an undoable replacement to the parent. A new parent mask remai
 separate from the contents mask. Replacement, local relinking/refresh and embedding
 reuse the existing reviewed snapshot workflow through the stable original target.
 Saved and portable documents retain the editable graph; direct painting of converted
-original pixels requires Edit contents. Generated pixel/vector smart conversion and
-independent copies of an original smart instance remain unfinished.
+original pixels requires Edit contents. Generated painted pixel layers also convert through their existing ordered history.
+Contents editing, replacement, reset, local source refresh and embedding retain a stable
+pixel target. Source paint and masks remain before conversion; later transforms and masks
+apply to the smart instance. Portable archives retain replacements in pixel history.
+Contents opening and source replacement discard late responses after the selected target
+or view changes. Reset retains embedded source history and resets the outer placement.
+Retained refinements with imported placement, generated vector conversion and independent
+copies of an original smart instance remain unfinished.
 
 RGB component painting connects Red, Green and Blue to native Brush, Pencil,
 Eraser, Blur, Sharpen, Smudge, Dodge, Burn and Sponge operations. A stroke retains its component, coverage, layer and brush options.

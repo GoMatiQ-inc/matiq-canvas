@@ -51,6 +51,7 @@ export function mountPhoto(_root,{request,context,onApply,onBack,onComponent,onI
   },'primary'));
  }
  const contentsHistory=new Map();
+ const contentsFocus=node=>JSON.stringify([state.doc.id,state.scopeImage,state.selectedPixel,state.selectedVector,state.selectedAdjustment,state.paintTarget,state.channel,node.nativeTarget]);
  async function switchContentsDocument(next,{history={undo:[],redo:[]},preview,dirty=false}={}){
   const section=document.querySelector('#page-photo');state.applying=true;section.inert=true;
   try{
@@ -61,7 +62,7 @@ export function mountPhoto(_root,{request,context,onApply,onBack,onComponent,onI
  }
  async function editContents(node,layer){
   if(state.applying)throw Error('Wait for Photo Apply before opening contents.');let depth=0;const parents=new Set([state.doc.id]);for(let doc=state.doc;doc.contentsContext;doc=doc.contentsContext.parent){if(++depth>=8)throw Error('Apply or discard a contents level before opening more than eight nested editors.');parents.add(doc.contentsContext.parent.id);}for(const id of contentsHistory.keys())if(!parents.has(id))contentsHistory.delete(id);
-  await save();const parent=state.doc,captured=JSON.stringify(node),current=()=>state.doc===parent&&editor.activeImage()===node&&JSON.stringify(node)===captured;
+  const focus=contentsFocus(node);await save();const parent=state.doc,captured=JSON.stringify(node),current=()=>contentsFocus(node)===focus&&state.doc===parent&&editor.activeImage()===node&&JSON.stringify(node)===captured;if(!current())throw Error('The parent target changed. Reopen Edit contents from the current layer.');
   const result=await request({action:'open-smart-contents',id:parent.id+':'+node.id,graph:clone(node),target:layer});if(!current())throw Error('The parent target changed. Reopen Edit contents from the current layer.');
   nativeImportReview(result,async imported=>{
    if(!current())throw Error('The parent target changed. Reopen Edit contents from the current layer.');
@@ -89,11 +90,11 @@ export function mountPhoto(_root,{request,context,onApply,onBack,onComponent,onI
   },'Apply contents');
  }
  async function replaceContents(node,layer,{linked=false,refresh=false}={}){
-  const captured=JSON.stringify(node),documentId=state.doc.id,view=state.channel,owner=$('#action-dialog').open?$('#dialog-content').firstElementChild:null,result=await request(refresh?{action:'refresh-smart-source',id:documentId+':'+node.id+':source',graph:clone(node),target:layer}:{action:linked?'import-linked-source':'import-file'});if(result.canceled)return;
-  if(state.doc.id!==documentId||editor.activeImage()!==node||JSON.stringify(node)!==captured||state.channel!==view||(owner?!$('#action-dialog').open||$('#dialog-content').firstElementChild!==owner:$('#action-dialog').open))throw Error('Source management was canceled or its target changed. Reopen it before applying.');
+  const captured=JSON.stringify(node),documentId=state.doc.id,view=state.channel,focus=contentsFocus(node),owner=$('#action-dialog').open?$('#dialog-content').firstElementChild:null,result=await request(refresh?{action:'refresh-smart-source',id:documentId+':'+node.id+':source',graph:clone(node),target:layer}:{action:linked?'import-linked-source':'import-file'});if(result.canceled)return;
+  if(contentsFocus(node)!==focus||state.doc.id!==documentId||editor.activeImage()!==node||JSON.stringify(node)!==captured||state.channel!==view||(owner?!$('#action-dialog').open||$('#dialog-content').firstElementChild!==owner:$('#action-dialog').open))throw Error('Source management was canceled or its target changed. Reopen it before applying.');
   if(result.unchanged){message('Local source is unchanged: '+result.name);return;}
   nativeImportReview(result,async replacement=>{
-   const review=$('#dialog-content').firstElementChild,current=()=>state.doc.id===documentId&&editor.activeImage()===node&&JSON.stringify(node)===captured&&state.channel===view&&$('#action-dialog').open&&$('#dialog-content').firstElementChild===review;
+   const review=$('#dialog-content').firstElementChild,current=()=>contentsFocus(node)===focus&&state.doc.id===documentId&&editor.activeImage()===node&&JSON.stringify(node)===captured&&state.channel===view&&$('#action-dialog').open&&$('#dialog-content').firstElementChild===review;
    if(!current())throw Error('The smart-object target changed. Reopen Replace contents before applying.');
    const proposed=clone(node);replaceImportedContents(proposed,layer,replacement.nativeSource,{linked});const preview=await request({action:'preview-graph',id:documentId+':'+node.id+':replace-contents',graph:proposed,channelView:alphaChannelForView(view)});
    if(!current())throw Error('Replacement was canceled or its target changed. Current edits remain unchanged.');
