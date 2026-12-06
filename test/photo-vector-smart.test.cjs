@@ -1,0 +1,14 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),{convertVectorSmart,vectorIsSmart,vectorSmartAction}=require('../src/photo-vector-smart.mjs');
+const seed=()=>({vectorLayers:[{id:'shape',name:'Shape',type:'shape',shape:'rect',x:8,y:8,w:32,h:24,fill:'#408060',maskPresent:true,maskEnabled:false,mask:[{}],transforms:[{matrix:[1,0,0,1,2,0],afterMask:0}]}]});
+test('Vector conversion preserves source geometry and mask order, while unsupported source types and locks refuse',()=>{
+ const image=seed(),layer=image.vectorLayers[0],before=structuredClone(layer);convertVectorSmart(image,'shape');assert(vectorIsSmart(layer));assert.deepEqual(layer.transforms.slice(0,-1),before.transforms);assert.deepEqual(layer.mask,before.mask);assert.deepEqual(layer.transforms.at(-1),{kind:'convertSmart',afterMask:1,maskPresent:true,maskEnabled:false});assert.equal(layer.maskPresent,false);assert.equal(layer.maskEnabled,true);
+ for(const patch of [{locked:true},{type:'text'},{type:'path',sourcePath:'linked'}]){const invalid=seed();Object.assign(invalid.vectorLayers[0],patch);const before=structuredClone(invalid);assert.throws(()=>convertVectorSmart(invalid,'shape'),/Unlock|fidelity|linked/);assert.deepEqual(invalid,before);}
+});
+test('Vector smart actions retain snapshot references and refuse malformed history or locked mutation',()=>{
+ const image=seed();convertVectorSmart(image,'shape');const layer=image.vectorLayers[0],reference={id:'source',sourceHash:'a'.repeat(64)};vectorSmartAction(image,{kind:'vector',id:'shape'},{kind:'replaceContents',nativeSource:reference});reference.id='changed';assert.equal(layer.transforms.at(-1).nativeSource.id,'source');assert.equal(layer.transforms.at(-1).afterMask,1);layer.locked=true;const before=structuredClone(image);assert.throws(()=>vectorSmartAction(image,{kind:'vector',id:'shape'},{kind:'resetSmart'}),/Unlock/);assert.deepEqual(image,before);
+});
+
+test('Vector smart validation rejects duplicate conversion, pre-conversion actions and unsupported text or linked paths',()=>{
+ const {validateGraph}=require('../src/native/graph.cjs'),{encode}=require('fast-png'),image=seed();image.source='data:image/png;base64,'+Buffer.from(encode({width:1,height:1,channels:4,data:new Uint8Array([0,0,0,255])})).toString('base64');image.vectorLayers[0].mask=[];convertVectorSmart(image,'shape');assert.doesNotThrow(()=>validateGraph(image));const layer=image.vectorLayers[0];
+ for(const patch of [{transforms:[{kind:'resetSmart',afterMask:0}]},{transforms:[...layer.transforms,layer.transforms.at(-1)]},{type:'text',text:'retained',font:'Inter',size:20},{type:'path',sourcePath:'linked',points:[{x:0,y:0},{x:10,y:10}]},{transforms:[...layer.transforms,{kind:'replaceContents',afterMask:0,nativeSource:{id:'bad',sourceHash:'bad'}}]}])assert.throws(()=>validateGraph({...image,vectorLayers:[{...layer,...patch}]}));
+});

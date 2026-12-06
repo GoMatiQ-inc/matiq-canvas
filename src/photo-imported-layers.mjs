@@ -1,3 +1,4 @@
+import {vectorSmartAction} from './photo-vector-smart.mjs';
 import {pixelSmartAction,sourceReference} from './photo-pixel-smart.mjs';
 import {nativeJournal} from './photo-layer-order.mjs';
 export function importedSubtree(layers,id){
@@ -109,6 +110,7 @@ export function groupImportedLayer(image,id,name='Group'){
 
 export function replaceImportedContents(image,id,reference,{linked=false}={}){
  if(typeof linked!=='boolean')throw Error('Choose whether to link the replacement to a local source.');
+ if(id?.kind==='vector')return vectorSmartAction(image,id,{kind:'replaceContents',nativeSource:reference,...(linked?{linked:true}:{})});
  if(id?.kind==='pixel')return pixelSmartAction(image,id,{kind:'replaceContents',nativeSource:reference,...(linked?{linked:true}:{})});
  const tree=retainedImportedLayers(image),layer=id==='base'&&!image.nativeSource&&(image.nativeEdits||[]).some(a=>a.kind==='convertSmart'&&a.layer==='base')?{name:'Original image',kind:'Smart Object',locked:!!image.locked}:tree.find(l=>l.id===id);
  if(layer?.kind!=='Smart Object')throw Error('Select a retained smart object before replacing its contents.');

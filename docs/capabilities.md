@@ -114,8 +114,14 @@ pixel instance with retained source history, masks and targeted operations. Edit
 contents preserves the original. Portable archives retain replacements in pixel history.
 Contents opening and source replacement discard late responses after the selected target
 or view changes. Reset retains embedded source history and resets the outer placement.
-Retained refinements with imported placement, generated vector conversion and independent
-copies of an original smart instance remain unfinished.
+Generated shapes and unlinked paths also convert at their ordered vector-transform stage.
+Contents remain editable native shapes; later Move-tool drags, nudges and the Transform
+workflow affect the outer smart instance. Live dragging uses native composites without
+changing history until release; Escape retains the original. Properties directs source
+geometry and color edits into contents. Separate masks, replacement, source refresh,
+embedding, independent copies and portable restoration use stable vector targets.
+Retained refinements with imported placement, generated text conversion fidelity and
+independent copies of an original smart instance remain unfinished.
 
 RGB component painting connects Red, Green and Blue to native Brush, Pencil,
 Eraser, Blur, Sharpen, Smudge, Dodge, Burn and Sponge operations. A stroke retains its component, coverage, layer and brush options.

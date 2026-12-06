@@ -1,3 +1,4 @@
+import {vectorSmartAction} from './photo-vector-smart.mjs';
 import {pixelSmartAction} from './photo-pixel-smart.mjs';
 import {nativeJournal} from './photo-layer-order.mjs';
 import {retainedImportedLayers,importedSubtree,retainedPixelAnchor} from './photo-imported-layers.mjs';
@@ -14,6 +15,7 @@ export function convertImportedSmart(image,id){
 }
 
 export function resetImportedSmart(image,id){
+ if(id?.kind==='vector')return vectorSmartAction(image,id,{kind:'resetSmart'});
  if(id?.kind==='pixel')return pixelSmartAction(image,id,{kind:'resetSmart'});
  if(id==='base'){if(!baseIsSmart(image))throw Error('Convert the original image before using smart-object actions.');if(image.locked)throw Error('Unlock the original smart object first.');nativeJournal(image).push({kind:'resetSmart',layer:'base'});delete image.nativeProject;return;}
  const tree=retainedImportedLayers(image),source=tree.find(layer=>layer.id===id);if(source?.kind!=='Smart Object')throw Error('Choose a retained smart object before resetting its transform.');
@@ -22,6 +24,7 @@ export function resetImportedSmart(image,id){
 }
 
 export function embedImportedSmart(image,id){
+ if(id?.kind==='vector')return vectorSmartAction(image,id,{kind:'embedSmart'});
  if(id?.kind==='pixel')return pixelSmartAction(image,id,{kind:'embedSmart'});
  if(id==='base'){if(!baseIsSmart(image))throw Error('Convert the original image before using smart-object actions.');if(image.locked)throw Error('Unlock the original smart object first.');nativeJournal(image).push({kind:'embedSmart',layer:'base'});delete image.nativeProject;return;}
  const tree=retainedImportedLayers(image),source=tree.find(layer=>layer.id===id);if(source?.kind!=='Smart Object')throw Error('Choose a retained smart object before embedding its contents.');

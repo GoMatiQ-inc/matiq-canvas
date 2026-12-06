@@ -1572,8 +1572,8 @@ conversion captures the internal mask state, and later parent masks replay separ
 The existing Photo contents editor, captured Apply/undo, portable source references and
 private local-link records serve this target as well as imported smart objects.
 Current original locks refuse contents opening/refresh; new direct pixel painting requires
-Edit contents and rejects during graph validation. Generated pixel/vector conversion and
-original-instance independent copy remain unfinished. These development checks do not
+Edit contents and rejects during graph validation. Generated pixel/shape workflows are
+described below; original-instance independent copy remains unfinished. These development checks do not
 qualify installed desktop shells or release artifacts.
 
 
@@ -1590,6 +1590,26 @@ Independent generated pixel copies replay conversion separately through the exis
 duplication helper. Each resolves its own native contents identity; editable replacements,
 source history, masks, placement and targeted operations remain retained. The smart-object
 menu uses native preflight before committing the copy and selects it only after success.
-This route currently admits ordinary generated pixels; retained refinement placements and
-generated vectors still require integration. Existing native binaries and dependencies are
+This route currently admits ordinary generated pixels; retained refinement placements
+still require integration. Existing native binaries and dependencies are
 reused, and final installed desktop/release qualification remains unfinished.
+
+
+### Generated vector smart objects
+
+Generated shapes and unlinked paths record conversion in their ordered transform history.
+The existing native source remains a shape or path inside contents; conversion-time masks
+stay there, while subsequent masks and transforms act on the outer instance. Contents,
+replacement, reset, local source refresh/embedding and independent copies use stable vector
+targets resolved through saved backend layer maps. Portable archives retain nested source
+references. Locked targets replay retained work but refuse new contents operations.
+
+Converted vectors use the existing native transform workflow for scale/rotation/warp and
+native preflight for nudges/reset. The Move tool reuses the bounded native drag queue: one
+preview in flight, coalesced offsets and no graph/history mutation before release. Current
+document, view, selection and target must still match before the final preflight commits.
+Escape and pointer cancellation discard the proposal; cancellation does not physically abort
+the native command. Source geometry/color controls move into Edit contents after conversion.
+Generated text conversion retains its existing fidelity hold; linked work paths refuse
+conversion to preserve their identity. These development checks do not qualify final installed
+shells, large-image performance or release artifacts.
