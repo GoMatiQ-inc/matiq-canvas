@@ -461,7 +461,7 @@ retains imported gradient and pattern paint while changing stroke styles. Gradie
 supports linear, radial, angle, reflected and diamond styles; color-stop alpha, opacity stops,
 segment midpoints, scale, angle, offsets, reverse, dither and alignment. It reuses the effect
 stop editor with native shape limits. Choosing Gradient explicitly replaces paint using the
-displayed sRGB swatches; Keep avoids SDR quantization of imported HDR paint. Retained RGB pattern placement is also editable; new shape-pattern asset import remains pending. Locked ancestors refuse changes.
+displayed sRGB swatches; Keep avoids SDR quantization of imported HDR paint. Retained RGB pattern placement is also editable; explicit local shape-pattern tile import is connected below. Locked ancestors refuse changes.
 
 The read-only picker converts its temporary native document to 8-bit sRGB before reading
 swatches; Apply converts chosen sRGB colors into the graph's working profile/depth. The source
@@ -503,7 +503,7 @@ an empty replacement. Ordinary non-pattern shape rendering retains its existing 
 Photo's shape appearance dialog can reuse a pattern already present in that shape's fill
 or stroke and edit scale, rotation, origin link and pixel offsets. Keep remains the default.
 Native float noise is rounded for display only; the retained draft value changes on user
-input. New shape-pattern asset import remains unfinished; Pattern Fill placement controls are
+input. Explicit local shape-pattern tile import is connected below; Pattern Fill placement controls are
 connected as described below. The current PSD decoder represents tested pattern shapes as editable
 Pattern Fill layers with vector masks; the path and tested paint metadata/color survive,
 and Pattern Fill placement is editable through the controls below.
@@ -627,3 +627,38 @@ it in another profile. The renderer workflow includes paint Preview/Cancel/Apply
 undo/redo, save/reopen, Apply to Design and PNG. No new native worker/dependency or
 font/model installation is needed. Per-run imported gradient/pattern paint, arbitrary
 local-face handling and full desktop/platform/release qualification remain pending.
+
+
+### Explicit local pattern tiles for shape paint and Pattern Fill replacement
+
+Shape appearance now offers Local PNG pattern for both fill and stroke. Pattern Fill
+appearance offers the same explicit replacement alongside Keep and retained-asset
+placement. The existing native file chooser/importer validates PNG tiles up to
+8 MiB, one megapixel and 4096 pixels per side. Keep is unchanged; source bytes enter
+the edit journal only after explicit tile choice and Apply. A missing/invalid tile,
+wrong native target or locked source fails visibly.
+
+The existing painting/effect tile pipeline converts the PNG's source profile and
+alpha to the current working profile/depth. At most four distinct custom tiles are
+shared across painting, effects, shapes and Pattern Fill in one photo. One stable
+document pattern identity per content hash/profile/depth supports later retained
+placement edits. Editable graphs carry the chosen PNG; native checkpoints retain
+the materialized document resource. Copied targets, masks and portable projects
+retain the tested appearance, while original source files stay unchanged. The native
+session-library entries and temporary tile documents retain existing owned cleanup.
+
+Pattern Fill replacement retains current placement defaults and changes the asset
+only through an explicit asset request. Later scale/angle/link/offset edits omit that
+request. Shape tile fill/stroke can use different placement over the same imported
+resource. Native source settings remain editable; no flattening or network/model
+installation is introduced.
+
+Focused native checks cover original bytes, copies, masks, subsequent placement,
+stable identity and exact portable replay. Uniform tile interiors render the chosen
+RGB/alpha across all four bundled working profiles at 8/16/32 bits. Actual renderer
+journeys cover explicit choice, Preview/Apply, undo/redo, save/reopen, subsequent
+placement and Apply to Design/PNG; the existing custom-pattern effect path is an
+affected neighbor. Full real desktop/platform/artifact/release qualification remains
+pending. PAT/preset catalog management, indexed/non-RGB shape-pattern assets and
+remaining refinement/text-smart fidelity/lifecycle/performance work are not claimed
+by this tile workflow.

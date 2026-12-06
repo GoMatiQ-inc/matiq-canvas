@@ -23,3 +23,17 @@ pub fn prepare(engine: &mut Headless, params: &Value) -> Result<Value, String> {
     engine.session.patterns.upsert(pattern);
     Ok(json!({"pattern":id}))
 }
+
+
+/// Copy one explicitly imported session tile into the owned document under a stable identity.
+pub fn retain(engine: &mut Headless, params: &Value) -> Result<Value,String> {
+    if !params.is_object() || params.as_object().unwrap().keys().any(|key| !["pattern","identity","name"].contains(&key.as_str())) { return Err("Retain one explicitly chosen local pattern.".into()); }
+    let key=params["pattern"].as_str().filter(|v| !v.is_empty() && v.len()<=1024).ok_or("Restore the imported pattern identity.")?;
+    let identity=params["identity"].as_str().filter(|v| v.starts_with("CanvasCustom-") && v.len()<=180 && v.bytes().all(|c| c.is_ascii_alphanumeric() || c==b'-')).ok_or("Restore the stable Canvas pattern identity.")?;
+    let pattern=photocraft_engine::pattern_cmds::resolve(&engine.session,key).ok_or("Restore the imported session pattern.")?;
+    let mut pattern=photocraft_engine::pattern_cmds::full(&engine.session,&pattern)?;
+    if !pattern.is_paintable() || pattern.surface.format().mode!=ColorMode::Rgb { return Err("Choose a paintable RGB pattern tile.".into()); }
+    let name=params["name"].as_str().filter(|v| !v.is_empty() && v.len()<=1024).ok_or("Choose a pattern name up to 1024 bytes.")?;
+    pattern.id=identity.into();pattern.name=name.into();
+    engine.session.edit("Retain local pattern",|doc,_|{photocraft_engine::pattern_cmds::ensure_in_doc(doc,&pattern);Ok(json!({"pattern":pattern.id}))}).map_err(|e|e.to_string())
+}
