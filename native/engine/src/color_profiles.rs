@@ -38,6 +38,34 @@ fn color_surfaces(layers:&mut[Layer],f:&mut impl FnMut(&mut Surface)){
  }
 }
 
+fn convert_patterns(patterns: &mut [photocraft_doc::Pattern], source: &Profile, destination: &Profile, depth: SampleType, intent: Intent, bpc: bool) -> Result<(), String> {
+ for pattern in patterns {
+  let format = pattern.surface.format();
+  if format.mode != ColorMode::Rgb { continue; }
+  if format.sample == depth && source.to_bytes() == destination.to_bytes() { continue; }
+  if !pattern.is_paintable() { return Err("Restore a paintable RGB pattern before converting the document profile.".into()); }
+  let from = if format.sample == SampleType::F32 { linear(source) } else { source.clone() };
+  let to = if depth == SampleType::F32 { linear(destination) } else { destination.clone() };
+  let transform = Transform::new(&from, &to, intent, bpc).map_err(|e| e.to_string())?;
+  let target = photocraft_doc::PixelFormat::new(ColorMode::Rgb, depth, format.alpha);
+  let mut surface = Surface::new(target);
+  for y in (0..pattern.height as i32).step_by(256) {
+   for x in (0..pattern.width as i32).step_by(256) {
+    let area = photocraft_doc::Rect::new(x, y, (x + 256).min(pattern.width as i32), (y + 256).min(pattern.height as i32));
+    let mut pixels = pattern.surface.read_region(area);
+    for pixel in pixels.chunks_exact_mut(format.channels()) {
+     let input = [pixel[0], pixel[1], pixel[2]];
+     transform.eval(&input, &mut pixel[..3]);
+     if pixel[..3].iter().any(|v| !v.is_finite()) { return Err("Keep the original: pattern color conversion returned a nonfinite sample.".into()); }
+    }
+    surface.write_region(area, &pixels);
+   }
+  }
+  pattern.surface = surface;
+ }
+ Ok(())
+}
+
 pub fn convert(engine:&mut Headless,params:&Value)->Result<Value,String>{
  if !params.is_object()||params.as_object().unwrap().keys().any(|k|!matches!(k.as_str(),"profile"|"depth"|"intent"|"bpc")){return Err("Use only RGB profile, depth, intent and black point compensation settings.".into());}
  let builtin=match params["profile"].as_str(){
@@ -51,8 +79,10 @@ pub fn convert(engine:&mut Headless,params:&Value)->Result<Value,String>{
  if !matches!(depth,8|16|32){return Err("Choose an RGB output depth of 8, 16 or 32 bits.".into());}
  let intent=match params.get("intent"){None=>Intent::RelativeColorimetric,Some(v)=>v.as_str().and_then(Intent::parse).ok_or("Choose a supported RGB rendering intent.")?};
  let bpc=match params.get("bpc"){None=>true,Some(v)=>v.as_bool().ok_or("Choose an explicit black point compensation setting.")?};
- if active.doc.depth.bits()==depth&&active.doc.icc_profile.as_ref().is_some_and(|p|p.as_slice()==builtin.profile().to_bytes().as_slice()){return Ok(json!({"profile":builtin.id(),"depth":depth}));}
- let original=(*active.doc).clone();
+ let sample = match depth { 8 => SampleType::U8, 16 => SampleType::U16, _ => SampleType::F32 };
+ if active.doc.patterns.iter().all(|p| p.surface.format().mode != ColorMode::Rgb || p.surface.format().sample == sample)&&active.doc.depth.bits()==depth&&active.doc.icc_profile.as_ref().is_some_and(|p|p.as_slice()==builtin.profile().to_bytes().as_slice()){return Ok(json!({"profile":builtin.id(),"depth":depth}));}
+ let mut original=(*active.doc).clone();
+ convert_patterns(&mut original.patterns, &source, builtin.profile(), sample, intent, bpc)?;
  // Stage on an isolated session so a failed transform never partially edits the open document.
  let mut staged=Headless::new();staged.session.add_document(original,None);
  let was_float=staged.session.active().unwrap().doc.depth==SampleType::F32;

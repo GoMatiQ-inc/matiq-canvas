@@ -1645,8 +1645,7 @@ retains imported gradient and pattern paint while changing stroke styles. Gradie
 supports linear, radial, angle, reflected and diamond styles; color-stop alpha, opacity stops,
 segment midpoints, scale, angle, offsets, reverse, dither and alignment. It reuses the effect
 stop editor with native shape limits. Choosing Gradient explicitly replaces paint using the
-displayed sRGB swatches; Keep avoids SDR quantization of imported HDR paint. Pattern transforms
-are not yet edited by this dialog. Locked ancestors refuse changes.
+displayed sRGB swatches; Keep avoids SDR quantization of imported HDR paint. Retained RGB pattern placement is also editable; new shape-pattern asset import remains pending. Locked ancestors refuse changes.
 
 The read-only picker converts its temporary native document to 8-bit sRGB before reading
 swatches; Apply converts chosen sRGB colors into the graph's working profile/depth. The source
@@ -1673,3 +1672,32 @@ uses the existing native anti-aliasing choices. It installs no fonts. Focused ch
 mixed styles, Unicode, paragraph/transform retention, portable native replay, copied targets,
 locks, Preview/Cancel/Apply, Undo/Redo, save/reopen, Apply to Design and native PNG export.
 These development checks do not qualify installed desktop shells or release artifacts.
+
+
+### Retained RGB shape patterns
+
+Editable Shape layers now render retained RGB pattern fill and stroke using the pinned
+compositor sampler and existing vector coverage. Sampling uses bounded 256-pixel regions
+with one prepared-pattern cache and stable paint frame; transparent texels, rotation,
+minification, linked layer origins and offsets stay coherent across region boundaries.
+Pattern readback/edits retain name, identity, scale, angle, link and phase. Missing exact
+assets, unsupported non-RGB assets and invalid placement values refuse instead of painting
+an empty replacement. Ordinary non-pattern shape rendering retains its existing fast path.
+
+Photo's shape appearance dialog can reuse a pattern already present in that shape's fill
+or stroke and edit scale, rotation, origin link and pixel offsets. Keep remains the default.
+Native float noise is rounded for display only; the retained draft value changes on user
+input. New shape-pattern asset import and separate imported Pattern Fill Properties controls
+remain unfinished. The current PSD decoder represents tested pattern shapes as editable
+Pattern Fill layers with vector masks; the path and tested paint metadata/color survive,
+but those Fill-layer Properties controls still need integration.
+
+RGB working-profile/depth conversion now stages document pattern texels with their individual
+sample types and preserves asset IDs and alpha. Native Fill rasterization also retains the
+document pattern library and original paint frame. Focused checks cover native cache-depth
+equality against Pattern Fill, 8/16/32-bit sampling across region boundaries, transparent
+texels, dashed strokes, native reopen, missing assets, RGB profile/depth color preservation,
+tested PSD paint/vector-geometry round trips and the renderer's Preview/Apply/Undo/Redo/
+save/reopen/Apply to Design workflow. These are development checks; independent PSD oracles,
+other color modes, large-document performance, GPU and installed-shell/release qualification
+remain required.

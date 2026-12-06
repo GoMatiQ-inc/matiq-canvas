@@ -7,9 +7,9 @@ export async function shapeAppearance({read,current,apply,preview,editContents})
  if(info.smart){root.append(el('p','Open smart-object contents to edit this transformed shape.'));if(editContents)actions(root,button('Edit contents',()=>{closeDialog();return editContents();}));return;}
  root.replaceChildren(heading,el('p','Keep existing paint retains imported gradients and patterns. Gradient replaces the paint using the displayed sRGB stops. Shape geometry stays editable.'));
  let gradientValidators=[];const gradientPanes=el('div',undefined,'field-grid');gradientPanes.style.gridColumn='1/-1';const values=shapeAppearanceDraft(info),grid=el('div',undefined,'field-grid'),controls=new Map(),fields=[
- ['fillMode','Shape fill','select',[['keep','Keep existing'],['solid','Solid color'],['gradient','Gradient'],['none','None']]],
+ ['fillMode','Shape fill','select',[['keep','Keep existing'],['solid','Solid color'],['gradient','Gradient'],...(values.patterns.length?[['pattern','Retained pattern']]:[]),['none','None']]],
  ['fillColor','Shape fill color','color'],['fillOpacity','Shape fill opacity (%)','number',null,0,100],
- ['strokeMode','Shape stroke paint','select',[['keep','Keep existing'],['solid','Solid color'],['gradient','Gradient'],['none','None']]],
+ ['strokeMode','Shape stroke paint','select',[['keep','Keep existing'],['solid','Solid color'],['gradient','Gradient'],...(values.patterns.length?[['pattern','Retained pattern']]:[]),['none','None']]],
  ['strokeColor','Shape stroke color','color'],['strokePaintOpacity','Shape stroke color opacity (%)','number',null,0,100],
  ['width','Shape stroke width','number',null,0,1000000],['opacity','Shape stroke opacity (%)','number',null,0,100],
  ['align','Shape stroke alignment','select',[['inside','Inside'],['center','Center'],['outside','Outside']]],
@@ -20,6 +20,15 @@ export async function shapeAppearance({read,current,apply,preview,editContents})
 
  function drawGradients(){
   gradientPanes.replaceChildren();gradientValidators=[];
+  for(const side of ['fill','stroke'])if(values[side+'Mode']==='pattern'){
+   const paint=values[side+'Pattern'],prefix='Shape '+side,group=el('section',undefined,'field-grid');group.style.gridColumn='1/-1';group.append(el('h3',prefix+' retained pattern'),el('p','The original pattern asset and identity remain embedded. Offsets are in image pixels.'));
+   const patterns=[...new Map(values.patterns.map(p=>[p.id+'|'+p.pattern,p])).values()];
+   group.append(input(prefix+' pattern source',paint.id+'|'+paint.pattern,value=>{values[side+'Pattern']=structuredClone(patterns.find(p=>p.id+'|'+p.pattern===value));drawGradients();},'select',patterns.map(p=>[p.id+'|'+p.pattern,p.pattern])));
+   for(const [key,label,min,max]of [['scale','scale (%)',1,1000],['angle','angle',-180,180],['phaseX','offset X',-10000000,10000000],['phaseY','offset Y',-10000000,10000000]]){
+    const index=key==='phaseX'?0:key==='phaseY'?1:null,field=input(prefix+' pattern '+label,Number((index===null?paint[key]:paint.phase[index]).toPrecision(7)),value=>{if(index===null)paint[key]=value;else paint.phase[index]=value;},'number'),control=field.querySelector('input');control.min=min;control.max=max;control.step='any';group.append(field);
+   }
+   group.append(input(prefix+' pattern link',String(paint.link),value=>paint.link=value==='true','select',[['true','Linked to layer'],['false','Image origin']]));gradientPanes.append(group);
+  }
   for(const side of ['fill','stroke'])if(values[side+'Mode']==='gradient'){
    const g=values[side+'Gradient'],prefix='Shape '+side,group=el('section',undefined,'field-grid');group.style.gridColumn='1/-1';group.append(el('h3',prefix+' gradient'));gradientPanes.append(group);
    for(const [key,label,type,min,max]of [['style','style','select'],['angle','angle','number',-360,360],['scale','scale (%)','number',1,1000],['offsetX','offset X (%)','number',-1000,1000],['offsetY','offset Y (%)','number',-1000,1000],['midpoints','midpoints (%)','text']]){

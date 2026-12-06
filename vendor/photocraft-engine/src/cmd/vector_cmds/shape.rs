@@ -86,7 +86,59 @@ fn live_kind(l: &LiveShape) -> &'static str {
 
 /// Re-renders a shape layer's cache for `doc` (canvas-clipped, document pixel format).
 pub fn refresh_shape(doc: &Document, sh: &mut ShapeLayer) {
-    sh.cache = Some(vector::render_shape(sh, doc.pixel_format(), doc.bounds()));
+    let patterned = |fill: &Fill| matches!(fill, Fill::Pattern { .. });
+    if !sh.fill.as_ref().is_some_and(patterned) && !sh.stroke.as_ref().is_some_and(|s| patterned(&s.paint)) {
+        sh.cache = Some(vector::render_shape(sh, doc.pixel_format(), doc.bounds()));
+        return;
+    }
+    let format = photocraft_doc::PixelFormat::new(photocraft_doc::ColorMode::Rgb, photocraft_doc::SampleType::F32, true);
+    let component = |stroke: bool| {
+        let mut part = sh.clone();
+        if stroke { part.fill = None; } else { part.stroke = None; }
+        let paint = if stroke { part.stroke.as_mut().map(|s| &mut s.paint) } else { part.fill.as_mut() };
+        let pattern = paint.filter(|p| patterned(p)).map(|p| { let original = p.clone(); *p = Fill::Solid(Color::WHITE); original });
+        let coverage = vector::render_shape(&part, format, doc.bounds());
+        let Some(pattern) = pattern else { return coverage };
+        let area = coverage.content_bounds().intersect(&doc.bounds());
+        let mut source = Layer::new("Shape pattern coverage", LayerContent::Fill(pattern.clone()));
+        source.vector_mask = Some(photocraft_doc::VectorMask::new(sh.path.clone()));
+        let mut output = photocraft_doc::Surface::new(format);
+        photocraft_compose::visit_fill_regions(&source, &pattern, doc.bounds(), &doc.patterns, shape_regions(area), |mut sampled| {
+            let mask = photocraft_compose::surface_to_buffer(&coverage, sampled.rect);
+            for (pixel, mask) in sampled.px.iter_mut().zip(mask.px.iter()) { pixel[3] *= mask[3]; }
+            if sampled.px.iter().any(|p| p[3] > 0.0) { output.write_region(sampled.rect, &sampled.px.iter().flat_map(|p| p.iter().copied()).collect::<Vec<_>>()); }
+        });
+        output
+    };
+    let fill = component(false);
+    let stroke = component(true);
+    let area = fill.content_bounds().union(&stroke.content_bounds()).intersect(&doc.bounds());
+    let mut output = photocraft_doc::Surface::new(doc.pixel_format());
+    for region in shape_regions(area) {
+        let mut bottom = photocraft_compose::surface_to_buffer(&fill, region);
+        let top = photocraft_compose::surface_to_buffer(&stroke, region);
+        for (dst, src) in bottom.px.iter_mut().zip(top.px.iter()) {
+            if src[3] == 0.0 { continue; }
+            if dst[3] == 0.0 { *dst = *src; continue; }
+            let alpha = src[3] + dst[3] * (1.0 - src[3]);
+            if alpha > 0.0 {
+                for c in 0..3 { dst[c] = (src[c] * src[3] + dst[c] * dst[3] * (1.0 - src[3])) / alpha; }
+            }
+            dst[3] = alpha;
+        }
+        if bottom.px.iter().any(|p| p[3] > 0.0) {
+            let format = doc.pixel_format();
+            let mut data = vec![0.0; bottom.px.len() * format.channels()];
+            for (rgba, out) in bottom.px.iter().zip(data.chunks_exact_mut(format.channels())) { photocraft_raster::from_rgba_into(&format, *rgba, out); }
+            output.write_region(region, &data);
+        }
+    }
+    sh.cache = Some(output);
+}
+
+fn shape_regions(area: photocraft_doc::Rect) -> impl Iterator<Item = photocraft_doc::Rect> {
+    (area.y0..area.y1).step_by(256).flat_map(move |y| (area.x0..area.x1).step_by(256).map(move |x|
+        photocraft_doc::Rect::new(x, y, (x + 256).min(area.x1), (y + 256).min(area.y1))))
 }
 
 /// A staged stroke edit rendered with the same validation and cache refresh as `shape.edit`.
@@ -411,7 +463,11 @@ pub(crate) fn with_shape<R>(s: &mut Session, id: LayerId, label: &str, f: impl F
         let LayerContent::Shape(mut sh) = std::mem::replace(&mut l.content, LayerContent::Fill(Fill::Solid(Color::BLACK))) else {
             return Err(EngineError::Other(format!("layer {} is not a shape layer", id.0)));
         };
-        let r = f(&mut sh, l);
+        let r = f(&mut sh, l).and_then(|result| {
+            check_shape_pattern(&snapshot.patterns, sh.fill.as_ref())?;
+            check_shape_pattern(&snapshot.patterns, sh.stroke.as_ref().map(|stroke| &stroke.paint))?;
+            Ok(result)
+        });
         if r.is_ok() {
             refresh_shape(&snapshot, &mut sh);
         }
@@ -477,6 +533,16 @@ pub(super) fn shape_create(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// A new shape layer's `fill` (default the foreground colour) and `stroke` (default none).
+fn check_shape_pattern(patterns: &[photocraft_doc::Pattern], fill: Option<&Fill>) -> Result<()> {
+    if let Some(Fill::Pattern { id, name, .. }) = fill {
+        let pattern = if id.is_empty() { photocraft_doc::pattern::find(patterns, id, name) } else { patterns.iter().find(|p| p.id == *id) };
+        if !pattern.is_some_and(|p| p.is_paintable() && p.surface.format().mode == photocraft_doc::ColorMode::Rgb) {
+            return Err(EngineError::Other("Restore the exact paintable RGB document pattern before editing this shape.".into()));
+        }
+    }
+    Ok(())
+}
+
 fn new_fill_stroke(s: &Session, cmd: &str, p: &Value) -> Result<(Option<Fill>, Option<photocraft_doc::ShapeStroke>)> {
     let fg = s.tools.foreground;
     let fgc = Color::rgba(fg[0], fg[1], fg[2], fg[3]);
@@ -488,6 +554,9 @@ fn new_fill_stroke(s: &Session, cmd: &str, p: &Value) -> Result<(Option<Fill>, O
         Some(v) => parse_stroke(v, None, fgc).map_err(|e| bad(cmd, e))?,
         None => None,
     };
+    let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
+    check_shape_pattern(&doc.patterns, fill.as_ref())?;
+    check_shape_pattern(&doc.patterns, stroke.as_ref().map(|s| &s.paint))?;
     Ok((fill, stroke))
 }
 

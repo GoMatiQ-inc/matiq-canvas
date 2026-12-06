@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "target": "x86_64-unknown-linux-gnu",
-  "cargoLockSha256": "3a7ac5061c7e429a6e7b8e1b2c40c5843ae2fd489a37160d56e2b71ac25a7115",
+  "cargoLockSha256": "0ff70bbb08cce0c7c6d07f678c367b9214c568491ccbef9e9b1659f940ee8928",
   "scope": "Cargo dependency closure from the explicitly filtered metadata; target qualification is separate",
   "components": [
     {
@@ -3828,7 +3828,7 @@
     {
       "name": "photocraft-compose",
       "version": "0.23.1",
-      "source": "git+https://github.com/storytold/photocraft?rev=45066c48292e92229ada3459a83453439514c83d#45066c48292e92229ada3459a83453439514c83d",
+      "source": null,
       "license": "MIT OR Apache-2.0",
       "texts": [
         {
@@ -3838,12 +3838,14 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "1a8f66d8a86b146f5336fa0d4b1186576c8aa98e60823080c85c7811cfd810af"
-        },
-        {
-          "name": "NOTICE",
-          "sha256": "9225763160f7908a97bb4e67e38494e4932cf8bafec18fac6345506825d713ee"
         }
-      ]
+      ],
+      "upstream": {
+        "repository": "https://github.com/storytold/photocraft",
+        "revision": "45066c48292e92229ada3459a83453439514c83d",
+        "path": "crates/compose",
+        "license": "MIT OR Apache-2.0"
+      }
     },
     {
       "name": "photocraft-doc",

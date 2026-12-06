@@ -11,6 +11,8 @@
     "Resolve warped type.hitTest against shaped insertion boundaries in document space using the same bounded caret paths; retain ordinary hit testing for unwarped text.",
     "Allow bounded read-only retained paint matrices/shared paragraph warp bounds in caret and named-layer hit queries, returning nearest-caret distance for line comparisons.",
     "Expose bounded read-only type.geometry batches from the same native caret sampler, with explicit scalar offsets and closed warped selection bands. Include native band edge offsets for composition underlines.",
-    "Route explicit versioned smart-sharpen deblur settings to the single Canvas-owned native/engine/src/deblur.rs module; validate before replay and retain the legacy Gaussian path. The external module retains the root MatiQ No-Sale License; this upstream component retains MIT OR Apache-2.0."
+    "Route explicit versioned smart-sharpen deblur settings to the single Canvas-owned native/engine/src/deblur.rs module; validate before replay and retain the legacy Gaussian path. The external module retains the root MatiQ No-Sale License; this upstream component retains MIT OR Apache-2.0.",
+    "Render editable shape pattern fill/stroke through bounded native coverage and the pinned compositor sampler; preserve pattern identity/placement and reject unavailable pattern assets.",
+    "Retain the document pattern library and original fill frame when rasterizing Fill content; pattern rasterization must not render an empty asset."
   ]
 }

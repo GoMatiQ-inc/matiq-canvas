@@ -147,7 +147,7 @@ pub(super) fn fill_json(f: &Fill) -> Value {
             "stops": stops.iter().map(|(t, c)| json!([t, hex(c)])).collect::<Vec<_>>(),
             "angle": angle, "scale": scale * 100.0, "style": format!("{style:?}").to_ascii_lowercase(), "reverse": reverse,
             "opacityStops": opacity_stops, "midpoints": midpoints, "offset": [offset.0, offset.1], "dither": dither, "align": align } }),
-        Fill::Pattern { name, scale, .. } => json!({ "pattern": name, "scale": scale * 100.0 }),
+        Fill::Pattern { name, scale, id, angle, link, phase } => json!({ "pattern": name, "id": id, "scale": scale * 100.0, "angle": angle, "link": link, "phase": [phase.0, phase.1] }),
     }
 }
 
@@ -214,16 +214,26 @@ pub(super) fn parse_fill(v: &Value) -> std::result::Result<Option<Fill>, String>
         return Ok(Some(fill));
     }
     if let Some(name) = v.get("pattern").and_then(Value::as_str) {
+        if name.len() > 1024 { return Err("pattern name must be at most 1024 bytes".into()); }
         return Ok(Some(Fill::Pattern {
             name: name.into(),
-            scale: f64p(v, "scale").unwrap_or(100.0) as f32 / 100.0,
-            id: String::new(),
-            angle: 0.0,
-            link: true,
-            phase: (0.0, 0.0),
+            scale: pattern_number(v, "scale", 100.0, 1.0, 1000.0)? / 100.0,
+            id: v.get("id").map(|id| id.as_str().filter(|s| s.len() <= 1024).ok_or("pattern id must be a string of at most 1024 bytes")).transpose()?.unwrap_or("").into(),
+            angle: pattern_number(v, "angle", 0.0, -180.0, 180.0)?,
+            link: v.get("link").map(|l| l.as_bool().ok_or("pattern link must be true or false")).transpose()?.unwrap_or(true),
+            phase: if let Some(phase) = v.get("phase") {
+                let a = phase.as_array().filter(|a| a.len() == 2).ok_or("pattern phase must be [x, y]")?;
+                let n = |i: usize| a[i].as_f64().filter(|n| n.is_finite() && n.abs() <= 1.0e7).map(|n| n as f32).ok_or("pattern phase needs finite coordinates within ±10000000");
+                (n(0)?, n(1)?)
+            } else { (0.0, 0.0) },
         }));
     }
     Err(format!("unrecognised fill {v}"))
+}
+
+fn pattern_number(v: &Value, key: &str, fallback: f32, min: f64, max: f64) -> std::result::Result<f32, String> {
+    v.get(key).map(|n| n.as_f64().filter(|n| n.is_finite() && (min..=max).contains(n)).map(|n| n as f32)
+        .ok_or_else(|| format!("pattern {key} must be within {min}..{max}"))).unwrap_or(Ok(fallback))
 }
 
 pub(super) fn stroke_json(s: &ShapeStroke) -> Value {

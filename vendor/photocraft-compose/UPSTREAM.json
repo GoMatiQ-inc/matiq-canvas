@@ -1,0 +1,11 @@
+{
+  "repository": "https://github.com/storytold/photocraft",
+  "revision": "45066c48292e92229ada3459a83453439514c83d",
+  "path": "crates/compose",
+  "license": "MIT OR Apache-2.0",
+  "upstream_hashes": "UPSTREAM.sha256",
+  "changes": [
+    "Standalone manifest resolves unchanged pinned runtime dependencies.",
+    "Expose one bounded-region fill visitor retaining one prepared-pattern cache and stable paint frame for editable shape patterns."
+  ]
+}
