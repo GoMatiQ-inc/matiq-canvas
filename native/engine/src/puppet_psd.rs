@@ -192,7 +192,8 @@ fn prepare_document(doc:&mut Document,depth:u32,remaining:&mut u64) -> Result<us
             if matches!(filter.command.as_str(),"edit.perspectiveWarp"|"layer.smartObjects.perspectiveWarp"){updates.push((layer.id,index,"layer.smartObjects.perspectiveWarp",perspective_prepare(filter)?));}
         }
     }
-    let count=updates.len()+rewrite_sources(doc,depth,remaining,prepare_document)?;
+    // Embedded-source rewriting serializes only when the mutation count is nonzero.
+    let count=updates.len()+rewrite_sources(doc,depth,remaining,prepare_document)?+crate::type_paint::prepare(doc)?;
     for (id,index,command,params) in updates {
         let LayerContent::Smart(smart)=&mut doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?.content else {return Err(bad("Restore the Smart Object before exporting its filters."))};
         smart.smart_filters[index].command=command.into();smart.smart_filters[index].params=params;
@@ -217,7 +218,7 @@ fn restore_document(doc:&mut Document,depth:u32,remaining:&mut u64) -> Result<us
             updates.push((layer.id,index,"edit.puppetWarp",clean(&metadata["params"])?));
         }
     }
-    let count=updates.len()+rewrite_sources(doc,depth,remaining,restore_document)?;
+    let count=updates.len()+rewrite_sources(doc,depth,remaining,restore_document)?+crate::type_paint::restore(doc)?;
     for (id,index,command,params) in updates {
         let LayerContent::Smart(smart)=&mut doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?.content else {return Err(bad("Restore the imported Smart Object."))};
         smart.smart_filters[index].command=command.into();smart.smart_filters[index].params=params;

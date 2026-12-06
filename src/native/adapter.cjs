@@ -108,11 +108,11 @@ async function activate(host,options={}){
     const chosen=await dialogs().showOpenDialog(host.window,{title:'Import local image — '+hostName,properties:['openFile'],filters:[{name:'Images and layered projects',extensions:['png','jpg','jpeg','webp','bmp','tif','tiff','psd','psb','pcraft','ora','svg','exr','dng','cr2','nef','arw']}]});
     if(chosen.canceled)return {canceled:true};const source=chosen.filePaths[0],stat=await fs.stat(source);if(!stat.isFile()||stat.size>1024**3)throw Error('Choose a regular local file up to one GiB. Larger-file memory handling requires qualification.');
     const destination=path.join(photoRoot,'imports',randomUUID()+path.extname(source).toLowerCase());await fs.mkdir(path.dirname(destination),{recursive:true,mode:0o700});await fs.copyFile(source,destination);
-    nativeDirty=true;return photo.request(value.action==='open'?'doc.open':'doc.place',{path:destination});
+    nativeDirty=true;const result=await photo.request(value.action==='open'?'doc.open':'doc.place',{path:destination});await photo.request('canvas.restorePuppetPsd');return result;
    }
    case 'save':case 'export':{
     const format=value.action==='save'?'pcraft':value.format;if(!['pcraft','psd','png','jpeg','webp','bmp','tiff','ora','exr'].includes(format))throw Error('Choose a supported native output format.');
-    const extension=format==='jpeg'?'jpg':format,target=path.join(photoRoot,'saved','current.'+extension);await fs.mkdir(path.dirname(target),{recursive:true,mode:0o700});const result=await photo.request('doc.save',{path:target,format});
+    const extension=format==='jpeg'?'jpg':format,target=path.join(photoRoot,'saved','current.'+extension);await fs.mkdir(path.dirname(target),{recursive:true,mode:0o700});if(['psd','tiff'].includes(format))await photo.request('canvas.preparePuppetPsd');const result=await photo.request('doc.save',{path:target,format});
     if(result.warnings?.length)throw Error('Review the native save warnings before closing: '+result.warnings.join('; '));if(value.action==='save'){nativeDirty=false;return result;}
     const chosen=await dialogs().showSaveDialog(host.window,{title:'Export photo — '+hostName,defaultPath:'Untitled.'+extension,filters:[{name:format.toUpperCase(),extensions:[extension]}]});if(chosen.canceled)return {canceled:true};await fs.copyFile(target,chosen.filePath);return {saved:true};
    }

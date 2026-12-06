@@ -333,3 +333,5 @@ mod color_tests;
 mod tests;
 #[cfg(test)]
 mod vertical_tests;
+
+mod run_paint;

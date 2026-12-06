@@ -25,3 +25,11 @@ test('Photo local faces require bounded retained assets before a font edit can m
  assert.throws(()=>editImportedType(image,1,{format:{style:{font}}}),/Restore the chosen/);assert.deepEqual(image,before);retainTypeFace(image,face);retainTypeFace(image,face);assert.equal(localTypeFaces(image).length,1);editImportedType(image,1,{format:{range:[0,1],style:{font}}});assert.equal(image.nativeEdits[0].patch.format.style.font,font);
  assert.deepEqual(photoFontAssets({components:[{graph:image}],contentsContext:{parent:{image}}}),[face]);for(const change of [{name:'a\0b'},{hash:'x'},{base64:'?'},{name:'x'.repeat(161)}])assert.throws(()=>localTypeFaces({localTypeFaces:[{...face,...change}]}));assert.throws(()=>localTypeFaces({localTypeFaces:[face,face]}));assert.throws(()=>localTypeFaces({localTypeFaces:Array.from({length:5},(_,i)=>({...face,hash:String(i).repeat(64)}))}));
 });
+
+test('Retained text gradients accept explicit bounded paint and reject unsupported frames before journaling',()=>{
+ const {nativeTypeFormat}=require('../src/photo-native-type.mjs'),gradient={stops:[[0,'#ff2200'],[1,'#2244ff80']],opacityStops:[[0,20],[1,80]],midpoints:[.3],style:'radial',angle:30,scale:100,offset:[.2,-.1],reverse:false,dither:true,align:true};
+ assert.deepEqual(nativeTypeFormat({range:[1,4],style:{gradient}}),{range:[1,4],style:{gradient}});
+ assert.deepEqual(nativeTypeFormat({style:{gradient:null}}),{style:{gradient:null}});
+ for(const patch of [{align:false},{angle:181},{offset:[11,0]},{stops:Array.from({length:65},(_,i)=>[i/64,'#ffffff'])}])assert.throws(()=>nativeTypeFormat({style:{gradient:{...gradient,...patch}}}));
+ assert.throws(()=>nativeTypeFormat({style:{gradient,color:'#ffffff'}}));
+});

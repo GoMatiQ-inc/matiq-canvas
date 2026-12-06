@@ -50,3 +50,5 @@ Lens and motion deblurring use a Canvas-owned Richardson–Lucy implementation i
 Canvas includes the pinned PhotoCraft compositor in vendor/photocraft-compose with a bounded-region fill visitor reused for editable shape pattern sampling. The shape renderer and readback preserve retained pattern identity and placement. Original MIT OR Apache-2.0 terms, source hashes and attribution remain with these components; Canvas-owned integration remains under the MatiQ No-Sale License.
 
 The pinned PhotoCraft compositor also prepares invariant gradient geometry once per CPU Fill/effect paint call. Original MIT OR Apache-2.0 licenses and source provenance remain in vendor/photocraft-compose. Canvas integration retains the MatiQ No-Sale License.
+
+Canvas vendors the same pinned PhotoCraft document model for persistent per-run text gradient paint. The text renderer reuses compositor ramps and coverage; the engine validates edits and converts retained stop colors. Original MIT OR Apache-2.0 licenses, NOTICE and upstream hashes remain with each component. Canvas PSD run-paint metadata and desktop integration remain under the MatiQ No-Sale License.

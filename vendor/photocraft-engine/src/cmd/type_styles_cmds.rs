@@ -93,6 +93,7 @@ fn perturbed_char() -> CharStyle {
         italic: true,
         size_pt: -1.0,
         color: photocraft_doc::Color::rgba(0.123, 0.456, 0.789, 0.5),
+        gradient: Some(photocraft_doc::Fill::Solid(photocraft_doc::Color::BLACK)),
         tracking: -12345.0,
         leading_pt: Some(-1.0),
         baseline_shift_pt: -1.0,
@@ -153,6 +154,7 @@ fn parse_attrs(cmd: &str, v: &Value) -> Result<(StyleAttrs, StyleAttrs)> {
     let Some(obj) = v.as_object() else {
         return if v.is_null() { Ok((Map::new(), Map::new())) } else { Err(bad(cmd, "`attrs` must be an object")) };
     };
+    super::type_cmds::check_gradient(v).map_err(|message|bad(cmd,message))?;
     let char_keys: HashSet<String> = ts::char_attrs(&CharStyle::default()).keys().cloned().collect();
     let para_keys: HashSet<String> = ts::para_attrs(&ParagraphStyle::default()).keys().cloned().collect();
     let (mut c, mut pa, mut friendly) = (Map::new(), Map::new(), Map::new());

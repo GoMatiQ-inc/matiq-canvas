@@ -104,10 +104,18 @@ pub fn check_kerning(p: &Value) -> std::result::Result<(), String> {
     }
 }
 
+/// Bound run paint before mutating text. Native manifests retain this exact Fill.
+pub(super) fn check_gradient(p: &Value) -> std::result::Result<(), String> {
+    let Some(value) = p.get("gradient").filter(|v| !v.is_null()) else { return Ok(()) };
+    let fill: photocraft_doc::Fill = serde_json::from_value(value.clone()).map_err(|_| "Choose a valid retained text gradient.".to_string())?;
+    photocraft_doc::text::validate_run_gradient(&fill)
+}
+
 /// Validates text metrics (size, tracking, leading, baseline shift, scales) that can otherwise
 /// exceed the rasterizer's supported range or overflow `f32`, which a .pcraft manifest cannot hold,
 /// and the superscript/subscript `baseline`, so a typo is an error rather than a reset to Normal.
 pub fn check_size_tracking(p: &Value) -> std::result::Result<(), String> {
+    check_gradient(p)?;
     if let Some(v) = p.get("size") {
         match v.as_f64() {
             Some(size) if size.is_finite() && (TYPE_SIZE_MIN_PT..=TYPE_SIZE_MAX_PT).contains(&size) => {}
@@ -325,6 +333,11 @@ fn apply_char_values(s: &mut CharStyle, p: &Value) -> bool {
     }
     if let Some(c) = p.get("color").and_then(color) {
         s.color = c;
+        s.gradient = None;
+        hit(true);
+    }
+    if let Some(value) = p.get("gradient") {
+        s.gradient = if value.is_null() { None } else { serde_json::from_value(value.clone()).ok() };
         hit(true);
     }
     if let Some(v) = f32p(p, "tracking") {

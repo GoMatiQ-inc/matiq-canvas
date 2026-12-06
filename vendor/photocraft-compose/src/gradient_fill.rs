@@ -35,7 +35,7 @@ impl Ramp {
 }
 
 impl<const N: usize> Ramp<N> {
-    fn with_colors(f: &Fill, convert: impl Fn(photocraft_doc::Color) -> [f32; N]) -> Option<Self> {
+    pub fn with_colors(f: &Fill, convert: impl Fn(photocraft_doc::Color) -> [f32; N]) -> Option<Self> {
         let Fill::Gradient { stops, opacity_stops, midpoints, .. } = f else { return None };
         let mut color: Vec<_> = stops.iter().map(|(p, c)| (*p, convert(*c))).collect();
         color.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -112,7 +112,7 @@ fn dither_channels(c: &mut [f32], x: i32, y: i32) {
 /// level that only means something once the value lands on a level, as it does in a painted
 /// gradient: left in float, a dark channel lifted 0.002 above black is still 0.002 to the next
 /// blend, and Color Dodge under a bright layer turns that into visible speckle (#2755).
-fn dither_channels_to(c: &mut [f32], x: i32, y: i32, quantum: Option<f32>) {
+pub fn dither_channels_to(c: &mut [f32], x: i32, y: i32, quantum: Option<f32>) {
     let n = (photocraft_color::dither_noise(x, y) - 0.5) / 255.0;
     for ch in c {
         *ch = (*ch + n).clamp(0.0, 1.0);

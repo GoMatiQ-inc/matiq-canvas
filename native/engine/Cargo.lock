@@ -452,6 +452,7 @@ dependencies = [
  "photocraft-vector",
  "ravif",
  "rustfft",
+ "serde",
  "serde_json",
  "wgpu",
  "wuff",
@@ -3182,7 +3183,6 @@ dependencies = [
 [[package]]
 name = "photocraft-doc"
 version = "0.23.1"
-source = "git+https://github.com/storytold/photocraft?rev=45066c48292e92229ada3459a83453439514c83d#45066c48292e92229ada3459a83453439514c83d"
 dependencies = [
  "photocraft-color",
  "photocraft-geom",
@@ -3400,6 +3400,7 @@ dependencies = [
  "flate2",
  "parley",
  "photocraft-color",
+ "photocraft-compose",
  "photocraft-doc",
  "photocraft-geom",
  "photocraft-psd",

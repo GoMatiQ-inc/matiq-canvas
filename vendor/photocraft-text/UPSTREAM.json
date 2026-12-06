@@ -16,7 +16,8 @@
     "Clip original shaped glyph contours to logical caret strips before preset deformation, retaining shared line coverage and refusing unconnected colour-glyph raster passes.",
     "Retain explicit and fallback faux-bold glyph contours when creating outlines, using the existing native emboldening routine shared with visible text.",
     "Expose outline-mask capability for shared paragraph deformation without silently replacing colour or bitmap glyph paint.",
-    "Reuse the already pinned vector crate for bounded adaptive deformation of complete glyph contours during outline conversion; retain original contour closure, faux styles and affine-only curves."
+    "Reuse the already pinned vector crate for bounded adaptive deformation of complete glyph contours during outline conversion; retain original contour closure, faux styles and affine-only curves.",
+    "Render retained per-run gradients through existing glyph/decorative coverage with prepared native-channel ramps, including color-font silhouette paint; preserve solid-path coverage and raster budgets."
   ],
   "upstream_sha256": {
     "Cargo.toml": "772a9a6fd339cfea18dbb8c5c0abd74847922e24549780183cfe3ae617259312",

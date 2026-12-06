@@ -61,3 +61,34 @@ test('Generated Photo text uses chosen local regular, bold, italic and WOFF2 fac
  const faces=[await localFace('SourceSans3-Regular.ttf'),await localFace('SourceSans3-Bold.ttf'),await localFace('SourceSans3-It.ttf')],woff=await fs.readFile(path.resolve(__dirname,'../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'));faces.push({name:'Chosen.woff2',hash:require('node:crypto').createHash('sha256').update(woff).digest('hex'),base64:woff.toString('base64')});
  for(const [index,face]of faces.entries()){const graph={source,vectorLayers:[{id:'words',type:'text',text:'Local face',font:localFontId(face.hash),size:22,x:0,y:0,w:150,h:50,color:'#286ac2'}]};retainTypeFace(graph,face);const result=await a.renderer.render({id:'local-generated-'+index,graph}),record=await a.store.read('graphs',result.nativeProject.id),opened=await a.engine.request('doc.open',{path:record.checkpoint});try{const info=await a.engine.request('engine.execute',{command:'type.info',params:{layer:record.layerIds['vector:words']}});assert.equal(info.runs[0].style.font_family,'CanvasPhoto_'+face.hash);assert.equal(info.runs[0].style.weight,index===1?700:400);assert.equal(info.runs[0].style.italic,index===2);}finally{await a.engine.request('doc.close',{index:opened.index});}}
 }));
+
+test('Retained text gradients render five geometries and survive opacity, native archives and Canvas PSD reopening',{timeout:60000},()=>fixture(async({open})=>{
+ const a=await open('gradient-source'),b=await open('gradient-portable'),{layer,info,graph,file}=await source(a,{paint:true}),sourceBytes=await fs.readFile(file),original=await a.renderer.render({id:'gradient-before',graph}),g={stops:[[0,'#ff2200'],[.4,'#22cc66'],[1,'#2244ff']],opacityStops:[[0,20],[1,80]],midpoints:[.3,.7],style:'linear',angle:25,scale:100,offset:[.1,-.1],reverse:false,dither:false,align:true};
+ const images=new Set();let result,edited;
+ for(const style of ['linear','radial','angle','reflected','diamond']){
+  edited=structuredClone(graph);editImportedType(edited,layer,{format:{range:[0,10],style:{gradient:{...g,style},underline:true}}});result=await a.renderer.render({id:'gradient-'+style,graph:edited});images.add(result.base64);
+  const next=await inspect(a,result,layer),paint=next.runs[0].style.gradient.Gradient;
+  assert.equal(paint.style,style[0].toUpperCase()+style.slice(1));assert.equal(paint.stops.length,3);assert.deepEqual(paint.midpoints.map(v=>Number(v.toFixed(5))),g.midpoints);
+  assert.equal(next.runs[0].style.color.alpha,info.runs[0].style.color.alpha);assert.equal(next.runs.find(r=>r.start<=11&&r.end>11).style.gradient,null);
+  assert.deepEqual(next.shape,info.shape);assert.deepEqual(next.transform,info.transform);assert(result.vectorMasks['native:'+layer]);
+ }
+ assert.equal(images.size,5,'All five geometries produce distinct actual text pixels');assert.notEqual(result.base64,original.base64);
+ const painted=await inspect(a,result,layer);editImportedType(edited,layer,{format:{range:[0,10],style:{opacity:35,tracking:20}}});const alpha=await a.renderer.render({id:'gradient-alpha',graph:edited}),alphaInfo=await inspect(a,alpha,layer);
+ assert.deepEqual(alphaInfo.runs[0].style.gradient,painted.runs[0].style.gradient);assert(Math.abs(alphaInfo.runs[0].style.color.alpha-.35)<1e-6);
+ const doc={pages:[{objects:[{canvasPhoto:{graph:edited}}]}]},bundle=await a.archive.export(doc),restored=await b.archive.restore(doc,bundle),portable=await b.renderer.render({id:'gradient-portable',graph:restored.document.pages[0].objects[0].canvasPhoto.graph});assert.equal(portable.base64,alpha.base64);await b.archive.finish(restored.token,true);
+ const exported=await a.files.export(alpha.nativeProject,'psd'),psd=path.join(b.folder,'gradient.psd');await fs.writeFile(psd,exported.bytes);const imported=await b.files.import(psd);if(imported.warnings.length)await b.files.accept(imported.nativeSource.id);
+ const target=imported.layers.find(l=>l.kind==='Type').id,reopenedGraph={source:'data:image/png;base64,'+imported.preview.base64,nativeSource:imported.nativeSource,importedLayers:imported.layers,nativeTarget:target},reopened=await b.renderer.render({id:'gradient-psd',graph:reopenedGraph}),reopenedInfo=await inspect(b,reopened,target);
+ assert.deepEqual(reopenedInfo.runs[0].style.gradient,alphaInfo.runs[0].style.gradient);
+ editImportedType(reopenedGraph,target,{format:{range:[0,2],style:{gradient:null}}});const cleared=await b.renderer.render({id:'gradient-clear',graph:reopenedGraph}),clearInfo=await inspect(b,cleared,target);assert.equal(clearInfo.runs[0].style.gradient,null);assert.deepEqual(clearInfo.runs[1].style.gradient,alphaInfo.runs[0].style.gradient);
+ assert.deepEqual(await fs.readFile(file),sourceBytes);assert.deepEqual(await fs.readFile(psd),exported.bytes);
+}));
+
+test('Retained gradient picker stops use actual wide-gamut float and deep-integer document swatches',{timeout:30000},()=>fixture(async({open})=>{
+ const a=await open('gradient-profiles'),{layer,graph}=await source(a),gradient={stops:[[0,'#286ac2'],[1,'#286ac2']],opacityStops:[],midpoints:[],style:'linear',angle:25,scale:100,offset:[0,0],reverse:false,dither:false,align:true};
+ for(const [profile,depth]of [['Display P3','32-bit float'],['ProPhoto RGB','16-bit']]){
+  const input=structuredClone(graph);input.operations=[{label:'Image color and depth',settings:{model:'RGB',profile,depth}}];editImportedType(input,layer,{format:{style:{gradient}}});const result=await a.renderer.render({id:'gradient-profile-'+profile,graph:input}),png=require('fast-png').decode(Buffer.from(result.base64,'base64'));let interiors=0;
+  for(let at=0;at<png.data.length;at+=4)if(png.data[at+3]>=250){interiors++;for(let c=0;c<3;c++)assert(Math.abs(png.data[at+c]-[40,106,194][c])<=3,profile+' '+depth+' gradient interior retains the chosen sRGB appearance');}
+  assert(interiors>0);const record=await a.store.read('graphs',result.nativeProject.id),opened=await a.engine.request('doc.open',{path:record.checkpoint});
+  try{const expected=(await a.engine.request('canvas.rgbSwatches',{colors:['#286ac2']})).colors[0],info=await a.engine.request('engine.execute',{command:'type.info',params:{layer:record.layerIds['native:'+layer]}});for(const [,color]of info.runs[0].style.gradient.Gradient.stops)for(let c=0;c<3;c++)assert(Math.abs(color.c[c]-expected[c])<1e-6);}finally{await a.engine.request('doc.close',{index:opened.index});}
+ }
+}));

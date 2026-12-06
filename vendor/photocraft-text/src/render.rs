@@ -168,22 +168,23 @@ fn glyph_is_placed(layout: &TextLayout, g: &PlacedGlyph, warp: Option<&Warp>) ->
 pub(crate) struct Pass {
     pub(crate) glyphs: Vec<usize>,
     pub(crate) decorations: Vec<usize>,
+    pub(crate) paint_style: Option<usize>,
 }
 
-/// Distinct visible colours (`alpha > 0.0`) used by placed glyphs or decorations, each paired with
+/// Distinct visible paints (`alpha > 0.0`) used by placed glyphs or decorations, each paired with
 /// whether any placed glyph of that colour uses faux/synthetic bold and the items it draws. Built
 /// in one pass with a hash of the colour: a linear search per glyph, and then a walk of every
 /// glyph per colour, made text with many coloured runs quadratic.
 pub(crate) fn visible_color_passes(layout: &TextLayout, warp: Option<&Warp>) -> Vec<(Color, bool, Pass)> {
-    type Key = (std::mem::Discriminant<photocraft_color::ColorMode>, [u32; 4], u32);
-    fn slot<'a>(colors: &'a mut Vec<(Color, bool, Pass)>, index: &mut std::collections::HashMap<Key, usize>, c: Color, bold: bool) -> Option<&'a mut Pass> {
+    type Key = (std::mem::Discriminant<photocraft_color::ColorMode>, [u32; 4], u32, Option<usize>);
+    fn slot<'a>(colors: &'a mut Vec<(Color, bool, Pass)>, index: &mut std::collections::HashMap<Key, usize>, c: Color, bold: bool, paint_style: Option<usize>) -> Option<&'a mut Pass> {
         if !(c.alpha.is_finite() && c.alpha > 0.0) {
             return None;
         }
         // `+ 0.0` folds -0.0 into 0.0, which compare equal.
-        let key = (std::mem::discriminant(&c.mode), c.c.map(|v| (v + 0.0).to_bits()), c.alpha.to_bits());
+        let key = (std::mem::discriminant(&c.mode), c.c.map(|v| (v + 0.0).to_bits()), c.alpha.to_bits(), paint_style);
         let i = *index.entry(key).or_insert_with(|| {
-            colors.push((c, false, Pass::default()));
+            colors.push((c, false, Pass { paint_style, ..Pass::default() }));
             colors.len() - 1
         });
         colors[i].1 |= bold;
@@ -197,14 +198,14 @@ pub(crate) fn visible_color_passes(layout: &TextLayout, warp: Option<&Warp>) -> 
             continue;
         }
         if glyph_is_placed(layout, g, warp)
-            && let Some(pass) = slot(&mut colors, &mut index, st.color, is_bold(layout, g))
+            && let Some(pass) = slot(&mut colors, &mut index, st.color, is_bold(layout, g), st.gradient.as_ref().map(|_| g.style as usize))
         {
             pass.glyphs.push(i);
         }
     }
     for (i, d) in layout.decorations.iter().enumerate() {
         let Some(st) = layout.styles.get(d.style as usize) else { continue };
-        if let Some(pass) = slot(&mut colors, &mut index, st.color, false) {
+        if let Some(pass) = slot(&mut colors, &mut index, st.color, false, st.gradient.as_ref().map(|_| d.style as usize)) {
             pass.decorations.push(i);
         }
     }
@@ -441,6 +442,7 @@ fn paint_color_glyphs(
     acc: &mut [f32],
     (w, h): (usize, usize),
     mut limits: Limits,
+    frame: Rect,
 ) -> Option<()> {
     let n = format.mode.color_channels();
     let stride = n + 1;
@@ -488,16 +490,19 @@ fn paint_color_glyphs(
         }
         // Compositing the window into the text is one more pass over it.
         limits.work = painter.work_left().checked_sub((ww as u64).checked_mul(wh as u64)?)?;
+        let paint = st.gradient.as_ref().and_then(|fill| crate::run_paint::RunPaint::new(fill, frame, format));
         for (i, s) in painter.finish()?.iter().enumerate() {
-            let a = s[3] * opacity;
+            let gradient = paint.as_ref().map(|p| p.sample(frame.x0 + (wx0 + i % ww) as i32, frame.y0 + (wy0 + i / ww) as i32));
+            let a = s[3] * opacity * gradient.as_ref().map_or(1., |c| c[4]);
             let o = ((wy0 + i / ww) * w + wx0 + i % ww) * stride;
             let (true, Some(px)) = (a > 0.0, acc.get_mut(o..o + stride)) else { continue };
             let straight = [s[0] / s[3], s[1] / s[3], s[2] / s[3]];
             let rgb = straight.map(keep_range);
-            let comps = match &native {
-                None => rgb.to_vec(),
-                Some(c) if straight.iter().zip([r, gr, bl]).all(|(v, f)| (v - f).abs() < 1e-5) => c.iter().copied().map(keep_range).collect(),
-                Some(_) => photocraft_raster::from_rgba(&opaque, [rgb[0], rgb[1], rgb[2], 1.0]),
+            let comps = match (&gradient, &native) {
+                (Some(c), _) => c[..n].to_vec(),
+                (None, None) => rgb.to_vec(),
+                (None, Some(c)) if straight.iter().zip([r, gr, bl]).all(|(v, f)| (v - f).abs() < 1e-5) => c.iter().copied().map(keep_range).collect(),
+                (None, Some(_)) => photocraft_raster::from_rgba(&opaque, [rgb[0], rgb[1], rgb[2], 1.0]),
             };
             let keep = 1.0 - a;
             for (p, c) in px.iter_mut().zip(&comps).take(n) {
@@ -571,7 +576,7 @@ pub fn layout_warp(layout: &TextLayout, warp: Option<&photocraft_doc::text::Text
 }
 
 /// Colour components in `format`'s model (without alpha).
-fn color_in(format: &PixelFormat, c: &Color) -> Vec<f32> {
+pub(crate) fn color_in(format: &PixelFormat, c: &Color) -> Vec<f32> {
     let n = format.mode.color_channels();
     if c.mode == format.mode {
         c.c[..n].to_vec()
@@ -753,7 +758,8 @@ fn rasterize_many_caret_passes(
         };
         let comps = color_in(&format, c);
         let a = c.alpha.clamp(0.0, 1.0);
-        composite(&mut acc, w, sub, &cov, stride, &comps, a, antialias);
+        let paint = pass.paint_style.and_then(|index| layout.styles[index].gradient.as_ref()).and_then(|fill| crate::run_paint::RunPaint::new(fill, rect, &format));
+        composite(&mut acc, w, sub, &cov, stride, &comps, a, antialias, paint.as_ref(), rect);
     }
     // Colour glyphs get what the plain passes left of both budgets: the bytes beside the
     // accumulator and the output surface ([`fits_raster_budget`]), and the pixel work.
@@ -761,7 +767,7 @@ fn rasterize_many_caret_passes(
     let limits = Limits { bytes: MAX_RASTER_BYTES.saturating_sub(deep), work: MAX_PASS_PIXELS.saturating_sub(pass_pixels) };
     for warp in warps {
         let part = Limits { bytes: limits.bytes, work: limits.work / warps.len() as u64 };
-        if paint_color_glyphs(layout, &xf, *warp, &format, antialias, &mut acc, (w, h), part).is_none() { return nothing(format); }
+        if paint_color_glyphs(layout, &xf, *warp, &format, antialias, &mut acc, (w, h), part, rect).is_none() { return nothing(format); }
     }
     // Unpremultiply.
     unpremultiply(&mut acc, n, stride, format.sample);
@@ -774,32 +780,33 @@ fn rasterize_many_caret_passes(
 /// accumulator, after [`shape_antialias_coverage`]. A pixel's maths reads and writes only its own
 /// slots, so the rows are done in any order — one per thread — for exactly the same bytes.
 #[allow(clippy::too_many_arguments)]
-fn composite(acc: &mut [f32], width: usize, sub: Rect, cov: &[f32], stride: usize, comps: &[f32], a: f32, antialias: AntiAlias) {
+fn composite(acc: &mut [f32], width: usize, sub: Rect, cov: &[f32], stride: usize, comps: &[f32], a: f32, antialias: AntiAlias, paint: Option<&crate::run_paint::RunPaint>, frame: Rect) {
     let n = comps.len();
     let (x0, x1) = (sub.x0.max(0) as usize * stride, sub.x1.max(0) as usize * stride);
     let (y0, sw, sh) = (sub.y0.max(0) as usize, sub.width() as usize, sub.height() as usize);
     if sw == 0 || sh == 0 {
         return;
     }
-    let row = |acc: &mut [f32], cov: &[f32]| {
+    let row = |y: usize, acc: &mut [f32], cov: &[f32]| {
         let Some(acc) = acc.get_mut(x0..x1) else { return };
-        for (cv, px) in cov.iter().zip(acc.chunks_exact_mut(stride)) {
+        for (x, (cv, px)) in cov.iter().zip(acc.chunks_exact_mut(stride)).enumerate() {
             let cv = shape_antialias_coverage(*cv, antialias);
-            let s = cv * a;
+            let gradient = paint.map(|p| p.sample(frame.x0 + sub.x0 + x as i32, frame.y0 + y as i32));
+            let s = cv * a * gradient.as_ref().map_or(1., |c| c[4]);
             if s <= 0.0 {
                 continue;
             }
             let keep = 1.0 - s;
             for j in 0..n {
-                px[j] = comps[j] * s + px[j] * keep;
+                px[j] = gradient.as_ref().map_or(comps[j], |c| c[j]) * s + px[j] * keep;
             }
             px[n] = s + px[n] * keep;
         }
     };
     #[cfg(not(target_arch = "wasm32"))]
-    acc.par_chunks_mut(width * stride).skip(y0).take(sh).zip(cov.par_chunks(sw)).for_each(|(a, c)| row(a, c));
+    acc.par_chunks_mut(width * stride).skip(y0).take(sh).zip(cov.par_chunks(sw)).enumerate().for_each(|(y, (a, c))| row(y0 + y, a, c));
     #[cfg(target_arch = "wasm32")]
-    acc.chunks_mut(width * stride).skip(y0).take(sh).zip(cov.chunks(sw)).for_each(|(a, c)| row(a, c));
+    acc.chunks_mut(width * stride).skip(y0).take(sh).zip(cov.chunks(sw)).enumerate().for_each(|(y, (a, c))| row(y0 + y, a, c));
 }
 
 /// Divides the premultiplied accumulator back to straight colour. Each pixel stands alone.

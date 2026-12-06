@@ -2,6 +2,7 @@
 //! No GUI, TCP listener, MCP service or ambient filesystem authority is started.
 #[cfg(test)]
 mod gradient_geometry;
+mod type_paint;
 mod contour;
 mod smart_objects;
 mod lens_depth;

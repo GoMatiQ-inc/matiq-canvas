@@ -1,3 +1,4 @@
+import {shapeGradient} from './photo-shape-gradient.mjs';
 import {retainedImportedLayers} from './photo-imported-layers.mjs';
 import {nativeJournal} from './photo-layer-order.mjs';
 import {requireTypeFace} from './photo-fonts.mjs';
@@ -23,6 +24,7 @@ export function nativeTypeFormat(value){
  const choices={font:retainedTypeFonts,align:['left','center','right','justify','justifyCenter','justifyRight','justifyAll'],direction:['auto','ltr','rtl'],caps:['normal','small','all'],baseline:['normal','superscript','subscript'],kerning:['metrics','optical','off']};
  for(const [key,v] of Object.entries(style)){
   if(key==='leading'&&v==='auto')continue;
+  if(key==='gradient'){if(v!==null){const g=shapeGradient(v);if(g.stops.length>64||g.opacityStops.length>64||g.angle< -180||g.angle>180||g.offset.some(v=>Math.abs(v)>10)||!g.align)throw Error('Keep text gradients within 64 stops, angle -180 to 180 and aligned to the layer.');if(style.color!==undefined)throw Error('Choose either a solid text color or a gradient.');}continue;}
   if(key==='color'){if(typeof v!=='string'||!/^#[0-9a-f]{6}$/i.test(v))throw Error('Choose a six-digit sRGB text color.');continue;}
   if(numbers[key]){const [min,max]=numbers[key];if(typeof v!=='number'||!Number.isFinite(v)||v<min||v>max)throw Error('Set text '+key+' between '+min+' and '+max+'.');}
   else if(choices[key]){if(!(key==='font'&&typeof v==='string'&&/^local:[a-f0-9]{64}$/.test(v))&&!choices[key].includes(v))throw Error('Choose a listed text '+key+'.');}

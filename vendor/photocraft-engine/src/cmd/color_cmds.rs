@@ -782,6 +782,7 @@ fn convert_layer_colors(l: &mut Layer, cc: &mut dyn FnMut(&mut Color)) {
             cc(&mut tx.color);
             for r in &mut tx.runs {
                 cc(&mut r.style.color);
+                if let Some(fill)=&mut r.style.gradient {convert_fill(fill,cc);}
             }
         }
         LayerContent::Shape(sh) => {

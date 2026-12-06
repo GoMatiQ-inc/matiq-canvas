@@ -861,3 +861,37 @@ A preserved-worker comparison covers all five gradient styles, four RGB working
 profiles, three depths and both Fill/effect paths, comparing PNG output and
 floating RGBA samples exactly. Isolated geometry timing is development evidence;
 whole-app, physical GPU and final platform performance qualification remain open.
+
+
+### Retained gradient paint on editable Type runs
+
+The retained text dialog now applies gradient paint to the whole Type layer or
+selected Unicode characters. Linear, radial, angle, reflected and diamond paint
+share the compositor's native ramp, with up to 64 color/opacity stops, midpoints,
+angle, scale, offsets, reverse and dither. Paint is aligned to the complete rendered
+text frame; run alpha multiplies its opacity. Keep preserves existing mixed paint,
+solid replacement clears the gradient, and opacity-only changes retain its stops.
+
+Native character styles retain paint through text/metric edits, native projects,
+copies and Smart contents without replacing Type with pixels. The existing RTL,
+justification and non-rigid text renderer supplies glyph and decoration coverage.
+Color fonts use their silhouette for gradient paint. Prepared channel ramps avoid
+allocating a full extra gradient image.
+
+Canvas PSD round trips use bounded, versioned MqTP metadata with an explicit payload
+length, Unicode run validation and zero-alignment checks. Nested Smart sources must
+record paint mutations before embedded bytes are serialized. Foreign PSD editors
+may fall back to solid Type when editing; this is a Canvas extension, not a claim
+of native Photoshop gradient-run editability.
+
+Focused checks cover gradient geometry, mixed alpha, masks, original source bytes,
+native archives, Canvas PSD reopening, both adapters, curved justified RTL Smart
+contents and the real renderer controls/history/Photo-to-Design path. Representative
+wide-gamut float and deep-integer picker checks exercise actual working swatches.
+Complete installed-shell/platform/release qualification remains deferred.
+
+Per-run pattern paint and broader remaining editing/interoperability/performance
+scope remain open. Signed/HDR samples survive in the native text surface; the
+existing shared composed view clamps negative channels for both solid and gradient
+text. That compositor limit remains open rather than being counted as resolved by
+the text-paint work.
