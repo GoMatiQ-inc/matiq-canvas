@@ -1492,4 +1492,19 @@ The existing capability-scoped document API reads only retained checkpoints in
 the tool data root; ambient path-taking automation commands remain disabled.
 Transforms, smart filters and the original import remain retained. Portable
 projects include and remap the replacement source as well as the parent import.
-This connects replacement, not an inline nested smart-object contents editor.
+Smart-object properties also expose **Edit smart-object contents**. After reviewing
+the extracted native contents, Photo opens them with its existing painting,
+layer and filter controls. **Apply contents to parent** saves a retained editable
+checkpoint and reviews its replacement; shared instances retain their transforms
+and filters. **Discard contents changes** returns without changing the parent.
+Parent context is stored in the child draft so reopening can finish or discard
+the edit. Active parent undo history is preserved while navigating; reopening
+uses the normal fresh history plus the new contents-apply undo entry.
+
+Contents extraction resolves copied identities from the server-owned rendered
+checkpoint, verifies all shared-instance and ancestor locks, and closes owned
+native child/parent documents before returning. A failed extraction or Apply
+keeps the original parent and current draft. The editor admits at most eight
+nested contents levels and retains the existing import, dimensions, graph-size
+and supported-filter limits. It does not grant ambient native file commands.
+Final standalone/Solutions and platform qualification remain separate.

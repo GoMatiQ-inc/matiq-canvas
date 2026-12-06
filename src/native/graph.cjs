@@ -19,7 +19,7 @@ const {NativeFonts}=require('./fonts.cjs');
 const {nativeGradient}=require('./fills.cjs');
 const {nativeStyle}=require('./styles.cjs');
 const {smartSelection}=require('./selections.cjs');
-const {nativeLayers}=require('./files.cjs');
+const {nativeLayers,unlockedSmartContents}=require('./files.cjs');
 const {layerReference,copyRetainedLayer}=require('./retained-layers.cjs');
 const {transformParams,composeAffine,relativeAffine}=require('../photo-transform.mjs');
 const {photoLayers}=require('../photo-layer-order.mjs');
@@ -280,11 +280,7 @@ class GraphRenderer{
       deletedLayers.add(layer);for(const id of knownNative)if(resolveLayer(id)===layer)knownNative.delete(id);for(const [key,id]of layerIds)if(resolveLayer(id)===layer)layerIds.delete(key);
      }
      else if(action.kind==='replaceContents'){
-      const tree=nativeLayers((await this.engine.request('doc.inspect')).layers),target=tree.find(item=>item.id===layer),states=await this.engine.request('canvas.layerStates');if(target?.kind!=='Smart Object')throw Error('Choose a retained native smart object before replacing contents.');
-      const contents=states.find(state=>state.id===layer)?.smartContentsId;if(typeof contents!=='string'||!/^\d{1,20}$/.test(contents))throw Error('Update the native worker to inspect exact shared smart-object identities before replacing contents.');
-      const byId=new Map(tree.map(item=>[item.id,item])),stateById=new Map(states.map(state=>[state.id,state])),shared=states.filter(state=>state.smartContentsId===contents);
-      if(byId.size!==tree.length||stateById.size!==states.length||tree.length!==states.length||tree.some(item=>!Number.isSafeInteger(item.id)||!stateById.has(item.id))||states.some(state=>!byId.has(state.id)||typeof state.locked!=='boolean')||shared.length!==target.smartContents?.instances)throw Error('Restore complete native shared-instance metadata before replacing contents.');
-      for(const instance of shared)for(let item=byId.get(instance.id);item;item=byId.get(item.parent))if(stateById.get(item.id).locked)throw Error('Unlock '+item.name+' before replacing shared contents.');
+      await unlockedSmartContents(this.engine,layer);
       const replacement=await this.store.read('imports',action.nativeSource.id);if(!replacement||replacement.sourceHash!==action.nativeSource.sourceHash||!replacement.acceptedWarnings)throw Error('Import and explicitly review the retained replacement source before applying it.');
       const changed=await this.engine.request('doc.replaceSmartObject',{layer,path:replacement.checkpoint});if(changed.warnings?.length)throw Error('Replacement requires supported native filters: '+changed.warnings.join('; '));
      }
@@ -492,7 +488,7 @@ class GraphRenderer{
    const revision=randomUUID(),checkpoint=path.join(this.root,'projects',key,revision+'.pcraft');await fs.mkdir(path.dirname(checkpoint),{recursive:true,mode:0o700});
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'});if(saved.warnings?.length)throw Error('The native checkpoint reported warnings: '+saved.warnings.join('; '));
    const preview=await this.engine.request('canvas.render',{maxSide:4096});
-   await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'saved',revision,checkpoint,profile:color.profile||'sRGB',depth});
+   await this.store.write('graphs',key,{schema:1,id,graph,sourceHash,status:'saved',revision,checkpoint,layerIds:Object.fromEntries([...layerIds].map(([key,id])=>[key,resolveLayer(id)])),profile:color.profile||'sRGB',depth});
    return {...preview,layerBounds,layerMasks,vectorMasks,workPathTransforms,transformInputs,importedChannelInventory,importedSpotInventory,spotChannels,...(channelPreview?{channelPreview}:{}),nativeProject:{id:key,revision,depth,profile:color.profile||'sRGB',sourceHash}};
   }catch(error){primaryError=error;throw error;}finally{
    const errors=[];
