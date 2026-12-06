@@ -33,7 +33,7 @@ export function shapeAppearanceDraft(info){
 }
 export function shapeAppearancePatch(info,draft){
  for(const key of ['fillMode','strokeMode'])if(!['keep','solid','gradient','pattern','customPattern','none'].includes(draft[key]))throw Error('Choose Keep, Solid, Gradient, Pattern or None for the shape paint.');
- const custom=value=>shapePattern({pattern:value.patternName||'Local PNG pattern',id:'',source:value.patternSource,scale:value.scale,angle:value.angle,link:value.link,phase:value.phase});
+ const custom=value=>shapePattern({pattern:value.patternName||'Local PNG or PAT pattern',id:'',source:value.patternSource,scale:value.scale,angle:value.angle,link:value.link,phase:value.phase});
  const patch={};if(draft.fillMode==='customPattern')patch.fill=custom(draft.fillCustomPattern);else if(draft.fillMode==='pattern')patch.fill=shapePattern(draft.fillPattern);else if(draft.fillMode==='gradient')patch.fill=shapeGradientPaint(draft.fillGradient);else if(draft.fillMode==='solid')patch.fill={color:draft.fillColor,opacity:draft.fillOpacity};else if(draft.fillMode==='none'&&info.fill!==null)patch.fill=null;
  if(draft.strokeMode==='none'){if(info.stroke!==null)patch.stroke=null;}else if(info.stroke||['solid','gradient','pattern','customPattern'].includes(draft.strokeMode)){
   const stroke={};for(const key of ['width','opacity','align','cap','join','miterLimit','dashOffset'])if(draft[key]!==info.stroke?.[key])stroke[key]=draft[key];

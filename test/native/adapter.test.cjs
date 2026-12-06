@@ -28,6 +28,14 @@ for(const mode of ['standalone','hosted']){
  });
 
 
+
+ test(mode+': PAT chooser is setup-gated, names its host and preserves unsaved native work',{timeout:30000},async()=>{
+  let chosen,seen,calls=0;await fixture(mode,async({request,root})=>{
+   await assert.rejects(request('photo',{action:'import-pattern-tile'}),/Complete setup/);assert.equal(calls,0);await complete(request);assert.deepEqual(await request('photo',{action:'import-pattern-tile'}),{canceled:true});assert.equal(seen.title,'Choose pattern tile — '+(mode==='standalone'?'Canvas':'MatiQ Solutions'));assert(seen.filters[0].extensions.includes('pat'));
+   chosen=path.join(root,'Chosen.PAT');await fs.writeFile(chosen,require('../fixtures/pat-file.cjs').patFile([{name:'One'},{name:'Two'}]));await request('photo',{action:'new',params:{width:8,height:8,name:'Preserve active Photo'}});const before=await request('photo',{action:'inspect'});
+   try{const result=await request('photo',{action:'import-pattern-tile'});assert.deepEqual(result.patterns.map(t=>t.name),['One','Two']);assert.deepEqual(await request('photo',{action:'inspect'}),before);assert.deepEqual(await fs.readdir(path.join(root,'canvas','pattern-inspection')),[]);assert(!JSON.stringify(result).includes(root));}finally{await request('photo',{action:'save'});}
+  },()=>{},{dialog:{async showOpenDialog(parent,options){calls++;seen=options;return chosen?{canceled:false,filePaths:[chosen]}:{canceled:true};}}});
+ });
  test(mode+': Photo local-face chooser names the actual host, stays setup-gated and preserves active work',{timeout:30000},async()=>{
   let chosen,seen,calls=0;await fixture(mode,async({request,root,host})=>{
    await assert.rejects(request('photo',{action:'import-type-face'}),/Complete setup/);assert.equal(calls,0);await complete(request);assert.deepEqual(await request('photo',{action:'import-type-face'}),{canceled:true});assert.equal(seen.title,'Choose local font face — '+(mode==='standalone'?'Canvas':'MatiQ Solutions'));

@@ -727,3 +727,41 @@ No OS font installation, download, dependency, model or license change is
 introduced. This does not qualify recovery of an original missing imported font,
 font collections, arbitrary variable axes, independent PSD font interoperability,
 the native Type-to-Smart gamma hold, or final real desktop/platform release.
+
+
+### Local PAT pattern-library selection
+
+The existing PNG pattern chooser also accepts a local version-one Photoshop PAT
+library. It inspects the file in an owned short-lived native worker, leaving the
+active Photo session, library and unsaved work unchanged. Setup remains required,
+the dialog names the actual host, and no software or preset download occurs.
+
+Canvas reuses the pinned PhotoCraft PSD pattern decoder. File framing and memory
+metadata are checked before pixel decompression, with a shared 64 MiB decode
+budget. Current limits are eight MiB per PAT file, one to sixteen tiles, one
+megapixel and 4096 pixels per side per tile, and four megapixels per library.
+Malformed/truncated/extra records, unsafe paths, unsupported modes and limit
+failures are refused visibly; no valid-looking partial catalog is returned.
+
+Supported integer RGB, grayscale and indexed entries preserve their decoded
+8/16-bit samples and alpha as embedded PNG tiles; one-bit grayscale expands to
+eight bits. PAT has no embedded ICC profile here, so its integer samples are
+interpreted as encoded sRGB and that assumption is shown beside the catalog.
+CMYK, Lab, float PAT tiles and other container versions remain refused while their
+original files stay untouched. Bit-exact PAT re-export is not claimed.
+
+The catalog lists tile names, dimensions and precision with an explicit empty
+choice. Selecting a file does not choose its first pattern or commit a document
+edit. The chosen entry feeds the same Pattern Stamp/paint-bucket, shape
+fill/stroke, Pattern Fill replacement and layer-effect controls as PNG tiles.
+Dialog preflights, Cancel, history, saved reopening, sibling/mask preservation,
+portable projects and Design PNG continue through those existing workflows.
+PNG selection still awaits persistence and propagates save failures.
+
+Focused checks exercise exact 8/16-bit RGB and alpha, grayscale/indexed decoding,
+count/geometry/file limits, unsupported float/Lab refusal, ambient/symlink path
+refusal and session isolation. Actual renderer journeys exercise explicit PAT
+entry selection in shape, Fill, painting and effect workflows, plus the existing
+PNG neighbor. This adds a local file catalog; reusable preset-library management,
+broader PAT interoperability and final actual desktop/platform/release
+qualification remain open.

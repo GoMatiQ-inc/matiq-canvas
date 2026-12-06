@@ -18,6 +18,6 @@ export function patternFillChanges(info,paint){
 }
 
 export function patternFillAsset(paint){
- const pattern=shapePattern({pattern:paint.patternName||'Local PNG pattern',id:'',source:paint.patternSource,scale:paint.scale,angle:paint.angle,link:paint.link,phase:paint.phase});
+ const pattern=shapePattern({pattern:paint.patternName||'Local PNG or PAT pattern',id:'',source:paint.patternSource,scale:paint.scale,angle:paint.angle,link:paint.link,phase:paint.phase});
  return patternFillPatch({asset:{source:pattern.source,name:pattern.pattern},scale:pattern.scale,angle:pattern.angle,link:pattern.link,phase:pattern.phase});
 }
