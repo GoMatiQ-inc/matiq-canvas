@@ -1,3 +1,4 @@
+import {transformParams} from './photo-transform.mjs';
 export const componentPaintTools=Object.freeze(['brush','pencil','erase','blur','sharpen','smudge','dodge','burn','sponge']);
 const components={red:0,green:1,blue:2};
 export function alphaChannelForView(view){
@@ -17,4 +18,13 @@ export function componentForView(view){
 export function channelViewMatrix(view){
  const index=componentIndex(componentForView(view));if(index===null)return null;
  const row=[0,0,0,0,0];row[index]=1;return [...row,...row,...row,0,0,0,1,0].join(' ');
+}
+
+export function validateChannelTransforms(channel){
+ const actions=channel.transforms===undefined?[]:channel.transforms;if(!Array.isArray(actions)||actions.length>4096)throw Error('Keep at most 4096 saved-channel transforms.');
+ let after=0;for(const action of actions){if(!action||!Number.isInteger(action.after)||action.after<after||action.after>(channel.strokes?.length||0))throw Error('Restore saved-channel transforms in stroke order.');after=action.after;if(action.settings?.transform&&action.settings.transform!=='free transform')throw Error('Choose Free Transform for saved-channel movement, scale, rotation or flipping.');transformParams(action);}
+ return actions;
+}
+export function addChannelTransform(channel,action){
+ validateChannelTransforms(channel);const next={...structuredClone(action),after:channel.strokes?.length||0},transforms=[...(channel.transforms||[]),next];validateChannelTransforms({...channel,transforms});channel.transforms=transforms;return next;
 }

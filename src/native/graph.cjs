@@ -1,3 +1,4 @@
+const {validateChannelTransforms}=require('../photo-channels.mjs');
 const {patternTile}=require('./pattern-tile.cjs');
 const {displacementMap}=require('./displacement.cjs');
 const {placementKey:photoPlacementKey}=require('../photo-placement.mjs');
@@ -48,7 +49,7 @@ function validateGraph(graph){
    if(!selection||typeof selection.source!=='string'||!/^data:image\/png;base64,/.test(selection.source)||selection.source.length>24*1024*1024)throw Error('Restore an embedded PNG selection below 18 MiB for each alpha channel.');
    const bytes=Buffer.from(selection.source.split(',')[1],'base64');if(bytes.length<24||!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||bytes.readUInt32BE(16)!==selection.width||bytes.readUInt32BE(20)!==selection.height)throw Error('Restore each alpha channel at its retained selection dimensions.');
   }
-  if(channel.strokes!==undefined&&(!Array.isArray(channel.strokes)||channel.strokes.length>10000))throw Error('Keep at most ten thousand strokes in each alpha channel.');for(const stroke of channel.strokes||[])nativeAlphaStroke(stroke,{depth,channel:0});
+  if(channel.strokes!==undefined&&(!Array.isArray(channel.strokes)||channel.strokes.length>10000))throw Error('Keep at most ten thousand strokes in each alpha channel.');for(const stroke of channel.strokes||[])nativeAlphaStroke(stroke,{depth,channel:0});validateChannelTransforms(channel);
  }
  if((graph.vectorLayers?.length||0)>128)throw Error('Use at most 128 vector layers per linked image.');
  for(const layer of graph.vectorLayers||[]){nativeVector(layer);if((layer.transforms?.length||0)>4096)throw Error('Keep at most 4096 vector transforms.');let afterMask=0;for(const action of layer.transforms||[]){const position=action.afterMask??0;if(!Number.isInteger(position)||position<afterMask||position>(layer.mask?.length||0))throw Error('Restore vector transforms with ordered mask positions.');afterMask=position;transformParams(action);}}
@@ -377,7 +378,8 @@ class GraphRenderer{
     }
     if(!Number.isSafeInteger(index))throw Error('The native alpha channel did not return its retained index.');channelIndices.set(channel.id,index);if(channel.spot&&(!importedChannel||JSON.stringify([channel.spot.color,channel.spot.solidity])!==JSON.stringify([originalChannels[channel.nativeIndex].spot.color,originalChannels[channel.nativeIndex].spot.solidity*100])))await execute('channel.options',{channel:index,indicates:'spot',color:channel.spot.color,solidity:channel.spot.solidity});
     await clearSelection();
-    for(const stroke of channel.strokes||[]){const layer=(await this.engine.request('doc.inspect')).activeLayer;if(!await selection(stroke.selectionSource,layer))continue;const operation=nativeAlphaStroke(stroke,{depth,channel:index});await execute('tools.setColors',{foreground:nativeColor(stroke.color||'#243d2d',depth),background:nativeColor('#ffffff',depth)});await execute(operation.command,operation.params);await clearSelection();}
+    const paintChannel=async strokes=>{for(const stroke of strokes){const layer=(await this.engine.request('doc.inspect')).activeLayer;if(!await selection(stroke.selectionSource,layer))continue;const operation=nativeAlphaStroke(stroke,{depth,channel:index});await execute('tools.setColors',{foreground:nativeColor(stroke.color||'#243d2d',depth),background:nativeColor('#ffffff',depth)});await execute(operation.command,operation.params);await clearSelection();}};
+    let cursor=0;for(const action of validateChannelTransforms(channel)){await paintChannel((channel.strokes||[]).slice(cursor,action.after));await clearSelection();await execute('edit.transform',{...transformParams(action),target:{channel:index}});cursor=action.after;}await paintChannel((channel.strokes||[]).slice(cursor));
    }
    await execute('channel.target',{channel:'composite'});
    const saveSource=async(kind,name,extra={},map=layerIds)=>{await clearSelection();const snapshotId=randomUUID(),checkpoint=path.join(this.root,'history',snapshotId+'.pcraft');capturedSource={id:snapshotId,checkpoint};await fs.mkdir(path.dirname(checkpoint),{recursive:true,mode:0o700});const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'});if(saved.warnings?.length)throw Error('The native history checkpoint reported warnings: '+saved.warnings.join('; '));const result={id:snapshotId,name,createdAt:new Date().toISOString(),width:opened.width,height:opened.height,depth};await this.store.write('history',snapshotId,{schema:1,kind,...result,...extra,sourceHash,checkpoint,layers:Object.fromEntries([...map].map(([key,id])=>[key,resolveLayer(id)]))});return result;};
