@@ -1469,3 +1469,14 @@ Native replay uses the existing group command and verifies the original parent
 and selected child. Locked ancestors, invalid identities/names and the existing
 4096-layer/identity limits refuse before the retained original is changed.
 The original native import and its checkpoint remain retained.
+
+### Lossless imported ungrouping
+
+Photo can ungroup a nonempty, neutral pass-through group using the existing
+native command. Children keep their order and parent, and retained refinements
+anchored inside, above or below the group are promoted without changing their
+flattened placement order. The ordered journal preserves the original and undo.
+Groups with opacity, other blending, visibility, masks, effects, advanced
+blending, channel restrictions, artboards or links refuse rather than discarding
+their appearance or retained settings. Locked groups and ancestors also refuse.
+This path does not flatten or rasterize the group to bypass those restrictions.

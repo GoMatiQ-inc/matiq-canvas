@@ -70,6 +70,7 @@ function validateGraph(graph){
     if(!Number.isSafeInteger(action.layer)||action.layer<0&&!copyIds.has(action.layer)||!Number.isSafeInteger(action.id)||action.id>=0||copyIds.has(action.id)||typeof action.name!=='string'||!action.name.trim()||action.name!==action.name.trim()||action.name.length>120)throw Error('Restore a unique imported group identity, existing source and name of 1–120 characters.');
     copyIds.add(action.id);if(copyIds.size>4096)throw Error('Keep at most 4096 created imported layer identities.');
    }
+   else if(action.kind==='ungroup'){if(!Number.isSafeInteger(action.layer))throw Error('Choose a retained imported group before ungrouping.');}
    else if(action.kind==='reparent'){if(!Number.isSafeInteger(action.layer)||action.parent!==null&&!Number.isSafeInteger(action.parent))throw Error('Choose a retained layer and a parent group or image root.');}
    else if(action.kind==='move'){if(!Number.isSafeInteger(action.layer)||!Number.isSafeInteger(action.target)||action.layer===action.target||!['above','below'].includes(action.position))throw Error('Choose two retained sibling layers and an above or below position.');}
    else if(action.kind==='transform'){if(!(action.layer==='base'||Number.isSafeInteger(action.layer)))throw Error('Choose a retained layer for the imported transform.');try{transformParams(action);}catch(error){throw Error('Invalid imported transform: '+error.message);}}
@@ -267,6 +268,15 @@ class GraphRenderer{
       const group=await execute('layer.groupLayers',{layer,name:action.name,mode:'passThrough'}),created=nativeLayers((await this.engine.request('doc.inspect')).layers).find(item=>item.id===group.layer);
       if(!created||created.kind!=='Group'||created.parent!==source.parent||created.children?.length!==1||created.children[0].id!==layer)throw Error('Restore the original hierarchy: the native group did not retain its selected child and parent.');
       knownNative.add(action.id);remapped.set(action.id,group.layer);layerIds.set('native:'+action.id,group.layer);
+     }
+     else if(action.kind==='ungroup'){
+      const tree=nativeLayers((await this.engine.request('doc.inspect')).layers),group=tree.find(item=>item.id===layer),states=await this.engine.request('canvas.layerStates'),state=states.find(item=>item.id===layer);
+      if(group?.kind!=='Group'||!group.children?.length)throw Error('Choose a nonempty native group before ungrouping.');
+      for(let item=group;item;item=tree.find(l=>l.id===item.parent))if(states.find(s=>s.id===item.id)?.locked)throw Error('Unlock '+item.name+' before ungrouping.');
+      if(!group.visible||group.opacity!==1||group.fill!==1||state?.blend!=='passThrough'||group.hasMask||group.hasVectorMask||group.clipped||group.artboard||group.effects||group.advancedBlending||group.blendIf||group.channels||group.linkGroup||(graph.nativeLayerChanges||[]).some(c=>resolveLayer(c.id)===layer&&c.maskPresent)||(graph.operations||[]).some(op=>op.target?.kind==='native'&&resolveLayer(op.target.id)===layer))throw Error('Keep the group to retain its visibility, opacity, blending, masks, effects or links.');
+      const children=group.children.map(child=>child.id);await execute('layer.ungroupLayers',{layer});const after=nativeLayers((await this.engine.request('doc.inspect')).layers);
+      if(after.some(item=>item.id===layer)||children.some(id=>after.find(item=>item.id===id)?.parent!==group.parent))throw Error('Restore the retained hierarchy: ungrouping did not promote the original children.');
+      deletedLayers.add(layer);for(const id of knownNative)if(resolveLayer(id)===layer)knownNative.delete(id);for(const [key,id]of layerIds)if(resolveLayer(id)===layer)layerIds.delete(key);
      }
      else if(action.kind==='reparent'){
       const doc=await this.engine.request('doc.inspect'),tree=nativeLayers(doc.layers),source=tree.find(item=>item.id===layer),parent=action.parent===null?null:resolveLayer(action.parent),destination=tree.find(item=>item.id===parent);

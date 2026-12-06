@@ -42,3 +42,14 @@ test('Grouping refuses invalid names, locked ancestors and exhausted capacity wi
   const before=structuredClone(graph);assert.throws(()=>groupImportedLayer(graph,id,name));assert.deepEqual(graph,before);
  }
 });
+
+test('Ungrouping promotes children without reordering inside, outside or chained refinements',()=>{
+ const {ungroupImportedLayer}=require('../src/photo-ungroup.mjs'),{photoPlacementStack}=require('../src/photo-placement.mjs'),graph=seed();graph.importedLayers[0].blend='passThrough';graph.pixelLayers=[{id:'outside',nativePlacement:{above:{kind:'native',id:1}}},{id:'inside',nativePlacement:{above:{kind:'native',id:1},position:'into'}},{id:'below',nativePlacement:{above:{kind:'native',id:1},position:'below'}},{id:'chain',nativePlacement:{above:{kind:'pixel',id:'inside'}}}];graph.layerOrder=['pixel:outside','pixel:chain','pixel:inside','pixel:below'];
+ const before=photoPlacementStack(graph).map(l=>l.key).filter(k=>k!=='native:1');ungroupImportedLayer(graph,1);assert.deepEqual(photoPlacementStack(graph).map(l=>l.key),before);assert.equal(graph.nativeTarget,2);assert(retainedImportedLayers(graph).every(l=>l.parent===null&&l.depth===0));assert.equal(graph.pixelLayers.find(l=>l.id==='inside').nativePlacement.above.id,2);assert.equal(graph.pixelLayers.find(l=>l.id==='below').nativePlacement.above.id,3);
+});
+test('Ungrouping refuses retained group appearance, empty groups and locks before editing',()=>{
+ const {ungroupImportedLayer}=require('../src/photo-ungroup.mjs');
+ for(const patch of [{opacity:.5},{visible:false},{blend:'normal'},{hasMask:true},{hasVectorMask:true},{locked:true}]){const graph=seed();Object.assign(graph.importedLayers[0],{blend:'passThrough',...patch});const before=structuredClone(graph);assert.throws(()=>ungroupImportedLayer(graph,1));assert.deepEqual(graph,before);}
+ const empty=seed();empty.importedLayers=empty.importedLayers.slice(0,1);empty.importedLayers[0].blend='passThrough';const emptyBefore=structuredClone(empty);assert.throws(()=>ungroupImportedLayer(empty,1),/nonempty/);assert.deepEqual(empty,emptyBefore);
+ const graph=seed();graph.importedLayers[0].blend='passThrough';graph.operations=[{enabled:false,target:{kind:'native',id:1},label:'Gaussian blur'}];const before=structuredClone(graph);assert.throws(()=>ungroupImportedLayer(graph,1),/effects/);assert.deepEqual(graph,before);
+});

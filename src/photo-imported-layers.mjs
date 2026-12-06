@@ -26,6 +26,10 @@ export function retainedImportedLayers(image={}){
    layers=layers.map(l=>members.has(l.id)?{...l,parent:l.id===source.id?action.id:l.parent,depth:(l.depth??0)+1}:l);
    layers.splice(index,0,{id:action.id,name:action.name,kind:'Group',parent:source.parent??null,depth:source.depth??0,visible:true,locked:false,opacity:1,blend:'passThrough',bounds:source.bounds});
   }
+  if(action.kind==='ungroup'){
+   const source=layers.find(l=>l.id===action.layer);if(source?.kind!=='Group')throw Error('Restore the retained group before ungrouping its children.');
+   const members=new Set(importedSubtree(layers,source.id).map(l=>l.id));layers=layers.filter(l=>l.id!==source.id).map(l=>members.has(l.id)?{...l,parent:l.parent===source.id?source.parent:l.parent,depth:Math.max(0,(l.depth??0)-1)}:l);
+  }
   if(action.kind==='reparent')layers=reparentTree(layers,action.layer,action.parent);
   if(action.kind==='delete'){const removed=new Set(importedSubtree(layers,action.layer).map(l=>l.id));layers=layers.filter(l=>!removed.has(l.id));}
  }
