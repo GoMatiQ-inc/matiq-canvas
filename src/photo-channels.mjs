@@ -22,7 +22,7 @@ export function channelViewMatrix(view){
 
 export function validateChannelTransforms(channel){
  const actions=channel.transforms===undefined?[]:channel.transforms;if(!Array.isArray(actions)||actions.length>4096)throw Error('Keep at most 4096 saved-channel transforms.');
- let after=0;for(const action of actions){if(!action||!Number.isInteger(action.after)||action.after<after||action.after>(channel.strokes?.length||0))throw Error('Restore saved-channel transforms in stroke order.');after=action.after;if(action.settings?.transform&&action.settings.transform!=='free transform')throw Error('Choose Free Transform for saved-channel movement, scale, rotation or flipping.');transformParams(action);}
+ let after=0;for(const action of actions){if(!action||!Number.isInteger(action.after)||action.after<after||action.after>(channel.strokes?.length||0))throw Error('Restore saved-channel transforms in stroke order.');after=action.after;if(action.settings?.transform&&!['free transform','perspective','distort'].includes(action.settings.transform))throw Error('Choose Free Transform, Perspective or Distort for saved-channel coverage.');transformParams(action);}
  return actions;
 }
 export function addChannelTransform(channel,action){

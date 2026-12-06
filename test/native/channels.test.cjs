@@ -144,3 +144,17 @@ test('Saved-channel scale, quarter-turn and flip preserve scalar coverage throug
   const channel={id:'affine',name:'Affine coverage',selection};addChannelTransform(channel,{matrix,interpolation:'nearest'});const result=await renderer.render({id:'channel-affine-'+name,graph:{source,channels:[channel]},channelView:channel.id});assert.equal(result.base64,baseline.base64);const mask=decode(Buffer.from(result.channelPreview.coverage.split(',')[1],'base64'));assert.equal(mask.data[(y*width+x)*4+3],180,name);assert.equal(mask.data[(10*width+10)*4+3],0,name+' moves the original coverage');
  }
 }));
+
+test('Saved-channel projective transforms use the original channel canvas and preserve RGB and other planes',{timeout:30000},()=>fixture(async({root,renderer,engine,files})=>{
+ const {addChannelTransform}=require('../../src/photo-channels.mjs'),mask=Uint8Array.from({length:width*height*4},(_,i)=>{const p=Math.floor(i/4),x=p%width,y=Math.floor(p/width);return i%4===3?(x>=8&&x<16&&y>=8&&y<16?180:0):255;}),selection={source:png(mask),width,height};
+ for(const depth of ['8-bit','16-bit','32-bit float'])for(const [name,settings,point]of [
+  ['perspective',{transform:'perspective',perspectiveX:20},[9,10]],
+  ['distort',{transform:'distort',tlX:25,trX:75},[21,7]]
+ ]){
+  const channel={id:'projective',name:'Projective coverage',selection},neighbor={id:'neighbor',name:'Untouched coverage',selection},ink={id:'ink',name:'Untouched ink',selection,spot:{color:'#ff6600',solidity:40}},graph={source,channels:[channel,neighbor,ink],operations:[{label:'Image color and depth',settings:{model:'RGB',profile:'sRGB',depth}}]},before=await renderer.render({id:'projective-before-'+name+depth,graph});
+  const originalInk=await renderer.render({id:'projective-ink-before-'+name+depth,graph,channelView:ink.id});
+  addChannelTransform(channel,{settings:{...settings,interpolation:'nearest'}});const captured=structuredClone(graph),result=await renderer.render({id:'projective-after-'+name+depth,graph,channelView:channel.id});assert.deepEqual(graph,captured);assert.equal(result.base64,before.base64);
+  const alpha=decode(Buffer.from(result.channelPreview.coverage.split(',')[1],'base64'));assert.equal(alpha.data[(point[1]*width+point[0])*4+3],180,name+' maps interior scalar coverage');assert.equal(alpha.data[(30*width+50)*4+3],0);assert.equal(result.channelPreview.background,0);const retainedInk=await renderer.render({id:'projective-ink-after-'+name+depth,graph,channelView:ink.id});assert.equal(retainedInk.channelPreview.coverage,originalInk.channelPreview.coverage,'Projective channel edits must preserve neighboring spot coverage exactly.');
+  for(const format of ['psd','tiff']){const output=await files.export(result.nativeProject,format),file=path.join(root,'projective-'+name+'-'+depth+'.'+format);await fs.writeFile(file,output.bytes);const opened=await engine.request('doc.open',{path:file});try{const info=await engine.request('doc.inspect');assert.deepEqual(info.channels.alpha.map(c=>c.name),['Projective coverage','Untouched coverage','Untouched ink']);assert.equal((await coverage(engine,0))(...point),180);assert.equal((await coverage(engine,1))(12,12),180);}finally{await engine.request('doc.close',{index:opened.index});}}
+ }
+}));

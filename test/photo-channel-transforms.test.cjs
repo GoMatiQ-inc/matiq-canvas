@@ -7,3 +7,9 @@ test('Invalid channel transforms fail before mutation and malformed replay posit
  for(const action of [{matrix:[0,0,0,0,0,0]},{settings:{transform:'warp'}},{dx:NaN}]){assert.throws(()=>addChannelTransform(channel,action),/invertible|Free Transform|horizontal movement/);assert.deepEqual(channel,before);}
  for(const transforms of [null,{},[{after:-1}],[{after:2}],[{after:1},{after:0}],Array.from({length:4097},()=>({after:0}))])assert.throws(()=>validateChannelTransforms({...channel,transforms}),/saved-channel transforms|4096/);
 });
+
+test('Channel projective settings retain editable corner coordinates and reject crossing or unsupported warps',()=>{
+ const channel={strokes:[]};for(const settings of [{transform:'perspective',perspectiveX:20},{transform:'distort',tlX:25,trX:75}])addChannelTransform(channel,{settings});
+ assert.deepEqual(channel.transforms.map(t=>t.settings.transform),['perspective','distort']);
+ for(const settings of [{transform:'distort',tlX:100,trX:0},{transform:'perspective',perspectiveX:80,perspectiveY:80},{transform:'puppet warp'}]){const before=structuredClone(channel);assert.throws(()=>addChannelTransform(channel,{settings}),/non-crossing|finite|Free Transform/);assert.deepEqual(channel,before);}
+});
