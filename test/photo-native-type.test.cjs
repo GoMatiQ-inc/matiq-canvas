@@ -12,5 +12,10 @@ test('Retained formatting admits only bounded changed fields and uses Unicode ch
  assert.deepEqual(nativeTypeSelection('A😀مرحبا',1,3),[1,2]);assert.throws(()=>nativeTypeSelection('A😀B',1,2),/complete Unicode/);
  const format={range:[1,2],style:{font:'Inter',size:22,align:'justify',direction:'rtl',underline:true,leading:'auto'}};
  assert.deepEqual(nativeTypePatch({format}),{format});assert.deepEqual(nativeTypeChanges({text:'A😀',antialias:'Smooth'},{text:'A😀',antialias:'smooth',format}),{format});
- for(const value of [{style:{}},{range:[2,2],style:{size:20}},{range:[0,1.2],style:{size:20}},{style:{font:'uninstalled'}},{style:{size:'22'}},{style:{size:Infinity}},{style:{weight:700}},{style:{underline:'true'}},{style:{align:'all'}},{style:{leading:0}},{style:{color:'#ffffff'}},{style:{size:20},layer:1}])assert.throws(()=>nativeTypeFormat(value));
+ for(const value of [{style:{}},{range:[2,2],style:{size:20}},{range:[0,1.2],style:{size:20}},{style:{font:'uninstalled'}},{style:{size:'22'}},{style:{size:Infinity}},{style:{weight:700}},{style:{underline:'true'}},{style:{align:'all'}},{style:{leading:0}},{style:{color:'#ffffff80'}},{style:{opacity:'30'}},{style:{opacity:101}},{style:{size:20},layer:1}])assert.throws(()=>nativeTypeFormat(value));
+});
+
+test('Retained color/alpha formatting stays explicit and rejects malformed picker or gradient data',()=>{
+ const {nativeTypeFormat}=require('../src/photo-native-type.mjs');assert.deepEqual(nativeTypeFormat({range:[1,2],style:{color:'#286ac2',opacity:25}}),{range:[1,2],style:{color:'#286ac2',opacity:25}});
+ for(const style of [{color:[]},{color:'#ggffff'},{color:'#fff'},{opacity:-1},{opacity:NaN},{gradient:{}}])assert.throws(()=>nativeTypeFormat({style}));
 });

@@ -1753,7 +1753,7 @@ paragraphs, geometry, original bytes, copied targets, portable replay, invalid r
 locks and source export through the independent Design worker. Renderer coverage
 extends the existing text Preview/Cancel/Apply, undo/redo, save/reopen, Apply to Design
 and PNG workflow. Full real desktop shells/platform/release qualification remains
-pending. Direct color/gradient formatting, arbitrary local-face import and other
+pending. Direct solid color/opacity formatting is connected below. Per-run gradient formatting, arbitrary local-face import and other
 approved remaining editing/interoperability/performance work are not claimed by this slice.
 
 
@@ -1787,3 +1787,27 @@ placement/stop edits, Preview, Apply, undo/redo, save/reopen, Apply to Design an
 Picker replacement remains SDR sRGB; arbitrary HDR/model-channel color pickers and
 type-changing a Fill layer are not claimed by this editor. Full actual desktop
 shell/platform/artifact/release qualification remains pending.
+
+
+### Retained text color and opacity
+
+The imported Type formatting dialog now changes solid sRGB color and color opacity
+independently, for the whole layer or the selected Unicode characters. Keep retains
+mixed run paint. Explicit color replacement preserves each intersecting run's alpha;
+opacity-only changes preserve its native RGB values, including HDR precision. Font,
+paragraph, geometry, masks and characters outside the requested range stay retained.
+
+The existing typed text journal validates these paint fields. Replay converts picker
+colors using the current working-profile swatches (and the established direct sRGB
+path), intersects current native run boundaries and submits one bounded run-color
+edit. The existing native transport limit fails visibly for an oversized operation;
+empty text requires characters before a paint change. Native source kind, range and
+ancestor-lock checks remain in force.
+
+Focused native checks include mixed-alpha emoji ranges, copied targets, exact untouched
+styles, masks, original bytes, portable replay and all four bundled RGB working profiles
+at 8/16/32 bits. Profile checks inspect the actual saved checkpoint rather than replaying
+it in another profile. The renderer workflow includes paint Preview/Cancel/Apply,
+undo/redo, save/reopen, Apply to Design and PNG. No new native worker/dependency or
+font/model installation is needed. Per-run imported gradient/pattern paint, arbitrary
+local-face handling and full desktop/platform/release qualification remain pending.

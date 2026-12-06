@@ -18,10 +18,11 @@ export function nativeTypeFormat(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!['range','style'].includes(k)))throw Error('Choose a text formatting range and supported style fields.');
  const {range,style}=value;if(range!==undefined&&(!Array.isArray(range)||range.length!==2||range.some(v=>!Number.isSafeInteger(v)||v<0)||range[1]<=range[0]))throw Error('Select a nonempty Unicode character range to format.');
  if(!style||typeof style!=='object'||Array.isArray(style)||!Object.keys(style).length)throw Error('Choose at least one text formatting change.');
- const numbers={size:[.1,1296],tracking:[-1000,10000],leading:[.01,5000],baselineShift:[-5000,5000],horizontalScale:[1,1000],verticalScale:[1,1000],firstLineIndent:[-10000,10000],startIndent:[-10000,10000],endIndent:[-10000,10000],spaceBefore:[0,10000],spaceAfter:[0,10000],autoLeading:[1,1000]};
+ const numbers={opacity:[0,100],size:[.1,1296],tracking:[-1000,10000],leading:[.01,5000],baselineShift:[-5000,5000],horizontalScale:[1,1000],verticalScale:[1,1000],firstLineIndent:[-10000,10000],startIndent:[-10000,10000],endIndent:[-10000,10000],spaceBefore:[0,10000],spaceAfter:[0,10000],autoLeading:[1,1000]};
  const choices={font:retainedTypeFonts,align:['left','center','right','justify','justifyCenter','justifyRight','justifyAll'],direction:['auto','ltr','rtl'],caps:['normal','small','all'],baseline:['normal','superscript','subscript'],kerning:['metrics','optical','off']};
  for(const [key,v] of Object.entries(style)){
   if(key==='leading'&&v==='auto')continue;
+  if(key==='color'){if(typeof v!=='string'||!/^#[0-9a-f]{6}$/i.test(v))throw Error('Choose a six-digit sRGB text color.');continue;}
   if(numbers[key]){const [min,max]=numbers[key];if(typeof v!=='number'||!Number.isFinite(v)||v<min||v>max)throw Error('Set text '+key+' between '+min+' and '+max+'.');}
   else if(choices[key]){if(!choices[key].includes(v))throw Error('Choose a listed text '+key+'.');}
   else if(['underline','strikethrough','fauxBold','fauxItalic','ligatures','hyphenate'].includes(key)){if(typeof v!=='boolean')throw Error('Choose whether text '+key+' is enabled.');}
