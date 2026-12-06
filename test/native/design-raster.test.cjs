@@ -825,3 +825,10 @@ test('Native design text coverage limits refuse visibly and retain the source se
  assert(decode(Buffer.from(valid.base64,'base64')).data.some((v,i)=>i%4===3&&v>0),'A rejected text render must not block the next valid design.');
  await engine.request('doc.close',{index:original.document});
 }));
+
+test('Shared vector references preserve complete original glyphs, retained pixels and editable ownership',{timeout:20000},()=>fixture(async({service})=>{
+ const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),node={kind:'text',textId:'shared-reference',font:'exact',size:56,weight:400,italic:false,fill:'#1463af',matrix:[1.1,.1,.08,.9,20,75],warp:{warpStyle:'arc',bend:45},lines:[{text:'fi fi',x:0,y:0,runs:[{start:1,end:2,font:'exact',size:56,weight:400,italic:false,color:'#cf3020'},{start:4,end:5,font:'exact',size:56,weight:400,italic:false,color:'#cf3020'}]}]},input={width:260,height:140,background:null,fonts:[{id:'exact',family:'Shared outline fixture',base64:font.toString('base64')}],objects:[node]},snapshot=structuredClone(input),id=randomUUID(),preview=await service.render(id,input,{retain:true}),retained=service.retained,inspection=await retained.engine.request('doc.inspect'),out=await service.render(randomUUID(),input,{outlineTargets:[node.textId]});
+ const row=out.outlines[0];assert(row.referencePaths.length>0);assert(row.fillParts.length>1);assert(row.referencePaths.every(d=>/^[MLQCZ0-9eE+ .-]+$/.test(d)));
+ const unpainted=structuredClone(input);delete unpainted.objects[0].lines[0].runs;const original=await service.render(randomUUID(),unpainted,{outlineTargets:[node.textId]});assert.deepEqual(row.referencePaths,original.outlines[0].paths,'Read the complete original glyph geometry, rather than rejoining divided contours.');
+ assert.equal(out.base64,preview.base64);assert.deepEqual(input,snapshot);assert.equal(service.retained,retained);assert.deepEqual(await retained.engine.request('doc.inspect'),inspection);
+}));

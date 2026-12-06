@@ -1400,3 +1400,23 @@ known disk/motion blur, alpha and HDR retention, selection, invalid settings,
 fresh-worker replay, history, reopen, late-result cancellation and Apply-to-design
 PNG pixels. These checks do not qualify both desktop shells, large-image
 performance, hardware behavior or release artifacts.
+
+## Original glyph boundaries for divided PDF paints
+
+Rich text exports retain both the per-paint contours and the complete original
+glyph contours from the same native layout and deformation. The existing
+read-only outline operation supplies the reference without changing editable
+layers, retained previews or source documents. Both sets share the existing
+sixteen MiB page transport budget.
+
+PDF clips divided character paints to that original nonzero glyph boundary.
+This prevents independently flattened paint cuts from leaking ink outside the
+original contour, while retaining vector paths, counters, colors and geometry.
+Missing, empty or malformed required reference contours fail visibly; no glyph
+raster fallback is substituted. Ordinary SVG keeps its existing serializer.
+
+Focused independent PDF proofs cover arc, wave, affine and RTL text, pixels
+outside the native boundary and opaque interior colors. Native tests compare
+the original reference against a fresh unpainted outline and preserve retained
+pixels, layers and input data. This closes a PDF boundary defect, not the held
+SVG color-partition seam or general vector interoperability qualification.
