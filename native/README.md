@@ -2031,3 +2031,17 @@ concurrent changes, validate corrupt state visibly and admit at most32 tiles and
 Preset removal affects the catalog. Applied documents retain their embedded tile
 data and portable/native export workflows. Additional preset types and final
 actual desktop/platform qualification remain open.
+
+
+### Prepared CPU gradient geometry
+
+Gradient Fill layers and gradient layer effects now prepare angle, scale, frame
+and centre geometry once per paint call. Pixel sampling reuses those values.
+Linear/reflected corner offsets, layout rounding, color/opacity stops, midpoints,
+dithering and working-depth/profile behavior remain unchanged. The public
+single-point sampling API remains available.
+
+A preserved-worker comparison covers all five gradient styles, four RGB working
+profiles, three depths and both Fill/effect paths, comparing PNG output and
+floating RGBA samples exactly. Isolated geometry timing is development evidence;
+whole-app, physical GPU and final platform performance qualification remain open.

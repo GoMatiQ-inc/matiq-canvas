@@ -1,5 +1,7 @@
 //! Canvas-owned stdio entry point over the attributed PhotoCraft headless engine.
 //! No GUI, TCP listener, MCP service or ambient filesystem authority is started.
+#[cfg(test)]
+mod gradient_geometry;
 mod contour;
 mod smart_objects;
 mod lens_depth;

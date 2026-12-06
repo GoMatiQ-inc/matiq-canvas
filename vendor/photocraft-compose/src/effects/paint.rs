@@ -137,34 +137,41 @@ pub fn gradient_units(angle: f32, w: f32, h: f32) -> (f32, f32) {
     (chord, len)
 }
 
-/// Gradient parameter `t` in `0..=1` for pixel centre `(x, y)` inside `bounds`.
+/// Geometry prepared once per paint call, preserving the existing pixel-centre rules.
+pub struct GradientGeometry {
+    style: GradientStyle, reverse: bool, cx: f32, cy: f32,
+    sine: f32, cosine: f32, chord: f32, len: f32, corner: f32, radians: f32,
+}
+impl GradientGeometry {
+    pub fn new(style: GradientStyle, angle: f32, scale: f32, reverse: bool, offset: (f32, f32), bounds: Rect) -> Self {
+        let w = bounds.width().max(1) as f32;
+        let h = bounds.height().max(1) as f32;
+        let cx = bounds.x0 as f32 + w / 2.0 + offset.0 * w;
+        let cy = bounds.y0 as f32 + h / 2.0 + offset.1 * h;
+        let (sine, cosine) = angle.to_radians().sin_cos();
+        let (chord, len) = gradient_units(angle, w, h);
+        Self { style, reverse, cx, cy, sine, cosine,
+            chord: chord * scale.max(1e-3), len: len * scale.max(1e-3),
+            corner: 0.5 * (cosine - sine), radians: angle.to_radians() }
+    }
+    pub fn sample(&self, x: f32, y: f32) -> f32 {
+        let (dx, dy) = (x - self.cx, y - self.cy);
+        let along = dx * self.cosine - dy * self.sine;
+        let across = dx * self.sine + dy * self.cosine;
+        let t = match self.style {
+            GradientStyle::Linear => (along - self.corner) / self.chord + 0.5,
+            GradientStyle::Reflected => ((along - self.corner) / (self.chord / 2.0)).abs(),
+            GradientStyle::Radial => (dx * dx + dy * dy).sqrt() / (self.len / 2.0),
+            GradientStyle::Diamond => (along.abs() + across.abs()) / (self.len / 2.0),
+            GradientStyle::Angle => ((self.radians - (-dy).atan2(dx)) / std::f32::consts::TAU).rem_euclid(1.0),
+        }.clamp(0.0, 1.0);
+        if self.reverse { 1.0 - t } else { t }
+    }
+}
+/// One-off sampling; pixel loops should retain one prepared geometry instead.
 #[allow(clippy::too_many_arguments)]
 pub fn gradient_t(style: GradientStyle, angle: f32, scale: f32, reverse: bool, offset: (f32, f32), bounds: Rect, x: f32, y: f32) -> f32 {
-    let w = bounds.width().max(1) as f32;
-    let h = bounds.height().max(1) as f32;
-    let cx = bounds.x0 as f32 + w / 2.0 + offset.0 * w;
-    let cy = bounds.y0 as f32 + h / 2.0 + offset.1 * h;
-    let (s, c) = angle.to_radians().sin_cos();
-    let (dx, dy) = (x - cx, y - cy);
-    // Distance along the gradient direction (y axis points down).
-    let along = dx * c - dy * s;
-    let across = dx * s + dy * c;
-    let (chord, len) = gradient_units(angle, w, h);
-    let (chord, len) = (chord * scale.max(1e-3), len * scale.max(1e-3));
-    // Linear / Reflected sample the pixel's top-left corner, half a pixel before its centre
-    // (with the whole-pixel end points of `fill_layout`: layer_effects' overlay 5.8 → 1.8/255,
-    // shape-fx2 2.8 → 1.1/255, gradient-fill.psd 1.9 → 0.5/255).
-    let corner = 0.5 * (c - s);
-    let mut t = match style {
-        GradientStyle::Linear => (along - corner) / chord + 0.5,
-        GradientStyle::Reflected => ((along - corner) / (chord / 2.0)).abs(),
-        GradientStyle::Radial => (dx * dx + dy * dy).sqrt() / (len / 2.0),
-        GradientStyle::Diamond => (along.abs() + across.abs()) / (len / 2.0),
-        // Clockwise sweep starting at the gradient angle.
-        GradientStyle::Angle => ((angle.to_radians() - (-dy).atan2(dx)) / std::f32::consts::TAU).rem_euclid(1.0),
-    };
-    t = t.clamp(0.0, 1.0);
-    if reverse { 1.0 - t } else { t }
+    GradientGeometry::new(style, angle, scale, reverse, offset, bounds).sample(x, y)
 }
 
 /// Samples colour and opacity stops at `t`.
@@ -369,13 +376,14 @@ pub(super) fn paint_fx(
         FxPaint::Gradient(g) => {
             let prepared = PreparedGradient::new(g);
             let (angle, scale, offset) = crate::fill_layout::gradient_layout(g.style, g.angle, g.scale, g.offset, shape_bounds);
+            let geometry = GradientGeometry::new(g.style, angle, scale, g.reverse, offset, shape_bounds);
             let w = big.width() as usize;
             paint(
                 dst,
                 m,
                 |i| {
                     let (x, y) = ((big.x0 + (i % w) as i32) as f32 + 0.5, (big.y0 + (i / w) as i32) as f32 + 0.5);
-                    prepared.sample(gradient_t(g.style, angle, scale, g.reverse, offset, shape_bounds, x, y))
+                    prepared.sample(geometry.sample(x, y))
                 },
                 blend,
                 opacity,
