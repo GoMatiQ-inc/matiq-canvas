@@ -1846,3 +1846,31 @@ affected neighbor. Full real desktop/platform/artifact/release qualification rem
 pending. PAT/preset catalog management, indexed/non-RGB shape-pattern assets and
 remaining refinement/text-smart fidelity/lifecycle/performance work are not claimed
 by this tile workflow.
+
+
+### Photo-to-Design source compositing fidelity
+
+Design source preparation composites its owned Photo copy in the original RGB working
+profile and depth before promoting the result for Design. The native helper processes
+bounded compositor bands, converts resulting pixels to linear sRGB float, and retains
+alpha and float headroom. It does not change the saved Photo graph, native source
+checkpoint or original files. Native Design text keeps its separate linear workflow.
+
+The order matters: promoting individual Photo layers before compositing changed text
+edge blending. The focused reproduction differed by up to 21 channel values in float
+RGB and 35 in 8-bit RGB. Exact comparisons now cover all four bundled font families,
+all four working profiles at 8/16/32 bits, and translucent backdrops/text opacity.
+The existing float64 HDR/mask source checks also pass. Generated Photo font families
+are registered through the same bundled-font helper before source checkpoints open.
+
+Photo crop and output resampling retain their original working-space order. Design
+image filters run after source preparation in their qualified linear-sRGB domain;
+frame crops remain after those filters. Source processing, masks, retained movement,
+image patterns and processed vector-pattern sources have affected regressions.
+
+The helper accepts no user paths/settings, refuses non-RGB input and enforces the
+existing 4096-side source bound. It operates only on the disposable Design job source,
+which is saved as a raster-backed native document before the worker changes its text
+blending mode. Oversized/tiled source processing and native Type-to-Smart gamma
+fidelity remain separate unfinished work. This focused source fix does not qualify
+the complete desktop applications or release artifacts.

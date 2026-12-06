@@ -181,3 +181,34 @@ pub fn solid_fill_info(engine: &Headless, params: &Value) -> Result<Value, Strin
     let rgb=color.to_rgb();let channel=|v:f32| (v.clamp(0.0,1.0)*255.0).round() as u8;
     Ok(json!({"color":color,"hex":format!("#{:02x}{:02x}{:02x}{:02x}",channel(rgb[0]),channel(rgb[1]),channel(rgb[2]),channel(color.alpha))}))
 }
+
+
+/// Bake only the owned Design job's Photo source before changing its worker's text gamma.
+pub fn freeze_photo_source(engine: &mut Headless, params: &Value) -> Result<Value,String> {
+    if !params.is_null() && !params.as_object().is_some_and(|p| p.is_empty()) { return Err("Prepare the owned Photo export source without options or paths.".into()); }
+    let doc=&engine.session.active().ok_or("Open the temporary Photo source before preparing it.")?.doc;
+    if doc.mode!=ColorMode::Rgb { return Err("Prepare the temporary Photo source as RGB first.".into()); }
+    if doc.bounds().width()>4096 || doc.bounds().height()>4096 { return Err("Prepare Photo export sources up to 4096 pixels per side; larger sources require tiled processing.".into()); }
+    let profile=crate::color_profiles::source_profile(doc)?;
+    let srgb=Builtin::Srgb.profile();let is_srgb=profile.to_bytes()==srgb.to_bytes();
+    let input=if doc.depth==SampleType::F32 { crate::color_profiles::linear(&profile) } else { (*profile).clone() };
+    let target=crate::color_profiles::linear(&srgb);
+    let transform=if is_srgb { None } else { Some(Transform::new(&input,&target,Intent::RelativeColorimetric,true).map_err(|e|e.to_string())?) };
+    let encoded=doc.depth!=SampleType::F32;
+    let mut surface=photocraft_doc::Surface::new(photocraft_color::PixelFormat::new(ColorMode::Rgb,SampleType::F32,true));
+    photocraft_compose::render_bands(doc,doc.bounds(),0,|mut band|{
+        for pixel in &mut band.px {
+            let rgb=[pixel[0],pixel[1],pixel[2]];
+            if let Some(transform)=&transform { transform.eval(&rgb,&mut pixel[..3]); }
+            else if encoded { for c in &mut pixel[..3] { *c=photocraft_color::convert::srgb_to_linear(*c); } }
+            if pixel.iter().any(|v| !v.is_finite()) { return Err("Keep the source: Photo export compositing returned nonfinite samples.".to_string()); }
+        }
+        let data=band.px.iter().flat_map(|p|p.iter().copied()).collect::<Vec<_>>();surface.write_region(band.rect,&data);Ok(())
+    })?;
+    surface.prune();
+    let icc=srgb.to_bytes();
+    engine.session.edit("Prepare Photo export source",move |doc,active|{
+        let layer=photocraft_doc::Layer::new("Photo render source",photocraft_doc::LayerContent::Raster(surface));
+        let id=layer.id;doc.layers=vec![layer];doc.depth=SampleType::F32;doc.icc_profile=Some(icc);*active=Some(id);Ok(json!({"layer":id.0}))
+    }).map_err(|e|e.to_string())
+}
