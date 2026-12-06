@@ -19,3 +19,9 @@ test('Retained color/alpha formatting stays explicit and rejects malformed picke
  const {nativeTypeFormat}=require('../src/photo-native-type.mjs');assert.deepEqual(nativeTypeFormat({range:[1,2],style:{color:'#286ac2',opacity:25}}),{range:[1,2],style:{color:'#286ac2',opacity:25}});
  for(const style of [{color:[]},{color:'#ggffff'},{color:'#fff'},{opacity:-1},{opacity:NaN},{gradient:{}}])assert.throws(()=>nativeTypeFormat({style}));
 });
+
+test('Photo local faces require bounded retained assets before a font edit can mutate the journal',()=>{
+ const {retainTypeFace,localTypeFaces,photoFontAssets}=require('../src/photo-fonts.mjs'),face={hash:'a'.repeat(64),name:'Chosen.ttf',base64:'YQ=='},image={importedLayers:[{id:1,name:'Words',kind:'Type'}]},font='local:'+face.hash,before=structuredClone(image);
+ assert.throws(()=>editImportedType(image,1,{format:{style:{font}}}),/Restore the chosen/);assert.deepEqual(image,before);retainTypeFace(image,face);retainTypeFace(image,face);assert.equal(localTypeFaces(image).length,1);editImportedType(image,1,{format:{range:[0,1],style:{font}}});assert.equal(image.nativeEdits[0].patch.format.style.font,font);
+ assert.deepEqual(photoFontAssets({components:[{graph:image}],contentsContext:{parent:{image}}}),[face]);for(const change of [{name:'a\0b'},{hash:'x'},{base64:'?'},{name:'x'.repeat(161)}])assert.throws(()=>localTypeFaces({localTypeFaces:[{...face,...change}]}));assert.throws(()=>localTypeFaces({localTypeFaces:[face,face]}));assert.throws(()=>localTypeFaces({localTypeFaces:Array.from({length:5},(_,i)=>({...face,hash:String(i).repeat(64)}))}));
+});

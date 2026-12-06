@@ -1874,3 +1874,40 @@ which is saved as a raster-backed native document before the worker changes its 
 blending mode. Oversized/tiled source processing and native Type-to-Smart gamma
 fidelity remain separate unfinished work. This focused source fix does not qualify
 the complete desktop applications or release artifacts.
+
+
+### Explicit local faces in Photo text
+
+Photo now offers a local font-file chooser for generated Text and retained Type
+formatting. The native picker identifies Canvas or MatiQ Solutions, respects setup,
+and inspects an individual TTF, OTF, WOFF or WOFF2 face before returning it. Cancel
+leaves the document unchanged. Retained Type keeps the face in the dialog draft
+until a successful Apply; generated Text also preflights the proposed graph.
+
+Each graph retains up to four chosen faces, bounded to eight MiB per source file
+and sixteen MiB expanded. SHA-256 identities are verified against the actual bytes
+before native registration. Private aliases isolate selected files from installed
+families. The face's actual weight and italic state initialize its native style;
+explicit faux-style choices remain separate. A range-scoped native glyph check
+rejects missing glyphs or fallback. Later text-only edits recheck retained local
+runs, including selected character ranges.
+
+Font bytes travel with the Photo graph, reusable snapshots and contents drafts.
+Restore registers them before native checkpoints open. Applying smart contents
+merges child faces into the retained parent; a fresh-worker regression covers the
+parent and nested draft. Design source preparation registers the same exact faces
+before reopening its owned Photo copy. An exact full-image pixel comparison covers
+the local-font Photo-to-Design path, with source files, masks, original copied
+layers, mixed colors and unselected runs retained.
+
+Focused native checks cover regular, bold, italic and WOFF2 faces, copied targets,
+forged hashes, missing-glyph refusal, repeated alias registration and portable
+replay. The actual renderer journey covers both local-face pickers, preview/cancel,
+undo/redo, saved reopening, Photo-to-Design transfer and PNG export. Setup and picker
+checks run through both standalone and hosted adapters. Identical alias/byte
+registrations now reuse the existing native face instead of duplicating it.
+
+No OS font installation, download, dependency, model or license change is
+introduced. This does not qualify recovery of an original missing imported font,
+font collections, arbitrary variable axes, independent PSD font interoperability,
+the native Type-to-Smart gamma hold, or final real desktop/platform release.

@@ -35,10 +35,25 @@ pub fn register(root: &Path, params: &Value) -> Result<Value, String> {
     let families = if let Some(alias) = params.get("alias") {
         let alias = alias.as_str().filter(|name| !name.is_empty() && name.len() <= 100 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
             .ok_or("Use a bounded ASCII alias for this export font.")?;
-        let mut retained=DESIGN_FONTS.get_or_init(Default::default).lock().map_err(|_| "Reopen the native design font registry.")?;if !retained.contains_key(alias)&&retained.len()>=64||retained.values().map(Vec::len).sum::<usize>()-retained.get(alias).map_or(0,Vec::len)+bytes.len()>64*1024*1024{return Err("Keep retained native design fonts within sixty-four faces and MiB.".into());}retained.insert(alias.into(),bytes.clone());text.fonts.register_font_data_as(bytes, alias)
+        let mut retained=DESIGN_FONTS.get_or_init(Default::default).lock().map_err(|_| "Reopen the native design font registry.")?;if !retained.contains_key(alias)&&retained.len()>=64||retained.values().map(Vec::len).sum::<usize>()-retained.get(alias).map_or(0,Vec::len)+bytes.len()>64*1024*1024{return Err("Keep retained native design fonts within sixty-four faces and MiB.".into());}if retained.get(alias).is_some_and(|registered|registered==&bytes){return Ok(json!({"families":[alias],"byteLength":byte_length}));}retained.insert(alias.into(),bytes.clone());text.fonts.register_font_data_as(bytes, alias)
     } else { text.fonts.register_font_data(bytes) };
     if families.is_empty() { return Err("The retained font could not be decoded. Reinstall the verified font resource.".into()); }
     Ok(json!({"families": families, "byteLength": byte_length}))
+}
+
+
+/// Reject fallback only within the explicitly changed Photo character range.
+pub fn type_face_check(engine:&photocraft_automation::Headless,p:&Value)->Result<Value,String>{
+ let active=engine.session.active().ok_or("Open Photo before checking its local text face.")?;
+ let id=photocraft_doc::LayerId(p["layer"].as_u64().ok_or("Choose the local-font text layer.")?);
+ let photocraft_doc::LayerContent::Text(t)=&active.doc.layer(id).ok_or("Restore the local-font text layer.")?.content else{return Err("Choose editable text for a local font face.".into());};
+ let offsets:Vec<_>=t.text.char_indices().map(|(i,_)|i).chain(std::iter::once(t.text.len())).collect();
+ let (start,end)=if let Some(range)=p.get("range"){let r=range.as_array().filter(|r|r.len()==2).ok_or("Supply two Unicode character bounds.")?;let a=r[0].as_u64().ok_or("Supply the first selected character.")? as usize;let b=r[1].as_u64().ok_or("Supply the final selected character.")? as usize;if a>=b||b>=offsets.len(){return Err("Keep the font selection inside its current text.".into());}(offsets[a],offsets[b])}else{(0,t.text.len())};
+ let mut text=photocraft_text::shared().lock().map_err(|_|"Reopen the native text engine.")?;let layout=text.layout(t,active.doc.resolution_dpi);
+ let registry=DESIGN_FONTS.get_or_init(Default::default).lock().map_err(|_|"Reopen the native font registry.")?;
+ let bytes=p["alias"].as_str().and_then(|a|registry.get(a)).ok_or("Register the exact chosen local font before checking text.")?;
+ for(glyph,range)in layout.glyphs.iter().zip(&layout.glyph_ranges){if range.start>=end||range.end<=start{continue;}let selected=t.text.get(range.clone()).ok_or("Restore valid shaped character ranges.")?;if selected.chars().all(|c|c.is_whitespace()||matches!(c,'\u{200c}'|'\u{200d}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')){continue;}let actual=layout.faces.get(glyph.face as usize).ok_or("Restore valid shaped font faces.")?.font.data.as_ref();if glyph.id==0||actual!=bytes.as_slice(){return Err("The chosen local font does not cover the selected text. Choose a covering face or a smaller character range; fallback will not be saved as success.".into());}}
+ Ok(json!({"verified":true}))
 }
 
 /// Verify the actual shaped faces; an installed fallback must not masquerade as the selected file.

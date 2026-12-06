@@ -27,6 +27,14 @@ for(const mode of ['standalone','hosted']){
   },()=>{},{dialog:{async showOpenDialog(parent,options){calls++;seen={parent,options};return chosen?{canceled:false,filePaths:[chosen]}:{canceled:true,filePaths:[]};}}});
  });
 
+
+ test(mode+': Photo local-face chooser names the actual host, stays setup-gated and preserves active work',{timeout:30000},async()=>{
+  let chosen,seen,calls=0;await fixture(mode,async({request,root,host})=>{
+   await assert.rejects(request('photo',{action:'import-type-face'}),/Complete setup/);assert.equal(calls,0);await complete(request);assert.deepEqual(await request('photo',{action:'import-type-face'}),{canceled:true});assert.equal(seen.title,'Choose local font face — '+(mode==='standalone'?'Canvas':'MatiQ Solutions'));
+   chosen=path.resolve(__dirname,'../../vendor/designcraft/assets/fonts/SourceSans3-It.ttf');const bytes=await fs.readFile(chosen),face=await request('photo',{action:'import-type-face'});assert.equal(face.base64,bytes.toString('base64'));assert.equal(face.hash,require('node:crypto').createHash('sha256').update(bytes).digest('hex'));assert.equal(face.name,'SourceSans3-It.ttf');assert(!JSON.stringify(face).includes(path.dirname(chosen)));assert.deepEqual(await fs.readdir(path.join(root,'canvas','font-inspection')),[]);
+   chosen=path.join(root,'invalid.ttf');await fs.writeFile(chosen,'invalid font');await assert.rejects(request('photo',{action:'import-type-face'}),/font|decode/i);assert.deepEqual(await fs.readdir(path.join(root,'canvas','font-inspection')),[]);
+  },()=>{},{dialog:{async showOpenDialog(parent,options){calls++;seen=options;return chosen?{canceled:false,filePaths:[chosen]}:{canceled:true};}}});
+ });
  test(mode+': local font metadata is setup-gated, isolated and cleaned after success or failure',{timeout:30000},()=>fixture(mode,async({request,root,instance})=>{
   const input=async file=>({base64:(await fs.readFile(path.resolve(__dirname,'../..',file))).toString('base64')});
   const regular=await input('vendor/designcraft/assets/fonts/SourceSans3-Regular.ttf');

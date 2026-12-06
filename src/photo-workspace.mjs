@@ -1,3 +1,4 @@
+import {retainTypeFace} from './photo-fonts.mjs';
 import {replaceImportedContents} from './photo-imported-layers.mjs';
 import {importedColorSettings} from './photo-color.mjs';
 import {photoOutputProfiles,photoOutputIntents,photoColorFormats,photoOutputOptions} from './photo-output.mjs';
@@ -67,7 +68,7 @@ export function mountPhoto(_root,{request,context,onApply,onBack,onComponent,onI
   nativeImportReview(result,async imported=>{
    if(!current())throw Error('The parent target changed. Reopen Edit contents from the current layer.');
    const child=image({source:'data:image/png;base64,'+imported.preview.base64,name:imported.name,sourceName:imported.name,nativeWidth:imported.width,nativeHeight:imported.height,x:0,y:0,w:imported.width,h:imported.height});
-   Object.assign(child,{paths:imported.paths||[],nativePathsManaged:imported.nativePathsManaged===true,nativeSource:imported.nativeSource,importedLayers:imported.layers,channels:imported.channels||[],spotChannels:imported.spotChannels||[],nativeTarget:imported.layers.find(item=>item.kind==='Pixel'&&!item.locked)?.id});
+   Object.assign(child,{localTypeFaces:clone(node.localTypeFaces||[]),paths:imported.paths||[],nativePathsManaged:imported.nativePathsManaged===true,nativeSource:imported.nativeSource,importedLayers:imported.layers,channels:imported.channels||[],spotChannels:imported.spotChannels||[],nativeTarget:imported.layers.find(item=>item.kind==='Pixel'&&!item.locked)?.id});
    const color=importedColorSettings(imported);if(color)child.operations=[{id:uid('operation'),label:'Image color and depth',settings:color,enabled:true,opacity:100}];
    const next={schema:2,id:uid('photo'),title:imported.name,contentsContext:{parent:clone(parent),nodeId:node.id,layer},pages:[{id:uid('page'),name:'Contents',width:imported.width,height:imported.height,background:'#ffffff',objects:[child]}]};
    contentsHistory.set(parent.id,{undo:state.undo,redo:state.redo});await switchContentsDocument(next);
@@ -84,7 +85,7 @@ export function mountPhoto(_root,{request,context,onApply,onBack,onComponent,onI
   nativeImportReview(result,async replacement=>{
    const review=$('#dialog-content').firstElementChild,valid=()=>current()&&$('#action-dialog').open&&$('#dialog-content').firstElementChild===review;
    if(!valid())throw Error('Contents changed. Apply the current draft again.');const parent=clone(context.parent),target=parent.pages.flatMap(page=>page.objects).find(item=>item.id===context.nodeId);if(!target)throw Error('Keep this draft open and restore its retained parent target.');
-   replaceImportedContents(target,context.layer,replacement.nativeSource);const preview=await request({action:'preview-graph',id:parent.id+':'+target.id,graph:target,channelView:alphaChannelForView(parent.photoView?.channel)});
+   for(const face of node.localTypeFaces||[])retainTypeFace(target,face);replaceImportedContents(target,context.layer,replacement.nativeSource);const preview=await request({action:'preview-graph',id:parent.id+':'+target.id,graph:target,channelView:alphaChannelForView(parent.photoView?.channel)});
    if(!valid())throw Error('Contents Apply was canceled or the draft changed. The parent remains unchanged.');
    const history=contentsHistory.get(parent.id)||{undo:[],redo:[]};await switchContentsDocument(parent,{dirty:true,history:{undo:[...history.undo,{label:'Edit smart-object contents',document:clone(context.parent)}],redo:[]},preview:{...preview,id:target.id,source:'data:'+preview.mime+';base64,'+preview.base64,graph:JSON.stringify(target)}});contentsHistory.delete(parent.id);message('Contents applied locally. Shared instances retain their transforms and filters.');
   },'Apply contents');

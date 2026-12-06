@@ -2,6 +2,8 @@ const fs=require('node:fs/promises'),path=require('node:path'),{createHash,rando
 const {projectNativeRefs,remapProjectNative}=require('../project-native-refs.mjs');
 const {writeAtomicFile}=require('./atomic-file.cjs');
 const {nativeLayers}=require('./files.cjs');
+const {NativeFonts}=require('./fonts.cjs');
+const {photoFontAssets}=require('../photo-fonts.mjs');
 const {readSavedPaths,restoreImportedClipping}=require('./saved-paths.cjs');
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const HASH=/^[a-f0-9]{64}$/,LIMIT=128*1024*1024;
@@ -34,6 +36,7 @@ class NativeProjectArchive{
   const token=randomUUID(),stage=path.join(this.root,'archive-staging',token),created=[],replacements=new Map(),wanted=new Set(refs.map(r=>r.kind+':'+r.id)),entries=new Set();let total=0,previous;
   const cleanup=async()=>{const results=await Promise.allSettled(created.map(async item=>{await this.store.remove(item.kind,item.id);if(item.kind==='imports')await fs.rm(item.directory,{recursive:true,force:true});else await fs.rm(item.checkpoint,{force:true});}));const errors=results.filter(r=>r.status==='rejected').map(r=>r.reason);if(errors.length)throw new AggregateError(errors,'Project restore cleanup failed. Preserve local data and retry cleanup before importing again.');};
   try{
+   const fonts=new NativeFonts({engine:this.engine,root:this.root});for(const face of photoFontAssets(document))await fonts.ensureAsset(face);
    previous=await this.engine.request('session.list');
    for(const item of bundle.records){
     const {kind,id,record,files}=item||{},key=kind+':'+id;if(!wanted.delete(key)||!record||record.id!==id||!HASH.test(record.sourceHash)||![8,16,32].includes(record.depth)||!Number.isInteger(record.width)||!Number.isInteger(record.height)||record.width<1||record.height<1||record.width>4096||record.height>4096)throw Error('This project backup has invalid native source metadata.');
