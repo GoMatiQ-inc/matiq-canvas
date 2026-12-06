@@ -3,7 +3,7 @@ import {convertImportedSmart,convertBaseSmart,baseIsSmart,resetImportedSmart,emb
 import {photoTextLayout,photoTextAlignments,photoTextDirections} from './photo-text.mjs';
 import {photoPlacementStack} from './photo-placement.mjs';
 import {deletePhotoLayer,deleteImportedLayer} from './photo-delete.mjs';
-import {duplicatePhotoLayer} from './photo-duplicate.mjs';
+import {duplicatePhotoLayer,duplicatePixelSmart} from './photo-duplicate.mjs';
 import {ungroupImportedLayer} from './photo-ungroup.mjs';
 import {retainedImportedLayers,importedSubtree,duplicateImportedLayer,arrangeImportedLayer,moveImportedLayer,reparentImportedLayer,groupImportedLayer,retainedPixelParent} from './photo-imported-layers.mjs';
 import {photoLayerBlend,photoLayerBlendOptions} from './photo-layer-blends.mjs';
@@ -579,7 +579,10 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
   if(settings.action==='convert to smart object')return convertSmartLayer(n,layer.id);
   if(settings.action==='embed contents')return preflightGraphEdit(n,image=>embedImportedSmart(image,layer.id),'Embed smart-object contents');
   if(settings.action==='reset transforms')return preflightGraphEdit(n,image=>resetImportedSmart(image,layer.id),'Reset smart-object transform');
-  if(settings.action==='new smart object via copy')return preflightGraphEdit(n,image=>duplicateImportedLayer(image,layer.id,{independent:true}),'Independent smart-object copy');
+  if(settings.action==='new smart object via copy'){
+   if(pixel){const copyId=uid('pixel');await preflightGraphEdit(n,image=>duplicatePixelSmart(image,pixel.id,copyId),'Independent smart-object copy');if(n.pixelLayers.some(item=>item.id===copyId)){state.selectedPixel=copyId;state.paintTarget='pixels';render();}return;}
+   return preflightGraphEdit(n,image=>duplicateImportedLayer(image,layer.id,{independent:true}),'Independent smart-object copy');
+  }
   if(settings.action==='edit contents'&&onEditContents&&layer.kind==='Smart Object')return onEditContents(n,layer.id);
   if(['replace contents','relink local source','refresh local source'].includes(settings.action)&&onReplaceContents&&layer.kind==='Smart Object')return onReplaceContents(n,layer.id,{linked:!!settings.linked||settings.action!=='replace contents',refresh:settings.action==='refresh local source'});
   throw Error('Choose a supported smart-object action for this retained layer. Select a smart object to edit, replace, relink or refresh its contents.');

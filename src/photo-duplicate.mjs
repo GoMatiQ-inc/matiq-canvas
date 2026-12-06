@@ -1,3 +1,4 @@
+import {pixelIsSmart} from './photo-pixel-smart.mjs';
 import {photoLayers} from './photo-layer-order.mjs';
 import {retainedPixelParent} from './photo-imported-layers.mjs';
 export function duplicatePhotoLayer(image,kind,id,copyId){
@@ -11,4 +12,13 @@ export function duplicatePhotoLayer(image,kind,id,copyId){
  });
  image[field].push(copy);order.splice(order.indexOf(kind+':'+id)+1,0,kind+':'+copyId);image.layerOrder=order;
  if(operations.length)image.operations.push(...operations);delete image.nativeProject;return copy;
+}
+
+export function duplicatePixelSmart(image,id,copyId){
+ const source=image.pixelLayers?.find(layer=>layer.id===id);
+ if(!pixelIsSmart(source))throw Error('Select a converted generated pixel layer before making an independent smart-object copy.');
+ if(source.locked)throw Error('Unlock '+source.name+' before copying its smart object.');
+ if(source.nativePlacement)throw Error('Copy a newly painted smart object; retained refinement placement is still being connected.');
+ if(image.pixelLayers.length>=128)throw Error('Keep at most 128 native pixel layers per linked image.');
+ return duplicatePhotoLayer(image,'pixel',id,copyId);
 }

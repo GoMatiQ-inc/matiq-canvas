@@ -109,7 +109,9 @@ Saved and portable documents retain the editable graph; direct painting of conve
 original pixels requires Edit contents. Generated painted pixel layers also convert through their existing ordered history.
 Contents editing, replacement, reset, local source refresh and embedding retain a stable
 pixel target. Source paint and masks remain before conversion; later transforms and masks
-apply to the smart instance. Portable archives retain replacements in pixel history.
+apply to the smart instance. New smart object via copy creates an independent generated
+pixel instance with retained source history, masks and targeted operations. Editing its
+contents preserves the original. Portable archives retain replacements in pixel history.
 Contents opening and source replacement discard late responses after the selected target
 or view changes. Reset retains embedded source history and resets the outer placement.
 Retained refinements with imported placement, generated vector conversion and independent

@@ -1586,6 +1586,10 @@ are separate from the conversion-time source mask state. Contents and source-lin
 resolve the stable `{kind: "pixel", id}` target through saved backend layer maps. Portable
 reference traversal retains and remaps replacements nested in that history. Current locked
 instances still replay their earlier edits while refusing new contents operations.
+Independent generated pixel copies replay conversion separately through the existing layer
+duplication helper. Each resolves its own native contents identity; editable replacements,
+source history, masks, placement and targeted operations remain retained. The smart-object
+menu uses native preflight before committing the copy and selects it only after success.
 This route currently admits ordinary generated pixels; retained refinement placements and
 generated vectors still require integration. Existing native binaries and dependencies are
 reused, and final installed desktop/release qualification remains unfinished.
