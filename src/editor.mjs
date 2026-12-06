@@ -1,4 +1,4 @@
-import {convertImportedSmart,resetImportedSmart} from './photo-smart-convert.mjs';
+import {convertImportedSmart,resetImportedSmart,embedImportedSmart} from './photo-smart-convert.mjs';
 import {photoTextLayout,photoTextAlignments,photoTextDirections} from './photo-text.mjs';
 import {photoPlacementStack} from './photo-placement.mjs';
 import {deletePhotoLayer,deleteImportedLayer} from './photo-delete.mjs';
@@ -507,6 +507,7 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
   if(!compositeView(state.channel))throw Error('Select RGB composite before using smart-object actions.');
   if(settings.linked)throw Error('Choose embedded contents. Linked source management is not connected; the retained original is unchanged.');
   if(settings.action==='convert to smart object')return convertSmartLayer(n,layer.id);
+  if(settings.action==='embed contents')return preflightSmartLayer(n,image=>embedImportedSmart(image,layer.id),'Embed smart-object contents');
   if(settings.action==='reset transforms')return preflightSmartLayer(n,image=>resetImportedSmart(image,layer.id),'Reset smart-object transform');
   if(settings.action==='new smart object via copy')return preflightSmartLayer(n,image=>duplicateImportedLayer(image,layer.id,{independent:true}),'Independent smart-object copy');
   if(settings.action==='edit contents'&&onEditContents&&layer.kind==='Smart Object')return onEditContents(n,layer.id);

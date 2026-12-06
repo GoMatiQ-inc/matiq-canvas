@@ -70,6 +70,7 @@ function validateGraph(graph){
     if(!Number.isSafeInteger(action.layer)||action.layer<0&&!copyIds.has(action.layer)||!Number.isSafeInteger(action.id)||action.id>=0||copyIds.has(action.id)||typeof action.name!=='string'||!action.name.trim()||action.name!==action.name.trim()||action.name.length>120)throw Error('Restore a unique imported group identity, existing source and name of 1–120 characters.');
     copyIds.add(action.id);if(copyIds.size>4096)throw Error('Keep at most 4096 created imported layer identities.');
    }
+   else if(action.kind==='embedSmart'){if(!Number.isSafeInteger(action.layer))throw Error('Choose a retained smart object before embedding contents.');}
    else if(action.kind==='resetSmart'){if(!Number.isSafeInteger(action.layer))throw Error('Choose a retained smart object before resetting its transform.');}
    else if(action.kind==='convertSmart'){
     if(!Number.isSafeInteger(action.layer)||!Array.isArray(action.masks)||action.masks.length>4096||new Set(action.masks.map(m=>m?.layer)).size!==action.masks.length||action.masks.some(m=>!Number.isSafeInteger(m?.layer)||typeof m.enabled!=='boolean'))throw Error('Restore the retained smart-object conversion and mask states.');
@@ -274,6 +275,9 @@ class GraphRenderer{
       const group=await execute('layer.groupLayers',{layer,name:action.name,mode:'passThrough'}),created=nativeLayers((await this.engine.request('doc.inspect')).layers).find(item=>item.id===group.layer);
       if(!created||created.kind!=='Group'||created.parent!==source.parent||created.children?.length!==1||created.children[0].id!==layer)throw Error('Restore the original hierarchy: the native group did not retain its selected child and parent.');
       knownNative.add(action.id);remapped.set(action.id,group.layer);layerIds.set('native:'+action.id,group.layer);
+     }
+     else if(action.kind==='embedSmart'){
+      await unlockedSmartContents(this.engine,layer);const changed=await this.engine.request('canvas.smartObjectAction',{layer,action:'embed'});if(changed.warnings?.length)throw Error('Embedding requires supported native filters: '+changed.warnings.join('; '));
      }
      else if(action.kind==='resetSmart'){
       const tree=nativeLayers((await this.engine.request('doc.inspect')).layers),source=tree.find(item=>item.id===layer),states=await this.engine.request('canvas.layerStates');if(source?.kind!=='Smart Object')throw Error('Choose a retained native smart object before resetting its transform.');

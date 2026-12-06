@@ -17,3 +17,9 @@ export function resetImportedSmart(image,id){
  for(let layer=source;layer;layer=tree.find(parent=>parent.id===layer.parent))if(layer.locked)throw Error('Unlock '+layer.name+' before resetting its transform.');
  nativeJournal(image).push({kind:'resetSmart',layer:id});image.nativeTarget=id;delete image.nativeProject;
 }
+
+export function embedImportedSmart(image,id){
+ const tree=retainedImportedLayers(image),source=tree.find(layer=>layer.id===id);if(source?.kind!=='Smart Object')throw Error('Choose a retained smart object before embedding its contents.');
+ for(let layer=source;layer;layer=tree.find(parent=>parent.id===layer.parent))if(layer.locked)throw Error('Unlock '+layer.name+' before embedding contents.');
+ nativeJournal(image).push({kind:'embedSmart',layer:id});image.nativeTarget=id;delete image.nativeProject;
+}

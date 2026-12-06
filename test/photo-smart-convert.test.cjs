@@ -16,3 +16,8 @@ test('Reset and independent copy keep separate journal intent without changing t
  const {resetImportedSmart}=require('../src/photo-smart-convert.mjs'),graph=seed();convertImportedSmart(graph,2);resetImportedSmart(graph,2);assert.equal(graph.nativeEdits.at(-1).kind,'resetSmart');const copy=duplicateImportedLayer(graph,2,{independent:true});assert.equal(copy.independentContents,true);assert.equal(copy.members.length,1);assert.equal(retainedImportedLayers(graph).find(l=>l.id===2).name,'Ink');
  const invalid=seed(),before=structuredClone(invalid);assert.throws(()=>resetImportedSmart(invalid,2),/Choose a retained smart object/);assert.throws(()=>duplicateImportedLayer(invalid,2,{independent:true}),/retained smart object/);assert.deepEqual(invalid,before);
 });
+
+test('Embedding journals source ownership without changing hierarchy and refuses locks before mutation',()=>{
+ const {embedImportedSmart}=require('../src/photo-smart-convert.mjs'),graph=seed();convertImportedSmart(graph,2);const before=retainedImportedLayers(graph);embedImportedSmart(graph,2);assert.deepEqual(graph.nativeEdits.at(-1),{kind:'embedSmart',layer:2});assert.deepEqual(retainedImportedLayers(graph),before);
+ graph.nativeEdits.push({kind:'props',layer:1,patch:{locked:true}});const locked=structuredClone(graph);assert.throws(()=>embedImportedSmart(graph,2),/Unlock/);assert.deepEqual(graph,locked);assert.throws(()=>embedImportedSmart(seed(),3),/retained smart object/);
+});

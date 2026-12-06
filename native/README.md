@@ -1548,3 +1548,5 @@ These two actions use a selected-layer, embedded-contents native scope. It admit
 only the exact requested operation/target and restores the original authorization
 gate on success or failure. Nested path checks and general ambient-command denials
 remain in force; external linked sources require explicit embedding/replacement.
+
+Photo’s Smart object workflow also embeds PSD-carried UUID contents into the retained smart object. It reuses the native shared-source operation inside the selected memory-only scope, preserves source bytes and placement, checks all shared-instance locks and refuses actual external paths or unsupported filter warnings. Already embedded contents remain embedded. Photo journals the action for undo/redo and portable replay; external-file relinking still requires integration.
