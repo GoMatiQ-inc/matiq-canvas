@@ -915,3 +915,26 @@ result within display quantization for signed text over a positive backdrop.
 These results concern the text-coverage path. Physical GPU/driver/platform
 qualification, broader signed-color/effect/interoperability coverage and full
 performance/release qualification remain separate.
+
+
+### Retained gradient parameter edits and float profile preservation
+
+Edit retained gradient changes only entered parameters: style, angle, scale,
+individual X/Y offsets, reverse and dither. Keep preserves mixed run values.
+Native stops, opacity stops, midpoints, fallback colors and other formatting retain
+their precision. The operation applies to whole Type layers or Unicode ranges;
+ranges containing solid paint are rejected visibly instead of partially skipped.
+
+Imported untagged RGB data already uses the assumed sRGB space. Assigning that
+profile now leaves paint and pixel data unchanged, with compatible pattern
+conversion handled separately. Actual linear-float RGB profile conversion retains
+extended text/fill/effect colors, including named-style gradient stops. The default
+converter and integer destination keep their existing bounded policy.
+
+Focused checks exercise native HDR stops and fallback colors, mixed gradients,
+copied targets, masks, original bytes, refusal/retry, portable archives and Canvas
+PSD reopening. Native profile tests cover same-space bit preservation, repeat
+no-op, float conversion against the CMS transform and bounded integer output.
+Both adapters and the actual renderer edit/history/save/Photo-to-Design path are
+checked separately. Full installed-shell/platform/release qualification remains
+pending, as does broader color/interoperability/performance coverage.

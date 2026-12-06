@@ -80,7 +80,15 @@ pub fn convert(engine:&mut Headless,params:&Value)->Result<Value,String>{
  let intent=match params.get("intent"){None=>Intent::RelativeColorimetric,Some(v)=>v.as_str().and_then(Intent::parse).ok_or("Choose a supported RGB rendering intent.")?};
  let bpc=match params.get("bpc"){None=>true,Some(v)=>v.as_bool().ok_or("Choose an explicit black point compensation setting.")?};
  let sample = match depth { 8 => SampleType::U8, 16 => SampleType::U16, _ => SampleType::F32 };
- if active.doc.patterns.iter().all(|p| p.surface.format().mode != ColorMode::Rgb || p.surface.format().sample == sample)&&active.doc.depth.bits()==depth&&active.doc.icc_profile.as_ref().is_some_and(|p|p.as_slice()==builtin.profile().to_bytes().as_slice()){return Ok(json!({"profile":builtin.id(),"depth":depth}));}
+ let same_space=source.to_bytes().as_slice()==builtin.profile().to_bytes().as_slice();
+ let patterns_ready=active.doc.patterns.iter().all(|p|p.surface.format().mode!=ColorMode::Rgb||p.surface.format().sample==sample);
+ if same_space&&active.doc.depth.bits()==depth{
+  if patterns_ready&&active.doc.icc_profile.is_some(){return Ok(json!({"profile":builtin.id(),"depth":depth}));}
+  // An untagged RGB source already means sRGB. Tagging it must not transform or clip colors.
+  let mut tagged=(*active.doc).clone();convert_patterns(&mut tagged.patterns,&source,builtin.profile(),sample,intent,bpc)?;tagged.icc_profile=Some(builtin.profile().to_bytes());
+  engine.session.edit("Assign RGB profile",move|doc,_|{*doc=tagged;Ok(())}).map_err(|e|e.to_string())?;
+  return Ok(json!({"profile":builtin.id(),"depth":depth}));
+ }
  let mut original=(*active.doc).clone();
  convert_patterns(&mut original.patterns, &source, builtin.profile(), sample, intent, bpc)?;
  // Stage on an isolated session so a failed transform never partially edits the open document.
@@ -92,7 +100,7 @@ pub fn convert(engine:&mut Headless,params:&Value)->Result<Value,String>{
   if was_float{doc.icc_profile=Some(linear(&source).to_bytes());}
   else{color_surfaces(&mut doc.layers,&mut |surface|surface.map_color(photocraft_color::convert::linear_to_srgb));}
   let destination=if depth==32{linear(dst)}else{dst.clone()};
-  photocraft_engine::color_cmds::convert_document(doc,&destination,intent,bpc)?;
+  photocraft_engine::color_cmds::convert_document_with_extended_rgb(doc,&destination,intent,bpc,depth==32)?;
   doc.icc_profile=Some(dst.to_bytes());
   if depth!=32{color_surfaces(&mut doc.layers,&mut |surface|surface.map_color(photocraft_color::convert::srgb_to_linear));}
   Ok(())
@@ -162,5 +170,64 @@ mod model_tests{
  fn converted_sdr_roundoff_does_not_hide_out_of_gamut_or_hdr(){
   let mut near=[-0.000005,1.000005,0.5];model_roundoff(&mut near);assert_eq!(near,[0.,1.,0.5]);
   let mut outside=[-0.0001,1.0001,2.];model_roundoff(&mut outside);assert_eq!(outside,[-0.0001,1.0001,2.]);
+ }
+}
+
+#[cfg(test)]
+mod retained_paint_tests {
+ use super::*;
+ use photocraft_doc::{Size,Color,Fill,GradientStyle,LayerId,text_styles::CharacterStyleDef};
+ fn fixture()->(Headless,u64) {
+  let mut engine=Headless::new();engine.session.add_document(Document::new("Native color",Size::new(160,60),ColorMode::Rgb,SampleType::F32),None);
+  let id=engine.command_run("type.create",json!({"text":"Native color","font":"Inter","size":20,"box":[0,0,160,60],"color":[1.6,-0.3,0.8,0.43]})).unwrap()["layer"].as_u64().unwrap();
+  let paint=Fill::Gradient {stops:vec![(0.,Color::rgba(1.3,-0.2,0.1234567,0.46)),(1.,Color::rgba(-0.17,1.4,0.71,0.91))],angle:37.3,scale:1.37,style:GradientStyle::Linear,reverse:false,opacity_stops:vec![(0.,0.12),(1.,0.92)],midpoints:vec![0.27],offset:(0.13,-0.21),dither:false,align:true};
+  engine.command_run("type.setStyle",json!({"layer":id,"gradient":paint})).unwrap();
+  engine.session.edit("Retain named paint",|doc,_|{doc.text_styles.character.push(CharacterStyleDef{id:1,name:"Native palette".into(),attrs:json!({"color":Color::rgba(1.6,-0.3,0.8,0.43),"gradient":paint}).as_object().unwrap().clone()});Ok(())}).unwrap();
+  (engine,id)
+ }
+ fn read(engine:&mut Headless,id:u64)->Value {engine.command_run("type.info",json!({"layer":id})).unwrap()}
+ #[test]
+ fn assumed_srgb_assignment_preserves_native_paint_bits_and_repeated_conversion_is_noop() {
+  let (mut engine,id)=fixture();let before=read(&mut engine,id);let styles=engine.session.active().unwrap().doc.text_styles.clone();
+  assert!(engine.session.active().unwrap().doc.icc_profile.is_none());
+  convert(&mut engine,&json!({"profile":"srgb","depth":32})).unwrap();
+  assert_eq!(read(&mut engine,id)["runs"],before["runs"]);assert_eq!(engine.session.active().unwrap().doc.text_styles,styles);
+  assert!(engine.session.active().unwrap().doc.icc_profile.is_some());let snapshot=engine.session.active().unwrap().doc.clone();
+  convert(&mut engine,&json!({"profile":"srgb","depth":32})).unwrap();assert!(Arc::ptr_eq(&snapshot,&engine.session.active().unwrap().doc));
+ }
+ #[test]
+ fn equivalent_profile_assignment_still_converts_retained_pattern_depth() {
+  let(mut engine,id)=fixture();let before=read(&mut engine,id);
+  let area=photocraft_doc::Rect::new(0,0,1,1);
+  let mut surface=Surface::new(photocraft_doc::PixelFormat::new(ColorMode::Rgb,SampleType::U8,true));
+  surface.write_region(area,&[0.5,0.25,0.75,0.6]);let original=surface.read_region(area);
+  let pattern=photocraft_doc::Pattern::new("Retained tile",surface,1,1);let identity=pattern.id.clone();
+  engine.session.edit("Retain tile",|doc,_|{doc.patterns.push(pattern);Ok(())}).unwrap();
+  convert(&mut engine,&json!({"profile":"srgb","depth":32})).unwrap();
+  let doc=&engine.session.active().unwrap().doc;let tile=&doc.patterns[0];
+  assert_eq!(tile.id,identity);assert_eq!(tile.surface.format().sample,SampleType::F32);
+  let pixels=tile.surface.read_region(area);
+  for(c,input)in pixels[..3].iter().zip(&original[..3]){assert!((c-photocraft_color::convert::srgb_to_linear(*input)).abs()<1e-5);}
+  assert_eq!(pixels[3],original[3]);assert_eq!(read(&mut engine,id)["runs"],before["runs"]);
+ }
+ #[test]
+ fn float_profile_conversion_keeps_extended_run_and_named_style_colors() {
+  let (mut engine,id)=fixture();let original=engine.session.active().unwrap().doc.clone();
+  let source=linear(Builtin::Srgb.profile());let destination=linear(Builtin::DisplayP3.profile());let transform=Transform::new(&source,&destination,Intent::RelativeColorimetric,true).unwrap();
+  let mut expected=[0.;3];transform.eval(&[1.6,-0.3,0.8],&mut expected);assert!(expected.iter().any(|c|*c<0.)&&expected.iter().any(|c|*c>1.));
+  convert(&mut engine,&json!({"profile":"display-p3","depth":32})).unwrap();
+  let doc=&engine.session.active().unwrap().doc;let LayerContent::Text(text)=&doc.layer(LayerId(id)).unwrap().content else {panic!()};
+  for (c,expected)in text.runs[0].style.color.c[..3].iter().zip(expected){assert!((c-expected).abs()<1e-6);}
+  let LayerContent::Text(old)=&original.layer(LayerId(id)).unwrap().content else {panic!()};
+  let (Some(Fill::Gradient{stops:a,..}),Some(Fill::Gradient{stops:b,..}))=(&old.runs[0].style.gradient,&text.runs[0].style.gradient)else {panic!()};
+  for ((_,a),(_,b))in a.iter().zip(b){let mut expected=[0.;3];transform.eval(&a.c[..3],&mut expected);for(c,e)in b.c[..3].iter().zip(expected){assert!((c-e).abs()<1e-6);}assert_eq!(a.alpha,b.alpha);}
+  let named=&doc.text_styles.character[0].attrs;assert_eq!(named["color"],serde_json::to_value(text.runs[0].style.color).unwrap());assert_eq!(named["gradient"],serde_json::to_value(&text.runs[0].style.gradient).unwrap());
+ }
+ #[test]
+ fn integer_destination_keeps_the_bounded_paint_policy() {
+  let(mut engine,id)=fixture();convert(&mut engine,&json!({"profile":"srgb","depth":16})).unwrap();
+  let doc=&engine.session.active().unwrap().doc;assert_eq!(doc.depth,SampleType::U16);let LayerContent::Text(text)=&doc.layer(LayerId(id)).unwrap().content else {panic!()};
+  assert!(text.runs[0].style.color.c.iter().all(|c|(0.0..=1.0).contains(c)));
+  let Some(Fill::Gradient{stops,..})=&text.runs[0].style.gradient else {panic!()};assert!(stops.iter().all(|(_,c)|c.c.iter().all(|c|(0.0..=1.0).contains(c))));
  }
 }

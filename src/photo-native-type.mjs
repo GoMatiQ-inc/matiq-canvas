@@ -16,6 +16,16 @@ export function nativeTypeDraft(info){return {text:info.text,antialias:info.anti
 export function nativeTypeChanges(info,draft){const patch={};for(const key of ['text','antialias'])if(draft[key]!==nativeTypeDraft(info)[key])patch[key]=draft[key];if(draft.format)patch.format=draft.format;return nativeTypePatch(patch);}
 
 export const retainedTypeFonts=['Source Serif 4','Source Sans 3','Inter','JetBrains Mono'];
+function checkGradientEdit(value){
+ if(!value||typeof value!=='object'||Array.isArray(value)||!Object.keys(value).length)throw Error('Choose at least one retained gradient parameter to change.');
+ const numbers={angle:[-180,180],scale:[1,1000],offsetX:[-10,10],offsetY:[-10,10]};
+ for(const [key,v]of Object.entries(value)){
+  if(key==='style'){if(!['linear','radial','angle','reflected','diamond'].includes(v))throw Error('Choose a listed retained gradient style.');}
+  else if(numbers[key]){const [min,max]=numbers[key];if(typeof v!=='number'||!Number.isFinite(v)||v<min||v>max)throw Error('Set retained gradient '+key+' between '+min+' and '+max+'.');}
+  else if(['reverse','dither'].includes(key)){if(typeof v!=='boolean')throw Error('Choose whether retained gradient '+key+' is enabled.');}
+  else throw Error('Choose supported retained gradient parameters; replace the gradient to choose new color stops.');
+ }
+}
 export function nativeTypeFormat(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!['range','style'].includes(k)))throw Error('Choose a text formatting range and supported style fields.');
  const {range,style}=value;if(range!==undefined&&(!Array.isArray(range)||range.length!==2||range.some(v=>!Number.isSafeInteger(v)||v<0)||range[1]<=range[0]))throw Error('Select a nonempty Unicode character range to format.');
@@ -24,6 +34,7 @@ export function nativeTypeFormat(value){
  const choices={font:retainedTypeFonts,align:['left','center','right','justify','justifyCenter','justifyRight','justifyAll'],direction:['auto','ltr','rtl'],caps:['normal','small','all'],baseline:['normal','superscript','subscript'],kerning:['metrics','optical','off']};
  for(const [key,v] of Object.entries(style)){
   if(key==='leading'&&v==='auto')continue;
+  if(key==='gradientEdit'){checkGradientEdit(v);if(Object.hasOwn(style,'color')||Object.hasOwn(style,'gradient'))throw Error('Choose either a retained gradient edit or replacement paint.');continue;}
   if(key==='gradient'){if(v!==null){const g=shapeGradient(v);if(g.stops.length>64||g.opacityStops.length>64||g.angle< -180||g.angle>180||g.offset.some(v=>Math.abs(v)>10)||!g.align)throw Error('Keep text gradients within 64 stops, angle -180 to 180 and aligned to the layer.');if(style.color!==undefined)throw Error('Choose either a solid text color or a gradient.');}continue;}
   if(key==='color'){if(typeof v!=='string'||!/^#[0-9a-f]{6}$/i.test(v))throw Error('Choose a six-digit sRGB text color.');continue;}
   if(numbers[key]){const [min,max]=numbers[key];if(typeof v!=='number'||!Number.isFinite(v)||v<min||v>max)throw Error('Set text '+key+' between '+min+' and '+max+'.');}

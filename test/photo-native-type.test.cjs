@@ -33,3 +33,11 @@ test('Retained text gradients accept explicit bounded paint and reject unsupport
  for(const patch of [{align:false},{angle:181},{offset:[11,0]},{stops:Array.from({length:65},(_,i)=>[i/64,'#ffffff'])}])assert.throws(()=>nativeTypeFormat({style:{gradient:{...gradient,...patch}}}));
  assert.throws(()=>nativeTypeFormat({style:{gradient,color:'#ffffff'}}));
 });
+
+test('Retained gradient edits validate partial parameters without replacement paint or native stop data',()=>{
+ const {nativeTypeFormat}=require('../src/photo-native-type.mjs'),edit={angle:-52.5,scale:153,offsetX:.22,reverse:true,dither:false};
+ assert.deepEqual(nativeTypeFormat({range:[0,11],style:{gradientEdit:edit}}),{range:[0,11],style:{gradientEdit:edit}});
+ for(const gradientEdit of [{},null,[],{angle:181},{scale:0},{offsetY:11},{reverse:'true'},{stops:[]},{style:'spiral'},{angle:NaN}])assert.throws(()=>nativeTypeFormat({style:{gradientEdit}}));
+ for(const replacement of [{color:'#ffffff'},{gradient:null}])assert.throws(()=>nativeTypeFormat({style:{gradientEdit:edit,...replacement}}));
+ const image={importedLayers:[{id:1,name:'Type',kind:'Type'}],nativeProject:{id:'saved'}},before=structuredClone(image);assert.throws(()=>editImportedType(image,1,{format:{style:{gradientEdit:{angle:Infinity}}}}));assert.deepEqual(image,before);
+});

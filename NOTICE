@@ -54,3 +54,5 @@ The pinned PhotoCraft compositor also prepares invariant gradient geometry once 
 Canvas vendors the same pinned PhotoCraft document model for persistent per-run text gradient paint. The text renderer reuses compositor ramps and coverage; the engine validates edits and converts retained stop colors. Original MIT OR Apache-2.0 licenses, NOTICE and upstream hashes remain with each component. Canvas PSD run-paint metadata and desktop integration remain under the MatiQ No-Sale License.
 
 Canvas extends the pinned PhotoCraft text-coverage curve for signed float CPU composition and its matching GPU shader while retaining integer behavior. Original MIT OR Apache-2.0 licenses and source attribution remain in vendor/photocraft-compose.
+
+Canvas uses an explicit extended RGB float color-conversion policy in the pinned PhotoCraft engine, including retained text gradients and named-style paint. Original component MIT OR Apache-2.0 terms remain unchanged.

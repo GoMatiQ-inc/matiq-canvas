@@ -727,6 +727,10 @@ pub fn convert_surface(s: &Surface, from: ColorMode, to: PixelFormat, t: &Transf
 
 /// Converts a colour value that is in `from` (the document's old mode) to the new mode.
 fn convert_color(c: &mut Color, from: ColorMode, to: ColorMode, t: &Transform) {
+    convert_color_with_range(c, from, to, t, false);
+}
+
+fn convert_color_with_range(c: &mut Color, from: ColorMode, to: ColorMode, t: &Transform, extended_rgb: bool) {
     if c.mode != from {
         return;
     }
@@ -736,7 +740,7 @@ fn convert_color(c: &mut Color, from: ColorMode, to: ColorMode, t: &Transform) {
     let m = to.color_channels();
     let mut nc = [0.0f32; 4];
     for (d, v) in nc.iter_mut().zip(&o[..m.min(4)]) {
-        *d = v.clamp(0.0, 1.0);
+        *d = if extended_rgb { *v } else { v.clamp(0.0, 1.0) };
     }
     c.mode = to;
     c.c = nc;
@@ -813,10 +817,12 @@ fn convert_style_colors(st: &mut TextStyles, cc: &mut dyn FnMut(&mut Color)) {
         .chain(st.paragraph.iter_mut().chain([&mut st.basic]).flat_map(|p| [&mut p.para_attrs, &mut p.char_attrs]));
     for attrs in sets {
         for v in attrs.values_mut().filter(|v| v.is_object()) {
-            let Ok(mut c) = serde_json::from_value::<Color>(v.clone()) else { continue };
-            cc(&mut c);
-            if let Ok(n) = serde_json::to_value(c) {
-                *v = n;
+            if let Ok(mut c) = serde_json::from_value::<Color>(v.clone()) {
+                cc(&mut c);
+                if let Ok(n) = serde_json::to_value(c) { *v = n; }
+            } else if let Ok(mut fill) = serde_json::from_value::<Fill>(v.clone()) {
+                convert_fill(&mut fill, cc);
+                if let Ok(n) = serde_json::to_value(fill) { *v = n; }
             }
         }
     }
@@ -836,12 +842,19 @@ fn paint_colors(p: &mut FxPaint, cc: &mut dyn FnMut(&mut Color)) {
 /// converted. A Duotone document going to a colour space starts from its ink colours
 /// ([`ink_duotone`]). The document is tagged with `dst`.
 pub fn convert_document(doc: &mut Document, dst: &Profile, intent: Intent, bpc: bool) -> Result<()> {
+    convert_document_with_extended_rgb(doc, dst, intent, bpc, false)
+}
+
+/// Canvas linear-float RGB conversion retains finite extended color values in editable paints.
+/// Other callers keep the original bounded color policy through convert_document.
+pub fn convert_document_with_extended_rgb(doc: &mut Document, dst: &Profile, intent: Intent, bpc: bool, preserve_extended_rgb: bool) -> Result<()> {
     let to_mode = space_mode(dst.color_space).ok_or_else(|| EngineError::Other(format!("cannot convert to a {:?} profile", dst.color_space)))?;
     if to_mode != ColorMode::Grayscale {
         ink_duotone(doc);
     }
     let src = document_profile(doc);
     let from_mode = doc.pixel_format().mode;
+    let extended_rgb = preserve_extended_rgb && doc.depth == SampleType::F32 && from_mode == ColorMode::Rgb && to_mode == ColorMode::Rgb;
     let t = Transform::new(&src, dst, intent, bpc).map_err(cms_err)?;
     let fmt = PixelFormat::new(to_mode, doc.depth, true);
     crate::image_cmds::for_each_surface(&mut doc.layers, false, &mut |surf, _| {
@@ -849,10 +862,10 @@ pub fn convert_document(doc: &mut Document, dst: &Profile, intent: Intent, bpc: 
         *surf = convert_surface(surf, from_mode, f, &t);
     });
     for l in &mut doc.layers {
-        convert_layer_colors(l, &mut |c| convert_color(c, from_mode, to_mode, &t));
+        convert_layer_colors(l, &mut |c| convert_color_with_range(c, from_mode, to_mode, &t, extended_rgb));
         // Preserved PSD blocks describing colours in the old mode no longer apply.
     }
-    convert_style_colors(&mut doc.text_styles, &mut |c| convert_color(c, from_mode, to_mode, &t));
+    convert_style_colors(&mut doc.text_styles, &mut |c| convert_color_with_range(c, from_mode, to_mode, &t, extended_rgb));
     doc.mode = to_mode;
     doc.icc_profile = Some(dst.to_bytes());
     // Leaving Indexed / Duotone: the palette and inks no longer apply.
