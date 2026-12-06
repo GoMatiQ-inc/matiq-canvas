@@ -970,3 +970,13 @@ trilinear/tetrahedral interpolation and dither controls. File removal does not
 remove the retained look. PSD has no tetrahedral interpolation setting, so its
 export reports that incompatibility; choose trilinear for PSD, or retain a
 native project. No external LUT program, model, service or runtime is required.
+
+
+The adjustment menu now opens connected native workflows for White Balance,
+Local Contrast, Shadows/Highlights, Gaussian Blur and Sharpen. White Balance and
+Local Contrast use the pinned Camera Raw temperature/tint and clarity processing;
+Shadows/Highlights uses its native tone command as a retained Smart Filter.
+Gaussian Blur and Sharpen reuse the existing blur and Unsharp Mask controls.
+These entries no longer create adjustment records unsupported by the native
+adjustment enum. Their settings, layer target, selection mask and opacity remain
+editable through the shared smart-filter workflow.

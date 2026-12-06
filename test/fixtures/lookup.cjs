@@ -17,6 +17,14 @@ async function lookupJourney(page,{folder,control,chooseFile}){
  await page.locator('#undo').click();await ready();assert.notEqual(await graph(),applied);await page.locator('#redo').click();await ready();assert.equal(await graph(),applied);assert.equal(await frame(),painted);
  await fs.rm(file);await page.evaluate(async()=>{await window.canvasDesktop.photo.save();await window.canvasDesktop.photo.load();});await ready();assert.equal(await frame(),painted);assert.equal(await graph(),applied);
  await page.getByRole('button',{name:'Apply preview to design',exact:true}).click();await expect(page.locator('#page-editor')).toBeVisible({timeout:30000});assert(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects.some(o=>o.canvasPhoto?.graph?.adjustments?.some(a=>a.settings?.data))));await page.evaluate(()=>window.canvasDesign.export('png'));
+ await page.getByRole('button',{name:'Photo',exact:true}).click();await ready();
+ for(const [menu,label,field,value]of [['White balance','White balance','Temperature adjustment','40'],['Local contrast','Local contrast','Clarity','60'],['Shadows / highlights','Shadows / highlights','Shadows amount','65'],['Gaussian blur','Gaussian blur','Radius','2'],['Sharpen','Unsharp mask','Amount','80']]){
+  await page.locator('[data-panel=layers]').click();await page.locator('#add-adjustment').click();await page.getByRole('button',{name:menu,exact:true}).click();await expect(page.getByRole('heading',{name:label,exact:true})).toBeVisible();
+  await page.getByRole('spinbutton',{name:field,exact:true}).fill(value);await page.getByRole('button',{name:'Add editable operation',exact:true}).click();await expect(page.locator('#action-dialog')).not.toBeVisible({timeout:30000});await ready();
+  assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.editor.activeImage().operations.at(-1).label),label);assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.state.previewError),null);
+ }
+ const tone=await graph();await page.locator('#undo').click();await ready();assert.notEqual(await graph(),tone);await page.locator('#redo').click();await ready();assert.equal(await graph(),tone);await page.evaluate(async()=>{await window.canvasDesktop.photo.save();await window.canvasDesktop.photo.load();});await ready();assert.equal(await graph(),tone);
+ await page.getByRole('button',{name:'Apply preview to design',exact:true}).click();await expect(page.locator('#page-editor')).toBeVisible({timeout:30000});await page.evaluate(()=>window.canvasDesign.export('png'));
  console.log('Local LUT: native parser refusal, stale choice, embedded table/interpolation controls, history, source removal/reopen and Photo-to-Design PNG passed.');
 }
 module.exports={lookupJourney};

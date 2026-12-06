@@ -68,6 +68,7 @@ export function toolFields(id){
 }
 export const adjustmentKinds=['Exposure','Brightness','Contrast','Levels','Curves','Saturation','Hue / saturation','White balance','Black & white','Color balance','Vibrance','Channel mixer','Gradient map','Photo filter','Selective color','Color lookup','Invert','Posterize','Threshold','Shadows / highlights','Gaussian blur','Sharpen','Local contrast','RAW develop'];
 export const filterFamilies={
+ Tone:['White balance','Local contrast','Shadows / highlights'],
  Blur:['Gaussian blur','Motion blur','Radial blur','Surface blur','Lens blur','Average'],
  Sharpen:['Unsharp mask','Smart sharpen','High pass'],
  Noise:['Add noise','Reduce noise','Dust and scratches','Median'],
@@ -75,6 +76,10 @@ export const filterFamilies={
  Texture:['Emboss','Find edges','Oil paint','Mosaic','Halftone'],
 };
 export const workflowFields={
+ 'White balance':[number('temperature','Temperature adjustment',0,-100,100),number('tint','Tint adjustment',0,-100,100),flag('useSelection','Use selection as filter mask')],
+ 'Local contrast':[number('amount','Clarity',0,-100,100),flag('useSelection','Use selection as filter mask')],
+ 'Shadows / highlights':[number('shadows','Shadows amount',35,0,100),number('highlights','Highlights amount',0,0,100),number('radius','Tonal radius',30,0,250),flag('useSelection','Use selection as filter mask')],
+
  'Image size and resampling':[number('width','Output pixel width',500,1,120000),number('height','Output pixel height',650,1,120000),choice('method','Resampling','bicubic',['nearest','bilinear','bicubic','Lanczos','Real-ESRGAN'])],
  'Select and mask':[number('radius','Edge radius',2,0,100),number('smooth','Smooth',0,0,100),number('feather','Feather',0,0,100),number('contrast','Edge contrast',0,0,100),number('shift','Shift edge',0,-100,100),flag('decontaminate','Decontaminate colors'),choice('output','Output','layer mask',['selection','layer mask','new layer with mask'])],
  'Color range':[choice('sample','Sampled range','sampled colors',['sampled colors','reds','greens','blues','highlights','midtones','shadows']),number('fuzziness','Fuzziness',40,0,200),flag('invert','Invert selection')],
@@ -91,7 +96,7 @@ export const workflowFields={
  'Smart object':[choice('action','Smart object action','edit contents',['edit contents','replace contents','convert to smart object','new smart object via copy','reset transforms','embed contents','relink local source','refresh local source']),flag('linked','Link to local source')],
 };
 
-export function filterFields(name){
+export function filterFields(name){if(['White balance','Local contrast','Shadows / highlights'].includes(name))return workflowFields[name];
  const amount=number('amount','Amount',50,0,500),radius=number('radius','Radius',4,.1,1000),angle=number('angle','Angle',0,-180,180);
  const byName={
  'Gaussian blur':[radius], 'Motion blur':[angle,number('distance','Distance',20,1,2000)], 'Radial blur':[amount,choice('method','Method','spin',['spin','zoom']),choice('quality','Quality','best',['draft','good','best'])], 'Surface blur':[radius,number('threshold','Threshold',15,0,255)], 'Lens blur':[number('radius','Radius',4,0,100),choice('iris','Iris','hexagon',['triangle','square','pentagon','hexagon','heptagon','octagon']),number('curvature','Blade curvature',0,0,100),number('rotation','Iris rotation',0,0,360),number('brightness','Highlight brightness',0,0,100),number('threshold','Highlight threshold',255,0,255),number('noise','Noise amount',0,0,100),choice('distribution','Noise distribution','uniform',['uniform','gaussian']),flag('monochromatic','Monochromatic noise'),choice('depth','Depth source','none',['none','transparency','channel','layerMask']),number('focal','Focal distance',0,0,255),flag('invert','Invert depth')],Average:[],

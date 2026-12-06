@@ -9,6 +9,10 @@ function nativeFilter(operation,{depth=32,colors=nativeColor,origin=[0,0],mapDoc
  const flag=(key,fallback=false)=>{if(s[key]!==undefined&&typeof s[key]!=='boolean')throw Error('Choose an explicit '+operation.label+' '+key+' setting.');return s[key]??fallback;};
  let id,params={};
  switch(operation.label){
+  case 'White balance':id='cameraRaw';params={temperature:n('temperature',0,-100,100),tint:n('tint',0,-100,100)};break;
+  case 'Local contrast':id='cameraRaw';params={clarity:n('amount',0,-100,100)};break;
+  case 'Shadows / highlights':params={shadowAmount:n('shadows',35,0,100),highlightAmount:n('highlights',0,0,100),shadowRadius:n('radius',30,0,250),highlightRadius:n('radius',30,0,250)};break;
+
   case 'Gaussian blur':id='blur.gaussianBlur';params={radius:n('radius',4,.1,1000)};break;
   case 'Motion blur':id='blur.motionBlur';params={angle:n('angle',0,-180,180),distance:n('distance',20,1,2000)};break;
   case 'Radial blur':id='blur.radialBlur';params={amount:n('amount',50,1,100),method:choice('method','spin',['spin','zoom']),quality:choice('quality','best',['draft','good','best'])};break;
@@ -59,6 +63,6 @@ function nativeFilter(operation,{depth=32,colors=nativeColor,origin=[0,0],mapDoc
    params.vignetteStyle=choice('vignetteStyle','highlightPriority',['highlightPriority','colorPriority','paintOverlay']);params.seed=0;break;
   default:throw Error('The '+operation.label+' smart operation is not connected yet. Its exact settings remain retained.');
  }
- return {command:operation.label==='Perspective warp'?'edit.perspectiveWarp':'filter.'+id,params:['Displace','RAW develop'].includes(operation.label)?params:{...params,target:'pixels'},opacity:number(operation.opacity,100,0,100,'filter opacity')/100};
+ return {command:operation.label==='Perspective warp'?'edit.perspectiveWarp':operation.label==='Shadows / highlights'?'image.adjustments.shadowsHighlights':'filter.'+id,params:['Displace','RAW develop','White balance','Local contrast','Shadows / highlights'].includes(operation.label)?params:{...params,target:'pixels'},opacity:number(operation.opacity,100,0,100,'filter opacity')/100};
 }
 module.exports={nativeFilter};
