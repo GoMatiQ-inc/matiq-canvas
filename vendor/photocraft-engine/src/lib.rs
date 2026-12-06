@@ -381,3 +381,7 @@ mod brush_clear_background_tests;
 pub mod command_hints;
 #[cfg(test)]
 mod pencil_auto_erase_exact_tests;
+
+// Canvas-owned integration is kept in the tool source under its own license.
+#[path="../../../native/engine/src/deblur.rs"]
+pub mod canvas_deblur;

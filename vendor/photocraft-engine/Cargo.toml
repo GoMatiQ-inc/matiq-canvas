@@ -27,6 +27,7 @@ photocraft-ops = { git = "https://github.com/storytold/photocraft", rev = "45066
 photocraft-compose = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1" }
+rustfft = "=6.4.1"
 thiserror = { version = "2" }
 rayon = { version = "1" }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }

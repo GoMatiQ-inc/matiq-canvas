@@ -204,6 +204,10 @@ pub(crate) fn apply_filter_to_surface_in(
     // authority, including adjustment LUTs and plug-ins, before any resolver can read them.
     crate::jobs::authorize_render_command(id, params)?;
     if id == "filter.blur.lensBlur" { crate::lens_depth::validate_stored(params).map_err(EngineError::Other)?; }
+    if id=="filter.sharpen.smartSharpen" && params.get("canvasDeblur").is_some(){
+        let canceled=||ctx.cancelled();let ctl=photocraft_raster::Interrupt::cancel_only(&canceled);
+        return crate::canvas_deblur::apply(surf,params,selection,&ctl).map(Some).map_err(|e|if ctl.check().is_err(){EngineError::Cancelled}else{EngineError::Other(e)});
+    }
     // Liquify / Puppet Warp / Perspective Warp smart filters (distort_cmds).
     if let Some(out) = crate::distort_cmds::apply_to_surface(id, params, surf, canvas)? {
         return Ok(Some(out));
@@ -301,6 +305,7 @@ pub(crate) fn run_filter(s: &mut Session, id: &str, p: &Value) -> Result<Value> 
             let filter = |surf: &photocraft_raster::Surface, fp: &FilterParams, area, bounds, sel: Option<&photocraft_raster::Surface>, extent| {
                 let _working = photocraft_raster::memory::try_reserve_operation(algo::working_bytes(fp, area, bounds, surf.format().channels()))
                     .map_err(EngineError::Other)?;
+                if id=="filter.sharpen.smartSharpen" && p.get("canvasDeblur").is_some(){return ctx.stage(0.1,1.0,&msg,|ctl|crate::canvas_deblur::apply(surf,&p,sel,ctl)).map_err(|e|if ctx.cancelled(){EngineError::Cancelled}else{EngineError::Other(e)});}
                 ctx.stage(0.1, 1.0, &msg, |ctl| algo::try_apply_in_with(surf, fp, area, bounds, sel, extent, ctl)).map_err(filter_error)
             };
             let selection = doc.selection.clone();

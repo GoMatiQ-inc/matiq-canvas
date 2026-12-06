@@ -186,6 +186,7 @@ fn prepare_document(doc:&mut Document,depth:u32,remaining:&mut u64) -> Result<us
     for (_,_,layer) in snapshot.walk() {
         let LayerContent::Smart(smart)=&layer.content else {continue};
         for (index,filter) in smart.smart_filters.iter().enumerate() {
+            if filter.command=="filter.sharpen.smartSharpen"&&filter.params.get("canvasDeblur").is_some(){return Err(bad("Lens and motion deblur settings have no verified PSD filter mapping yet. Save the native project or export PNG; the source remains retained."));}
             if filter.command=="filter.cameraRaw"{updates.push((layer.id,index,"filter.cameraRaw",raw_prepare(filter)?));}
             if filter.command=="edit.puppetWarp" {updates.push((layer.id,index,"layer.smartObjects.puppetWarp",item(&snapshot,smart,index)?));}
             if matches!(filter.command.as_str(),"edit.perspectiveWarp"|"layer.smartObjects.perspectiveWarp"){updates.push((layer.id,index,"layer.smartObjects.perspectiveWarp",perspective_prepare(filter)?));}

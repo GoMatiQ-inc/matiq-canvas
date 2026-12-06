@@ -149,6 +149,7 @@ pub(crate) fn validate_params(id: &str, params: &Value) -> Result<()> {
         }
         return Ok(());
     }
+    if id=="filter.sharpen.smartSharpen"{crate::canvas_deblur::validate(params).map_err(EngineError::Other)?;}
     let Some(fields) = fields(id) else { return crate::gallery_cmds::validate_params(id, params) };
     if params.is_null() {
         return Ok(());
@@ -159,6 +160,7 @@ pub(crate) fn validate_params(id: &str, params: &Value) -> Result<()> {
             (rule.accepts(value), rule.expected())
         } else {
             match key.as_str() {
+                "canvasDeblur" if id=="filter.sharpen.smartSharpen" => (value.is_object(), "verified Canvas deblur settings".into()),
                 "shapeId" | "shapeName" if id == "filter.blur.shapeBlur" => (value.as_str().is_some_and(|s| !s.is_empty()), "a nonempty string".into()),
                 "shapePath" if id == "filter.blur.shapeBlur" => (
                     crate::vector_cmds::parse_path(value).is_ok_and(|path| !path.is_empty() && path.control_bounds().is_some()),

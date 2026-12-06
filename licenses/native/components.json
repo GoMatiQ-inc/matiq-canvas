@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "target": "x86_64-unknown-linux-gnu",
-  "cargoLockSha256": "731dcd1a3d1b5e0d5736e59511cc0e85409fa4bc005f17c6970c86ec1232a052",
+  "cargoLockSha256": "3a7ac5061c7e429a6e7b8e1b2c40c5843ae2fd489a37160d56e2b71ac25a7115",
   "scope": "Cargo dependency closure from the explicitly filtered metadata; target qualification is separate",
   "components": [
     {
@@ -3881,7 +3881,7 @@
         },
         {
           "name": "NOTICE",
-          "sha256": "9225763160f7908a97bb4e67e38494e4932cf8bafec18fac6345506825d713ee"
+          "sha256": "988516477b7b23de5b6b6d29b9bf9ce41aca6e5efa8d49a79a8d2cd90826bb31"
         }
       ],
       "upstream": {

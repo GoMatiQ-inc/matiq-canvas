@@ -57,3 +57,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         budgets::write_reply(&mut output, &response)?; output.flush()?;
     }
 }
+
+#[cfg(test)]
+mod deblur;
+
+#[cfg(test)]
+mod deblur_safety_tests{
+ use super::deblur;
+ use photocraft_color::{ColorMode,SampleType,PixelFormat};
+ use photocraft_raster::{Surface,Interrupt};
+ use photocraft_geom::Rect;
+ use serde_json::json;
+ fn params()->serde_json::Value{json!({"amount":100,"radius":1.8,"canvasDeblur":{"version":1,"model":"disk","iterations":4,"damping":0}})}
+ #[test]fn deblur_settings_reject_unknown_versions_fields_and_noninteger_iterations(){
+  assert!(deblur::validate(&json!({"amount":150,"radius":2,"reduceNoise":10})).is_ok(),"Keep legacy Gaussian parameters unchanged.");
+  for value in [json!({"version":2}),json!({"version":1,"model":"disk","iterations":2.5,"damping":0}),json!({"version":1,"model":"disk","iterations":4,"damping":0,"unknown":true})]{let mut p=params();p["canvasDeblur"]=value;assert!(deblur::validate(&p).is_err());}
+ }
+ #[test]fn deblur_preserves_scalar_alpha_signed_source_and_hdr_constant(){
+  let area=Rect::new(0,0,8,8);let mut source=Surface::new(PixelFormat::RGBA32F);source.fill_rect(area,&[2.,0.5,0.25,0.4]);let before=source.read_region(area);
+  let out=deblur::apply(&source,&params(),None,&Interrupt::NONE).unwrap();for(a,b)in before.iter().zip(out.read_region(area)){assert!((*a-b).abs()<1e-4,"Retain positive HDR and constant scalar-alpha color.");}
+  source.fill_rect(Rect::new(0,0,1,1),&[-0.1,0.5,0.25,1.]);let signed=source.read_region(area);assert!(deblur::apply(&source,&params(),None,&Interrupt::NONE).is_err());assert_eq!(source.read_region(area),signed);
+  let mut noise=params();noise["reduceNoise"]=json!(10);assert!(deblur::validate(&noise).unwrap_err().contains("Reduce noise"));noise["reduceNoise"]=json!(0);assert!(deblur::validate(&noise).is_ok());
+  let mut u8=Surface::new(PixelFormat::RGBA8);u8.fill_rect(area,&[0.5,0.25,0.125,1.]);assert!(deblur::apply(&u8,&params(),None,&Interrupt::NONE).unwrap_err().contains("32-bit float"));
+ }
+ #[test]fn deblur_selection_and_cancel_never_modify_the_input_surface(){
+  let area=Rect::new(0,0,8,8);let mut source=Surface::new(PixelFormat::RGBA32F);source.fill_rect(area,&[0.1,0.2,0.3,0.5]);source.fill_rect(Rect::new(3,3,6,6),&[0.8,0.6,0.4,0.5]);let before=source.read_region(area);
+  let mut mask=Surface::new(PixelFormat::new(ColorMode::Grayscale,SampleType::F32,false));mask.fill_rect(Rect::new(4,0,8,8),&[1.]);
+  let out=deblur::apply(&source,&params(),Some(&mask),&Interrupt::NONE).unwrap().read_region(area);let mut changed=false;for y in 0..8{for x in 0..8{let i=(y*8+x)*4;assert_eq!(out[i+3],before[i+3]);if x<4{assert_eq!(&out[i..i+4],&before[i..i+4]);}else if (out[i]-before[i]).abs()>1e-4{changed=true;}}}assert!(changed);
+  let mut damped=params();damped["canvasDeblur"]["damping"]=json!(100);let unchanged=deblur::apply(&source,&damped,None,&Interrupt::NONE).unwrap().read_region(area);assert_eq!(unchanged,before,"Full iteration damping is an exact identity.");
+  let cancel=||true;assert!(deblur::apply(&source,&params(),None,&Interrupt::cancel_only(&cancel)).unwrap_err().contains("canceled"));assert_eq!(source.read_region(area),before);
+ }
+}

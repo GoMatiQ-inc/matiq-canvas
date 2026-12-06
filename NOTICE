@@ -44,3 +44,5 @@ Canvas connects the retained PhotoCraft pattern stroke model/compositor/PSD supp
 Canvas adapts PhotoCraft Lens Correction parameter replay to retain bounded Auto Scale results above the manual control limit. The modified engine component retains its original MIT OR Apache-2.0 terms.
 
 Native stroke vector export reuses Linesweeper by Joe Neeman and contributors, under its original MIT OR Apache-2.0 terms, from the same pinned craft-libs revision 0be123b5f29cd203a2beba10277c8c539ce528b4 used by the print stack. Exact source and unchanged license texts are retained in licenses/native and licenses/native-print. Canvas-owned integration remains under the MatiQ No-Sale License.
+
+Lens and motion deblurring use a Canvas-owned Richardson–Lucy implementation in native/engine/src/deblur.rs under the root MatiQ No-Sale License. Its FFT operations reuse RustFFT 6.4.1 under the original MIT OR Apache-2.0 terms retained in licenses/native. No model weights or external program are required.

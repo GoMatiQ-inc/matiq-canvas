@@ -1366,3 +1366,37 @@ retain their meaning.
 This addresses internal stroke overlap artifacts. It does not establish general
 SVG edge fidelity, linear PDF transparency, independent application compatibility
 or release readiness.
+
+## Retained lens and motion deblurring
+
+Smart sharpen now offers explicit lens (disk) and directional motion restoration
+alongside its existing Gaussian mode. The single Canvas-owned module uses
+Richardson–Lucy iterations with normalized blur kernels and mirrored boundaries;
+RustFFT 6.4.1 supplies the existing local FFT dependency. The algorithm reference
+is W. H. Richardson, JOSA 62 (1972), DOI
+[10.1364/JOSA.62.000055](https://doi.org/10.1364/JOSA.62.000055).
+The implementation is independently written; no model or external program is
+installed or required.
+
+Versioned settings and original pixels remain in the native project. Restoration
+requires RGB 32-bit float, finite nonnegative visible samples, scalar alpha,
+at most 1,048,576 target pixels and 4096 pixels per side. Radius is 0.1–32,
+amount 1–100%, iterations 1–32 and damping 0–100%; motion direction is
+-180–180 degrees. An aggregate work budget can require fewer iterations on larger
+targets. Positive HDR samples and alpha are preserved. Nonzero Gaussian noise
+reduction is rejected in restoration modes rather than silently ignored.
+The existing Gaussian mode keeps its original parameter semantics.
+
+Apply validates a cloned graph before recording an edit and rejects stale or
+canceled results. Cancellation checks exist between native FFT operations;
+canceling the dialog rejects the result but does not yet abort a synchronous
+command already running in the shared worker. Native project and PNG workflows
+are supported. PSD export visibly refuses these filters, including nested source
+documents, until a faithful filter mapping is verified; it never substitutes
+Gaussian sharpening or silently flattens the retained source.
+
+Focused checks cover independent direct-convolution samples, restoration of
+known disk/motion blur, alpha and HDR retention, selection, invalid settings,
+fresh-worker replay, history, reopen, late-result cancellation and Apply-to-design
+PNG pixels. These checks do not qualify both desktop shells, large-image
+performance, hardware behavior or release artifacts.
