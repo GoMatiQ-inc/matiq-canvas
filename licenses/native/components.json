@@ -3838,6 +3838,10 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "1a8f66d8a86b146f5336fa0d4b1186576c8aa98e60823080c85c7811cfd810af"
+        },
+        {
+          "name": "NOTICE",
+          "sha256": "9225763160f7908a97bb4e67e38494e4932cf8bafec18fac6345506825d713ee"
         }
       ],
       "upstream": {

@@ -6,6 +6,7 @@
   "upstream_hashes": "UPSTREAM.sha256",
   "changes": [
     "Standalone manifest resolves unchanged pinned runtime dependencies.",
-    "Expose one bounded-region fill visitor retaining one prepared-pattern cache and stable paint frame for editable shape patterns."
+    "Expose one bounded-region fill visitor retaining one prepared-pattern cache and stable paint frame for editable shape patterns.",
+    "Retain the exact repository-level NOTICE and attribution list alongside both component licenses."
   ]
 }
