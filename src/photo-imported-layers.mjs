@@ -20,16 +20,23 @@ export function retainedImportedLayers(image={}){
    const moving=importedSubtree(layers,source.id),ids=new Set(moving.map(l=>l.id));layers=layers.filter(l=>!ids.has(l.id));
    const index=layers.findIndex(l=>l.id===target.id)+(action.position==='below'?importedSubtree(layers,target.id).length:0);layers.splice(index,0,...moving);
   }
+  if(action.kind==='group'){
+   const source=layers.find(l=>l.id===action.layer);if(!source||layers.some(l=>l.id===action.id))throw Error('Restore a unique group identity and its retained source layer.');
+   const members=new Set(importedSubtree(layers,source.id).map(l=>l.id)),index=layers.indexOf(source);
+   layers=layers.map(l=>members.has(l.id)?{...l,parent:l.id===source.id?action.id:l.parent,depth:(l.depth??0)+1}:l);
+   layers.splice(index,0,{id:action.id,name:action.name,kind:'Group',parent:source.parent??null,depth:source.depth??0,visible:true,locked:false,opacity:1,blend:'passThrough',bounds:source.bounds});
+  }
   if(action.kind==='reparent')layers=reparentTree(layers,action.layer,action.parent);
   if(action.kind==='delete'){const removed=new Set(importedSubtree(layers,action.layer).map(l=>l.id));layers=layers.filter(l=>!removed.has(l.id));}
  }
  for(const change of image.nativeLayerChanges||[]){const layer=layers.find(l=>l.id===change.id);if(layer)Object.assign(layer,change);}
  return layers;
 }
+function createdImportedIds(image){return (image.nativeEdits||[]).flatMap(a=>a.kind==='duplicate'?a.members.map(m=>m.id):a.kind==='group'?[a.id]:[]);}
 export function duplicateImportedLayer(image,id){
  const layers=retainedImportedLayers(image),source=importedSubtree(layers,id),root=source.find(l=>l.id===id);
  if(!root)throw Error('Select a retained imported layer before duplicating it.');
- const allocated=(image.nativeEdits||[]).filter(a=>a.kind==='duplicate').flatMap(a=>a.members.map(m=>m.id));
+ const allocated=createdImportedIds(image);
  if(layers.length+source.length>4096||allocated.length+source.length>4096)throw Error('Keep the imported layer tree and copied identities within 4096 layers.');
  let next=Math.min(0,...allocated)-1;const members=source.map(layer=>({source:layer.id,id:next--})),mapping=new Map(members.map(m=>[m.source,m.id])),action={kind:'duplicate',layer:id,name:root.name+' copy',members};
  nativeJournal(image).push(action);
@@ -79,4 +86,13 @@ export function retainedPixelAnchor(image,pixel){
 export function retainedPixelParent(image,pixel){
  const anchor=retainedPixelAnchor(image,pixel);if(!anchor||anchor.kind==='pixel'||anchor.kind==='root')return null;
  const layer=retainedImportedLayers(image).find(l=>l.id===anchor.id);if(!layer)throw Error('Restore the refined layer source before resolving its parent.');return anchor.position==='into'?layer.id:layer.parent??null;
+}
+
+export function groupImportedLayer(image,id,name='Group'){
+ const layers=retainedImportedLayers(image),source=layers.find(l=>l.id===id),allocated=createdImportedIds(image);
+ if(!source)throw Error('Select a retained imported layer before grouping it.');
+ if(typeof name!=='string'||!name.trim()||name!==name.trim()||name.length>120)throw Error('Choose a group name of 1–120 characters.');
+ if(layers.length>=4096||allocated.length>=4096)throw Error('Keep the imported layer tree and created identities within 4096 layers.');
+ for(let layer=source;layer;layer=layers.find(l=>l.id===layer.parent))if(layer.locked)throw Error('Unlock '+layer.name+' before grouping it.');
+ const action={kind:'group',layer:id,id:Math.min(0,...allocated)-1,name};nativeJournal(image).push(action);image.nativeTarget=action.id;delete image.nativeProject;return action;
 }

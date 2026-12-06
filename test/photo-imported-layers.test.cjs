@@ -28,3 +28,17 @@ test('Imported reparenting retains preorder/depth, rejects cycles and resolves r
  graph.nativeEdits.push({kind:'props',layer:copy,patch:{locked:true}});const before=structuredClone(graph);assert.throws(()=>reparentImportedLayer(graph,2,copy),/Unlock/);assert.deepEqual(graph,before);
  const unchanged=seed();unchanged.nativeEdits=[{kind:'reparent',layer:3,parent:1}];assert.deepEqual(retainedImportedLayers(unchanged).map(l=>l.id),[1,2,3]);
 });
+
+test('New imported groups retain subtrees and allocate identities across copying and nesting',()=>{
+ const {groupImportedLayer,reparentImportedLayer}=require('../src/photo-imported-layers.mjs'),graph=seed(),first=groupImportedLayer(graph,2,'Retouch');
+ let tree=retainedImportedLayers(graph);assert.equal(first.id,-1);assert.equal(graph.nativeTarget,first.id);assert.equal(tree.find(l=>l.id===2).parent,first.id);assert.equal(tree.find(l=>l.id===first.id).parent,1);assert.equal(tree.find(l=>l.id===2).depth,2);assert.equal(tree.find(l=>l.id===3).parent,1);
+ const copy=duplicateImportedLayer(graph,first.id),outer=groupImportedLayer(graph,copy.members[0].id,'Nested');assert.equal(new Set([first.id,...copy.members.map(m=>m.id),outer.id]).size,4);
+ reparentImportedLayer(graph,outer.id,null);tree=retainedImportedLayers(graph);assert.equal(tree.find(l=>l.id===outer.id).depth,0);assert.equal(tree.find(l=>l.id===copy.members[1].id).depth,2);assert.equal(tree.find(l=>l.id===2).parent,first.id);
+ assert.deepEqual(retainedImportedLayers(JSON.parse(JSON.stringify(graph))),tree);
+});
+test('Grouping refuses invalid names, locked ancestors and exhausted capacity without editing',()=>{
+ const {groupImportedLayer}=require('../src/photo-imported-layers.mjs');
+ for(const [graph,id,name]of [[seed(),99,'Group'],[seed(),2,' '],[seed(),2,' Group'],[{...seed(),nativeLayerChanges:[{id:1,locked:true}]},2,'Group'],[{importedLayers:Array.from({length:4096},(_,i)=>({id:i+1,parent:null,depth:0}))},1,'Group']]){
+  const before=structuredClone(graph);assert.throws(()=>groupImportedLayer(graph,id,name));assert.deepEqual(graph,before);
+ }
+});

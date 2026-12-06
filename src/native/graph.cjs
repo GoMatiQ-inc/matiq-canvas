@@ -66,6 +66,10 @@ function validateGraph(graph){
     if(!Number.isSafeInteger(action.layer)||typeof action.name!=='string'||!action.name.length||action.name.length>10000||!Array.isArray(action.members)||!action.members.length||action.members.length>4096||action.members[0].source!==action.layer)throw Error('Restore a complete named imported layer copy.');
     const ids=new Set(),sources=new Set();for(const member of action.members){if(!Number.isSafeInteger(member.source)||member.source<0&&!copyIds.has(member.source)||!Number.isSafeInteger(member.id)||member.id>=0||copyIds.has(member.id)||ids.has(member.id)||sources.has(member.source))throw Error('Restore unique copied layer identities and existing source members.');ids.add(member.id);sources.add(member.source);}for(const id of ids)copyIds.add(id);if(copyIds.size>4096)throw Error('Keep at most 4096 copied imported layer identities.');
    }
+   else if(action.kind==='group'){
+    if(!Number.isSafeInteger(action.layer)||action.layer<0&&!copyIds.has(action.layer)||!Number.isSafeInteger(action.id)||action.id>=0||copyIds.has(action.id)||typeof action.name!=='string'||!action.name.trim()||action.name!==action.name.trim()||action.name.length>120)throw Error('Restore a unique imported group identity, existing source and name of 1–120 characters.');
+    copyIds.add(action.id);if(copyIds.size>4096)throw Error('Keep at most 4096 created imported layer identities.');
+   }
    else if(action.kind==='reparent'){if(!Number.isSafeInteger(action.layer)||action.parent!==null&&!Number.isSafeInteger(action.parent))throw Error('Choose a retained layer and a parent group or image root.');}
    else if(action.kind==='move'){if(!Number.isSafeInteger(action.layer)||!Number.isSafeInteger(action.target)||action.layer===action.target||!['above','below'].includes(action.position))throw Error('Choose two retained sibling layers and an above or below position.');}
    else if(action.kind==='transform'){if(!(action.layer==='base'||Number.isSafeInteger(action.layer)))throw Error('Choose a retained layer for the imported transform.');try{transformParams(action);}catch(error){throw Error('Invalid imported transform: '+error.message);}}
@@ -256,6 +260,13 @@ class GraphRenderer{
       const copy=await execute('layer.duplicate',{layer,inPlace:true,name:action.name}),copied=nativeLayers((await this.engine.request('doc.inspect')).layers).find(item=>item.id===copy.layer);if(!copied)throw Error('The native copy did not return its new layer identity.');
       const copies=nativeLayers([copied]);if(copies.length!==members.length)throw Error('Preserve the source: its copied layer tree changed unexpectedly.');
       for(const member of action.members){const sourceId=resolveLayer(member.source),index=members.findIndex(item=>item.id===sourceId),actual=copies[index];if(!actual||!Number.isSafeInteger(actual.id))throw Error('Restore the native identity of every copied member.');knownNative.add(member.id);remapped.set(member.id,actual.id);if(maskLayers.has(sourceId))maskLayers.add(actual.id);layerIds.set('native:'+member.id,actual.id);if(actual.kind==='Adjustment')unstyleable.add(actual.id);}
+     }
+     else if(action.kind==='group'){
+      const tree=nativeLayers((await this.engine.request('doc.inspect')).layers),source=tree.find(item=>item.id===layer);if(!source||tree.length>=4096||knownNative.has(action.id))throw Error('Restore a unique source and keep the native group within 4096 layers.');
+      const states=await this.engine.request('canvas.layerStates');for(let item=source;item;item=tree.find(l=>l.id===item.parent))if(states.find(state=>state.id===item.id)?.locked)throw Error('Unlock '+item.name+' before grouping it.');
+      const group=await execute('layer.groupLayers',{layer,name:action.name,mode:'passThrough'}),created=nativeLayers((await this.engine.request('doc.inspect')).layers).find(item=>item.id===group.layer);
+      if(!created||created.kind!=='Group'||created.parent!==source.parent||created.children?.length!==1||created.children[0].id!==layer)throw Error('Restore the original hierarchy: the native group did not retain its selected child and parent.');
+      knownNative.add(action.id);remapped.set(action.id,group.layer);layerIds.set('native:'+action.id,group.layer);
      }
      else if(action.kind==='reparent'){
       const doc=await this.engine.request('doc.inspect'),tree=nativeLayers(doc.layers),source=tree.find(item=>item.id===layer),parent=action.parent===null?null:resolveLayer(action.parent),destination=tree.find(item=>item.id===parent);

@@ -1459,3 +1459,13 @@ glyph boundaries. Focused renderer checks compare three rich-text bleed cases
 with native interior colors, retain path output without glyph images, verify
 real ink outside trim and preserve the editable source. This does not qualify
 other print transparency, SVG bleed or final PDF/X-4 conformance.
+
+### Creating imported groups
+
+The Photo imported-layer properties can wrap the selected layer or group in a
+new pass-through group. The existing ordered edit journal retains a unique
+identity across nesting, duplication, renaming, reparenting and portable saves.
+Native replay uses the existing group command and verifies the original parent
+and selected child. Locked ancestors, invalid identities/names and the existing
+4096-layer/identity limits refuse before the retained original is changed.
+The original native import and its checkpoint remain retained.
