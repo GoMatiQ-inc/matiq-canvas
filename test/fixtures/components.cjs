@@ -32,6 +32,12 @@ async function componentJourney(page,control,{folder,navigation=page}={}){
    await expect(page.locator('#status')).toContainText('canceled');await page.waitForFunction(()=>!window.canvasDesktop.photo.state.channelMoveAbort);await ready();assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesktop.photo.editor.activeImage())),unchanged);assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.state.undo.length),history);
    await page.locator('#layer-list .layer-row').filter({hasText:'Original image'}).locator('.layer-main').click();await ready();
   }
+
+  control.arm();try{await page.evaluate(()=>document.activeElement.blur());await page.keyboard.press('Shift+ArrowRight');let timer;try{await Promise.race([control.wait(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('The owned selection-change nudge preflight did not start.')),10000);})]);}finally{clearTimeout(timer);}
+   await page.evaluate(async()=>{const p=window.canvasDesktop.photo,n=p.editor.activeImage(),c=document.createElement('canvas');c.width=n.nativeWidth;c.height=n.nativeHeight;const x=c.getContext('2d');x.fillStyle='white';x.fillRect(4,4,20,20);await p.editor.changeImageSelection({imageId:n.id,source:c.toDataURL(),width:c.width,height:c.height,shapes:[],nativeSelection:true},'Selection while nudge prepares');});
+  }finally{control.release();}
+  await page.waitForFunction(()=>!window.canvasDesktop.photo.state.channelMoveAbort);await ready();assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesktop.photo.editor.activeImage())),unchanged,'A selection made while nudging must cancel the old whole-component proposal.');assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.state.undo.length),history+1,'Only the new selection belongs in history.');assert(await page.evaluate(()=>!!window.canvasDesktop.photo.state.imageSelection));
+  await page.locator('#undo').click();await ready();assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.state.imageSelection),null);
   await page.locator('#undo').click();await ready();
  }
  const red=await pixel(16,16);await page.locator('#undo').click();await ready();assert.deepEqual(await pixel(16,16),original);await page.locator('#redo').click();await ready();assert.deepEqual(await pixel(16,16),red);
