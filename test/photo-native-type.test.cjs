@@ -6,3 +6,11 @@ test('Retained type drafts keep no-op reads clean and validate only text/anti-al
 test('Retained type edits preserve source/copy identities and reject current parent locks before mutation',()=>{
  const image={importedLayers:[{id:1,name:'Parent',kind:'Group'},{id:2,name:'Words',kind:'Type',parent:1}]},before=structuredClone(image);assert.equal(editImportedType(image,2,{}),false);assert.deepEqual(image,before);editImportedType(image,2,{text:'New 😀'});assert.deepEqual(image.nativeEdits,[{kind:'type',layer:2,patch:{text:'New 😀'}}]);image.nativeEdits.push({kind:'props',layer:1,patch:{locked:true}});const locked=structuredClone(image);assert.throws(()=>editImportedType(image,2,{text:'Blocked'}),/Unlock/);assert.deepEqual(image,locked);
 });
+
+test('Retained formatting admits only bounded changed fields and uses Unicode character indices',()=>{
+ const {nativeTypeFormat,nativeTypeSelection}=require('../src/photo-native-type.mjs');
+ assert.deepEqual(nativeTypeSelection('A😀مرحبا',1,3),[1,2]);assert.throws(()=>nativeTypeSelection('A😀B',1,2),/complete Unicode/);
+ const format={range:[1,2],style:{font:'Inter',size:22,align:'justify',direction:'rtl',underline:true,leading:'auto'}};
+ assert.deepEqual(nativeTypePatch({format}),{format});assert.deepEqual(nativeTypeChanges({text:'A😀',antialias:'Smooth'},{text:'A😀',antialias:'smooth',format}),{format});
+ for(const value of [{style:{}},{range:[2,2],style:{size:20}},{range:[0,1.2],style:{size:20}},{style:{font:'uninstalled'}},{style:{size:'22'}},{style:{size:Infinity}},{style:{weight:700}},{style:{underline:'true'}},{style:{align:'all'}},{style:{leading:0}},{style:{color:'#ffffff'}},{style:{size:20},layer:1}])assert.throws(()=>nativeTypeFormat(value));
+});

@@ -482,7 +482,7 @@ names remain stable. Copied targets edit independently; locked ancestors refuse 
 No-op Apply, Preview and Cancel do not mutate the graph or history. Current-target/dialog
 identity checks discard late responses. Existing native font warnings remain visible.
 
-This content dialog does not expose imported run/font/paragraph formatting controls yet.
+The retained-text dialog now connects the character and paragraph formatting controls described below.
 It accepts up to one million UTF-16 units of well-formed text without null characters and
 uses the existing native anti-aliasing choices. It installs no fonts. Focused checks cover
 mixed styles, Unicode, paragraph/transform retention, portable native replay, copied targets,
@@ -540,3 +540,34 @@ gradient/pattern classification, read-only inspection, placement, validation, lo
 targets, exact portable replay, Undo/Redo, save/reopen and Apply to Design. Pattern asset
 replacement/import, solid/gradient Fill editing and full installed-shell/release qualification
 remain outstanding.
+
+
+### Imported text character and paragraph formatting
+
+The retained-text dialog exposes explicit changes with Keep defaults, for the whole
+Type layer or the selected Unicode characters. Selection offsets convert from the
+textarea's UTF-16 boundaries to native Unicode character indices and reject split
+surrogates or empty selected ranges. Only changed style keys enter the typed journal;
+unselected character styles and untouched paragraph properties remain retained.
+
+Controls include the four bundled font families, point size, tracking, leading or
+automatic leading, baseline shift, horizontal/vertical scale, capitalization, baseline,
+kerning, underline, strikethrough, faux bold/italic and ligatures. Paragraph controls
+include left/center/right and justification variants, auto/LTR/RTL direction, indents,
+before/after spacing, automatic-leading percentage and hyphenation. Paragraph changes
+affect paragraphs touched by the selected range. Metrics are source point values,
+preserving the layer transform. Retained font/size summaries identify mixed runs.
+
+The native formatter checks the current text length, source kind and ancestor locks.
+Explicit bundled-family changes use the existing font helper in both Photo and the
+separate Design export worker before reopening checkpoints. Missing-font warnings
+remain blocking; the renderer regression reproduced the cross-worker registration
+gap before the fix. No new font download, model, dependency or native build is needed.
+
+Focused model/native checks cover mixed paint, emoji ranges, untouched runs and
+paragraphs, geometry, original bytes, copied targets, portable replay, invalid ranges,
+locks and source export through the independent Design worker. Renderer coverage
+extends the existing text Preview/Cancel/Apply, undo/redo, save/reopen, Apply to Design
+and PNG workflow. Full real desktop shells/platform/release qualification remains
+pending. Direct color/gradient formatting, arbitrary local-face import and other
+approved remaining editing/interoperability/performance work are not claimed by this slice.
