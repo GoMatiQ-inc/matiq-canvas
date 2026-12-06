@@ -571,3 +571,35 @@ extends the existing text Preview/Cancel/Apply, undo/redo, save/reopen, Apply to
 and PNG workflow. Full real desktop shells/platform/release qualification remains
 pending. Direct color/gradient formatting, arbitrary local-face import and other
 approved remaining editing/interoperability/performance work are not claimed by this slice.
+
+
+### Imported solid and gradient Fill appearance
+
+Photo Properties classifies retained Fill layers using the current native document,
+including old saved graphs, and exposes the matching solid/gradient editor. Pattern
+Fill placement retains its separate entry. Keep defaults and Preview are read-only;
+Apply journals only changed fields and rejects the wrong native subtype or locked
+source. The shared shape dialog is reused without exposing stroke or geometry
+controls for Fill layers.
+
+Solid Fill changes independently update sRGB picker color and alpha. Alpha-only
+changes retain the full native color values; color-only changes retain native alpha.
+Gradient changes independently update styles, placement, stops/stop alpha, transparency
+ramps, midpoints, reverse, dither and alignment. Placement edits leave stored stops
+untouched. Explicit color replacements use the working-profile swatch path. Source
+masks, original files, copied identities and portable replay remain retained.
+
+The renderer regression exposed an existing shared gradient offset-unit defect:
+percent-labelled controls were passing native fractions. The shared draft/paint
+conversion now maps 12% to 0.12 and round-trips existing placement. Focused neighboring
+shape checks cover the shared control path. Existing graph offsets retain their
+stored native interpretation; this change does not migrate old user edits.
+
+Focused native checks include all four bundled RGB profiles at 8/16/32 bits, HDR
+solid-color precision during alpha-only edits, gradient stop/transparency retention,
+masks, copied targets, wrong-kind and locked requests, old inventories and portable
+projects. The renderer workflow covers both Fill kinds, color/alpha and gradient
+placement/stop edits, Preview, Apply, undo/redo, save/reopen, Apply to Design and PNG.
+Picker replacement remains SDR sRGB; arbitrary HDR/model-channel color pickers and
+type-changing a Fill layer are not claimed by this editor. Full actual desktop
+shell/platform/artifact/release qualification remains pending.

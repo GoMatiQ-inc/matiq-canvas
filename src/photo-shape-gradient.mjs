@@ -15,10 +15,10 @@ export function shapeGradient(value){
 }
 export function shapeGradientDraft(paint){
  const g=paint?.gradient||{stops:[[0,'#243d2d'],[1,'#ffffff']]};
- return {gradientMode:'custom stops',stops:g.stops.map(([t,c])=>[t,c.slice(0,7),c.length===9?parseInt(c.slice(7),16)/255*100:100]),opacityStops:(g.opacityStops||[]).map(([t,a])=>[t,a*100]),midpoints:(g.midpoints||[]).map(n=>n*100).join(' '),style:g.style||'linear',angle:g.angle??90,scale:g.scale??100,offsetX:g.offset?.[0]??0,offsetY:g.offset?.[1]??0,reverse:g.reverse??false,dither:g.dither??false,align:g.align??true};
+ return {gradientMode:'custom stops',stops:g.stops.map(([t,c])=>[t,c.slice(0,7),c.length===9?parseInt(c.slice(7),16)/255*100:100]),opacityStops:(g.opacityStops||[]).map(([t,a])=>[t,a*100]),midpoints:(g.midpoints||[]).map(n=>n*100).join(' '),style:g.style||'linear',angle:g.angle??90,scale:g.scale??100,offsetX:(g.offset?.[0]??0)*100,offsetY:(g.offset?.[1]??0)*100,reverse:g.reverse??false,dither:g.dither??false,align:g.align??true};
 }
 export function shapeGradientPaint(draft){
  const stops=draft.stops.map(([t,c,a])=>{finite(a,0,100,'color opacity');if(typeof c!=='string'||!/^#[0-9a-f]{6}$/i.test(c))throw Error('Choose a hexadecimal shape gradient color.');return [t,c+(a===100?'':Math.round(a/100*255).toString(16).padStart(2,'0'))];});
  const midpoints=String(draft.midpoints).trim()?String(draft.midpoints).trim().split(/[ ,]+/).map(n=>Number(n)/100):[];
- return {gradient:shapeGradient({stops,opacityStops:draft.opacityStops,midpoints,style:draft.style,angle:draft.angle,scale:draft.scale,offset:[draft.offsetX,draft.offsetY],reverse:draft.reverse,dither:draft.dither,align:draft.align})};
+ return {gradient:shapeGradient({stops,opacityStops:draft.opacityStops,midpoints,style:draft.style,angle:draft.angle,scale:draft.scale,offset:[draft.offsetX/100,draft.offsetY/100],reverse:draft.reverse,dither:draft.dither,align:draft.align})};
 }

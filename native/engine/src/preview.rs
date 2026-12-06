@@ -170,3 +170,14 @@ mod profile_tests {
  }
 
 }
+
+
+pub fn solid_fill_info(engine: &Headless, params: &Value) -> Result<Value, String> {
+    if !params.is_object() || params.as_object().unwrap().keys().any(|k| k != "layer") { return Err("Read one retained Solid Color Fill layer.".into()); }
+    let id=params["layer"].as_u64().map(photocraft_doc::LayerId).ok_or("Choose an exact Solid Color Fill identity.")?;
+    let doc=&engine.session.active().ok_or("Open the Fill source.")?.doc;
+    let layer=doc.layer(id).ok_or("Restore the retained Fill source.")?;
+    let photocraft_doc::LayerContent::Fill(photocraft_doc::Fill::Solid(color))=&layer.content else { return Err("Choose a Solid Color Fill source.".into()); };
+    let rgb=color.to_rgb();let channel=|v:f32| (v.clamp(0.0,1.0)*255.0).round() as u8;
+    Ok(json!({"color":color,"hex":format!("#{:02x}{:02x}{:02x}{:02x}",channel(rgb[0]),channel(rgb[1]),channel(rgb[2]),channel(color.alpha))}))
+}

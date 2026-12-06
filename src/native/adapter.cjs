@@ -79,7 +79,9 @@ async function activate(host,options={}){
    case 'capture-history':if(nativeDirty)throw Error('Save the open native photo session before capturing history.');return graphRenderer.capture({id:value.id,graph:value.graph,name:value.name});
    case 'prepare-inpaint':if(nativeDirty)throw Error('Save the open native photo before local removal.');return inpainting.prepare(value);
    case 'prepare-fill':if(nativeDirty)throw Error('Save the open native photo session before preparing another fill.');if(!value.fillSample||typeof value.fillSample!=='object')throw Error('Choose a bucket point and pixel layer before preparing a fill.');return graphRenderer.render({id:value.id,graph:value.graph,fillSample:value.fillSample,preview:true});
-   case 'inspect-pattern-fill':if(nativeDirty)throw Error('Save the open native photo before reading another pattern.');return graphRenderer.render({id:value.id,graph:value.graph,patternFillInspect:value.layer});
+   case 'inspect-fill':
+     if(nativeDirty)throw Error('Save the current native source before inspecting Fill appearance.');return graphRenderer.render({id:value.id,graph:value.graph,fillInspect:value.layer});
+    case 'inspect-pattern-fill':if(nativeDirty)throw Error('Save the open native photo before reading another pattern.');return graphRenderer.render({id:value.id,graph:value.graph,patternFillInspect:value.layer});
    case 'inspect-type':if(nativeDirty)throw Error('Save the open native photo before reading another text layer.');return graphRenderer.render({id:value.id,graph:value.graph,typeInspect:value.layer});
    case 'inspect-shape':if(nativeDirty)throw Error('Save the open native photo before reading another shape.');return graphRenderer.render({id:value.id,graph:value.graph,shapeInspect:value.layer});
    case 'open-smart-contents':{if(nativeDirty)throw Error('Save the open native photo before editing another smart object.');const result=await graphRenderer.render({id:value.id,graph:value.graph});return nativeFiles.openContents(result.nativeProject,value.target);}
