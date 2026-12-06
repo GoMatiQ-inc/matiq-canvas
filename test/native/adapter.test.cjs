@@ -10,6 +10,19 @@ async function fixture(mode,run,onStart=()=>{},options={}){const root=await fs.m
  try{const activation=activate(host,{...options,engineBinary:binary});let startupError;try{onStart(host);}catch(error){startupError=error;}instance=await activation;if(startupError)throw startupError;await run({instance,request,root,host,restart});}finally{if(instance){const status=await instance.status();assert.equal(status.busy,false,'The adapter fixture must save its work before cleanup.');await instance.dispose();}const processes=[];for(const entry of await fs.readdir('/proc'))if(/^\d+$/.test(entry)){try{if((await fs.readFile('/proc/'+entry+'/cmdline','utf8')).includes(root))processes.push(entry);}catch(error){if(!['ENOENT','EACCES','ESRCH'].includes(error.code))throw error;}}assert.deepEqual(processes,[]);await fs.rm(root,{recursive:true,force:true});}}
 async function complete(request){const state=await request('setup',{command:'state'});for(const [index,step]of state.steps.entries()){if(step.kind==='check')await request('setup',{command:'check',id:step.id});else if(step.kind==='choice')await request('setup',{command:'review',id:step.id,value:step.options.find(o=>['cpu','later','skip','free','offline'].includes(o[0]))?.[0]||step.options[0][0]});else if(step.kind==='review')await request('setup',{command:'review',id:step.id,value:'reviewed'});if(index<state.steps.length-1)await request('setup',{command:'progress',step:index+1});}await request('setup',{command:'complete'});}
 for(const mode of ['standalone','hosted']){
+ test(mode+': local LUT choice is setup-gated, private, bounded and optional',{timeout:20000},async()=>{
+  let choice,canceled=true,calls=0;await fixture(mode,async({request,root})=>{
+   await assert.rejects(request('photo',{action:'import-color-lut'}),/Complete setup/);assert.equal(calls,0);await complete(request);
+   assert.deepEqual(await request('photo',{action:'import-color-lut'}),{canceled:true});
+   choice=path.join(root,'Private studio.cube');const data='LUT_3D_SIZE 2\n'+Array(8).fill('0 0 1').join('\n');await fs.writeFile(choice,data);canceled=false;
+   const lut=await request('photo',{action:'import-color-lut'});assert.deepEqual(lut,{data,fileName:'Private studio.cube',lutFormat:'cube'});assert(!JSON.stringify(lut).includes(root));
+   const {encode,decode}=require('fast-png'),source='data:image/png;base64,'+Buffer.from(encode({width:2,height:2,channels:4,data:Uint8Array.from({length:16},(_,i)=>[64,128,96,255][i%4])})).toString('base64'),graph={source,adjustments:[{id:'lookup',kind:'Color lookup',settings:{...lut,lut:'custom local file'}}]};
+   const rendered=await request('photo',{action:'render-graph',id:'local-lut-adapter',graph});assert.deepEqual(Array.from(decode(Buffer.from(rendered.base64,'base64')).data.subarray(0,4)),[0,0,255,255]);
+   await fs.writeFile(choice,Buffer.from([0xff,0xfe]));await assert.rejects(request('photo',{action:'import-color-lut'}),/encoding|UTF|valid/i);
+   await fs.writeFile(choice,Buffer.alloc(8*1024*1024+1));await assert.rejects(request('photo',{action:'import-color-lut'}),/eight MiB/);
+  },()=>{},{dialog:{async showOpenDialog(window,options){calls++;assert(options.filters[0].extensions.includes('cube'));return {canceled,filePaths:[choice]};}}});
+ });
+
  test(mode+': retained gradient text uses actual native save/export/reopen and subsequent editing',{timeout:30000},async()=>{
   let choice,exported;
   await fixture(mode,async({request,root,restart})=>{

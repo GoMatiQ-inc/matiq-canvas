@@ -1,3 +1,4 @@
+const {lookupParams}=require('../photo-lookup.mjs');
 function nativeAdjustment(adjustment,{color:mapColor=(value=>value)}={}){
  const settings=adjustment.settings||{};
  if(typeof settings!=='object'||Array.isArray(settings))throw Error('Restore the adjustment settings before applying Photo.');
@@ -34,7 +35,7 @@ function nativeAdjustment(adjustment,{color:mapColor=(value=>value)}={}){
   }
   case 'Photo filter':command='photoFilter';params={density:n('density',25,0,100),preserveLuminosity:flag('luminance',true)};{const filter=choice('filter','warming',['warming','cooling','sepia','custom']);params.color=color(filter==='custom'?settings.color||'#ec8a00':{warming:'#ec8a00',cooling:'#006dff',sepia:'#ac7a33'}[filter]);}break;
   case 'Selective color':command='selectiveColor';params={method:choice('method','relative',['relative','absolute']),colors:choice('colors','reds',['reds','yellows','greens','cyans','blues','magentas','whites','neutrals','blacks'])};for(const key of ['cyan','magenta','yellow','black'])params[key]=n(key,0,-100,100);break;
-  case 'Color lookup':if(settings.file||settings.data)throw Error('Custom LUT files require explicit local LUT import qualification; keep the source request retained.');command='colorLookup';params={lut:{neutral:'none','warm film':'warm','cool film':'cool','high contrast':'monoContrast'}[choice('lut','neutral',['neutral','warm film','cool film','high contrast'])]};opacity*=n('intensity',100,0,100)/100;break;
+  case 'Color lookup':command='colorLookup';params=lookupParams(settings);opacity*=n('intensity',100,0,100)/100;break;
   case 'Invert':command='invert';break;
   case 'Posterize':command='posterize';params={levels:n('levels',4,2,255)};break;
   case 'Threshold':command='threshold';params={level:n('threshold',128,1,255)};break;

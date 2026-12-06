@@ -96,3 +96,11 @@ transform cache, with explicit native and kernel-encoded tint representations.
 Photo Filter preset RGB triplets match the pinned engine presets. No profiles,
 libraries, fonts, tools or models are downloaded by selecting a working space.
 Original dependency terms and Canvas's root MatiQ No-Sale License are unchanged.
+
+
+Local Color Lookup integration calls the pinned PhotoCraft engine's
+lookup_from_params and CMS lutfile parsers for CUBE, 3DL and LOOK data. Canvas
+owns explicit file choice, bounded embedded payloads, stale-target checks,
+editable adjustment controls and source-preview caching. The existing upstream
+CMS/engine attribution and licenses apply; no upstream application or external
+runtime is added.

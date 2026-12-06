@@ -862,3 +862,30 @@ test('Photo export source preparation refuses options and non-RGB sources withou
  const doc=await engine.request('doc.new',{width:8,height:8,mode:'cmyk',depth:8,background:'transparent'}),before=await engine.request('doc.inspect');await assert.rejects(engine.request('canvas.freezePhotoSource',{path:'/outside'}),/without options or paths/);await assert.rejects(engine.request('canvas.freezePhotoSource',{}),/as RGB/);assert.deepEqual(await engine.request('doc.inspect'),before);await engine.request('doc.close',{index:doc.document});
  const large=await engine.request('doc.new',{width:4097,height:1,mode:'rgb',depth:32,background:'transparent'});await assert.rejects(engine.request('canvas.freezePhotoSource',{}),/4096/);await engine.request('doc.close',{index:large.document});
 }));
+
+
+test('Per-source preview reuse avoids unchanged Photo work across scene rebuilds and preserves fresh export pixels',{timeout:30000},()=>fixture(async({service,renderer,store,root})=>{
+ const original=renderer.captureScene.bind(renderer);let captures=0;renderer.captureScene=async input=>{captures++;return original(input);};
+ const id=randomUUID(),input=scene([image({source}),{...image({source}),matrix:[1,0,0,1,20,14]},{kind:'rect',matrix:[1,0,0,1,28,20],width:4,height:4,fill:'#cc3366'}]);
+ const first=await service.render(id,input,{retain:true});assert.equal(captures,1);assert.equal(first.retained.sources.hits,1);assert.equal(first.retained.sources.prepared,1);
+ const rebuilt=structuredClone(input);rebuilt.objects[2].fill='#4466cc';const cached=await service.render(id,rebuilt,{retain:true});assert.equal(captures,1);assert.equal(cached.retained.sources.hits,2);assert.equal(cached.retained.sources.prepared,0);
+ rebuilt.objects[0].graph.adjustments=[{id:'source-exposure',kind:'Exposure',value:100}];const changed=await service.render(id,rebuilt,{retain:true});assert.equal(captures,2);assert.equal(changed.retained.sources.hits,1);assert.equal(changed.retained.sources.prepared,1);assert.notEqual(changed.base64,cached.base64);
+ assert(service.sourceCacheBytes<=64*1024*1024);assert(service.sourceCache.size<=32);await service.closePreview(id);assert.equal(service.sourceCacheBytes,0);assert.equal(service.sourceCache.size,0);
+ const fresh=await service.render(randomUUID(),rebuilt);assert.deepEqual(decode(Buffer.from(fresh.base64,'base64')).data,decode(Buffer.from(changed.base64,'base64')).data);
+ assert.deepEqual(await store.list('history'),[]);assert.deepEqual(await fs.readdir(path.join(root,'design-jobs')),[]);
+}));
+
+test('A cached Photo source never conceals missing retained input files',{timeout:25000},()=>fixture(async({service,engine,files,store,root})=>{
+ const opened=await engine.request('doc.new',{width:16,height:12,mode:'rgb',depth:32,background:'#336699'}),file=path.join(root,'cache-original.pcraft');await engine.request('doc.save',{path:file,format:'pcraft'});await engine.request('doc.close',{index:opened.document});
+ const imported=await files.import(file);if(imported.warnings.length)await files.accept(imported.nativeSource.id);
+ const graph={source:'data:image/png;base64,'+imported.preview.base64,nativeSource:imported.nativeSource},input=scene([image(graph),{kind:'rect',matrix:[1,0,0,1,28,20],width:2,height:2,fill:'#ff0000'}]),id=randomUUID();
+ await service.render(id,input,{retain:true});const record=await store.read('imports',imported.nativeSource.id),bytes=await fs.readFile(record.checkpoint);await fs.rm(record.checkpoint);input.objects[1].fill='#00ff00';
+ await assert.rejects(service.render(id,input,{retain:true}),/ENOENT|checkpoint|source/i);
+ await fs.writeFile(record.checkpoint,bytes);const restored=await service.render(id,input,{retain:true});assert.equal(restored.retained.sources.hits,1);await service.closePreview(id);assert.equal(service.sourceCacheBytes,0);
+}));
+
+test('Prepared source cache enforces its memory/count bound and LRU eviction',()=>fixture(async({service})=>{
+ const bytes=Buffer.alloc(3*1024*1024,7);for(let i=0;i<30;i++)service.rememberSource('source-'+i,bytes);
+ assert(service.sourceCacheBytes<=64*1024*1024);assert(service.sourceCache.size<=32);assert(!service.sourceCache.has('source-0'));assert(service.sourceCache.has('source-29'));
+ service.rememberSource('source-10',bytes);service.rememberSource('next',bytes);assert(service.sourceCache.has('source-10'));assert(!service.sourceCache.has('source-9'));await service.closePreview();assert.equal(service.sourceCacheBytes,0);
+}));

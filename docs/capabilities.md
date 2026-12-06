@@ -938,3 +938,35 @@ no-op, float conversion against the CMS transform and bounded integer output.
 Both adapters and the actual renderer edit/history/save/Photo-to-Design path are
 checked separately. Full installed-shell/platform/release qualification remains
 pending, as does broader color/interoperability/performance coverage.
+
+
+### Connected retained edits, source reuse and local color lookup
+
+Refined pixel layers can convert to Smart Objects and make independent copies
+inside their retained imported parent. Conversion preserves the parent mask and
+opacity, raw source, layer masks and pre-conversion edits; replacement and
+portable replay retain independent contents. Parent-group conversion with
+unmaterialized refinement children still requires chronological replay and is
+not enabled by removing its guard.
+
+Photo Apply rejects a completed render if its image or document changed while
+processing. It preserves the current graph and preview, allowing a retry rather
+than attaching the old result to newer edits.
+
+The design preview reuses native Photo source checkpoints across scene rebuilds.
+Keys include the edit graph, native render mode, retained source metadata and
+source bytes. Missing retained inputs reach the regular failure path. Sources
+with local face bindings or dependencies above the cache budget are rebuilt.
+The LRU retains at most 32 sources and 64 MiB of compressed native data; pending
+candidate data is bounded separately to 64 MiB. Closing the preview or disposing
+the service releases its cache. This accelerates source preparation, not the
+entire compositor, and is not a minimum-hardware performance qualification.
+
+Color Lookup imports local UTF-8 CUBE, 3DL and LOOK files through the existing
+native chooser, with an eight MiB source limit. The pinned native CMS parser
+validates the table during an isolated preview before the adjustment commits.
+Tables remain embedded in the graph and native adjustment, with intensity,
+trilinear/tetrahedral interpolation and dither controls. File removal does not
+remove the retained look. PSD has no tetrahedral interpolation setting, so its
+export reports that incompatibility; choose trilinear for PSD, or retain a
+native project. No external LUT program, model, service or runtime is required.

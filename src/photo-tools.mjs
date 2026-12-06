@@ -114,7 +114,7 @@ export function adjustmentFields(kind){
  'Gradient map':[choice('gradient','Gradient preset','black to white',['black to white','warm sunset','cool shadows','custom']),flag('reverse','Reverse'),flag('dither','Dither',true)],
  'Photo filter':[choice('filter','Warming or cooling','warming',['warming','cooling','sepia','custom']),number('density','Density',25,0,100),flag('luminance','Preserve luminosity',true)],
  'Selective color':[choice('colors','Colors','reds',['reds','yellows','greens','cyans','blues','magentas','whites','neutrals','blacks']),signed('cyan','Cyan'),signed('magenta','Magenta'),signed('yellow','Yellow'),signed('black','Black'),choice('method','Method','relative',['relative','absolute'])],
- 'Color lookup':[choice('lut','Lookup table','neutral',['neutral','warm film','cool film','high contrast']),number('intensity','LUT intensity',100,0,100)],
+ 'Color lookup':[choice('lut','Lookup table','neutral',['neutral','warm film','cool film','high contrast','custom local file']),number('intensity','LUT intensity',100,0,100),choice('interpolation','LUT interpolation','trilinear',['trilinear','tetrahedral']),flag('dither','LUT dither')],
  'Black & white':Object.entries({Red:40,Yellow:60,Green:40,Cyan:60,Blue:20,Magenta:80}).map(([label,value])=>number(label.toLowerCase(),label,value,-200,300)),
  'Color balance':[choice('range','Tone range','midtones',['shadows','midtones','highlights']),signed('cyanRed','Cyan / red'),signed('magentaGreen','Magenta / green'),signed('yellowBlue','Yellow / blue'),flag('luminance','Preserve luminosity',true)],
  Posterize:[number('levels','Levels',4,2,255)],Threshold:[number('threshold','Threshold',128,1,255)],

@@ -19,7 +19,6 @@ export function pixelSmartAction(image,target,action){
 export function convertPixelSmart(image,id){
  const layer=image.pixelLayers?.find(layer=>layer.id===id);if(!layer||pixelIsSmart(layer))throw Error('Select an unconverted generated pixel layer.');
  if(layer.locked)throw Error('Unlock '+layer.name+' before converting it.');
- if(layer.nativePlacement)throw Error('Convert a newly painted pixel layer; conversion of retained refinements is still being connected.');
  if((layer.moves?.length||0)>=4096)throw Error('Keep at most 4096 pixel layer moves.');
  const action={kind:'convertSmart',after:layer.strokes?.length||0,afterMask:layer.mask?.length||0,maskPresent:!!(layer.maskPresent||layer.mask?.length),maskEnabled:layer.maskEnabled!==false};layer.moves||=[];layer.moves.push(action);layer.maskPresent=false;layer.maskEnabled=true;delete image.nativeProject;return action;
 }
