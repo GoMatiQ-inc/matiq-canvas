@@ -278,7 +278,7 @@ async function nativeVector(ctx:ExportContext,format:ExportFormat){
   const imageMasks=sourceMasks.filter((m:any)=>m?.node.kind==='image'&&neededSources.has(m.index)),maskFrame={x:Math.floor(clipFrame.x),y:Math.floor(clipFrame.y),width:Math.ceil(clipFrame.x+clipFrame.width)-Math.floor(clipFrame.x),height:Math.ceil(clipFrame.y+clipFrame.height)-Math.floor(clipFrame.y)};
   const shadows=nodes.filter((n:any)=>n.styles?.length);if(shadows.length>64||shadows.length*maskFrame.width*maskFrame.height>64_000_000)refused('at most sixty-four shadows and 64 MP of shadow sampling per page');
   if(format.extension==='pdf'&&shadows.length)refused('linear print shadow blending before PDF export');
-  const paintTargets=!bleed?nodes.filter((n:any)=>characterPaints(n)&&!n.curve).map((n:any)=>n.textId):[];
+  const paintTargets=format.extension==='pdf'||!bleed?nodes.filter((n:any)=>characterPaints(n)&&!n.curve).map((n:any)=>n.textId):[];
   const id=crypto.randomUUID();ctx.signal.throwIfAborted();let cancellation=Promise.resolve(),cancelError:Error|undefined;const cancel=()=>{cancellation=bridge.request('design-cancel',{id}).catch((error:Error)=>{cancelError=error;});};ctx.signal.addEventListener('abort',cancel,{once:true});
   try{
    const result=await bridge.request('design-raster',{id,scene,outlineTargets:[...nodes,...maskNodes].map((n:any)=>n.textId),...(paintTargets.length?{paintTargets}:{}),...(imageMasks.length?{maskSources:imageMasks.map((m:any)=>m.index),maskFrame}:{}),...(shadows.length?{shadowFrame:maskFrame}:{})});ctx.signal.throwIfAborted();

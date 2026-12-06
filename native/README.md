@@ -1450,3 +1450,12 @@ caret splits and translucent layer overlap against independent linear-light
 color formulas, retaining both the original SVG and the active document.
 These focused results do not qualify all SVG consumers, desktop shells or a
 release.
+
+### Rich-text paint ordering with print bleed
+
+PDF exports request the same original paint grouping with and without bleed.
+The print page extension does not change whole-glyph layer order or divided
+glyph boundaries. Focused renderer checks compare three rich-text bleed cases
+with native interior colors, retain path output without glyph images, verify
+real ink outside trim and preserve the editable source. This does not qualify
+other print transparency, SVG bleed or final PDF/X-4 conformance.
