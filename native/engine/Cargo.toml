@@ -25,6 +25,9 @@ photocraft-color = { git = "https://github.com/storytold/photocraft", rev = "450
 photocraft-cms = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
 photocraft-text = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
 photocraft-vector = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+# Reuse the pinned print-stack sweep for bounded vector stroke unions.
+linesweeper = { git = "https://github.com/storytold/craft-libs", rev = "0be123b5f29cd203a2beba10277c8c539ce528b4" }
+kurbo = "=0.13.1"
 serde_json = "1"
 base64 = "0.23"
 wuff = "=0.2.10"

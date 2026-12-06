@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "target": "x86_64-unknown-linux-gnu",
-  "cargoLockSha256": "3a2a38a2f14cea366a154bd9454d768d1ef7e0b5ad582da8067cda70b1de607a",
+  "cargoLockSha256": "731dcd1a3d1b5e0d5736e59511cc0e85409fa4bc005f17c6970c86ec1232a052",
   "scope": "Cargo dependency closure from the explicitly filtered metadata; target qualification is separate",
   "components": [
     {
@@ -2982,6 +2982,22 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1"
+        }
+      ]
+    },
+    {
+      "name": "linesweeper",
+      "version": "0.5.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=0be123b5f29cd203a2beba10277c8c539ce528b4#0be123b5f29cd203a2beba10277c8c539ce528b4",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23c23145f6eac25c28cdcc03d38506a5712a9a8cffb5bd5301457f6173ea696e"
         }
       ]
     },

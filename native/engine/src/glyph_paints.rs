@@ -92,15 +92,48 @@ fn stroke_path(doc:&photocraft_doc::Document,layers:&[(LayerId,LayerId,Option<Ca
 fn stroke_reference(doc:&photocraft_doc::Document,layers:&[(LayerId,LayerId,Option<CaretRegion>)])->Result<Vec<f32>,String>{
  Ok(photocraft_vector::path_coverage(&stroke_path(doc,layers)?,doc.bounds()))
 }
+// Resolve overlapping stroke polygons before vector export; the native rasterizer
+// already unions them, while SVG viewers can leak coverage at their internal edges.
+fn stroke_union(path:&photocraft_doc::Path)->Result<Vec<String>,String>{
+ use linesweeper::topology::{BinaryWindingNumber,OneOfTwo,Topology};
+ if path.subpaths.iter().map(|s|s.knots.len()).sum::<usize>()>20000{return Err("Keep exported stroke unions within 20000 input knots; split the text or choose PNG.".into());}
+ photocraft_vector::flatten::validate_shape(path,None).map_err(str::to_string)?;
+ let lines=photocraft_vector::flatten_path(path,photocraft_vector::DEFAULT_TOLERANCE);
+ let components=path.components();
+ let points=lines.iter().map(|line|line.pts.len()).sum::<usize>();
+ if points>20000||components.len()>64{return Err("Keep exported stroke unions within 20000 points and 64 components; split the text or choose PNG.".into());}
+ let mut union=kurbo::BezPath::new();
+ for component in &components{
+  let mut next=kurbo::BezPath::new();
+  for line in lines.get(component.clone()).ok_or("Restore complete stroke component geometry.")?{
+   if let Some(&(x,y))=line.pts.first(){next.move_to((x,y));for &(x,y) in &line.pts[1..]{next.line_to((x,y));}next.close_path();}
+  }
+  let top=Topology::<BinaryWindingNumber>::from_paths_with_automatic_limits(
+   [(&union,OneOfTwo::A),(&next,OneOfTwo::B)],2_000_000/components.len().max(1) as u64,200_000
+  ).map_err(|e|format!("Simplify overlapping stroke contours or choose PNG; bounded vector union failed: {e:?}."))?;
+  let contours=top.try_contours(|w|w.shape_a!=0||w.shape_b!=0).map_err(|e|format!("Restore consistent stroke winding before vector export: {e:?}."))?;
+  union=kurbo::BezPath::new();for contour in contours.contours(){union.extend(contour.path.iter());}
+  if union.elements().len()>20000{return Err("Keep resolved stroke contours within 20000 commands; split the text or choose PNG.".into());}
+ }
+ let mut out=Vec::new();let mut d=String::new();
+ for el in union.iter(){match el{
+  kurbo::PathEl::MoveTo(p)=>{if !d.is_empty(){out.push(std::mem::take(&mut d));}d.push_str(&format!("M{} {} ",p.x,p.y));},
+  kurbo::PathEl::LineTo(p)=>d.push_str(&format!("L{} {} ",p.x,p.y)),
+  kurbo::PathEl::ClosePath=>d.push_str("Z "),
+  _=>return Err("Keep expanded stroke union geometry polygonal before vector export.".into())
+ }}
+ if !d.is_empty(){out.push(d);}Ok(out)
+}
 /// Read the same frame-clipped stroke contours as native shared-paint coverage.
 pub fn stroke_contours(engine:&Headless,p:&Value)->Result<Value,String>{
  let doc=&engine.session.active().ok_or("Open the native design before reading stroke contours.")?.doc;
  let layer=LayerId(p["layer"].as_u64().ok_or("Choose the owned expanded stroke layer.")?);
  let LayerContent::Shape(shape)=&doc.layer(layer).ok_or("Restore the owned expanded stroke layer.")?.content else{return Err("Choose an expanded stroke shape before reading its contours.".into());};
  if shape.stroke.is_some()||shape.path.inverted||shape.path.fill_rule!=photocraft_doc::FillRule::NonZero||shape.path.subpaths.iter().any(|s|!s.closed||!matches!(s.op,photocraft_doc::PathOp::Combine|photocraft_doc::PathOp::Join)){return Err("Keep expanded stroke contours closed, nonzero and unstyled before reading their caret cuts.".into());}
- let region=caret_region(p)?.ok_or("Supply the original caret frame and band before clipping stroke contours.")?;
- let path=stroke_path(doc,&[(layer,layer,Some(region))])?;
- Ok(json!({"path":crate::saved_paths::encoded(&path),"strokeClipContours":true}))
+ let region=caret_region(p)?;let clipped=region.is_some();
+ let path=match region{Some(region)=>stroke_path(doc,&[(layer,layer,Some(region))])?,None=>shape.path.clone()};
+ let paths=stroke_union(&path)?;
+ Ok(json!({"path":crate::saved_paths::encoded(&path),"strokeClipContours":clipped,"strokeUnionContours":true,"unionPaths":paths}))
 }
 fn join_paints(engine:&mut Headless,p:&Value)->Result<Value,String>{
  let stroke=p["stroke"]==true;let reference=if stroke{None}else{Some(LayerId(p["reference"].as_u64().ok_or("Supply original shaped-line coverage.")?))};
@@ -133,6 +166,27 @@ mod tests{
 
  #[test]fn joined_translucent_fills_preserve_original_union_alpha(){
   let actual=normalize_fill([0.42,0.48,0.,0.9],1.5,0.9);assert!((actual[3]-0.54).abs()<1e-6);assert!((actual[0]-0.42/0.9).abs()<1e-6);assert_eq!(normalize_fill([0.;4],1.,1.),[0.;4]);assert_eq!(normalize_fill([1.;4],0.,1.),[0.;4]);
+ }
+ fn rect(x:f64,y:f64,w:f64,h:f64,op:photocraft_doc::PathOp,reverse:bool)->photocraft_doc::vector::Subpath{
+  let mut p=vec![(x,y),(x+w,y),(x+w,y+h),(x,y+h)];if reverse{p.reverse();}
+  photocraft_doc::vector::Subpath{closed:true,knots:p.into_iter().map(|(x,y)|photocraft_doc::vector::Knot::corner(x,y)).collect(),op}
+ }
+ #[test]fn stroke_union_preserves_holes_and_opposing_component_winding(){
+  use photocraft_doc::{Path,PathOp};use kurbo::Shape;
+  let path=Path::new(vec![rect(0.,0.,8.,8.,PathOp::Combine,false),rect(2.,2.,4.,4.,PathOp::Join,true),rect(5.,3.,5.,2.,PathOp::Combine,true)]);
+  let before=crate::saved_paths::encoded(&path);
+  let resolved=kurbo::BezPath::from_svg(&stroke_union(&path).unwrap().join(" ")).unwrap();
+  for y in 0..9{for x in 0..11{let (px,py)=(x as f64+0.3,y as f64+0.3);let outer=px<8.&&py<8.;let hole=px>2.&&px<6.&&py>2.&&py<6.;let extra=px>5.&&px<10.&&py>3.&&py<5.;assert_eq!(resolved.winding(kurbo::Point::new(px,py))!=0,(outer&&!hole)||extra,"Keep union and counters at {px},{py}.");}}
+  assert_eq!(crate::saved_paths::encoded(&path),before,"Contour reads must retain the editable path.");
+ }
+ #[test]fn stroke_union_rejects_excessive_input_and_allows_valid_retry(){
+  use photocraft_doc::{Path,PathOp};
+  let empty=Path::new(Vec::new());assert!(stroke_union(&empty).unwrap().is_empty());
+  let mut large=rect(0.,0.,2.,2.,PathOp::Combine,false);large.knots.resize(20001,large.knots[0].clone());
+  assert!(stroke_union(&Path::new(vec![large])).unwrap_err().contains("20000 input knots"));
+  let many=Path::new((0..65).map(|i|rect(i as f64*3.,0.,2.,2.,PathOp::Combine,false)).collect());
+  assert!(stroke_union(&many).unwrap_err().contains("64 components"));
+  assert!(!stroke_union(&Path::new(vec![rect(0.,0.,2.,2.,PathOp::Combine,false)])).unwrap().is_empty());
  }
  #[test]fn caret_regions_have_fractional_area_and_complementary_alpha(){
   let identity=[1.,0.,0.,1.,0.,0.];

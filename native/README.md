@@ -1345,3 +1345,24 @@ cumulative admission and recovery. They do not certify PDF/X-4 conformance or a
 release. Ordinary patterned SVG text keeps its existing font route and its
 separately observed fidelity limitations. Other patterned vector shapes and
 remaining SVG edge cases need their own implementation and fidelity evidence.
+
+## Resolved stroke boundaries for vector export
+
+Expanded text strokes now resolve their overlapping polygon boundaries before
+SVG/PDF serialization. The native rasterizer already unions those polygons;
+exporting every internal edge could leak the underlying fill in an otherwise
+opaque stroke. The existing read-only stroke contour operation returns bounded
+resolved paths, including after caret clipping. It does not alter saved geometry,
+source layers, history or native raster coverage.
+
+The implementation reuses the print stack's pinned Linesweeper and Kurbo
+libraries. Each read admits at most 20,000 input/flattened points, 64 components,
+two million aggregate sweep-work units and 200,000 intermediate output units.
+Resolved output is limited to 20,000 commands, within the existing page transport
+bound. Excessive or inconsistent geometry fails visibly; PNG and the editable
+source remain available. Counters and independently combined opposing windings
+retain their meaning.
+
+This addresses internal stroke overlap artifacts. It does not establish general
+SVG edge fidelity, linear PDF transparency, independent application compatibility
+or release readiness.
