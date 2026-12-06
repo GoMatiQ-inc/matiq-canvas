@@ -829,3 +829,21 @@ because this development host has no usable Electron sandbox helper/user-namespa
 configuration. The probe is preserved as failed evidence; full Electron, actual
 standalone/Solutions and platform qualification remain pending. This is not a
 qualified model/runtime release.
+
+
+### Reusable local pattern presets
+
+The existing PNG/PAT chooser and painting, shape fill/stroke, Pattern Fill and
+effect controls now share a local saved-pattern catalog. Choosing a preset is
+explicit. Save, rename, remove and refresh controls use the existing tool-owned
+storage and first-run setup gate. The catalog survives reopening without
+changing brands, folders, components or active Photo documents.
+
+Each preset retains exact PNG bytes, alpha and integer precision. Content hashes
+deduplicate identical tiles; names remain editable. Catalog writes serialize
+concurrent changes, validate corrupt state visibly and admit at most32 tiles and
+16MiB of compressed PNG data. Existing per-tile bounds remain unchanged.
+
+Preset removal affects the catalog. Applied documents retain their embedded tile
+data and portable/native export workflows. Additional preset types and final
+actual desktop/platform qualification remain open.

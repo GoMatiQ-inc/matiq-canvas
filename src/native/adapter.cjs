@@ -1,3 +1,4 @@
+const {createPatternPresets}=require('./pattern-presets.cjs');
 const {rawCurve}=require('../photo-raw-curve.mjs');
 const {patternTile}=require('./pattern-tile.cjs');
 const {contourCurve}=require('../photo-contour.mjs');
@@ -34,6 +35,7 @@ function enginePath(host,worker='canvas-engine'){const target=process.platform+'
 
 async function activate(host,options={}){
  const root=path.join(host.dataDir,'canvas'),store=createStore(root),photoRoot=path.join(root,'photo-engine');
+ const patternPresets=createPatternPresets(store);
  const photo=new PhotoEngine({binary:options.engineBinary||enginePath(host),root:photoRoot});
  const models=new LocalModels(path.join(root,'models')),upscaleModels=new LocalModels(path.join(root,'models-upscale'),{manifest:upscaleManifest}),upscaler=new Upscale(upscaleModels),depthModels=new LocalModels(path.join(root,'models-depth'),{manifest:depthManifest}),lamaModels=new LocalModels(path.join(root,'models-lama'),{manifest:lamaManifest});
  const modelFor=value=>{if(value.model===undefined||value.model==='sam2')return models;if(value.model==='realesrgan')return upscaleModels;if(value.model==='depth')return depthModels;if(value.model==='lama')return lamaModels;throw Error('Choose SAM 2.1, Real-ESRGAN, Depth Anything V2 or LaMa from Local models.');};
@@ -136,6 +138,7 @@ async function activate(host,options={}){
   if(name==='navigation-changed'){navigationPending=true;refreshNavigation();return {notified:true};}
   if(name==='load')return {library:await store.read('state','library'),draft:await store.read('state','draft'),saved:await store.read('state','saved'),modelInstalled:(await models.state()).installed};
   if(name==='font-inspect')return write(()=>inspectFont({binary:options.engineBinary||enginePath(host),root:path.join(root,'font-inspection'),base64:value.base64}));
+  if(name==='pattern-presets')return value.action==='list'?patternPresets(value):write(()=>patternPresets(value));
   if(name==='library')return write(()=>store.write('state','library',value));
   if(name==='store'){
    if(!['designs','assets'].includes(value.kind))throw Error('Choose designs or assets.');
