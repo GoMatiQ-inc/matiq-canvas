@@ -76,7 +76,6 @@ async function activate(host,options={}){
    case 'prepare-retouch':if(nativeDirty)throw Error('Save the open native photo session before preparing retouch.');return graphRenderer.captureSampling({id:value.id,graph:value.graph,target:value.target,sample:value.sample});
    case 'prepare-refinement':if(nativeDirty)throw Error('Save the open native photo before refining another image.');return refinement.prepare(value);
    case 'capture-original-smart':if(nativeDirty)throw Error('Save the open native photo before copying its original smart object.');return graphRenderer.captureOriginalSmart({id:value.id,graph:value.graph});
-   case 'finish-original-smart':return graphRenderer.finishOriginalSmart(value.token,value.keep);
    case 'capture-history':if(nativeDirty)throw Error('Save the open native photo session before capturing history.');return graphRenderer.capture({id:value.id,graph:value.graph,name:value.name});
    case 'prepare-inpaint':if(nativeDirty)throw Error('Save the open native photo before local removal.');return inpainting.prepare(value);
    case 'prepare-fill':if(nativeDirty)throw Error('Save the open native photo session before preparing another fill.');if(!value.fillSample||typeof value.fillSample!=='object')throw Error('Choose a bucket point and pixel layer before preparing a fill.');return graphRenderer.render({id:value.id,graph:value.graph,fillSample:value.fillSample,preview:true});
@@ -118,6 +117,7 @@ async function activate(host,options={}){
    switch(value.command){case 'state':return {...await setup.read(),steps:setupSteps};case 'review':return setup.review(value.id,value.value);case 'check':return setup.check(value.id,prerequisites);case 'progress':return setup.progress(value.step);case 'complete':return setup.complete();case 'reopen':return setup.reopen();default:throw Error('Choose a listed setup action.');}
   }
   if(name==='inpaint-finish')return write(()=>serializePhoto(()=>inpainting.finish(value.token,value.keep===true)));
+  if(name==='photo'&&value.action==='finish-original-smart')return write(()=>serializePhoto(()=>graphRenderer.finishOriginalSmart(value.token,value.keep)));
   if(name==='refinement-finish')return write(()=>serializePhoto(()=>refinement.finish(value.token,value.keep===true)));
   if(name==='design-preview-close')return write(()=>serializePhoto(()=>designRaster.closePreview(value.id)));
   if(name==='design-cancel')return designRaster.cancel(value.id);
