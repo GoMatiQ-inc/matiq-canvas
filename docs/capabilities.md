@@ -449,3 +449,21 @@ journeys include Real-ESRGAN, but they remain deliberately unrun in this build
 phase. Independent model/runtime provenance, image quality, platform/resource and
 packaged desktop qualification remain required, as do the other original
 capability and release deliverables.
+
+
+### Imported shape appearance
+
+Photo Properties exposes Edit shape appearance for retained native shapes, including shapes
+inside smart-object contents. Preview and Apply use the existing native shape command through
+the typed edit journal. Solid/None fill and stroke choices, stroke width, opacity, alignment,
+caps, joins, miter limit, dash lengths and offset preserve editable geometry. Keep existing
+retains imported gradient and pattern paint while changing stroke styles; this dialog does
+not yet edit gradient stops or pattern transforms. Locked ancestors refuse changes.
+
+The read-only picker converts its temporary native document to 8-bit sRGB before reading
+swatches; Apply converts chosen sRGB colors into the graph's working profile/depth. The source
+document, its HDR paint values and graph stay unchanged by inspection or Preview. Native
+Puppet conversion projects the resulting Smart Object in the layer list, so its source shape
+is edited through contents. Focused development tests cover native replay, independent copies,
+masks, portable saves, working profiles and depths, Preview/Apply, Undo/Redo and contents Apply.
+Final installed standalone/Solutions and release qualification remain outstanding.

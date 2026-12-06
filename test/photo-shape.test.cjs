@@ -1,0 +1,13 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),{shapeEditPatch,shapeAppearanceDraft,shapeAppearancePatch,editImportedShape}=require('../src/photo-shape.mjs');
+const info={fill:{gradient:{stops:[[0,'#ff0000'],[1,'#0000ff']]}},stroke:{width:2,fill:{pattern:'Retained'},opacity:70,align:'inside',cap:'butt',join:'miter',miterLimit:4,dashes:[3,2],dashOffset:.25}};
+test('Shape appearance no-op and partial stroke edits preserve retained gradient/pattern paints',()=>{
+ const draft=shapeAppearanceDraft(info);assert.deepEqual(shapeAppearancePatch(info,draft),{});draft.width=5;draft.cap='round';assert.deepEqual(shapeAppearancePatch(info,draft),{stroke:{width:5,cap:'round'}});draft.fillMode='solid';draft.fillColor='#ff0000';draft.fillOpacity=50;assert.deepEqual(shapeAppearancePatch(info,draft).fill,{color:'#ff0000',opacity:50});assert.deepEqual(info.fill.gradient.stops,[[0,'#ff0000'],[1,'#0000ff']]);
+});
+test('Shape patch validates bounded numeric/dash/paint fields without admitting geometry or unknown options',()=>{
+ for(const patch of [{path:{}},{stroke:{width:NaN}},{stroke:{dashes:[0,0]}},{stroke:{dashes:Array(33).fill(1)}},{stroke:{dashes:[-1,2]}},{stroke:{join:'unknown'}},{fill:{color:'red',opacity:100}},{fill:{color:'#ffffff',opacity:101}},{stroke:{transform:[1,0,0,1,0,0]}}])assert.throws(()=>shapeEditPatch(patch));assert.deepEqual(shapeEditPatch({fill:null,stroke:null}),{fill:null,stroke:null});
+ const {nativeShapeEdit}=require('../src/native/shape.cjs');assert.deepEqual(nativeShapeEdit({fill:{color:'#ffffff',opacity:25},stroke:{paint:{color:'#ff0000',opacity:50},opacity:60}}),{fill:[1,1,1,.25],stroke:{opacity:60,color:[1,0,0,.5]}});
+});
+test('Shape edits retain copied identities and refuse current parent locks while preserving source graphs',()=>{
+ const image={importedLayers:[{id:1,name:'Parent',kind:'Group',parent:null},{id:2,name:'Shape',kind:'Shape',parent:1}]},before=structuredClone(image);assert.equal(editImportedShape(image,2,{}),false);assert.deepEqual(image,before);editImportedShape(image,2,{stroke:{width:3}});assert.deepEqual(image.nativeEdits.at(-1),{kind:'shape',layer:2,patch:{stroke:{width:3}}});image.nativeEdits.push({kind:'props',layer:1,patch:{locked:true}});const saved=structuredClone(image);assert.throws(()=>editImportedShape(image,2,{fill:null}),/Unlock Parent/);assert.deepEqual(image,saved);
+ const {retainedImportedLayers}=require('../src/photo-imported-layers.mjs');const smart={importedLayers:before.importedLayers,nativeEdits:[{kind:'transform',layer:1,settings:{transform:'puppet warp'}}]};assert.deepEqual(retainedImportedLayers(smart).map(l=>[l.id,l.kind]),[[1,'Smart Object']]);assert.throws(()=>editImportedShape(smart,1,{fill:null}),/contents/);
+});

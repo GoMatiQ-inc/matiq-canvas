@@ -28,8 +28,8 @@ export function retainedImportedLayers(image={}){
    layers=layers.map(l=>members.has(l.id)?{...l,parent:l.id===source.id?action.id:l.parent,depth:(l.depth??0)+1}:l);
    layers.splice(index,0,{id:action.id,name:action.name,kind:'Group',parent:source.parent??null,depth:source.depth??0,visible:true,locked:false,opacity:1,blend:'passThrough',bounds:source.bounds});
   }
-  if(action.kind==='convertSmart'&&action.layer!=='base'){
-   const source=layers.find(l=>l.id===action.layer);if(!source||!['Pixel','Shape','Type','Group'].includes(source.kind))throw Error('Restore the retained layer before converting it to a smart object.');
+  if((action.kind==='convertSmart'||action.kind==='transform'&&action.settings?.transform==='puppet warp')&&action.layer!=='base'){
+   const source=layers.find(l=>l.id===action.layer);if(action.kind==='transform'&&source?.kind==='Smart Object')continue;if(!source||!['Pixel','Shape','Type','Group'].includes(source.kind))throw Error('Restore the retained layer before converting it to a smart object.');
    const hidden=new Set(importedSubtree(layers,source.id).filter(l=>l.id!==source.id).map(l=>l.id));layers=layers.filter(l=>!hidden.has(l.id)).map(l=>l.id===source.id?{...l,kind:'Smart Object',blend:l.blend==='passThrough'?'normal':l.blend,hasMask:false,hasVectorMask:false,maskPresent:false,maskEnabled:true,maskLinked:true}:l);
   }
   if(action.kind==='ungroup'){
