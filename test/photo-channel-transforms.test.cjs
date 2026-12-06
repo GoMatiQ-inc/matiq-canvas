@@ -4,7 +4,7 @@ test('Channel transforms retain their position between strokes and copy caller-o
 });
 test('Invalid channel transforms fail before mutation and malformed replay positions refuse',()=>{
  const channel={strokes:[{id:'paint'}]},before=structuredClone(channel);
- for(const action of [{matrix:[0,0,0,0,0,0]},{settings:{transform:'warp'}},{dx:NaN}]){assert.throws(()=>addChannelTransform(channel,action),/invertible|Free Transform|horizontal movement/);assert.deepEqual(channel,before);}
+ for(const action of [{matrix:[0,0,0,0,0,0]},{settings:{transform:'puppet warp'}},{dx:NaN}]){assert.throws(()=>addChannelTransform(channel,action),/invertible|Free Transform|horizontal movement/);assert.deepEqual(channel,before);}
  for(const transforms of [null,{},[{after:-1}],[{after:2}],[{after:1},{after:0}],Array.from({length:4097},()=>({after:0}))])assert.throws(()=>validateChannelTransforms({...channel,transforms}),/saved-channel transforms|4096/);
 });
 
@@ -12,4 +12,9 @@ test('Channel projective settings retain editable corner coordinates and reject 
  const channel={strokes:[]};for(const settings of [{transform:'perspective',perspectiveX:20},{transform:'distort',tlX:25,trX:75}])addChannelTransform(channel,{settings});
  assert.deepEqual(channel.transforms.map(t=>t.settings.transform),['perspective','distort']);
  for(const settings of [{transform:'distort',tlX:100,trX:0},{transform:'perspective',perspectiveX:80,perspectiveY:80},{transform:'puppet warp'}]){const before=structuredClone(channel);assert.throws(()=>addChannelTransform(channel,{settings}),/non-crossing|finite|Free Transform/);assert.deepEqual(channel,before);}
+});
+
+test('Channel mesh settings are copied, retain stroke timing and validate every control point',()=>{
+ const {defaultWarpMesh}=require('../src/photo-transform.mjs'),meshPoints=defaultWarpMesh(),channel={strokes:[{}]};addChannelTransform(channel,{settings:{transform:'warp',warpStyle:'custom',meshPoints}});meshPoints[0][0]=99;assert.equal(channel.transforms[0].settings.meshPoints[0][0],0);assert.equal(channel.transforms[0].after,1);
+ for(const points of [[],Array(16).fill([NaN,0]),Array(16).fill([1001,0])])assert.throws(()=>addChannelTransform(channel,{settings:{transform:'warp',warpStyle:'custom',meshPoints:points}}),/sixteen finite/);
 });
