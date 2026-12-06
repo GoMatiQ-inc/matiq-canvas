@@ -1,3 +1,4 @@
+const {pixelComponentJourney}=require('./fixtures/pixel-components.cjs');
 const {nativeImportCancelJourney}=require('./fixtures/native-import-cancel.cjs');
 const {warpEditingJourney}=require('./fixtures/warp-editing.cjs');
 const {textWarpJourney,textMultiControlsJourney,textAlignmentJourney,textSideHandlesJourney}=require('./fixtures/text-warp.cjs');
@@ -153,11 +154,11 @@ test(process.env.CANVAS_UI_SMART_CONVERT_ONLY==='1'?'Focused real renderer smart
   if(process.env.CANVAS_UI_GPU_ONLY==='1'){await page.setViewportSize({width:1120,height:820});await gpuJourney(page,{folder:exports});assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_LOCAL_FONTS_ONLY==='1'){await localFontsJourney(page,{folder:exports});assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_DESIGN_RASTER_ONLY==='1'){await designRasterJourney(page,{folder:exports,chooseFile(file){choice=file;}});assert.deepEqual(errors,[]);return;}
-  if(process.env.CANVAS_UI_CHANNEL_SEQUENCE_ONLY==='1'){const saved=await importedChannelsJourney(page,{control:previewControl,folder:exports,chooseFile(file){choice=file;}});await componentJourney(page,previewControl,{folder:exports});await alphaPaintJourney(page,previewControl,{folder:exports});await verifyImportedChannelsReopened(page,saved);assert.deepEqual(errors,[]);return;}
+  if(process.env.CANVAS_UI_CHANNEL_SEQUENCE_ONLY==='1'){const saved=await importedChannelsJourney(page,{control:previewControl,folder:exports,chooseFile(file){choice=file;}});await componentJourney(page,previewControl,{folder:exports});await pixelComponentJourney(page,{folder:exports});await alphaPaintJourney(page,previewControl,{folder:exports});await verifyImportedChannelsReopened(page,saved);assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_IMPORTED_CHANNELS_ONLY==='1'){const saved=await importedChannelsJourney(page,{control:previewControl,folder:exports,chooseFile(file){choice=file;}});await verifyImportedChannelsReopened(page,saved);assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_PAINT_OPTIONS_ONLY==='1'){await paintOptionsJourney(page);assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_ALPHA_PAINT_ONLY==='1'){await alphaPaintJourney(page,previewControl,{folder:exports});await designRasterJourney(page,{folder:exports,chooseFile(file){choice=file;}});assert.deepEqual(errors,[]);return;}
-  if(process.env.CANVAS_UI_COMPONENTS_ONLY==='1'){await componentJourney(page,previewControl,{folder:exports});assert.deepEqual(errors,[]);return;}
+  if(process.env.CANVAS_UI_COMPONENTS_ONLY==='1'){await componentJourney(page,previewControl,{folder:exports});await pixelComponentJourney(page,{folder:exports});assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_REFINEMENT_ONLY==='1'){let navigationCalls=0;await refinementJourney(page,previewControl,undefined,{getByRole(...args){navigationCalls++;return page.getByRole(...args);}});assert.equal(navigationCalls,1,'Route workspace navigation through the actual host shell.');assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_MASKS_ONLY==='1'){await layerMaskJourney(page,previewControl);assert.deepEqual(errors,[]);return;}
   if(process.env.CANVAS_UI_CHANNELS_ONLY==='1'){await alphaChannelJourney(page,channelSaveControl);assert.deepEqual(errors,[]);return;}

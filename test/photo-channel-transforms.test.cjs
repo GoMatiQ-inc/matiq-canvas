@@ -23,3 +23,12 @@ test('Original component nudges validate and join the ordered journal without mu
  const {addBaseComponentMove}=require('../src/photo-channels.mjs'),image={strokes:[]};addBaseComponentMove(image,'red',10,0);assert.deepEqual(image.nativeEdits,[{kind:'moveComponent',layer:'base',component:'red',dx:10,dy:0}]);const before=structuredClone(image);
  for(const [color,dx,dy]of [['cyan',1,0],['red',0.5,0],['blue',NaN,0],['green',100001,0]]){assert.throws(()=>addBaseComponentMove(image,color,dx,dy));assert.deepEqual(image,before);}assert.throws(()=>addBaseComponentMove({...image,locked:true},'red',1,0),/Unlock/);
 });
+
+test('Pixel component moves retain stroke and mask order while refusing new locked edits',()=>{
+ const {addPixelComponentMove}=require('../src/photo-channels.mjs'),pixel={id:'p',strokes:[{}],mask:[{},{}]},image={pixelLayers:[pixel]};addPixelComponentMove(image,'p','green',3,-2);assert.deepEqual(pixel.moves,[{after:1,afterMask:2,component:'green',dx:3,dy:-2}]);const before=structuredClone(image);
+ for(const args of [['missing','red',1,0],['p','cyan',1,0],['p','red',.5,0]]){assert.throws(()=>addPixelComponentMove(image,...args));assert.deepEqual(image,before);}pixel.locked=true;assert.throws(()=>addPixelComponentMove(image,'p','red',1,0),/Unlock/);assert.deepEqual(pixel.moves,before.pixelLayers[0].moves);
+});
+test('Pixel component replay rejects mixed geometry and invalid component parameters',()=>{
+ const {validateGraph}=require('../src/native/graph.cjs'),pixel={id:'p',strokes:[],moves:[]},source='data:image/png;base64,'+Buffer.from(require('fast-png').encode({width:1,height:1,channels:4,data:new Uint8Array([0,0,0,255])})).toString('base64');assert.doesNotThrow(()=>validateGraph({source,pixelLayers:[pixel]}));
+ for(const move of [{after:0,component:'cyan',dx:1,dy:0},{after:0,component:'red',dx:.5,dy:0},{after:0,component:'red',dx:1,dy:0,matrix:[1,0,0,1,0,0]}])assert.throws(()=>validateGraph({source,pixelLayers:[{...pixel,moves:[move]}]}));
+});

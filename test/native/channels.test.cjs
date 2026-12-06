@@ -184,3 +184,25 @@ test('Original RGB component nudges preserve other planes and retain ordered rep
   graph.strokes.push({id:'after',nativeLayer:'base',tool:'pencil',points:[{x:4,y:4}],size:4,color:'#ffffff',component,settings:{hardness:100}});graph.nativeEdits.push({kind:'paint',id:'after'});const painted=await renderer.render({id:'component-later-'+component+depth,graph}),pixels=decode(Buffer.from(painted.base64,'base64'));assert.equal(pixels.data[(4*width+4)*4+k],255,'Later component paint must stay after the nudge.');
  }
 }));
+
+test('Locking an original after a component edit preserves its saved replay',{timeout:15000},()=>fixture(async({renderer})=>{
+ const {addBaseComponentMove}=require('../../src/photo-channels.mjs'),graph={source};addBaseComponentMove(graph,'red',10,0);const before=await renderer.render({id:'component-lock-before',graph});graph.locked=true;const after=await renderer.render({id:'component-lock-after',graph});assert.equal(after.base64,before.base64);
+}));
+
+test('Pixel component moves preserve masks and other planes across working depths and locked replay',{timeout:40000},()=>fixture(async({root,engine,renderer,files})=>{
+ const {addPixelComponentMove}=require('../../src/photo-channels.mjs');
+ for(const depth of ['8-bit','16-bit','32-bit float'])for(const [component,k]of [['red',0],['green',1],['blue',2]]){
+  const pixel={id:'target',name:'Component target',strokes:[{tool:'pencil',points:[{x:32,y:24}],size:160,color:'#408060',settings:{hardness:100}},{tool:'pencil',points:[{x:16,y:16}],size:8,color:'#ffffff',settings:{hardness:100}}],maskPresent:true,mask:[{tool:'pencil',points:[{x:50,y:30}],size:8,color:'#000000',settings:{hardness:100}}]},graph={source,baseVisible:false,pixelLayers:[pixel],operations:[{label:'Image color and depth',settings:{model:'RGB',profile:'sRGB',depth}}]},baseline=await renderer.render({id:'pixel-component-before-'+component+depth,graph}),raw=await renderer.render({id:'pixel-component-raw-'+component+depth,graph:{...graph,pixelLayers:[{...pixel,mask:[],maskPresent:false}]}}),original=decode(Buffer.from(baseline.base64,'base64')),unmasked=decode(Buffer.from(raw.base64,'base64'));
+  addPixelComponentMove(graph,pixel.id,component,10,0);const captured=structuredClone(graph),result=await renderer.render({id:'pixel-component-after-'+component+depth,graph}),moved=decode(Buffer.from(result.base64,'base64'));assert.deepEqual(graph,captured);
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++)for(let c=0;c<4;c++){const i=(y*width+x)*4,expected=c===k?(original.data[i+3]===0||x<10?0:unmasked.data[(y*width+x-10)*4+c]):original.data[i+c];assert.equal(moved.data[i+c],expected,component+' '+depth+' '+x+','+y+' plane'+c);}
+  pixel.locked=true;const locked=await renderer.render({id:'pixel-component-locked-'+component+depth,graph});assert.equal(locked.base64,result.base64);assert.throws(()=>addPixelComponentMove(graph,pixel.id,component,1,0),/Unlock/);
+  for(const format of ['psd','tiff']){const output=await files.export(locked.nativeProject,format),file=path.join(root,'pixel-component-'+component+'-'+depth+'.'+format);await fs.writeFile(file,output.bytes);const opened=await engine.request('doc.open',{path:file});try{const frame=await engine.request('canvas.render',{maxSide:4096});assert.deepEqual(decode(Buffer.from(frame.base64,'base64')).data,moved.data);}finally{await engine.request('doc.close',{index:opened.index});}}
+ }
+}));
+
+test('Pixel component moves leave an overlapping neighboring layer fixed',{timeout:15000},()=>fixture(async({renderer})=>{
+ const {addPixelComponentMove}=require('../../src/photo-channels.mjs'),pixel={id:'lower',name:'Lower',strokes:[{tool:'pencil',points:[{x:32,y:24}],size:160,color:'#408060',settings:{hardness:100}},{tool:'pencil',points:[{x:16,y:16}],size:8,color:'#ffffff',settings:{hardness:100}}]},upper={id:'upper',name:'Upper',strokes:[{tool:'pencil',points:[{x:45,y:6}],size:8,color:'#ff0000',settings:{hardness:100}}]},graph={source,baseVisible:false,pixelLayers:[pixel,upper]};
+ const before=decode(Buffer.from((await renderer.render({id:'pixel-neighbor-before',graph})).base64,'base64')),at=(frame,x,y)=>Array.from(frame.data.slice((y*width+x)*4,(y*width+x)*4+4));
+ addPixelComponentMove(graph,pixel.id,'red',10,0);const after=decode(Buffer.from((await renderer.render({id:'pixel-neighbor-after',graph})).base64,'base64'));
+ assert.deepEqual(at(before,45,6),[255,0,0,255]);assert.deepEqual(at(after,45,6),at(before,45,6));assert.deepEqual(at(before,26,16),[64,128,96,255]);assert.deepEqual(at(after,26,16),[255,128,96,255]);assert.deepEqual(upper.strokes[0].points,[{x:45,y:6}]);
+}));

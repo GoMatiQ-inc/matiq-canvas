@@ -30,10 +30,16 @@ export function addChannelTransform(channel,action){
  validateChannelTransforms(channel);const next={...structuredClone(action),after:channel.strokes?.length||0},transforms=[...(channel.transforms||[]),next];validateChannelTransforms({...channel,transforms});channel.transforms=transforms;return next;
 }
 
-export function baseComponentMove(component,dx,dy){
+export function componentMoveParams(component,dx,dy){
  componentIndex(component);if(component===undefined||![dx,dy].every(n=>Number.isInteger(n)&&Math.abs(n)<=100000))throw Error('Choose one RGB component and whole-pixel offsets within 100000 pixels.');
- return {kind:'moveComponent',layer:'base',component,dx,dy};
+ return {component,dx,dy};
 }
+export function baseComponentMove(component,dx,dy){return {kind:'moveComponent',layer:'base',...componentMoveParams(component,dx,dy)};}
 export function addBaseComponentMove(image,component,dx,dy){
  const action=baseComponentMove(component,dx,dy);if(image.locked)throw Error('Unlock the original image before moving its component.');if(dx||dy)nativeJournal(image).push(action);return action;
+}
+
+export function addPixelComponentMove(image,id,component,dx,dy){
+ const params=componentMoveParams(component,dx,dy),pixel=image.pixelLayers?.find(layer=>layer.id===id);if(!pixel)throw Error('Restore the selected pixel layer before moving its component.');if(pixel.locked)throw Error('Unlock the selected pixel layer before moving its component.');if((pixel.moves?.length||0)>=4096)throw Error('Keep at most 4096 pixel layer moves.');
+ const action={after:pixel.strokes?.length||0,afterMask:pixel.mask?.length||0,...params};if(dx||dy){pixel.moves||=[];pixel.moves.push(action);}return action;
 }
