@@ -949,8 +949,9 @@ portable replay retain independent contents. Parent-group conversion with
 unmaterialized refinement children still requires chronological replay and is
 not enabled by removing its guard.
 
-Photo Apply rejects a completed render if its image or document changed while
-processing. It preserves the current graph and preview, allowing a retry rather
+Photo operation dialogs reject Apply when their image, layer or selection has
+changed since opening, including after asynchronous validation. Photo Apply
+rejects a completed render if its image or document changed while processing. It preserves the current graph and preview, allowing a retry rather
 than attaching the old result to newer edits.
 
 The design preview reuses native Photo source checkpoints across scene rebuilds.
