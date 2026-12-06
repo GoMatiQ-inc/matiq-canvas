@@ -1560,3 +1560,18 @@ Saved alpha-channel coverage supports Move-tool dragging, keyboard nudging and e
 Photo operation workflows recheck visible numeric fields before Preview and Apply. The controls expose their declared bounds and accept supported fractional values; empty or out-of-range fields cannot submit an older valid setting. Pending Apply disables duplicate submission and parameter editing while keeping Cancel available. Transform preflight captures settings by value, and completion closes only its own dialog so a canceled operation cannot close a newer review.
 
 Original-raster, generated pixel-layer and imported-raster Red, Green and Blue components support Move-tool dragging and whole-canvas keyboard nudges (arrows: one pixel; Shift: ten). Ordered native journal actions retain their placement between paint strokes. Direct stored-sample copying preserves the other RGB components, alpha, masks, profile and HDR values; newly exposed component pixels inside the original canvas are black. The target must be an unlocked RGB raster with no image selection, up to four megapixels and 4096 pixels per side. Pixel contents outside the canvas stay retained. Native preflight checks the image selection and selected target as well as document, graph and channel; Escape during preparation or a changed target discards the late result without adding history. Generated pixel moves retain stroke/mask replay positions in their existing move history. Layer masks stay fixed during a component move; resetting whole-layer transforms retains component moves and remaps vector-mask history positions. Locks block new edits without invalidating earlier saved moves. Imported raster moves retain logical copy/group identities through the existing ordered native journal; native effective locks enforce parent locks as well as the selected layer lock. Physical native abort and vector/adjustment/smart component targets remain unfinished. Live dragging uses ephemeral native composites with one preview in flight and coalesces newer offsets; it preserves alpha and upper layers. The temporary frame leaves the document and undo history unchanged. Release waits for the owned preview to finish, then uses a fresh native preflight for one edit. Escape, pointer cancellation, target/selection changes and preview errors discard the proposal; a zero-distance click creates no history. Large-image preview performance still needs qualification.
+
+
+### Original-image smart-object workflow
+
+The ordered native journal now accepts the explicit `base` target for original-image
+conversion, contents replacement, reset and embedding. Saved backend layer maps resolve
+that target for contents extraction and local-source management, without exposing transient
+native IDs as imported inventory. Source strokes and masks stay in the original graph;
+conversion captures the internal mask state, and later parent masks replay separately.
+The existing Photo contents editor, captured Apply/undo, portable source references and
+private local-link records serve this target as well as imported smart objects.
+Current original locks refuse contents opening/refresh; new direct pixel painting requires
+Edit contents and rejects during graph validation. Generated pixel/vector conversion and
+original-instance independent copy remain unfinished. These development checks do not
+qualify installed desktop shells or release artifacts.

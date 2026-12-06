@@ -2,6 +2,7 @@ const {photoOutputOptions}=require('../photo-output.mjs');
 const {readSavedPaths,restoreImportedClipping,photoshopPathContainer}=require('./saved-paths.cjs');
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
 const {writeAtomicFile}=require('./atomic-file.cjs');
+function smartTargetKey(target){if(target==='base')return 'base';if(Number.isSafeInteger(target))return 'native:'+target;throw Error('Save the current retained smart-object target before using its contents.');}
 function nativeLayers(layers,parent=null,depth=0){return layers.flatMap(layer=>[{...layer,parent,depth},...nativeLayers(layer.children||[],layer.id,depth+1)]);}
 function appendedDocument(previous,opened){if(!opened||!Number.isSafeInteger(opened.index)||opened.index!==previous.documents.length)throw Error('Preserve the open documents: native file processing did not append its owned document.');}
 async function closeFileDocument(engine,opened,previous,primaryError){
@@ -38,9 +39,10 @@ class NativeFiles{
   }catch(error){primaryError=error;throw error;}finally{await closeFileDocument(this.engine,opened,previous,primaryError);}
  }
  async linkedSource(project,target,{refresh=false}={}){
-  const graph=await this.store.read('graphs',project?.id);
-  if(!graph||graph.status!=='saved'||graph.revision!==project?.revision||graph.sourceHash!==project.sourceHash||!Number.isSafeInteger(target)||!Number.isSafeInteger(graph.layerIds?.['native:'+target]))throw Error('Save the retained smart-object target before refreshing its local source.');
-  const reference=graph.smartLinks?.['native:'+target],record=reference?await this.store.read('imports',reference.id):null;
+  const graph=await this.store.read('graphs',project?.id),key=smartTargetKey(target);
+  if(!graph||graph.status!=='saved'||graph.revision!==project?.revision||graph.sourceHash!==project.sourceHash||!Number.isSafeInteger(graph.layerIds?.[key]))throw Error('Save the retained smart-object target before refreshing its local source.');
+  if(target==='base'&&graph.graph?.locked)throw Error('Unlock the original smart object before refreshing its local source.');
+  const reference=graph.smartLinks?.[key],record=reference?await this.store.read('imports',reference.id):null;
   if(!record||record.sourceHash!==reference.sourceHash)throw Error('Relink a local source to this smart object before refreshing it.');
   if(typeof record.localSource!=='string')throw Error('Relink the local source on this device. The portable project retains its embedded snapshot.');
   if(!refresh)return {linked:true,name:record.name,sourceHash:record.sourceHash};
@@ -57,8 +59,9 @@ class NativeFiles{
   return this.import(record.checkpoint,{displayName:name});
  }
  async openContents(project,target){
-  const record=await this.store.read('graphs',project?.id),layer=record?.layerIds?.['native:'+target];
-  if(!record||record.status!=='saved'||record.revision!==project?.revision||record.sourceHash!==project.sourceHash||!Number.isSafeInteger(target)||!Number.isSafeInteger(layer))throw Error('Save the current retained smart-object target before editing its contents.');
+  const record=await this.store.read('graphs',project?.id),key=smartTargetKey(target),layer=record?.layerIds?.[key];
+  if(!record||record.status!=='saved'||record.revision!==project?.revision||record.sourceHash!==project.sourceHash||!Number.isSafeInteger(layer))throw Error('Save the current retained smart-object target before editing its contents.');
+  if(target==='base'&&record.graph?.locked)throw Error('Unlock the original smart object before editing its contents.');
   const previous=await this.engine.request('session.list'),directory=path.join(this.root,'contents',randomUUID()),file=path.join(directory,'contents.pcraft');await fs.mkdir(directory,{recursive:true,mode:0o700});let opened,primaryError,name;
   try{
    try{

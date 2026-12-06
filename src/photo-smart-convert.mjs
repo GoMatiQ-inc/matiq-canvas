@@ -13,13 +13,22 @@ export function convertImportedSmart(image,id){
 }
 
 export function resetImportedSmart(image,id){
+ if(id==='base'){if(!baseIsSmart(image))throw Error('Convert the original image before using smart-object actions.');if(image.locked)throw Error('Unlock the original smart object first.');nativeJournal(image).push({kind:'resetSmart',layer:'base'});delete image.nativeProject;return;}
  const tree=retainedImportedLayers(image),source=tree.find(layer=>layer.id===id);if(source?.kind!=='Smart Object')throw Error('Choose a retained smart object before resetting its transform.');
  for(let layer=source;layer;layer=tree.find(parent=>parent.id===layer.parent))if(layer.locked)throw Error('Unlock '+layer.name+' before resetting its transform.');
  nativeJournal(image).push({kind:'resetSmart',layer:id});image.nativeTarget=id;delete image.nativeProject;
 }
 
 export function embedImportedSmart(image,id){
+ if(id==='base'){if(!baseIsSmart(image))throw Error('Convert the original image before using smart-object actions.');if(image.locked)throw Error('Unlock the original smart object first.');nativeJournal(image).push({kind:'embedSmart',layer:'base'});delete image.nativeProject;return;}
  const tree=retainedImportedLayers(image),source=tree.find(layer=>layer.id===id);if(source?.kind!=='Smart Object')throw Error('Choose a retained smart object before embedding its contents.');
  for(let layer=source;layer;layer=tree.find(parent=>parent.id===layer.parent))if(layer.locked)throw Error('Unlock '+layer.name+' before embedding contents.');
  nativeJournal(image).push({kind:'embedSmart',layer:id});image.nativeTarget=id;delete image.nativeProject;
+}
+
+export function baseIsSmart(image){return !image.nativeSource&&(image.nativeEdits||[]).some(action=>action.kind==='convertSmart'&&action.layer==='base');}
+export function convertBaseSmart(image){
+ if(image.nativeSource||baseIsSmart(image))throw Error('Select an unconverted original image before converting it to a smart object.');
+ if(image.locked)throw Error('Unlock the original image before converting it.');
+ const action={kind:'convertSmart',layer:'base',masks:image.maskPresent||image.mask?.length?[{layer:'base',enabled:image.maskEnabled!==false}]:[]};nativeJournal(image).push(action);image.maskPresent=false;image.maskEnabled=true;delete image.nativeProject;return action;
 }

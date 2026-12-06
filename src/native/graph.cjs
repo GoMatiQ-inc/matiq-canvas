@@ -1,3 +1,4 @@
+const {baseIsSmart}=require('../photo-smart-convert.mjs');
 const {validateChannelTransforms,componentIndex,componentMoveParams}=require('../photo-channels.mjs');
 const {patternTile}=require('./pattern-tile.cjs');
 const {displacementMap}=require('./displacement.cjs');
@@ -61,8 +62,8 @@ function validateGraph(graph){
  for(const layer of [...(graph.pixelLayers||[]),...(graph.vectorLayers||[]),...(graph.adjustments||[])])validateVectorMaskActions(layer.vectorMasks,layer.moves?.length||layer.transforms?.length||0);
  if(graph.nativeEdits){
   if(!Array.isArray(graph.nativeEdits)||graph.nativeEdits.length>4096)throw Error('Keep an imported edit history of at most 4096 actions.');
-  const seen=new Set(),copyIds=new Set();for(const action of graph.nativeEdits){
-   if(['paint','mask'].includes(action.kind)){const key=action.kind+':'+action.id,stroke=(action.kind==='paint'?graph.strokes:graph.mask)?.find(stroke=>stroke.id===action.id);if(typeof action.id!=='string'||!stroke||seen.has(key)||!(stroke.nativeLayer==='base'||Number.isSafeInteger(stroke.nativeLayer)))throw Error('Restore each imported edit stroke and its original layer exactly once.');seen.add(key);}
+  const seen=new Set(),copyIds=new Set();let baseConverted=false;for(const action of graph.nativeEdits){
+   if(['paint','mask'].includes(action.kind)){const key=action.kind+':'+action.id,stroke=(action.kind==='paint'?graph.strokes:graph.mask)?.find(stroke=>stroke.id===action.id);if(typeof action.id!=='string'||!stroke||seen.has(key)||!(stroke.nativeLayer==='base'||Number.isSafeInteger(stroke.nativeLayer)))throw Error('Restore each imported edit stroke and its original layer exactly once.');if(action.kind==='paint'&&stroke.nativeLayer==='base'&&baseConverted)throw Error('Edit smart-object contents before painting its original pixels.');seen.add(key);}
    else if(action.kind==='duplicate'){
     if(action.independentContents!==undefined&&typeof action.independentContents!=='boolean'||!Number.isSafeInteger(action.layer)||typeof action.name!=='string'||!action.name.length||action.name.length>10000||!Array.isArray(action.members)||!action.members.length||action.members.length>4096||action.members[0].source!==action.layer)throw Error('Restore a complete named imported layer copy.');
     const ids=new Set(),sources=new Set();for(const member of action.members){if(!Number.isSafeInteger(member.source)||member.source<0&&!copyIds.has(member.source)||!Number.isSafeInteger(member.id)||member.id>=0||copyIds.has(member.id)||ids.has(member.id)||sources.has(member.source))throw Error('Restore unique copied layer identities and existing source members.');ids.add(member.id);sources.add(member.source);}for(const id of ids)copyIds.add(id);if(copyIds.size>4096)throw Error('Keep at most 4096 copied imported layer identities.');
@@ -71,13 +72,13 @@ function validateGraph(graph){
     if(!Number.isSafeInteger(action.layer)||action.layer<0&&!copyIds.has(action.layer)||!Number.isSafeInteger(action.id)||action.id>=0||copyIds.has(action.id)||typeof action.name!=='string'||!action.name.trim()||action.name!==action.name.trim()||action.name.length>120)throw Error('Restore a unique imported group identity, existing source and name of 1–120 characters.');
     copyIds.add(action.id);if(copyIds.size>4096)throw Error('Keep at most 4096 created imported layer identities.');
    }
-   else if(action.kind==='embedSmart'){if(!Number.isSafeInteger(action.layer))throw Error('Choose a retained smart object before embedding contents.');}
-   else if(action.kind==='resetSmart'){if(!Number.isSafeInteger(action.layer))throw Error('Choose a retained smart object before resetting its transform.');}
+   else if(action.kind==='embedSmart'){if(action.layer!=='base'&&!Number.isSafeInteger(action.layer))throw Error('Choose a retained smart object before embedding contents.');}
+   else if(action.kind==='resetSmart'){if(action.layer!=='base'&&!Number.isSafeInteger(action.layer))throw Error('Choose a retained smart object before resetting its transform.');}
    else if(action.kind==='convertSmart'){
-    if(!Number.isSafeInteger(action.layer)||!Array.isArray(action.masks)||action.masks.length>4096||new Set(action.masks.map(m=>m?.layer)).size!==action.masks.length||action.masks.some(m=>!Number.isSafeInteger(m?.layer)||typeof m.enabled!=='boolean'))throw Error('Restore the retained smart-object conversion and mask states.');
+    if(!(action.layer==='base'&&!graph.nativeSource||Number.isSafeInteger(action.layer))||!Array.isArray(action.masks)||action.masks.length>4096||new Set(action.masks.map(m=>m?.layer)).size!==action.masks.length||action.masks.some(m=>!(m?.layer==='base'&&action.layer==='base'||Number.isSafeInteger(m?.layer))||typeof m.enabled!=='boolean'))throw Error('Restore the retained smart-object conversion and mask states.');if(action.layer==='base'){if(baseConverted)throw Error('Convert the original image only once.');baseConverted=true;}
    }
    else if(action.kind==='ungroup'){if(!Number.isSafeInteger(action.layer))throw Error('Choose a retained imported group before ungrouping.');}
-   else if(action.kind==='replaceContents'){if(action.linked!==undefined&&typeof action.linked!=='boolean')throw Error('Choose an explicit local-source link state.');const ref=action.nativeSource;if(!Number.isSafeInteger(action.layer)||!ref||typeof ref.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(ref.id)||typeof ref.sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(ref.sourceHash))throw Error('Restore a retained local smart-object replacement reference.');}
+   else if(action.kind==='replaceContents'){if(action.linked!==undefined&&typeof action.linked!=='boolean')throw Error('Choose an explicit local-source link state.');const ref=action.nativeSource;if(!(action.layer==='base'||Number.isSafeInteger(action.layer))||!ref||typeof ref.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(ref.id)||typeof ref.sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(ref.sourceHash))throw Error('Restore a retained local smart-object replacement reference.');}
    else if(action.kind==='reparent'){if(!Number.isSafeInteger(action.layer)||action.parent!==null&&!Number.isSafeInteger(action.parent))throw Error('Choose a retained layer and a parent group or image root.');}
    else if(action.kind==='move'){if(!Number.isSafeInteger(action.layer)||!Number.isSafeInteger(action.target)||action.layer===action.target||!['above','below'].includes(action.position))throw Error('Choose two retained sibling layers and an above or below position.');}
    else if(action.kind==='moveComponent'){if(action.layer!=='base'&&!Number.isSafeInteger(action.layer))throw Error('Choose a retained raster for this recorded component move.');componentMoveParams(action.component,action.dx,action.dy);}
@@ -198,7 +199,7 @@ class GraphRenderer{
    const historyStrokes=[...(graph.strokes||[]),...(graph.pixelLayers||[]).flatMap(l=>l.strokes||[])].some(s=>['historyBrush','artHistoryBrush'].includes(s.variant||s.tool));
    const originalHistory=historyStrokes?(await execute('history.newSnapshot',{name:'Saved original'})).snapshot:null,originalLayers=new Map([['base',baseLayer],...nativeLayers(original.layers).map(l=>['native:'+l.id,l.id])]),boundHistory=new Map();
    const knownNative=new Set(imported?nativeLayers(original.layers).map(layer=>layer.id):[]),deletedLayers=new Set(),remapped=new Map(),resolveLayer=id=>{while(remapped.has(id))id=remapped.get(id);return id;};
-   const smartLinkPeers=async layer=>{const states=await this.engine.request('canvas.layerStates'),contents=states.find(state=>state.id===layer)?.smartContentsId;if(typeof contents!=='string')throw Error('Restore exact smart-object contents identities before linking sources.');const ids=new Set(states.filter(state=>state.smartContentsId===contents).map(state=>state.id));return [...layerIds].filter(([key,id])=>key.startsWith('native:')&&ids.has(resolveLayer(id))).map(([key])=>key);};
+   const smartLinkPeers=async layer=>{const states=await this.engine.request('canvas.layerStates'),contents=states.find(state=>state.id===layer)?.smartContentsId;if(typeof contents!=='string')throw Error('Restore exact smart-object contents identities before linking sources.');const ids=new Set(states.filter(state=>state.smartContentsId===contents).map(state=>state.id));return [...layerIds].filter(([key,id])=>(key.startsWith('native:')||key==='base'&&baseIsSmart(graph))&&ids.has(resolveLayer(id))).map(([key])=>key);};
    let selectionActive=original.hasSelection;
    const clearSelection=async()=>{if(selectionActive){if((await this.engine.request('doc.inspect')).hasSelection)await execute('select.deselect');selectionActive=false;}};
    const placeMask=async(source,origin=[0,0])=>{
@@ -256,7 +257,7 @@ class GraphRenderer{
    const orderedPaint=new Set((graph.nativeEdits||[]).filter(e=>e.kind==='paint').map(e=>e.id)),orderedMask=new Set((graph.nativeEdits||[]).filter(e=>e.kind==='mask').map(e=>e.id));
    await paintPixels(baseLayer,(graph.strokes||[]).filter(stroke=>!orderedPaint.has(stroke.id)));
    const keepMask=stroke=>graph.maskEnabled!==false||graph.maskPresent||(graph.nativeLayerChanges||[]).some(change=>change.maskPresent&&change.id===stroke.nativeLayer);
-   if(graph.maskPresent)await ensureMask(baseLayer);
+   if(graph.maskPresent&&!baseIsSmart(graph))await ensureMask(baseLayer);
    await paintMask(baseLayer,(graph.mask||[]).filter(stroke=>!orderedMask.has(stroke.id)&&keepMask(stroke)),true);
    for(const action of graph.nativeEdits||[]){
     if(action.kind==='paint')await paintPixels(baseLayer,[graph.strokes.find(stroke=>stroke.id===action.id)]);
@@ -296,7 +297,7 @@ class GraphRenderer{
       if(states.find(state=>state.id===layer)?.blend==='passThrough'&&members.some(item=>item.id!==layer&&(item.kind==='Adjustment'||!['normal','passThrough'].includes(states.find(state=>state.id===item.id)?.blend))))throw Error('Keep the pass-through group to retain its children’s blending with outside layers.');
       if((graph.operations||[]).some(op=>op.target?.kind==='native'&&hidden.has(resolveLayer(op.target.id))))throw Error('Keep the group to retain operations targeting its children.');
       for(const pixel of graph.pixelLayers||[]){const anchor=retainedPixelAnchor(graph,pixel);if(anchor?.kind==='native'&&(hidden.has(resolveLayer(anchor.id))||resolveLayer(anchor.id)===layer&&anchor.position==='into'))throw Error('Move refinements outside this group before converting.');}
-      for(const mask of action.masks){const target=resolveLayer(mask.layer);if(!ids.has(target))throw Error('Restore masks belonging to the converted layer subtree.');await ensureMask(target);await execute('layer.layerMask.enabled',{layer:target,enabled:mask.enabled});}
+      for(const mask of action.masks){const target=resolveLayer(mask.layer==='base'?baseLayer:mask.layer);if(!ids.has(target))throw Error('Restore masks belonging to the converted layer subtree.');await ensureMask(target);await execute('layer.layerMask.enabled',{layer:target,enabled:mask.enabled});}
       const converted=await execute('layer.smartObjects.convertToSmartObject',{layer});if(!Number.isSafeInteger(converted.layer))throw Error('The native smart object did not return a stable layer identity.');
       const after=nativeLayers((await this.engine.request('doc.inspect')).layers),created=after.find(item=>item.id===converted.layer);
       if(created?.kind!=='Smart Object'||created.parent!==source.parent||after.some(item=>ids.has(item.id)))throw Error('Restore the retained layer: conversion did not preserve its parent and embedded subtree.');
@@ -348,6 +349,7 @@ class GraphRenderer{
     }
    }
    if(graph.nativeTarget<0){if(!knownNative.has(graph.nativeTarget))throw Error('Select a retained copied layer before rendering.');baseLayer=resolveLayer(graph.nativeTarget);layerIds.set('base',baseLayer);await execute('layer.select',{layer:baseLayer});}
+   if(graph.maskPresent&&baseIsSmart(graph))await ensureMask(baseLayer);
    if(graph.maskPresent)for(const layer of maskLayers){if(deletedLayers.has(resolveLayer(layer)))continue;await execute('layer.select',{layer:resolveLayer(layer)});await execute('layer.layerMask.enabled',{layer:resolveLayer(layer),enabled:graph.maskEnabled!==false});}
    for(const change of graph.nativeLayerChanges||[])if(change.maskPresent){if(deletedLayers.has(resolveLayer(change.id)))continue;if(!knownNative.has(change.id))throw Error('Restore the imported mask target before applying.');const layer=resolveLayer(change.id);await ensureMask(layer);await execute('layer.layerMask.enabled',{layer,enabled:change.maskEnabled!==false});}
    const placeOnTop=async layer=>{const doc=await this.engine.request('doc.inspect');if(doc.layers[0].id!==layer)await execute('layer.moveTo',{layer,target:doc.layers[0].id,position:'above'});};

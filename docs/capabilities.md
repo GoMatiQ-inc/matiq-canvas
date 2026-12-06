@@ -99,6 +99,16 @@ selection-precision, approximate gesture rendering, wider hierarchy and full
 interoperability/qualification limits still apply. This is connected functionality,
 not a claim of complete Photoshop parity or final release qualification.
 
+The original image can now convert to a retained smart object from Properties or
+the Layer workflow. Existing source strokes and masks replay inside its contents;
+neighboring Photo layers remain outside. Edit contents opens the same Photo editor,
+and Apply returns an undoable replacement to the parent. A new parent mask remains
+separate from the contents mask. Replacement, local relinking/refresh and embedding
+reuse the existing reviewed snapshot workflow through the stable original target.
+Saved and portable documents retain the editable graph; direct painting of converted
+original pixels requires Edit contents. Generated pixel/vector smart conversion and
+independent copies of an original smart instance remain unfinished.
+
 RGB component painting connects Red, Green and Blue to native Brush, Pencil,
 Eraser, Blur, Sharpen, Smudge, Dodge, Burn and Sponge operations. A stroke retains its component, coverage, layer and brush options.
 Prepared native output is checked before the live graph commits; cancellation and

@@ -26,7 +26,7 @@ export function retainedImportedLayers(image={}){
    layers=layers.map(l=>members.has(l.id)?{...l,parent:l.id===source.id?action.id:l.parent,depth:(l.depth??0)+1}:l);
    layers.splice(index,0,{id:action.id,name:action.name,kind:'Group',parent:source.parent??null,depth:source.depth??0,visible:true,locked:false,opacity:1,blend:'passThrough',bounds:source.bounds});
   }
-  if(action.kind==='convertSmart'){
+  if(action.kind==='convertSmart'&&action.layer!=='base'){
    const source=layers.find(l=>l.id===action.layer);if(!source||!['Pixel','Shape','Type','Group'].includes(source.kind))throw Error('Restore the retained layer before converting it to a smart object.');
    const hidden=new Set(importedSubtree(layers,source.id).filter(l=>l.id!==source.id).map(l=>l.id));layers=layers.filter(l=>!hidden.has(l.id)).map(l=>l.id===source.id?{...l,kind:'Smart Object',blend:l.blend==='passThrough'?'normal':l.blend,hasMask:false,hasVectorMask:false,maskPresent:false,maskEnabled:true,maskLinked:true}:l);
   }
@@ -108,9 +108,9 @@ export function groupImportedLayer(image,id,name='Group'){
 
 export function replaceImportedContents(image,id,reference,{linked=false}={}){
  if(typeof linked!=='boolean')throw Error('Choose whether to link the replacement to a local source.');
- const tree=retainedImportedLayers(image),layer=tree.find(l=>l.id===id);
+ const tree=retainedImportedLayers(image),layer=id==='base'&&!image.nativeSource&&(image.nativeEdits||[]).some(a=>a.kind==='convertSmart'&&a.layer==='base')?{name:'Original image',kind:'Smart Object',locked:!!image.locked}:tree.find(l=>l.id===id);
  if(layer?.kind!=='Smart Object')throw Error('Select a retained smart object before replacing its contents.');
  for(let item=layer;item;item=tree.find(l=>l.id===item.parent))if(item.locked)throw Error('Unlock '+item.name+' before replacing its contents.');
  if(!reference||typeof reference.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(reference.id)||typeof reference.sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(reference.sourceHash))throw Error('Import and review a retained local replacement before applying it.');
- nativeJournal(image).push({kind:'replaceContents',layer:id,nativeSource:{id:reference.id,sourceHash:reference.sourceHash},...(linked?{linked:true}:{})});image.nativeTarget=id;delete image.nativeProject;return true;
+ nativeJournal(image).push({kind:'replaceContents',layer:id,nativeSource:{id:reference.id,sourceHash:reference.sourceHash},...(linked?{linked:true}:{})});if(id!=='base')image.nativeTarget=id;delete image.nativeProject;return true;
 }
