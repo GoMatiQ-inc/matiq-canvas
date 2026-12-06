@@ -1480,3 +1480,16 @@ Groups with opacity, other blending, visibility, masks, effects, advanced
 blending, channel restrictions, artboards or links refuse rather than discarding
 their appearance or retained settings. Locked groups and ancestors also refuse.
 This path does not flatten or rasterize the group to bypass those restrictions.
+
+### Replacing retained smart-object contents
+
+Imported smart-object properties can choose a local image or native project,
+review its import warnings, and replace embedded contents. A captured-graph
+native preview must pass before the Photo edit is committed; canceled dialogs
+or changed targets cannot apply a late result. Shared instances update together,
+with every instance and ancestor checked for locks using exact string identities.
+The existing capability-scoped document API reads only retained checkpoints in
+the tool data root; ambient path-taking automation commands remain disabled.
+Transforms, smart filters and the original import remain retained. Portable
+projects include and remap the replacement source as well as the parent import.
+This connects replacement, not an inline nested smart-object contents editor.

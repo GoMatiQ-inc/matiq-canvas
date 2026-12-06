@@ -81,7 +81,7 @@ pub fn layer_states(engine: &Headless) -> Result<Value, String> {
         let effective = active.doc.effective_locks(layer.id);
         let bounds = photocraft_engine::transform_cmds::transform_bounds(&active.doc, layer);
         let blend=format!("{:?}",layer.blend);
-        json!({"id":layer.id.0, "blend":format!("{}{}",&blend[..1].to_ascii_lowercase(),&blend[1..]), "bounds":[bounds.x0,bounds.y0,bounds.x1,bounds.y1], "locked":layer.locks.all, "positionLocked":effective.all || effective.position, "pixelsLocked":effective.all || effective.pixels, "mask":layer.mask.as_ref().map(|mask| json!({"enabled":mask.enabled,"linked":mask.linked}))})
+        json!({"id":layer.id.0, "smartContentsId":match &layer.content{photocraft_doc::LayerContent::Smart(sm)=>Some(sm.contents_id.0.to_string()),_=>None}, "blend":format!("{}{}",&blend[..1].to_ascii_lowercase(),&blend[1..]), "bounds":[bounds.x0,bounds.y0,bounds.x1,bounds.y1], "locked":layer.locks.all, "positionLocked":effective.all || effective.position, "pixelsLocked":effective.all || effective.pixels, "mask":layer.mask.as_ref().map(|mask| json!({"enabled":mask.enabled,"linked":mask.linked}))})
     }).collect::<Vec<_>>()))
 }
 
@@ -147,6 +147,16 @@ mod profile_tests {
   engine.session.edit("Malformed embedded profile",|doc,_|{doc.icc_profile=Some(std::sync::Arc::new(vec![0,1,2,3]));Ok(())}).unwrap();let before=engine.session.active().unwrap().doc.clone();
   assert!(crate::color_profiles::convert(&mut engine,&json!({"profile":"srgb"})).is_err());assert!(std::sync::Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
   assert!(render(&engine,&json!({}),&mut crate::gpu::Renderer::default()).is_err());
+ }
+
+ #[test]
+ fn layer_states_preserve_exact_shared_contents_ids_without_editing(){
+  let mut engine=Headless::new();let mut doc=Document::new("Shared identity",Size::new(2,2),ColorMode::Rgb,SampleType::F32);
+  let mut pixels=Surface::new(PixelFormat::new(ColorMode::Rgb,SampleType::F32,true));pixels.fill_rect(Rect::new(0,0,2,2),&[0.25,0.5,0.75,1.]);let layer=Layer::new("Contents",LayerContent::Raster(pixels));let id=layer.id;doc.layers.push(layer);engine.session.add_document(doc,None);
+  let created=engine.session.execute("layer.smartObjects.convertToSmartObject",json!({"layer":id.0})).unwrap();let id=photocraft_doc::LayerId(created["layer"].as_u64().unwrap());
+  engine.session.edit("Exact shared identity",|doc,_|{let LayerContent::Smart(sm)=&mut doc.layer_mut(id).unwrap().content else{panic!("Restore the synthetic smart object.");};sm.contents_id=photocraft_doc::SmartContentsId(u64::MAX);Ok(())}).unwrap();
+  let before=engine.session.active().unwrap().doc.clone();let states=layer_states(&engine).unwrap();let item=states.as_array().unwrap().iter().find(|item|item["id"].as_u64()==Some(id.0)).unwrap();
+  assert_eq!(item["smartContentsId"].as_str(),Some("18446744073709551615"));assert!(std::sync::Arc::ptr_eq(&before,&engine.session.active().unwrap().doc),"Shared identity inspection must not edit the original document.");
  }
 
 }

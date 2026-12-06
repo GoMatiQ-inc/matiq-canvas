@@ -71,6 +71,7 @@ function validateGraph(graph){
     copyIds.add(action.id);if(copyIds.size>4096)throw Error('Keep at most 4096 created imported layer identities.');
    }
    else if(action.kind==='ungroup'){if(!Number.isSafeInteger(action.layer))throw Error('Choose a retained imported group before ungrouping.');}
+   else if(action.kind==='replaceContents'){const ref=action.nativeSource;if(!Number.isSafeInteger(action.layer)||!ref||typeof ref.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(ref.id)||typeof ref.sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(ref.sourceHash))throw Error('Restore a retained local smart-object replacement reference.');}
    else if(action.kind==='reparent'){if(!Number.isSafeInteger(action.layer)||action.parent!==null&&!Number.isSafeInteger(action.parent))throw Error('Choose a retained layer and a parent group or image root.');}
    else if(action.kind==='move'){if(!Number.isSafeInteger(action.layer)||!Number.isSafeInteger(action.target)||action.layer===action.target||!['above','below'].includes(action.position))throw Error('Choose two retained sibling layers and an above or below position.');}
    else if(action.kind==='transform'){if(!(action.layer==='base'||Number.isSafeInteger(action.layer)))throw Error('Choose a retained layer for the imported transform.');try{transformParams(action);}catch(error){throw Error('Invalid imported transform: '+error.message);}}
@@ -277,6 +278,15 @@ class GraphRenderer{
       const children=group.children.map(child=>child.id);await execute('layer.ungroupLayers',{layer});const after=nativeLayers((await this.engine.request('doc.inspect')).layers);
       if(after.some(item=>item.id===layer)||children.some(id=>after.find(item=>item.id===id)?.parent!==group.parent))throw Error('Restore the retained hierarchy: ungrouping did not promote the original children.');
       deletedLayers.add(layer);for(const id of knownNative)if(resolveLayer(id)===layer)knownNative.delete(id);for(const [key,id]of layerIds)if(resolveLayer(id)===layer)layerIds.delete(key);
+     }
+     else if(action.kind==='replaceContents'){
+      const tree=nativeLayers((await this.engine.request('doc.inspect')).layers),target=tree.find(item=>item.id===layer),states=await this.engine.request('canvas.layerStates');if(target?.kind!=='Smart Object')throw Error('Choose a retained native smart object before replacing contents.');
+      const contents=states.find(state=>state.id===layer)?.smartContentsId;if(typeof contents!=='string'||!/^\d{1,20}$/.test(contents))throw Error('Update the native worker to inspect exact shared smart-object identities before replacing contents.');
+      const byId=new Map(tree.map(item=>[item.id,item])),stateById=new Map(states.map(state=>[state.id,state])),shared=states.filter(state=>state.smartContentsId===contents);
+      if(byId.size!==tree.length||stateById.size!==states.length||tree.length!==states.length||tree.some(item=>!Number.isSafeInteger(item.id)||!stateById.has(item.id))||states.some(state=>!byId.has(state.id)||typeof state.locked!=='boolean')||shared.length!==target.smartContents?.instances)throw Error('Restore complete native shared-instance metadata before replacing contents.');
+      for(const instance of shared)for(let item=byId.get(instance.id);item;item=byId.get(item.parent))if(stateById.get(item.id).locked)throw Error('Unlock '+item.name+' before replacing shared contents.');
+      const replacement=await this.store.read('imports',action.nativeSource.id);if(!replacement||replacement.sourceHash!==action.nativeSource.sourceHash||!replacement.acceptedWarnings)throw Error('Import and explicitly review the retained replacement source before applying it.');
+      const changed=await this.engine.request('doc.replaceSmartObject',{layer,path:replacement.checkpoint});if(changed.warnings?.length)throw Error('Replacement requires supported native filters: '+changed.warnings.join('; '));
      }
      else if(action.kind==='reparent'){
       const doc=await this.engine.request('doc.inspect'),tree=nativeLayers(doc.layers),source=tree.find(item=>item.id===layer),parent=action.parent===null?null:resolveLayer(action.parent),destination=tree.find(item=>item.id===parent);

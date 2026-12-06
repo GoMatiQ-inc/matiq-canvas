@@ -9,6 +9,7 @@ export function projectNativeRefs(document){
  const graphRefs=graph=>{
   const add=(kind,ref)=>{if(ref&&typeof ref==='object'){nativePreviewSource(ref);refs.push({kind,ref});}};
   add('imports',graph.nativeSource);
+  for(const action of graph.nativeEdits||[])if(action.kind==='replaceContents')add('imports',action.nativeSource);
   if(graph.modelOriginalGraph)graphRefs(graph.modelOriginalGraph);
   for(const snapshot of graph.historySnapshots||[])add('history',snapshot);
   const walk=value=>{if(!value||typeof value!=='object')return;

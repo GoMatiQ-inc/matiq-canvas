@@ -100,3 +100,11 @@ export function groupImportedLayer(image,id,name='Group'){
  for(let layer=source;layer;layer=layers.find(l=>l.id===layer.parent))if(layer.locked)throw Error('Unlock '+layer.name+' before grouping it.');
  const action={kind:'group',layer:id,id:Math.min(0,...allocated)-1,name};nativeJournal(image).push(action);image.nativeTarget=action.id;delete image.nativeProject;return action;
 }
+
+export function replaceImportedContents(image,id,reference){
+ const tree=retainedImportedLayers(image),layer=tree.find(l=>l.id===id);
+ if(layer?.kind!=='Smart Object')throw Error('Select a retained smart object before replacing its contents.');
+ for(let item=layer;item;item=tree.find(l=>l.id===item.parent))if(item.locked)throw Error('Unlock '+item.name+' before replacing its contents.');
+ if(!reference||typeof reference.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(reference.id)||typeof reference.sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(reference.sourceHash))throw Error('Import and review a retained local replacement before applying it.');
+ nativeJournal(image).push({kind:'replaceContents',layer:id,nativeSource:{id:reference.id,sourceHash:reference.sourceHash}});image.nativeTarget=id;delete image.nativeProject;return true;
+}
