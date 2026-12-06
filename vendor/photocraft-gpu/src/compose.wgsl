@@ -287,10 +287,20 @@ fn composite(mode: i32, b: vec4<f32>, s: vec4<f32>, opacity: f32) -> vec4<f32> {
 
 // `psblend::text_encode` / `text_decode`: linear light raised to 1 / gamma.
 fn text_enc(c: vec3<f32>, g: f32) -> vec3<f32> {
+    if ((op.flags & F_HDR) != 0u && any(c < vec3(0.0))) {
+        let l = vec3(srgb_to_linear(abs(c.r)), srgb_to_linear(abs(c.g)), srgb_to_linear(abs(c.b)));
+        let encoded = pow(l, vec3(1.0 / g));
+        return select(encoded, -encoded, c < vec3(0.0));
+    }
     let l = vec3(srgb_to_linear(max(c.r, 0.0)), srgb_to_linear(max(c.g, 0.0)), srgb_to_linear(max(c.b, 0.0)));
     return pow(l, vec3(1.0 / g));
 }
 fn text_dec(v: vec3<f32>, g: f32) -> vec3<f32> {
+    if ((op.flags & F_HDR) != 0u && any(v < vec3(0.0))) {
+        let l = pow(abs(v), vec3(g));
+        let decoded = vec3(linear_to_srgb(l.r), linear_to_srgb(l.g), linear_to_srgb(l.b));
+        return select(decoded, -decoded, v < vec3(0.0));
+    }
     let l = pow(max(v, vec3(0.0)), vec3(g));
     return vec3(linear_to_srgb(l.r), linear_to_srgb(l.g), linear_to_srgb(l.b));
 }

@@ -9,6 +9,7 @@
     "Expose one bounded-region fill visitor retaining one prepared-pattern cache and stable paint frame for editable shape patterns.",
     "Retain the exact repository-level NOTICE and attribution list alongside both component licenses.",
     "Prepare invariant frame/angle geometry once per gradient Fill/effect paint call, retaining existing pixel-centre/corner sampling, layout rounding and stop/dither behavior.",
-    "Expose existing prepared native-channel ramp and dither helpers for retained text paint without allocating a full gradient image."
+    "Expose existing prepared native-channel ramp and dither helpers for retained text paint without allocating a full gradient image.",
+    "Retain signed float Type channels by extending text-coverage encode/decode oddly around zero only inside HDR composition; preserve integer and nonnegative sample computations."
   ]
 }

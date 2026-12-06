@@ -370,8 +370,11 @@ pub fn composite_gamma(mode: BlendMode, backdrop: [f32; 4], source: [f32; 4], op
     let cs = [source[0], source[1], source[2]];
     let b = blend_rgb(mode, cb, cs);
     let (wb, ws, wbs) = ((1.0 - as_) * ab / ao, (1.0 - ab) * as_ / ao, as_ * ab / ao);
-    let g = |v: f32| text_encode(v, gamma);
-    let ginv = |v: f32| text_decode(v, gamma);
+    // Float documents retain signed channels. Extend the measured text curve oddly around
+    // zero; integer documents and every nonnegative sample keep the original computation.
+    let signed = HDR.with(|hdr| hdr.get());
+    let g = |v: f32| if signed && v < 0.0 { -text_encode(-v, gamma) } else { text_encode(v, gamma) };
+    let ginv = |v: f32| if signed && v < 0.0 { -text_decode(-v, gamma) } else { text_decode(v, gamma) };
     let mut out = [0.0f32; 4];
     for i in 0..3 {
         out[i] = ginv(wb * g(cb[i]) + ws * g(cs[i]) + wbs * g(b[i]));

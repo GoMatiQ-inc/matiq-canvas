@@ -891,7 +891,27 @@ wide-gamut float and deep-integer picker checks exercise actual working swatches
 Complete installed-shell/platform/release qualification remains deferred.
 
 Per-run pattern paint and broader remaining editing/interoperability/performance
-scope remain open. Signed/HDR samples survive in the native text surface; the
-existing shared composed view clamps negative channels for both solid and gradient
-text. That compositor limit remains open rather than being counted as resolved by
-the text-paint work.
+scope remain open. Signed/HDR text-surface storage is paired with the signed float
+text-composition work below; that compositor behavior was separate from the initial
+gradient-paint checkpoint.
+
+
+### Signed float Type coverage in CPU and GPU composition
+
+Float Type composition now retains negative channels through the text-coverage
+curve, for solid and gradient paint. CPU composition uses a signed extension of
+the existing encode/decode curve only in HDR documents; the GPU kernel mirrors it
+under the existing F_HDR flag. Integer behavior and nonnegative computations keep
+their original paths. No setting or external program is required.
+
+Native checks compare text-cache colors and alpha with composition over
+transparency, verify signed source-over symmetry over transparent/partial/opaque
+backdrops, retain the measured integer text-coverage neighbor and compare
+nonnegative HDR/integer-path bits. Actual RPC checks preserve signed samples
+through native save/reopen and Smart conversion. The shader passes Naga parsing
+and validation; a real software Vulkan renderer also matches the CPU display
+result within display quantization for signed text over a positive backdrop.
+
+These results concern the text-coverage path. Physical GPU/driver/platform
+qualification, broader signed-color/effect/interoperability coverage and full
+performance/release qualification remain separate.

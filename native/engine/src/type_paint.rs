@@ -120,9 +120,8 @@ mod tests {
         let painted=pixels(&engine);
         assert_eq!(solid.len(),painted.len());
         for (a,b) in solid.iter().zip(&painted) {for channel in 0..4 {assert!((a[channel]-b[channel]).abs()<1e-6);}}
-        assert!(painted.iter().any(|c|c[3]>0.1 && c[0]>1.0));
-        // Compare the composed view with its solid baseline above. Signed values are checked
-        // in the text surface: the existing shared composition path clamps negatives for both.
+        assert!(painted.iter().any(|c|c[3]>0.1 && c[0]>1.0 && c[2]<0.));
+        // Both the native text surface and float composed view retain signed/HDR channels.
         let LayerContent::Text(text)=&engine.session.active().unwrap().doc.layer(photocraft_doc::LayerId(id)).unwrap().content else {panic!()};
         let cached=text.cache.as_ref().unwrap().read_region(photocraft_geom::Rect::new(0,0,240,80));
         assert!(cached.chunks_exact(4).any(|c|c[3]>0.1 && c[0]>1. && c[2]<0.));
