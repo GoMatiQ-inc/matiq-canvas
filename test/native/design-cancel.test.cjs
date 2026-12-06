@@ -1,9 +1,9 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const {PhotoEngine}=require('../../src/native/photo.cjs'),{DesignRaster}=require('../../src/native/design-raster.cjs');
-test('Cancel confirms an unresponsive owned export worker stopped before reporting success',{timeout:8000},async()=>{
+for(const kind of ['Design','Print'])test(kind+' cancel confirms an unresponsive owned export worker stopped before reporting success',{timeout:8000},async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-design-abort-')),worker=path.join(root,'worker.cjs');
  await fs.writeFile(worker,"process.on('SIGTERM',()=>{});process.stdin.setEncoding('utf8');process.stdin.once('data',line=>{const r=JSON.parse(line);process.stdout.write(JSON.stringify({id:r.id,ok:true,result:{ready:true}})+'\\n');});setInterval(()=>{},1000);");
- const engine=new PhotoEngine({binary:process.execPath,root,args:[worker]}),service=new DesignRaster({binary:process.execPath,root,renderer:{root,engine},store:{}});let pid;
+ const engine=new PhotoEngine({binary:process.execPath,root,args:[worker]}),service=kind==='Design'?new DesignRaster({binary:process.execPath,root,renderer:{root,engine},store:{}}):new (require('../../src/native/print.cjs').PrintService)({binary:process.execPath,root});let pid;
  try{
   assert.equal((await engine.request('ready')).ready,true);pid=engine.child.pid;
   const pending=engine.request('hang'),rejected=assert.rejects(pending,/canceled/);service.active.set('owned',{id:'owned',root,engine,captured:[],settled:false});

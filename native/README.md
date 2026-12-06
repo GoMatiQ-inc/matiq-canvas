@@ -1976,17 +1976,17 @@ qualification. Final actual desktop shells, platform and release qualification
 remain deferred until the remaining implementation is complete.
 
 
-### Owned Design worker cancellation
+### Owned export worker cancellation
 
-Canceling a Design render now rejects pending requests, stops that job's owned
+Canceling a Design render or Print export rejects pending requests, stops that job's owned
 native worker and confirms process exit before returning success. An unresponsive
 worker receives a bounded graceful stop followed by forced termination; failure
 to stop remains a visible cleanup error. Cancellation during startup prevents a
 late worker from spawning, and simultaneous cancellation shares the shutdown.
 
-This path is restricted to disposable Design jobs. Active Photo sessions retain
+This path is restricted to disposable Design and Print jobs. Active Photo sessions retain
 their existing save/close rules. Job cleanup still removes only owned temporary
 resources and remains retryable after a failure. Both host adapter modes permit
 cancellation after setup reopens while continuing to gate new native work.
-This does not yet qualify physical abort for every Photo/model/print operation,
+This does not yet qualify physical abort for every Photo/model operation,
 all operating systems, or actual installed desktop shells.

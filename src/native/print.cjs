@@ -32,7 +32,7 @@ class PrintService{
   const entry=this.active.get(id);if(!entry)return {canceled:false};
   entry.canceled=true;
   if(entry.settled){await this.cleanup(entry);return {canceled:true};}
-  if(entry.engine.child){entry.engine.fail(Error('Print export canceled.'));entry.engine.child.kill('SIGTERM');}
+  await entry.engine.abort(Error('Print export canceled.'));
   return {canceled:true};
  }
 }
