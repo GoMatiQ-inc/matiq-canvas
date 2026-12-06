@@ -8,3 +8,13 @@ export function openDialog(title,body=''){const content=$('#dialog-content');con
 export const closeDialog=()=>$('#action-dialog').close();
 export function actions(parent,...buttons){const row=el('div',undefined,'dialog-actions');row.append(...buttons);parent.append(row);}
 export function svgNode(tag,attrs={}){const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n;}
+
+export function validateNumericInputs(root){
+ for(const control of root.querySelectorAll('input[type="number"]')){
+  if(control.disabled||control.closest('[hidden]'))continue;
+  const name=control.getAttribute('aria-label')||'this numeric field',value=control.valueAsNumber;
+  if(!control.value.trim()||!Number.isFinite(value))throw Error('Enter a finite value for '+name+'.');
+  const min=control.min===''?-Infinity:Number(control.min),max=control.max===''?Infinity:Number(control.max);
+  if(value<min||value>max)throw Error(Number.isFinite(min)&&Number.isFinite(max)?'Set '+name+' between '+min+' and '+max+'.':Number.isFinite(min)?'Set '+name+' to at least '+min+'.':'Set '+name+' to at most '+max+'.');
+ }
+}
