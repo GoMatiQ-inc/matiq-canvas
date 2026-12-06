@@ -1420,3 +1420,33 @@ outside the native boundary and opaque interior colors. Native tests compare
 the original reference against a fresh unpainted outline and preserve retained
 pixels, layers and input data. This closes a PDF boundary defect, not the held
 SVG color-partition seam or general vector interoperability qualification.
+
+## Native paint regions and SVG rich text
+
+The existing read-only outline operation can return bounded original caret
+regions for a positioned horizontal text line. It uses the same measured
+clusters and deformation as editing. Unbounded outside caret intervals are
+clipped to the original ink bounds with a two-pixel margin. Region reads reserve
+64 MiB and admit at most 10,000 regions and 250,000 combined outline commands.
+Missing, malformed or unsupported requests fail before changing editable work.
+
+SVG composes divided ligature paints in those regions in linear light, then
+applies the original glyph coverage once. Whole-glyph paints retain the native
+grouping and layer order; they use linear source-over rather than caret regions.
+Positioned lines retain separate paint ownership. This avoids both an internal
+caret seam and incorrect color assignment when ordinary glyphs overlap.
+
+The shared renderer uses local vector fragment references in SVG filters.
+A cumulative 64-million-pixel-pass page budget bounds this work; the existing
+sixteen MiB glyph/reference/field transport budget still applies. The current
+region path serves non-path rich text without print bleed. Other path/bleed
+fidelity and general SVG/PDF transparency remain separate qualification work.
+No glyph raster fallback, installed helper application or model is required.
+
+Checks cover arc, wave, affine and RTL text, gradients, common opacity,
+overlapping glyphs, mixed tracking, source/reopen behavior, malformed ownership
+and valid retries. The bundled native SVG importer also verifies fractional
+caret splits and translucent layer overlap against independent linear-light
+color formulas, retaining both the original SVG and the active document.
+These focused results do not qualify all SVG consumers, desktop shells or a
+release.

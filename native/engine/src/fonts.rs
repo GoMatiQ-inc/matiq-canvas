@@ -89,7 +89,7 @@ fn glyph_paint_spans(layout:&photocraft_text::TextLayout,text:&str)->Vec<std::op
  }).collect()
 }
 
-fn glyph_paint_bands(layout:&photocraft_text::TextLayout,span:&std::ops::Range<usize>,ranges:&[std::ops::Range<usize>],offsets:&[usize])->Result<Vec<(usize,[f64;2])>,String>{
+fn glyph_paint_bands(layout:&photocraft_text::TextLayout,span:&std::ops::Range<usize>,ranges:&[std::ops::Range<usize>],offsets:&[usize],max_parts:usize)->Result<Vec<(usize,[f64;2])>,String>{
  let mut clusters:Vec<_>=layout.clusters.iter().filter(|c|c.range.start<span.end&&c.range.end>span.start&&c.advance>0.).collect();clusters.sort_by(|a,b|a.x.total_cmp(&b.x));
  if clusters.is_empty(){return Err("Restore measured caret clusters before dividing a shaped glyph.".into());}
  let low=clusters.iter().map(|c|f64::from(c.x)).fold(f64::INFINITY,f64::min);let high=clusters.last().map_or(low,|c|f64::from(c.x)+f64::from(c.advance));
@@ -98,7 +98,7 @@ fn glyph_paint_bands(layout:&photocraft_text::TextLayout,span:&std::ops::Range<u
   let a=c.range.start.max(span.start).max(range.start);let b=c.range.end.min(span.end).min(range.end);if a>=b{continue;}
   let n=character_at(c.range.end)-character_at(c.range.start);if n==0{continue;}let a=(character_at(a)-character_at(c.range.start)) as f64/n as f64;let b=(character_at(b)-character_at(c.range.start)) as f64/n as f64;
   let x=f64::from(c.x);let advance=clusters.get(ci+1).map_or(f64::from(c.advance),|next|f64::from(next.x)-x);let (a,b)=if c.rtl{(x+advance*(1.-b),x+advance*(1.-a))}else{(x+advance*a,x+advance*b)};
-  parts.push((i,[if a<=low+1e-6{-1e9}else{a},if b>=high-1e-6{1e9}else{b}]));if parts.len()>64{return Err("Keep one shaped glyph within sixty-four paint regions.".into());}
+  parts.push((i,[if a<=low+1e-6{-1e9}else{a},if b>=high-1e-6{1e9}else{b}]));if parts.len()>max_parts{return Err(format!("Keep this paint-region read within {max_parts} bounded regions."));}
  }}Ok(parts)
 }
 
@@ -151,7 +151,7 @@ pub fn glyph_paths(engine:&mut photocraft_automation::Headless,p:&Value,filled:b
  for (glyph,span) in layout.glyphs.iter().zip(&spans){
   let span=span.clone();
   let first=ranges.partition_point(|r|r.end<=span.start);let last=ranges.partition_point(|r|r.start<span.end);if first>=last{continue;}if last-first!=1||ranges[first].start>span.start||ranges[first].end<span.end{
-   let parts:Vec<_>=glyph_paint_bands(&layout,&span,&ranges,&offsets)?.into_iter().map(|(i,band)|json!({"range":group_for[i],"band":band})).collect();
+   let parts:Vec<_>=glyph_paint_bands(&layout,&span,&ranges,&offsets,64)?.into_iter().map(|(i,band)|json!({"range":group_for[i],"band":band})).collect();
    if let Some(bend)=warps.iter().flatten().find(|w|matches!(w.place_glyph(0.),photocraft_text::warp::Placement::Bend)){
     if !filled{
      selected.glyphs=vec![*glyph];selected.glyph_ranges=vec![span.clone()];selected.decorations.clear();
@@ -247,9 +247,19 @@ pub fn flow_path(engine:&mut photocraft_automation::Headless,p:&Value)->Result<V
  Ok(json!({"layer":id.0}))
 }
 
+fn svg_path(outline:Vec<photocraft_text::render::PathEl>,count:&mut usize)->Result<String,String>{
+ use photocraft_text::render::PathEl;
+ let mut path=String::new();
+ for element in outline{
+  *count+=1;if *count>250_000{return Err("Keep SVG text within 250,000 path commands; split the text before exporting.".into());}
+  let (command,points)=match element{PathEl::MoveTo(a)=>("M",vec![a]),PathEl::LineTo(a)=>("L",vec![a]),PathEl::QuadTo(a,b)=>("Q",vec![a,b]),PathEl::CurveTo(a,b,c)=>("C",vec![a,b,c]),PathEl::Close=>("Z",vec![])};
+  path.push_str(command);for point in points{for v in point{if !v.is_finite()||v.abs()>1_000_000.{return Err("Keep exported glyph coordinates finite and bounded.".into());}path.push_str(&format!("{v} "));}}
+ }
+ Ok(path)
+}
+
 /// Read document-space glyph paths without converting the editable source or its history.
 pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Value,String>{
- use photocraft_text::render::PathEl;
  let active=engine.session.active().ok_or("Open the design before reading SVG glyphs.")?;
  let id=photocraft_doc::LayerId(p["layer"].as_u64().ok_or("Choose the owned SVG text source.")?);
  let photocraft_doc::LayerContent::Text(t)=&active.doc.layer(id).ok_or("Restore the owned SVG text source.")?.content else{return Err("Keep an editable outline-font source before SVG export.".into());};
@@ -277,17 +287,38 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
   layout.decorations.extend(merged);
  }
 
+ let field_request=match p.get("paintFields"){None=>false,Some(Value::Bool(v))=>*v,_=>return Err("Choose an explicit SVG paint-field read.".into())};
+ if field_request&&(p.get("paintRanges").is_none()||layout.lines.len()!=1||layout.vertical||matches!(t.shape,photocraft_doc::text::TextShape::Path{..})){return Err("Read paint fields from one positioned horizontal text line with explicit ranges; retain path and vertical text contours.".into());}
+ let _field_memory=if field_request{Some(photocraft_raster::memory::try_reserve_operation(64*1024*1024).map_err(|e|e.to_string())?)}else{None};
+ let mut field_outlines:Option<Vec<Vec<Vec<photocraft_text::render::PathEl>>>>=None;
+ let mut divided_paints=false;
  let mut fill_paths:Option<Vec<Vec<usize>>>=None;
  let outlines:Vec<_>=if let Some(value)=p.get("paintRanges"){
   let input=value.as_array().filter(|r|r.len()<=1000).ok_or("Keep vector character paints within 1000 ordered ranges per line.")?;
   let offsets:Vec<_>=t.text.char_indices().map(|(i,_)|i).chain(std::iter::once(t.text.len())).collect();let mut ranges=Vec::new();let mut end=0;
   for r in input{let a=r["start"].as_u64().ok_or("Supply a vector paint character start.")? as usize;let b=r["end"].as_u64().ok_or("Supply a vector paint character end.")? as usize;if a<end||a>=b||b>=offsets.len(){return Err("Keep vector paint ranges ordered, nonoverlapping and inside their text line.".into());}ranges.push(offsets[a]..offsets[b]);end=b;}
+  if field_request{
+   let bounds=photocraft_text::render::ink_rect(&layout,&photocraft_geom::Affine::IDENTITY);
+   if !bounds.is_empty(){
+    let (left,right)=(f64::from(bounds.x0)-2.,f64::from(bounds.x1)+2.);let mut top=f64::from(bounds.y0)-2.;let mut bottom=f64::from(bounds.y1)+2.;
+    for(_,y,h)in &extra{top=top.min(f64::from(*y)-2.);bottom=bottom.max(f64::from(*y+*h)+2.);}
+    if [left,right,top,bottom].iter().any(|v|!v.is_finite()||v.abs()>1_000_000.){return Err("Keep original SVG paint fields inside bounded text coordinates.".into());}
+    let mut selected=layout.clone();selected.glyphs.clear();selected.glyph_ranges.clear();selected.decorations.clear();let mut fields=vec![Vec::new();ranges.len()];let mut field_commands=0usize;
+    for(range,band)in glyph_paint_bands(&layout,&(0..t.text.len()),&ranges,&offsets,10000)?{
+     let(a,b)=(band[0].max(left),band[1].min(right));if a>=b{continue;}
+     selected.decorations=vec![photocraft_text::layout::DecorationRect{x0:a as f32,y0:top as f32,x1:b as f32,y1:bottom as f32,style:0}];
+     for outline in photocraft_text::render::painted_outlines(&selected,&photocraft_geom::Affine{m},warp.as_ref()){field_commands=field_commands.saturating_add(outline.len());if field_commands>250_000{return Err("Keep SVG paint fields within 250000 commands; split the text before export.".into());}fields[range].push(outline);}
+    }
+    field_outlines=Some(fields);
+   }else{field_outlines=Some(vec![Vec::new();ranges.len()]);}
+  }
   fill_paths=Some(vec![Vec::new();ranges.len()]);let spans=glyph_paint_spans(&layout,&t.text);let mut outlines=Vec::new();
   for glyph in photocraft_text::render::glyph_outlines(&layout,&photocraft_geom::Affine{m},warp.as_ref()){
    let span=&spans[glyph.glyph_index];let first=ranges.partition_point(|r|r.end<=span.start);let last=ranges.partition_point(|r|r.start<span.end);if first>=last{continue;}
    if last-first!=1||ranges[first].start>span.start||ranges[first].end<span.end{
+    divided_paints=true;
     let mut selected=layout.clone();selected.glyphs=vec![layout.glyphs[glyph.glyph_index]];selected.glyph_ranges=vec![span.clone()];selected.decorations.clear();
-    for (range,band) in glyph_paint_bands(&layout,span,&ranges,&offsets)?{
+    for (range,band) in glyph_paint_bands(&layout,span,&ranges,&offsets,64)?{
      let elements=photocraft_text::render::caret_outlines(&selected,&photocraft_geom::Affine{m},warp.as_ref(),band,250_000).ok_or("Keep divided vector glyph contours finite and within 250000 commands.")?;
      if !elements.is_empty(){outlines.push((elements,Some(range)));}
     }
@@ -303,13 +334,10 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
  }else{photocraft_text::render::painted_outlines(&layout,&photocraft_geom::Affine{m},warp.as_ref()).into_iter().map(|path|(path,None)).collect()};
  let mut paths=Vec::new();let mut count=0;
  for (outline,range) in outlines{
-  let mut path=String::new();
-  for element in outline{
-   count+=1;if count>250_000{return Err("Keep SVG text within 250,000 path commands; split the text before exporting.".into());}
-   let (command,points)=match element{PathEl::MoveTo(a)=>("M",vec![a]),PathEl::LineTo(a)=>("L",vec![a]),PathEl::QuadTo(a,b)=>("Q",vec![a,b]),PathEl::CurveTo(a,b,c)=>("C",vec![a,b,c]),PathEl::Close=>("Z",vec![])};
-   path.push_str(command);for point in points{for v in point{if !v.is_finite()||v.abs()>1_000_000.{return Err("Keep exported glyph coordinates finite and bounded.".into());}path.push_str(&format!("{v} "));}}
-  }
+  let path=svg_path(outline,&mut count)?;
   if !path.is_empty(){if let Some(range)=range{fill_paths.as_mut().unwrap()[range].push(paths.len());}paths.push(path);}
  }
- Ok(json!({"paths":paths,"commands":count,"space":"document","paintContours":true,"overlineContours":true,"fillContours":fill_paths.is_some(),"rangedDecorationContours":true,"fills":fill_paths}))
+ let mut paint_fields=None;
+ if let Some(fields)=field_outlines{let mut encoded=Vec::new();for group in fields{let mut paths=Vec::new();for outline in group{let path=svg_path(outline,&mut count)?;if !path.is_empty(){paths.push(path);}}encoded.push(paths);}paint_fields=Some(encoded);}
+ let mut result=json!({"paths":paths,"commands":count,"space":"document","paintContours":true,"overlineContours":true,"fillContours":fill_paths.is_some(),"rangedDecorationContours":true,"fills":fill_paths});if field_request{result["paintFields"]=json!(paint_fields);result["paintFieldContours"]=json!(true);result["paintFieldMode"]=json!(if divided_paints{"caret"}else{"layers"});}Ok(result)
 }
