@@ -78,6 +78,12 @@ class GraphSourceCache{
   if(witness?.key===key&&witness.generation===(this.jobs?.generation??0))return this.engine.request('canvas.openRetainedSource',{path:witness.path,identity:{version:1,...witness.identity}});
   return this.engine.request('doc.open',{path:file});
  }
+ workingKey(sourceKey,{profile,depth,intent,bpc}){
+  if(!['srgb','display-p3','adobe-rgb-compat','prophoto-compat'].includes(profile)||![8,16,32].includes(depth)||!['perceptual','relative','saturation','absolute'].includes(intent)||typeof bpc!=='boolean')throw Error('Choose a complete native working profile, depth, intent and black point setting before source reuse.');
+  if(sourceKey===null)return null;
+  if(!/^[a-f0-9]{64}$/.test(sourceKey||''))throw Error('Verify the immutable original before retaining a working-source prefix.');
+  return createHash('sha256').update(JSON.stringify(['canvas-working-source-v1',sourceKey,profile,depth,intent,bpc])).digest('hex');
+ }
  async clone(key){
   if(!key){await this.engine.request('canvas.sourceCache',{action:'clear'});this.stats.sourceMisses++;return null;}
   const result=await this.engine.request('canvas.sourceCache',{action:'clone',key});

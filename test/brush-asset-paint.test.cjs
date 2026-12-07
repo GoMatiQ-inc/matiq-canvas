@@ -12,7 +12,7 @@ test('Unregistered or mismatched brush assets fail before producing a fallback r
  for(const map of [undefined,new Map(),new Map([[hash,'']]),new Map([[hash,'Other brush']])])assert.throws(()=>nativeStroke(stroke(),{brushAssets:map}),/exact retained PNG/);
  const value=stroke();value.brush.preset='Soft round';assert.throws(()=>nativeStroke(value,{brushAssets}),/exact retained PNG/);
  value.brush={...brushPresetDefaults('Soft round'),asset:[]};assert.throws(()=>nativeStroke(value,{brushAssets}),/exact retained PNG/);
- const tool=stroke();tool.tool='clone';assert.throws(()=>nativeStroke(tool,{brushAssets}),/Brush, Pencil, Eraser/);
+ const tool=stroke();tool.tool='clone';assert.throws(()=>nativeStroke(tool,{brushAssets}),error=>error.message==='This imported PNG tip uses its retained native preset with supported brush tools. Choose a basic brush for this tool.');
 });
 test('Component, layer-mask and alpha painting retain their registered PNG tip and separate targets',()=>{
  const component={...stroke(),component:'red'},rgb=nativeStroke(component,{brushAssets});assert.equal(rgb.params.preset,name);assert.equal(rgb.params.target.color,0);

@@ -1,3 +1,4 @@
+import {nativeMoveTarget} from './photo-native-move.mjs';
 import {nativeAdjustmentPatch} from './photo-native-adjustment.mjs';
 import {linkedPathSource,linkedAffineAction,pathRevisionParams,pathEvents,reducePathReplay,validateReplayPath} from './photo-path-replay.mjs';
 import {adjustmentMaskReference} from './photo-adjustment-mask-source.mjs';
@@ -177,6 +178,7 @@ export function reducePhotoReplay(state,event,value,{inPlace=false,sourceOrigins
   if(event.target!==undefined)fail('Keep native action targets in their retained action descriptor.');
   shape(value,['action','consumed','changes','imageProps','stroke'],'Restore a retained native action and its recorded projection changes.');
   if(!value.action||typeof value.action.kind!=='string')fail('Restore a native action before replaying it.');
+  if(value.action.kind==='move'){const anchor=nativeMoveTarget(value.action);if(value.action.anchor)fieldTarget(next,anchor,false);}
   if(value.action.kind==='adjustment'){shape(value.action,['kind','layer','adjustmentKind','patch'],'Restore one exact native Adjustment edit.');if(!Number.isSafeInteger(value.action.layer))fail('Restore a stable native Adjustment identity.');nativeAdjustmentPatch(value.action.adjustmentKind,value.action.patch);}
   if((value.action.kind==='groupSources'||value.action.kind==='group'&&value.action.appearance)&&!filterPreparation)fail('Group complete filter sources only through their atomic typed filter creation.');
   if(!next.nativeEdits)next.nativeBaselineChanges=clone(next.nativeLayerChanges||[]);

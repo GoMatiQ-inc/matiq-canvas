@@ -50,5 +50,11 @@ test('Explicit pixel erasing clears alpha on images that have no source alpha ch
 }));
 test('Invalid mask targets, tools and move chronology fail before opening native documents',()=>{
  const layer={id:'paint',strokes:[],mask:[stroke()]};
- for(const graph of [{source:source(255),strokes:[stroke()]},{source:source(255),mask:[stroke('#000000',{target:'pixels'})]},{source:source(255),mask:[stroke('#000000',{variant:'smudge'})]},{source:source(255),mask:[stroke('#000000',{points:[]})]},{source:source(255),pixelLayers:[{...layer,moves:[{after:0,afterMask:2,dx:1,dy:0}]}]},{source:source(255),pixelLayers:[{...layer,moves:[{after:0,afterMask:1,dx:1,dy:0},{after:0,afterMask:0,dx:1,dy:0}]}]},{source:source(255),maskPresent:'yes'}])assert.throws(()=>validateGraph(graph),/mask/);
+ for(const graph of [{source:source(255),strokes:[stroke()]},{source:source(255),mask:[stroke('#000000',{target:'pixels'})]},{source:source(255),mask:[stroke('#000000',{variant:'sponge'})]},{source:source(255),mask:[stroke('#000000',{points:[]})]},{source:source(255),pixelLayers:[{...layer,moves:[{after:0,afterMask:2,dx:1,dy:0}]}]},{source:source(255),pixelLayers:[{...layer,moves:[{after:0,afterMask:1,dx:1,dy:0},{after:0,afterMask:0,dx:1,dy:0}]}]},{source:source(255),maskPresent:'yes'}])assert.throws(()=>validateGraph(graph),/mask/);
 });
+
+test('Omitted-target legacy Eraser keeps its original black hiding pixels without canonical white reinterpretation',{timeout:15000},()=>fixture(async({renderer})=>{
+ const legacy={source:source(255),mask:[stroke('#ffffff',{target:undefined,tool:'erase'})]},before=structuredClone(legacy),hidden=await renderer.render({id:'legacy-black-mask',graph:legacy}),black=await renderer.render({id:'canonical-black-mask',graph:{source:source(255),mask:[stroke('#000000')]}}),white=await renderer.render({id:'canonical-erase-mask',graph:{source:source(255),mask:[stroke('#000000',{tool:'erase'})]}});
+ assert.deepEqual(legacy,before);assert.equal(hidden.base64,black.base64,'Old erase records remain exact black coverage strokes.');assert.equal(pixel(hidden)[3],0);assert.equal(pixel(white)[3],255,'Only an explicit canonical mask Eraser restores white coverage.');
+ for(const variant of ['clone','smudge','sponge','historyBrush'])assert.throws(()=>validateGraph({source:source(255),mask:[stroke('#000000',{target:undefined,variant})]}),/explicit mask target/);
+}));

@@ -1,3 +1,4 @@
+import {nativeMoveTarget} from './photo-native-move.mjs';
 import {subtreeCopyMapping,subtreeMetadata,subtreeReference,subtreeRootKey} from './photo-subtree-copy.mjs';
 import {photoPlacementParent} from './photo-placement.mjs';
 import {vectorSmartAction} from './photo-vector-smart.mjs';
@@ -20,10 +21,13 @@ export function retainedImportedLayers(image={}){
    layers.splice(layers.findIndex(l=>l.id===action.layer),0,...copies);
   }
   if(action.kind==='move'){
-   const source=layers.find(l=>l.id===action.layer),target=layers.find(l=>l.id===action.target);
-   if(!source||!target||source.id===target.id||source.parent!==target.parent||!['above','below'].includes(action.position))throw Error('Choose two retained sibling layers before arranging them.');
+   nativeMoveTarget(action);const source=layers.find(l=>l.id===action.layer),anchor=action.anchor? action.nativeAnchor:action.target,position=action.anchor?action.nativePosition:action.position;
+   if(!source||action.anchor&&(source.parent??null)!==action.parent)throw Error('Restore the same native sibling parent before arranging this layer.');
+   if(anchor===null){if(layers.filter(row=>(row.parent??null)===(source.parent??null)).length!==1)throw Error('Restore the native sibling-order witness before moving beside a generated layer.');continue;}
+   const target=layers.find(l=>l.id===anchor);
+   if(!target||source.id===target.id||source.parent!==target.parent)throw Error('Choose two retained sibling layers before arranging them.');
    const moving=importedSubtree(layers,source.id),ids=new Set(moving.map(l=>l.id));layers=layers.filter(l=>!ids.has(l.id));
-   const index=layers.findIndex(l=>l.id===target.id)+(action.position==='below'?importedSubtree(layers,target.id).length:0);layers.splice(index,0,...moving);
+   const index=layers.findIndex(l=>l.id===target.id)+(position==='below'?importedSubtree(layers,target.id).length:0);layers.splice(index,0,...moving);
   }
   if(action.kind==='groupSources'){
    const members=[...new Set(action.members.flatMap(member=>member.kind==='native'?[member.id]:member.kind==='base'&&baseSource!==undefined?[baseSource]:[]))],selected=new Set(members),roots=layers.filter(row=>row.parent===null||row.parent===undefined);

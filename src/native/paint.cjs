@@ -1,7 +1,7 @@
 const {brushPresetNames,nativeBrushPreset,brushPresetOverrides}=require('../photo-brush-presets.mjs');
 const {patternTile}=require('./pattern-tile.cjs');
 const {componentIndex,componentPaintTools}=require('../photo-channels.mjs');
-const {blendModes}=require('../photo-tools.mjs');
+const {blendModes,maskPaintTools}=require('../photo-tools.mjs');
 const {nativeColor}=require('./color.cjs');
 function number(value,fallback,min,max,label){const v=value??fallback;if(!Number.isFinite(v)||v<min||v>max)throw Error('Use '+label+' between '+min+' and '+max+'.');return v;}
 function bucketSettings(s={}){
@@ -136,9 +136,12 @@ function nativeMaskStroke(stroke,{brushAssets}={}){
  if(stroke?.component!==undefined)throw Error('Paint layer masks with their mask target; color components apply to pixels.');
  if(!stroke||!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.length>10000||stroke.points.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw Error('Retain between one and ten thousand finite mask stroke points.');
  if(stroke.target!==undefined&&stroke.target!=='mask')throw Error('Restore a mask stroke with its retained mask target.');
+ const tool=stroke.variant||stroke.tool||'brush';if(stroke.target===undefined&&!['brush','pencil','erase'].includes(tool))throw Error('Restore an explicit mask target before replaying this tool. Omitted-target legacy masks retain only their original black Brush, Pencil or Eraser strokes.');
  if(stroke.target==='mask'){
-  if(!['brush','pencil','erase'].includes(stroke.variant||stroke.tool||'brush'))throw Error('Use Brush, Pencil or Eraser on this layer mask. Other mask tools still need native integration.');
-  const operation=nativeStroke({...stroke,target:undefined},{depth:8,brushAssets});operation.params.target='mask';return operation;
+ if(!maskPaintTools.includes(tool))throw Error('Use Brush, Pencil, Eraser, Blur, Sharpen, Smudge, Dodge or Burn on this layer mask. Sponge changes colour saturation, not grayscale mask coverage; source-dependent mask tools remain retained.');
+  const operation=nativeStroke({...stroke,target:undefined},{depth:8,brushAssets});
+  if(!['brush','pencil','erase'].includes(tool)){operation.brushState||=nativeStroke({...stroke,target:undefined,tool:'brush',variant:'brush'},{depth:8,brushAssets}).params.brush;if(tool==='smudge'&&stroke.settings?.fingerPainting)operation.maskForeground=nativeColor(stroke.color||'#243d2d',8);}
+  operation.params.target='mask';return operation;
  }
  const settings=stroke.settings||{};return {command:'paint.stroke',params:{target:'mask',points:stroke.points.map(p=>settings.pressure?[p.x,p.y,number(p.pressure,1,0,1,'mask pressure'),number(p.tiltX,0,-90,90,'mask tilt'),number(p.tiltY,0,-90,90,'mask tilt')]:[p.x,p.y]),size:number(stroke.size,24,.5,2000,'mask brush size'),hardness:number(settings.hardness,100,0,100,'mask hardness')/100,opacity:number(stroke.opacity,100,0,100,'mask opacity')/100,flow:number(settings.flow,100,0,100,'mask flow')/100,spacing:number(settings.spacing,20,1,1000,'mask spacing')/100,color:'#000000',seed:0}};
 }
