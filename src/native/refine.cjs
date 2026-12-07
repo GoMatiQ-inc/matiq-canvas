@@ -24,7 +24,7 @@ class Refinement{
    if(mask.width!==width||mask.height!==height||mask.channels!==4||mask.depth!==8||selection.width!==width||selection.height!==height)throw Error('Restore this selection at the original image dimensions.');
    const crop=graph.crop?Object.fromEntries(['x','y','w','h'].map(key=>[key,Math.round(graph.crop[key])])):null;if(crop&&(crop.x+crop.w>width||crop.y+crop.h>height))throw Error('Keep refinement inside the retained original image canvas.');
    let sceneRecord;if(params.sampleAllLayers){const scene=await this.renderer.captureScene({id:id+':scene',graph});sceneRecord=await this.store.read('history',scene.id);intermediate.push(sceneRecord);}
-   const opened=await this.engine.request('doc.open',{path:rawRecord.checkpoint});owned.push(opened.index);const destination=opened.index,key=target.kind==='base'?'base':target.kind+':'+target.id,layer=rawRecord.layers[key];
+   await this.files.ensureGraphFonts(graph);const opened=await this.engine.request('doc.open',{path:rawRecord.checkpoint});owned.push(opened.index);const destination=opened.index,key=target.kind==='base'?'base':target.kind+':'+target.id,layer=rawRecord.layers[key];
    if(!Number.isSafeInteger(layer))throw Error('Restore the selected layer before refining its edges.');
    await execute('layer.new.layerFromBackground',{ifPresent:true,select:false});
    const info=await this.engine.request('doc.inspect'),tree=nativeLayers(info.layers),chosen=tree.find(l=>l.id===layer),states=await this.engine.request('canvas.layerStates');

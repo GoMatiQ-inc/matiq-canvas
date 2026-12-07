@@ -1,3 +1,5 @@
+const {NativeFonts}=require('./fonts.cjs');
+const {compilePhotoReplay,replayResourceGraph}=require('../photo-replay.mjs');
 const {readSourceFile}=require('./source-file.cjs');
 const {pdfImportOptions}=require('../photo-pdf-import.mjs');
 const {vectorSmartKey}=require('../photo-vector-smart.mjs');
@@ -23,15 +25,27 @@ async function unlockedSmartContents(engine,layer){
  return target;
 }
 class NativeFiles{
- constructor({engine,root,store}){this.engine=engine;this.root=root;this.store=store;}
- async import(source,{demosaic='ahd',displayName,expectedSourceHash,linked=false,pdf}={}){
+ constructor({engine,root,store,fontRoot,jobs,cleanupJobs}){this.engine=engine;this.root=root;this.store=store;this.jobs=jobs;this.cleanupJobs=cleanupJobs;this.fonts=new NativeFonts({engine,root,resources:fontRoot});}
+ async ensureGraphFonts(graph){await this.fonts.prepareGraph(replayResourceGraph(graph,compilePhotoReplay(graph,{styles:true})));}
+ async import(source,options={}){
+  if(this.jobs&&!this.jobs.active)return this.jobs.within(()=>this.import(source,options));
+  const {demosaic='ahd',displayName,expectedSourceHash,linked=false,pdf}=options;
   const pdfChoice=pdf===undefined?undefined:pdfImportOptions(pdf);
   if(typeof linked!=='boolean')throw Error('Choose whether to retain a local source link.');if(linked)source=await fs.realpath(source);
   if(!['ahd','mhc','bilinear'].includes(demosaic))throw Error('Choose AHD, MHC or bilinear RAW decoding.');
   const id=randomUUID(),directory=path.join(this.root,'imports',id),original=path.join(directory,'original'+path.extname(source).toLowerCase()),checkpoint=path.join(directory,'checkpoint.pcraft');
-  const {sourceHash,prefix}=await readSourceFile(source,{target:original,expectedSourceHash});if(pdfChoice&&!prefix.subarray(0,5).equals(Buffer.from('%PDF-'))&&path.extname(source).toLowerCase()!=='.pdf')throw Error('Choose a PDF source before setting page options.');
-  const previous=await this.engine.request('session.list');let opened,primaryError;
+  let previous,opened,primaryError,candidateRecord,result,sourceCleanup;
+  await fs.mkdir(path.dirname(directory),{recursive:true,mode:0o700});await fs.mkdir(directory,{mode:0o700});
+  this.jobs?.track('import:'+id,async()=>{
+   if(sourceCleanup)await sourceCleanup();
+   if(await this.store.read('imports',id))throw Error('The import may have finished saving. Preserve its original and checkpoint while recovering its publication.');
+   let retained=false;try{retained=(await fs.stat(original)).isFile();}catch(error){if(error.code!=='ENOENT')throw error;}
+   if(!retained)await fs.rm(directory,{recursive:true,force:true});
+   else for(const name of await fs.readdir(directory))if(name!==path.basename(original))await fs.rm(path.join(directory,name),{recursive:true,force:true});
+  });
   try{
+   const {sourceHash,prefix}=await readSourceFile(source,{target:original,expectedSourceHash,signal:(this.jobs||this.cleanupJobs)?.signal});if(pdfChoice&&!prefix.subarray(0,5).equals(Buffer.from('%PDF-'))&&path.extname(source).toLowerCase()!=='.pdf')throw Error('Choose a PDF source before setting page options.');
+   previous=await this.engine.request('session.list');
    opened=await this.engine.request('canvas.openImage',{path:original,demosaic,...(pdfChoice?{pdf:pdfChoice}:{})});appendedDocument(previous,opened);if(Math.max(opened.width,opened.height)>4096)throw Error('This linked native workflow currently supports originals up to 4096 pixels per side. Your imported original remains retained.');
    if(photoshopPathContainer(prefix))await this.engine.request('canvas.clippingMetadata',{action:'restore-psd'});
    await this.engine.request('canvas.restorePuppetPsd');const info=await this.engine.request('doc.inspect'),layerStates=await this.engine.request('canvas.layerStates'),paths=await readSavedPaths(this.engine,sourceHash);
@@ -39,9 +53,13 @@ class NativeFiles{
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'}),warnings=[...(opened.warnings||[]),...(saved.warnings||[])];
    if(info.mode==='Rgb')await this.engine.request('canvas.convertRgbProfile',{profile:'srgb',depth:32,intent:'relative',bpc:true});else{await this.engine.request('engine.execute',{command:'image.mode.bits32'});await this.engine.request('engine.execute',{command:'edit.convertToProfile',params:{profile:'srgb',intent:'relative',bpc:true}});}
    const preview=await this.engine.request('canvas.render',{maxSide:4096});
-   const record={id,original,checkpoint,sourceHash,...(linked?{localSource:source}:{}),name:displayName||path.basename(source),...(opened.rawDecode?{rawDecode:opened.rawDecode}:{}),...(opened.pdfImport?{pdfImport:opened.pdfImport}:{}),width:opened.width,height:opened.height,depth:info.depth,workingProfile,layers:info.layers,layerStates,clippingRestored:true,paths:paths.map(({nativePath,...reference})=>reference),warnings,acceptedWarnings:!warnings.length};await this.store.write('imports',id,record);
-   return {...(record.rawDecode?{rawDecode:record.rawDecode}:{}),...(record.pdfImport?{pdfImport:record.pdfImport}:{}),paths,nativePathsManaged:true,channels:(info.channels?.alpha||[]).filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),spotChannels:(info.channels?.alpha||[]).filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot})),nativeSource:{id,sourceHash},name:record.name,width:record.width,height:record.height,depth:record.depth,workingProfile:record.workingProfile,layers:nativeLayers(record.layers).map(layer=>({depth:layer.depth,parent:layer.parent,id:layer.id,name:layer.name,kind:layer.kind,fillKind:layerStates.find(state=>state.id===layer.id)?.fillKind,blend:layerStates.find(state=>state.id===layer.id)?.blend,hasMask:layer.hasMask,...(layerStates.find(state=>state.id===layer.id)?.mask?{maskEnabled:layerStates.find(state=>state.id===layer.id).mask.enabled,maskLinked:layerStates.find(state=>state.id===layer.id).mask.linked}:{}),visible:layer.visible,locked:layerStates.find(state=>state.id===layer.id)?.locked,opacity:layer.opacity,bounds:layer.bounds})),warnings,preview};
-  }catch(error){primaryError=error;throw error;}finally{await closeFileDocument(this.engine,opened,previous,primaryError);}
+   const record={id,original,checkpoint,sourceHash,...(linked?{localSource:source}:{}),name:displayName||path.basename(source),...(opened.rawDecode?{rawDecode:opened.rawDecode}:{}),...(opened.pdfImport?{pdfImport:opened.pdfImport}:{}),width:opened.width,height:opened.height,depth:info.depth,workingProfile,layers:info.layers,layerStates,clippingRestored:true,paths:paths.map(({nativePath,...reference})=>reference),warnings,acceptedWarnings:!warnings.length};candidateRecord=record;
+   result={...(record.rawDecode?{rawDecode:record.rawDecode}:{}),...(record.pdfImport?{pdfImport:record.pdfImport}:{}),paths,nativePathsManaged:true,channels:(info.channels?.alpha||[]).filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),spotChannels:(info.channels?.alpha||[]).filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot})),nativeSource:{id,sourceHash},name:record.name,width:record.width,height:record.height,depth:record.depth,workingProfile:record.workingProfile,layers:nativeLayers(record.layers).map(layer=>({depth:layer.depth,parent:layer.parent,id:layer.id,name:layer.name,kind:layer.kind,fillKind:layerStates.find(state=>state.id===layer.id)?.fillKind,blend:layerStates.find(state=>state.id===layer.id)?.blend,hasMask:layer.hasMask,...(layerStates.find(state=>state.id===layer.id)?.mask?{maskEnabled:layerStates.find(state=>state.id===layer.id).mask.enabled,maskLinked:layerStates.find(state=>state.id===layer.id).mask.linked}:{}),visible:layer.visible,locked:layerStates.find(state=>state.id===layer.id)?.locked,opacity:layer.opacity,bounds:layer.bounds})),warnings,preview};
+  }catch(error){primaryError=error;if(error.retryCleanup){sourceCleanup=error.retryCleanup;if(!this.jobs&&this.cleanupJobs?.active)this.cleanupJobs.track('source:'+id,async()=>{await sourceCleanup();if(!(await fs.readdir(directory)).length)await fs.rmdir(directory);});}throw error;}finally{
+   if(!await this.jobs?.skipNativeCleanup())try{await closeFileDocument(this.engine,opened,previous,primaryError);}catch(error){if(this.jobs?.active)this.jobs.active.nativeCleanupFailed=true;throw error;}
+   if(!primaryError&&candidateRecord){this.jobs?.check();const publish=()=>this.store.write('imports',id,candidateRecord);if(this.jobs)await this.jobs.commit(publish,{seal:true});else await publish();this.jobs?.forget('import:'+id);}
+  }
+  return result;
  }
  async linkedSource(project,target,{refresh=false}={}){
   const graph=await this.store.read('graphs',project?.id),key=smartTargetKey(target);
@@ -62,7 +80,7 @@ class NativeFiles{
  async graphImport(project,name){
   const record=await this.store.read('graphs',project?.id);
   if(!record||record.status!=='saved'||record.revision!==project?.revision||record.sourceHash!==project.sourceHash)throw Error('Save the captured contents graph before importing it.');
-  return this.import(record.checkpoint,{displayName:name});
+  await this.ensureGraphFonts(record.graph);return this.import(record.checkpoint,{displayName:name});
  }
  async openContents(project,target){
   const record=await this.store.read('graphs',project?.id),key=smartTargetKey(target),layer=record?.layerIds?.[key];
@@ -70,6 +88,7 @@ class NativeFiles{
   if(target==='base'&&record.graph?.locked)throw Error('Unlock the original smart object before editing its contents.');
   if(target?.kind==='pixel'&&record.graph?.pixelLayers?.find(layer=>layer.id===target.id)?.locked)throw Error('Unlock the pixel smart object before editing its contents.');
   if(target?.kind==='vector'&&record.graph?.vectorLayers?.find(layer=>layer.id===target.id)?.locked)throw Error('Unlock the vector smart object before editing its contents.');
+  await this.ensureGraphFonts(record.graph);
   const previous=await this.engine.request('session.list'),directory=path.join(this.root,'contents',randomUUID()),file=path.join(directory,'contents.pcraft');await fs.mkdir(directory,{recursive:true,mode:0o700});let opened,primaryError,name;
   try{
    try{
@@ -99,13 +118,15 @@ class NativeFiles{
   if(record.localSource){const next=await this.store.read('imports',result.nativeSource.id);await this.store.write('imports',next.id,{...next,localSource:record.localSource});}return result;
  }
  async accept(id){const record=await this.store.read('imports',id);if(!record)throw Error('Reopen the retained native import before accepting its warnings.');record.acceptedWarnings=true;await this.store.write('imports',id,record);return {accepted:true};}
- async export(project,format,settings){
+ async export(project,format,settings,save){
+  if(save!==undefined&&typeof save!=='function')throw Error('Provide an owned native export destination handler.');
   const output=photoOutputOptions(format,settings);
   if(!['pcraft','psd','png','tiff','ora','exr'].includes(format))throw Error('Choose a connected native photo format.');
   const record=await this.store.read('graphs',project?.id);if(!record||record.status!=='saved'||record.revision!==project?.revision)throw Error('Apply the current Photo graph to save a native checkpoint before exporting.');
+  await this.ensureGraphFonts(record.graph);
   const previous=await this.engine.request('session.list'),directory=path.join(this.root,'exports',randomUUID()),file=path.join(directory,'photo.'+format);await fs.mkdir(directory,{recursive:true,mode:0o700});let opened,primaryError;
   // Convert profiles in float, then restore the selected or actual original depth.
-  try{opened=await this.engine.request('doc.open',{path:record.checkpoint});appendedDocument(previous,opened);if(output){const depth=output.depth==='preserve'?(await this.engine.request('doc.inspect')).depth:output.depth;await this.engine.request('canvas.convertRgbProfile',{profile:output.profile,depth,intent:output.intent,bpc:output.bpc});}if(['psd','tiff'].includes(format)){await restoreImportedClipping(this.engine,record.graph.nativeSource?await this.store.read('imports',record.graph.nativeSource.id):null);const names=(await this.engine.request('canvas.savedPaths',{includeGeometry:false})).paths.map(p=>p.name);if(names.some(name=>/[^ -~]/.test(name)||name.length>255))throw Error('PSD/TIFF saved-path name encoding is not qualified for these names. Use up to 255 ASCII characters, or save an editable native project to retain the names.');await this.engine.request('canvas.clippingMetadata',{action:'prepare-psd'});await this.engine.request('canvas.preparePuppetPsd');}const savedPaths=format==='tiff'?await this.engine.request('canvas.savedPaths',{includeGeometry:false}):null;if(format==='png'){const preview=await this.engine.request('canvas.render',{maxSide:4096});return {bytes:Buffer.from(preview.base64,'base64'),name:'Photo.png'};}const saved=await this.engine.request('doc.save',{path:file,format,...(format==='tiff'?{tiffLayers:true}:{})});if(saved.warnings?.length)throw Error('Native export requires review: '+saved.warnings.join('; '));
+  try{opened=await this.engine.request('doc.open',{path:record.checkpoint});appendedDocument(previous,opened);if(output){const depth=output.depth==='preserve'?(await this.engine.request('doc.inspect')).depth:output.depth;await this.engine.request('canvas.convertRgbProfile',{profile:output.profile,depth,intent:output.intent,bpc:output.bpc});}if(['psd','tiff'].includes(format)){await restoreImportedClipping(this.engine,record.graph.nativeSource?await this.store.read('imports',record.graph.nativeSource.id):null);const names=(await this.engine.request('canvas.savedPaths',{includeGeometry:false})).paths.map(p=>p.name);if(names.some(name=>/[^ -~]/.test(name)||name.length>255))throw Error('PSD/TIFF saved-path name encoding is not qualified for these names. Use up to 255 ASCII characters, or save an editable native project to retain the names.');await this.engine.request('canvas.clippingMetadata',{action:'prepare-psd'});await this.engine.request('canvas.preparePuppetPsd');}const savedPaths=format==='tiff'?await this.engine.request('canvas.savedPaths',{includeGeometry:false}):null;const saved=format==='png'?await this.engine.request('canvas.saveDisplayPng',{path:file}):await this.engine.request('doc.save',{path:file,format,...(format==='tiff'?{tiffLayers:true}:{})});if(saved.warnings?.length)throw Error('Native export requires review: '+saved.warnings.join('; '));
    if(savedPaths?.paths.length)await this.engine.request('canvas.preserveTiffPaths',{path:file});
    if(savedPaths?.paths.length){
     const verificationSession=await this.engine.request('session.list');let verified,verificationError;
@@ -114,7 +135,7 @@ class NativeFiles{
      if(JSON.stringify(actual.paths.map(p=>p.name))!==JSON.stringify(savedPaths.paths.map(p=>p.name))||(actualClip?.name??null)!==(expectedClip?.name??null)||expectedClip&&Math.abs(actualClip.flatness-expectedClip.flatness)>1/65536)throw Error('TIFF could not retain the saved paths or clipping settings. Save an editable native project or PSD to preserve them.');
     }catch(error){verificationError=error;throw error;}finally{await closeFileDocument(this.engine,verified,verificationSession,verificationError);}
    }
-   return {bytes:await fs.readFile(file),name:'Photo.'+format};}
+   return save?await save({path:file,name:'Photo.'+format}):{bytes:await fs.readFile(file),name:'Photo.'+format};}
   catch(error){primaryError=error;throw error;}finally{await closeFileDocument(this.engine,opened,previous,primaryError);try{await fs.rm(directory,{recursive:true,force:true});}catch(error){throw new AggregateError([...(primaryError?[primaryError]:[]),error],'Native export cleanup failed. The temporary export directory remains retained; restore local storage before retrying: '+[primaryError,error].filter(Boolean).map(e=>e.message).join('; '));}}
  }
 }

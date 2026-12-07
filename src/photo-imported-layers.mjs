@@ -1,3 +1,5 @@
+import {subtreeCopyMapping,subtreeMetadata,subtreeReference} from './photo-subtree-copy.mjs';
+import {photoPlacementParent} from './photo-placement.mjs';
 import {vectorSmartAction} from './photo-vector-smart.mjs';
 import {pixelSmartAction,sourceReference} from './photo-pixel-smart.mjs';
 import {nativeJournal} from './photo-layer-order.mjs';
@@ -11,6 +13,7 @@ export function retainedImportedLayers(image={}){
  for(const action of image.nativeEdits||[]){
   if(action.kind==='props'){const layer=layers.find(l=>l.id===action.layer);if(layer)Object.assign(layer,action.patch);}
   if(action.kind==='duplicate'){
+   if(action.nativeCopySource){const mapping=subtreeCopyMapping(action),source=layers.find(row=>row.id===action.layer);if(!source)throw Error('Restore the retained copied group source.');const copies=action.copyMetadata.members.map(row=>{const {key,parent,depth,...props}=row;return {...props,id:mapping.get(key),parent:key===action.copyMetadata.root?source.parent:mapping.get(parent),depth:(source.depth??0)+depth,name:key===action.copyMetadata.root?action.name:row.name,maskPresent:row.hasMask};});layers.splice(layers.indexOf(source),0,...copies);continue;}
    const source=importedSubtree(layers,action.layer),mapping=new Map(action.members.map(m=>[m.source,m.id]));
    if(!source.length||source.length!==mapping.size||source.some(l=>!mapping.has(l.id)))throw Error('Restore the complete source group before showing its copied layers.');
    const copies=source.map(layer=>({...layer,id:mapping.get(layer.id),parent:mapping.get(layer.parent)??layer.parent,name:layer.id===action.layer?action.name:layer.name}));
@@ -42,15 +45,17 @@ export function retainedImportedLayers(image={}){
  for(const change of image.nativeLayerChanges||[]){const layer=layers.find(l=>l.id===change.id);if(layer)Object.assign(layer,change);}
  return layers;
 }
-function createdImportedIds(image){return (image.nativeEdits||[]).flatMap(a=>a.kind==='duplicate'?a.members.map(m=>m.id):a.kind==='group'?[a.id]:[]);}
-export function duplicateImportedLayer(image,id,{independent=false}={}){
+function createdImportedIds(image){return (image.nativeEdits||[]).flatMap(a=>a.kind==='duplicate'?[...a.members,...(a.generatedMembers||[])].map(m=>m.id):a.kind==='group'?[a.id]:[]);}
+export function duplicateImportedLayer(image,id,{independent=false,capture}={}){
  const layers=retainedImportedLayers(image),source=importedSubtree(layers,id),root=source.find(l=>l.id===id);
  if(!root)throw Error('Select a retained imported layer before duplicating it.');
  if(independent&&root.kind!=='Smart Object')throw Error('Choose a retained smart object before making independent contents.');
- const memberIds=new Set(source.map(layer=>layer.id));if((image.pixelLayers||[]).some(layer=>memberIds.has(retainedPixelParent(image,layer))))throw Error('Convert this mixed group to a smart object before duplicating it; copied refinement identities are not connected yet.');
+ const memberIds=new Set(source.map(layer=>layer.id));if(!capture&&(image.pixelLayers||[]).some(layer=>memberIds.has(retainedPixelParent(image,layer))))throw Error('Convert this mixed group to a smart object before duplicating it; copied refinement identities are not connected yet.');
+ if(capture){if(!image.replay||independent||root.kind!=='Group')throw Error('Capture a chronological native group before duplicating its editable members.');subtreeReference(capture.reference);subtreeMetadata(capture.metadata);if(capture.reference.layer!=='native:'+id||capture.metadata.root!=='native:'+id)throw Error('Restore the selected copied group capture.');}
  const allocated=createdImportedIds(image);
- if(layers.length+source.length>4096||allocated.length+source.length>4096)throw Error('Keep the imported layer tree and copied identities within 4096 layers.');
+ const count=capture?capture.metadata.members.length:source.length;if(layers.length+count>4096||allocated.length+count>4096)throw Error('Keep the imported layer tree and copied identities within 4096 layers.');
  let next=Math.min(0,...allocated)-1;const members=source.map(layer=>({source:layer.id,id:next--})),mapping=new Map(members.map(m=>[m.source,m.id])),action={kind:'duplicate',layer:id,name:root.name+' copy',members,...(independent?{independentContents:true}:{})};
+ if(capture){let cursor=next;const existing=new Map(members.map(row=>['native:'+row.source,row.id]));action.members=[];action.generatedMembers=[];for(const row of capture.metadata.members){const key=row.key;if(key.startsWith('native:')){const sourceId=Number(key.slice(7));if(!source.some(row=>row.id===sourceId))throw Error('Restore every captured retained native source identity.');action.members.push({source:sourceId,id:existing.get(key)??cursor--});}else action.generatedMembers.push({source:key,id:cursor--});}action.nativeCopySource=structuredClone(capture.reference);action.copyMetadata=structuredClone(capture.metadata);subtreeCopyMapping(action);}
  nativeJournal(image).push(action);
  for(const layer of source)if(layer.maskPresent){image.nativeLayerChanges||=[];image.nativeLayerChanges.push({id:mapping.get(layer.id),maskPresent:true,maskEnabled:layer.maskEnabled!==false,maskLinked:layer.maskLinked!==false});}
  const operations=(image.operations||[]).filter(op=>op.target?.kind==='native'&&mapping.has(op.target.id)).map((op,index)=>({...structuredClone(op),id:'copy-'+Math.abs(members[0].id)+'-'+index,target:{kind:'native',id:mapping.get(op.target.id)}}));
@@ -96,7 +101,7 @@ export function retainedPixelAnchor(image,pixel){
  return anchor??null;
 }
 export function retainedPixelParent(image,pixel){
- if(image.replay&&pixel?.nativePlacement&&Object.hasOwn(pixel.nativePlacement,'parent'))return pixel.nativePlacement.parent;
+ if(image.replay){const parent=photoPlacementParent(image,'pixel:'+pixel.id);if(parent!==undefined){if(parent===null)return null;if(!parent.startsWith('native:'))throw Error('Restore a retained native group parent for this Photo layer.');return Number(parent.slice(7));}}
  const anchor=retainedPixelAnchor(image,pixel);if(!anchor||anchor.kind==='pixel'||anchor.kind==='root')return null;
  const layer=retainedImportedLayers(image).find(l=>l.id===anchor.id);if(!layer)throw Error('Restore the refined layer source before resolving its parent.');return anchor.position==='into'?layer.id:layer.parent??null;
 }

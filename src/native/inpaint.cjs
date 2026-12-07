@@ -27,7 +27,7 @@ class Inpaint{
   try{
    await this.models.verify(this.models.directory()).catch(error=>{throw Error('Explicitly import the pinned optional LaMa package in Local models first: '+error.message);});check();op.previous=await this.engine.request('session.list');check();
    const source=await this.renderer.captureScene({id,graph});op.history=await this.store.read('history',source.id);check();
-   const opened=await this.engine.request('doc.open',{path:op.history.checkpoint});op.owned.push(opened.index);check();await fs.mkdir(op.directory,{recursive:true,mode:0o700});
+   await this.files.ensureGraphFonts(graph);const opened=await this.engine.request('doc.open',{path:op.history.checkpoint});op.owned.push(opened.index);check();await fs.mkdir(op.directory,{recursive:true,mode:0o700});
    const input=path.join(op.directory,'input.f32'),maskFile=path.join(op.directory,'mask.u8'),output=path.join(op.directory,'output.f32');await writeAtomicFile(maskFile,coverage);const captured=await this.engine.request('canvas.inpaintInput',{path:input});check();if(captured.width!==mask.width||captured.height!==mask.height)throw Error('Restore original image coordinates before removal.');
    const result=await this.models.inpaint({workspace:this.root,input,mask:maskFile,output,width:captured.width,height:captured.height});check();if(result.model!==manifest.id||result.revision!==manifest.revision)throw Error('Keep the exact pinned removal-model revision with its result.');op.committing=true;
    await this.engine.request('canvas.inpaintOutput',{path:output,mask:maskFile,document:captured.document,roi:result.roi});

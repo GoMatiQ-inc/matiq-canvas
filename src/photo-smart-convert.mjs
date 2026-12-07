@@ -1,25 +1,30 @@
-import {beginPhotoReplay} from './photo-replay.mjs';
+import {photoPlacementParent} from './photo-placement.mjs';
+import {beginPhotoReplay,compilePhotoReplay} from './photo-replay.mjs';
 import {photoLayerBlend} from './photo-layer-blends.mjs';
 import {vectorSmartAction} from './photo-vector-smart.mjs';
 import {pixelSmartAction} from './photo-pixel-smart.mjs';
 import {photoLayers,nativeJournal} from './photo-layer-order.mjs';
-import {retainedImportedLayers,importedSubtree,retainedPixelAnchor,retainedPixelParent} from './photo-imported-layers.mjs';
+import {retainedImportedLayers,importedSubtree,retainedPixelAnchor} from './photo-imported-layers.mjs';
 export function convertImportedSmart(image,id,{chronological=false}={}){
  const tree=retainedImportedLayers(image),source=tree.find(layer=>layer.id===id),members=importedSubtree(tree,id),ids=new Set(members.map(layer=>layer.id)),hidden=new Set(members.filter(layer=>layer.id!==id).map(layer=>layer.id));
  if(!source||!['Pixel','Shape','Type','Group'].includes(source.kind))throw Error('Choose a retained pixel, shape, type layer or group before converting to a smart object.');
  for(const start of members)for(let layer=start;layer;layer=tree.find(item=>item.id===layer.parent))if(layer.locked)throw Error('Unlock '+layer.name+' before converting it to a smart object.');
- if((image.operations||[]).some(op=>op.target?.kind==='native'&&hidden.has(op.target.id)))throw Error('Keep the group to retain operations targeting its children. Apply or move those operations before converting.');
- const contained=(image.pixelLayers||[]).filter(pixel=>{if(image.replay)return ids.has(retainedPixelParent(image,pixel));const anchor=retainedPixelAnchor(image,pixel);return anchor?.kind==='native'&&(hidden.has(anchor.id)||anchor.id===id&&anchor.position==='into');});
- if(contained.length){
+ const childOperations=(image.operations||[]).filter(op=>op.target?.kind==='native'&&hidden.has(op.target.id));
+ if(childOperations.some(op=>op.label!=='Layer styles'))throw Error('Keep the group to retain operations targeting its children. Apply or move those operations before converting.');
+ const contained=photoLayers(image).filter(entry=>{if(image.replay||entry.kind!=='pixel'){const parent=photoPlacementParent(image,entry.key);return parent!==null&&parent!==undefined&&parent.startsWith('native:')&&ids.has(Number(parent.slice(7)));}const anchor=retainedPixelAnchor(image,entry.layer);return anchor?.kind==='native'&&(hidden.has(anchor.id)||anchor.id===id&&anchor.position==='into');});
+ if(contained.length||childOperations.length){
   if(!chronological&&!image.replay)throw Error('Move refinements outside this group before converting it to a smart object.');
-  for(const pixel of contained)if(pixel.locked)throw Error('Unlock '+pixel.name+' before converting its group.');
+  for(const entry of contained)if(entry.layer.locked)throw Error('Unlock '+entry.layer.name+' before converting its group.');
+  if(contained.some(entry=>entry.kind==='adjustment'&&entry.layer.enabled===false))throw Error('Enable or move the disabled adjustment before converting this retained group.');
   if((image.nativeEdits?.length||0)>=4096)throw Error('Keep at most 4096 ordered image editing actions.');
-  beginPhotoReplay(image,image.nativeSource?.sourceHash);
+  const sourceHash=contained.find(entry=>entry.layer.nativeLayerSource?.sourceHash)?.layer.nativeLayerSource.sourceHash||image.nativeProject?.sourceHash||image.nativeSource?.sourceHash;
+  beginPhotoReplay(image,sourceHash,{styles:true});
  }
+ if(childOperations.length){const program=compilePhotoReplay(image,{styles:true}),recorded=new Set([...(program?.originalInitial.operations||[]).filter(op=>op.label==='Layer styles').map(op=>op.id),...(program?.originalEvents||[]).filter(({event})=>event.kind==='styleCreate').map(({value})=>value.operation.id)]);if(!program?.styles||childOperations.some(op=>!recorded.has(op.id)))throw Error('Record child styles at their source origins before converting this group.');}
  const masks=members.filter(layer=>layer.hasMask||layer.maskPresent).map(layer=>({layer:layer.id,enabled:layer.maskEnabled!==false}));
  const action={kind:'convertSmart',layer:id,masks,...(source.kind==='Type'?{appearanceVersion:1}:{})};nativeJournal(image).push(action);
  image.nativeLayerChanges=(image.nativeLayerChanges||[]).map(change=>ids.has(change.id)&&!(action.appearanceVersion===1&&change.id===id)?{...change,maskPresent:false,maskEnabled:true,maskLinked:true}:change);
- if(contained.length){const removed=new Set(contained.map(pixel=>pixel.id)),order=photoLayers(image).map(entry=>entry.key);image.pixelLayers=image.pixelLayers.filter(pixel=>!removed.has(pixel.id));image.layerOrder=order.filter(key=>!removed.has(key.startsWith('pixel:')?key.slice(6):null));}
+ if(contained.length){const removed=new Set(contained.map(entry=>entry.key)),order=photoLayers(image).map(entry=>entry.key);for(const [kind,field]of [['pixel','pixelLayers'],['vector','vectorLayers'],['adjustment','adjustments']])if(image[field])image[field]=image[field].filter(layer=>!removed.has(kind+':'+layer.id));image.layerOrder=order.filter(key=>!removed.has(key));}
  image.nativeTarget=id;delete image.nativeProject;return action;
 }
 

@@ -15,13 +15,15 @@ function nativeStroke(stroke,options={}){
  if(component!==null&&!componentPaintTools.includes(tool))throw Error('Choose Brush, Pencil, Eraser, Blur, Sharpen, Smudge, Dodge, Burn or Sponge for component painting. Select RGB composite before using this tool.');
  const operation=pixelStroke(stroke,component!==null?{...options,colors:nativeColor}:options);if(component!==null)operation.params.target={color:component};return operation;
 }
-function pixelStroke(stroke,{depth=32,colors=nativeColor}={}){
+function pixelStroke(stroke,{depth=32,colors=nativeColor,brushAssets}={}){
  if(stroke.target!==undefined&&stroke.target!=='pixels')throw Error('Restore this pixel stroke on its pixel target; put mask strokes in their layer mask history.');
- const s=stroke.settings||{},savedBrush=stroke.brush||{},preset=savedBrush.preset||'Soft round',nativePreset=nativeBrushPreset(preset),b=nativePreset?brushPresetOverrides({...savedBrush,preset}):savedBrush,tool=stroke.variant||stroke.tool||'brush';
+ const s=stroke.settings||{},savedBrush=stroke.brush||{},preset=savedBrush.preset||'Soft round',asset=savedBrush.asset;
+ if(asset!==undefined&&(typeof asset!=='string'||!/^[a-f0-9]{64}$/.test(asset)||preset!=='asset:'+asset||!(brushAssets instanceof Map)||brushAssets.get(asset)!=='Canvas Brush '+asset))throw Error('Restore and register the exact retained PNG brush tip before painting.');
+ const nativePreset=asset===undefined?nativeBrushPreset(preset):brushAssets.get(asset),b=nativePreset?brushPresetOverrides({...savedBrush,preset}):savedBrush,tool=stroke.variant||stroke.tool||'brush';
  const n=(key,fallback,min,max)=>number(s[key],fallback,min,max,key),pct=(key,fallback=0)=>n(key,fallback,0,100)/100;
  for(const key of ['Texture','Dual brush'])if(savedBrush[key]!==undefined&&typeof savedBrush[key]!=='boolean')throw Error('Choose an explicit Brush studio '+key+' setting.');
  if((savedBrush.Texture||savedBrush['Dual brush'])&&!['brush','pencil','erase','mixerBrush','colorReplacement','historyBrush','patternStamp'].includes(tool))throw Error('Choose a brush-driven tool for Texture or Dual brush; this native command does not consume Brush studio settings.');
- if(nativePreset&&!['brush','pencil','erase','mixerBrush','colorReplacement'].includes(tool))throw Error(preset+' uses its retained native preset with Brush, Pencil, Eraser, Mixer Brush or Color Replacement. Choose a basic brush for this tool.');
+ if(nativePreset&&!['brush','pencil','erase','mixerBrush','colorReplacement'].includes(tool))throw Error((asset===undefined?preset:'This imported PNG tip')+' uses its retained native preset with Brush, Pencil, Eraser, Mixer Brush or Color Replacement. Choose a basic brush for this tool.');
  if(!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.length>10000)throw Error('Keep each native stroke between one and ten thousand points.');
  if(stroke.sampleSource&&(!['clone','heal','spotHeal','remove','patch','contentAwareMove'].includes(tool)||typeof stroke.sampleSource.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(stroke.sampleSource.id)))throw Error('Choose a retained native retouch source.');
  if(['patch','contentAwareMove'].includes(tool)){
@@ -40,8 +42,8 @@ function pixelStroke(stroke,{depth=32,colors=nativeColor}={}){
  const points=stroke.points.map(p=>[number(p.x,undefined,-100000,100000,'stroke X'),number(p.y,undefined,-100000,100000,'stroke Y'),s.pressure?number(p.pressure,1,0,1,'pen pressure'):1,number(p.tiltX,0,-90,90,'pen tilt'),number(p.tiltY,0,-90,90,'pen tilt'),number(p.rotation,0,0,360,'pen rotation'),number(p.timeMs,0,0,1e12,'stroke time')]);
  const size=number(stroke.size,s.size??24,.5,2000,'brush size'),opacity=number(stroke.opacity,s.opacity??100,0,100,'stroke opacity')/100,color=colors(stroke.color||'#243d2d',depth);
  const jitter=key=>number(b[key],0,0,100,key)/100,dynamic=(key,control='off')=>({jitter:jitter(key),control,curve});
- if(!brushPresetNames.includes(preset))throw Error('Choose an exact listed brush preset. The retained Watercolor/Texture name needs a precise choice before Apply.');
- const tip=s.tip||'round';if(!['round','square'].includes(tip))throw Error('Import and qualify the textured brush tip before native Apply.');
+ if(asset===undefined&&!brushPresetNames.includes(preset))throw Error('Choose an exact listed brush preset. The retained Watercolor/Texture name needs a precise choice before Apply.');
+ const requestedTip=s.tip||'round',tip=asset!==undefined&&requestedTip==='texture'?'round':requestedTip;if(!['round','square'].includes(tip))throw Error('Import and qualify the textured brush tip before native Apply.');
  if(nativePreset&&tip!=='round')throw Error('The selected preset retains its native bristle tip or texture. Choose a basic preset before replacing its tip with a square.');
  const brush={size,opacity,hardness:pct('hardness',80),flow:pct('flow',100),spacing:n('spacing',20,1,1000)/100,spacingEnabled:true,pressureSize:!!s.pressure,pressureOpacity:false,tip:tip==='square'?{sampled:{width:2,height:2,data:[1,1,1,1]}}:'round',shapeDynamics:{enabled:!!b['Shape dynamics']||!!s.pressure||!!b.tilt||!!b.rotation,size:dynamic('Size jitter',s.pressure?'penPressure':'off'),angle:dynamic('Angle jitter',b.rotation?'rotation':'off'),roundness:dynamic('Roundness jitter',b.tilt?'penTilt':'off'),brushProjection:!!b.tilt,tiltScale:b.tilt?1:0},scattering:{enabled:!!b.Scattering,scatter:dynamic('Scatter distance'),bothAxes:true,count:number(b.count,1,1,16,'scatter count')},colorDynamics:{enabled:!!b['Color dynamics'],hueJitter:jitter('Hue jitter'),saturationJitter:jitter('Saturation jitter')},transfer:{enabled:!!b.Transfer,opacity:dynamic('Opacity jitter'),flow:dynamic('Flow jitter')},wetEdges:!!b['Wet edges'],buildUp:!!b['Build-up'],smoothing:{enabled:!!b.Smoothing||!!s.smoothing,amount:pct('smoothing')},seed:0};
  // These are the pinned engine's procedural Paper texture and round secondary-tip defaults.
@@ -122,18 +124,18 @@ function pixelStroke(stroke,{depth=32,colors=nativeColor}={}){
  if(tool==='smudge')retouch.fingerPainting=s.fingerPainting??false;
  return {command:'paint.'+command,params:retouch};
 }
-function nativeAlphaStroke(stroke,{depth=32,channel}={}){
+function nativeAlphaStroke(stroke,{depth=32,channel,brushAssets}={}){
  if(!Number.isSafeInteger(channel)||channel<0||stroke.component!==undefined||stroke.target!==undefined&&stroke.target!=='pixels'||!['brush','pencil','erase'].includes(stroke.variant||stroke.tool||'brush'))throw Error('Paint a saved alpha channel with Brush, Pencil or Eraser on its own channel target.');
  if(stroke.coverageColor!==undefined&&stroke.coverageColor!=='scalar')throw Error('Restore this alpha stroke with its retained scalar coverage color.');
- const operation=nativeStroke(stroke,{depth});if(stroke.coverageColor==='scalar')operation.params.color=nativeColor(stroke.color||'#243d2d',8);operation.params.target={channel};return operation;
+ const operation=nativeStroke(stroke,{depth,brushAssets});if(stroke.coverageColor==='scalar')operation.params.color=nativeColor(stroke.color||'#243d2d',8);operation.params.target={channel};return operation;
 }
-function nativeMaskStroke(stroke){
+function nativeMaskStroke(stroke,{brushAssets}={}){
  if(stroke?.component!==undefined)throw Error('Paint layer masks with their mask target; color components apply to pixels.');
  if(!stroke||!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.length>10000||stroke.points.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw Error('Retain between one and ten thousand finite mask stroke points.');
  if(stroke.target!==undefined&&stroke.target!=='mask')throw Error('Restore a mask stroke with its retained mask target.');
  if(stroke.target==='mask'){
   if(!['brush','pencil','erase'].includes(stroke.variant||stroke.tool||'brush'))throw Error('Use Brush, Pencil or Eraser on this layer mask. Other mask tools still need native integration.');
-  const operation=nativeStroke({...stroke,target:undefined},{depth:8});operation.params.target='mask';return operation;
+  const operation=nativeStroke({...stroke,target:undefined},{depth:8,brushAssets});operation.params.target='mask';return operation;
  }
  const settings=stroke.settings||{};return {command:'paint.stroke',params:{target:'mask',points:stroke.points.map(p=>settings.pressure?[p.x,p.y,number(p.pressure,1,0,1,'mask pressure'),number(p.tiltX,0,-90,90,'mask tilt'),number(p.tiltY,0,-90,90,'mask tilt')]:[p.x,p.y]),size:number(stroke.size,24,.5,2000,'mask brush size'),hardness:number(settings.hardness,100,0,100,'mask hardness')/100,opacity:number(stroke.opacity,100,0,100,'mask opacity')/100,flow:number(settings.flow,100,0,100,'mask flow')/100,spacing:number(settings.spacing,20,1,1000,'mask spacing')/100,color:'#000000',seed:0}};
 }

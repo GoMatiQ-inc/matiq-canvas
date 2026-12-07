@@ -87,3 +87,135 @@ test('Mixed-group duplicate producer and native runtime refuse unregistered gene
  assert.equal(duplicated,false);assert.deepEqual(graph,attempted);assert.deepEqual(await fs.readFile(original.original),originalBytes);assert.deepEqual((await a.engine.request('session.list')).documents,[]);
  assert.deepEqual(pixels(await a.renderer.render({id:'mixed-copy-original-retained',graph:before})),pixels(prefix));
 }));
+test('Original-origin vector source revisions preserve later mask/transform timing and independently copied descriptors in one native session',{timeout:60000},()=>fixture(async({open})=>{
+ const {duplicatePhotoLayer}=require('../../src/photo-duplicate.mjs'),{nativeVector}=require('../../src/native/vectors.cjs'),a=await open('source-revision'),b=await open('revision-portable'),{graph,group}=await source(a),vector={id:'source-vector',type:'shape',shape:'rect',name:'Editable revision source',x:2,y:2,w:6,h:5,fill:'#cc4400',opacity:100,mask:[],transforms:[]};graph.vectorLayers=[vector];
+ const prefix=await a.renderer.render({id:'revision-prefix',graph}),checkpoint=await a.store.read('graphs',prefix.nativeProject.id),initial=structuredClone(graph);beginPhotoReplay(graph,graph.nativeSource.sourceHash);
+ appendPhotoReplay(graph,'native',null,{action:{kind:'transform',layer:group.id,matrix:[1,0,0,1,2,0],interpolation:'nearest'},consumed:[],changes:[],imageProps:{}});
+ const mask={id:'vector-late-mask',tool:'brush',points:[{x:4,y:4}],size:1,opacity:100},move={matrix:[1,0,0,1,3,0],afterMask:1,interpolation:'nearest'};appendPhotoReplay(graph,'mask',{kind:'vector',id:vector.id},mask);appendPhotoReplay(graph,'transform',{kind:'vector',id:vector.id},move);
+ const beforeCopy=structuredClone(graph);duplicatePhotoLayer(graph,'vector',vector.id,'independent-vector');recordPhotoReplay(beforeCopy,graph);const beforeRevision=structuredClone(graph);graph.vectorLayers[0].x=3;graph.vectorLayers[0].w=8;graph.vectorLayers[0].fill='#0044cc';recordPhotoReplay(beforeRevision,graph,{sourceRevision:{kind:'vector',id:vector.id}});
+ assert.equal(graph.vectorLayers[1].fill,'#cc4400');assert.equal(graph.replay.initial.vectorLayers[0].fill,'#cc4400');const actual=await a.renderer.render({id:'revision-actual',graph}),opened=await a.engine.request('doc.open',{path:checkpoint.checkpoint}),execute=(command,params={})=>a.engine.request('engine.execute',{command,params});let expected;
+ try{
+  const sourceId=checkpoint.layerIds['vector:'+vector.id],copy=await execute('layer.duplicate',{layer:sourceId,inPlace:true,name:'Editable revision source copy'});await execute('layer.setProps',{layer:copy.layer,visible:false});
+  const revised=nativeVector({...vector,x:3,w:8,fill:'#0044cc'});await execute('shape.edit',{layer:sourceId,...revised.params,transform:revised.transform});
+  await execute('edit.transform',{layers:[group.id],rect:[0,0,24,16],matrix:[1,0,0,1,2,0],interpolation:'nearest'});
+  for(const id of [sourceId,copy.layer]){if(id===copy.layer)await execute('layer.setProps',{layer:id,visible:true});await execute('layer.select',{layer:id});await execute('layer.layerMask.revealAll',{layer:id});const operation=nativeMaskStroke(mask);await execute(operation.command,operation.params);await execute('edit.transform',{layers:[id],rect:[0,0,24,16],matrix:move.matrix,interpolation:'nearest'});}
+  await execute('layer.setProps',{layer:copy.layer,visible:true});expected=await a.engine.request('canvas.render',{maxSide:4096});
+ }finally{await a.engine.request('doc.close',{index:opened.index});}
+ assert.deepEqual(pixels(actual),pixels(expected));assert.deepEqual(initial.vectorLayers[0],graph.replay.initial.vectorLayers[0]);
+ const {convertVectorSmart}=require('../../src/photo-vector-smart.mjs'),beforeConversion=structuredClone(graph);convertVectorSmart(graph,vector.id);recordPhotoReplay(beforeConversion,graph);assert.deepEqual(pixels(await a.renderer.render({id:'revision-vector-smart',graph})),pixels(actual));const rejected=structuredClone(graph);rejected.vectorLayers[0].fill='#20c040';assert.throws(()=>recordPhotoReplay(graph,rejected,{sourceRevision:{kind:'vector',id:vector.id}}),/smart-object contents/);
+
+ const document={pages:[{objects:[{canvasPhoto:{graph}}]}]},bundle=await a.archive.export(document),restored=await b.archive.restore(document,bundle);assert.deepEqual(pixels(await b.renderer.render({id:'revision-restored',graph:restored.document.pages[0].objects[0].canvasPhoto.graph})),pixels(actual));await b.archive.finish(restored.token,true);
+}));
+test('Malformed original and intermediate vector sources remain inadmissible even after a later valid source revision',{timeout:30000},()=>fixture(async({open})=>{
+ const a=await open('revision-admission'),{graph}=await source(a),before=await a.store.list('graphs'),request=a.engine.request.bind(a.engine);let opened=false;
+ a.engine.request=async(name,value)=>{if(name==='doc.open')opened=true;return request(name,value);};
+ try{
+  const initial=structuredClone(graph);initial.vectorLayers=[{id:'shape',type:'shape',shape:'rect',w:-1,h:5,fill:'#cc4400'}];beginPhotoReplay(initial,initial.nativeSource.sourceHash);appendPhotoReplay(initial,'sourceRevision',{kind:'vector',id:'shape'},{origin:'initial',patch:{w:6}});await assert.rejects(a.renderer.render({id:'invalid-original-source',graph:initial}),/vector w/);
+  const intermediate=structuredClone(graph);intermediate.vectorLayers=[{id:'text',type:'text',text:'Ab',font:'Inter',size:4,w:20,h:12}];beginPhotoReplay(intermediate,intermediate.nativeSource.sourceHash);appendPhotoReplay(intermediate,'sourceRevision',{kind:'vector',id:'text'},{origin:'initial',patch:{font:'Unregistered hidden face'}});appendPhotoReplay(intermediate,'sourceRevision',{kind:'vector',id:'text'},{origin:'initial',patch:{font:'Inter'}});await assert.rejects(a.renderer.render({id:'invalid-intermediate-source',graph:intermediate}),/font/i);
+ }finally{a.engine.request=request;}
+ assert.equal(opened,false);assert.deepEqual(await a.store.list('graphs'),before);assert.deepEqual((await a.engine.request('session.list')).documents,[]);
+}));
+test('Generated pixel and vector Smart reset, retained replacement and embedding follow their real conversion history and portable sources',{timeout:60000},()=>fixture(async({open})=>{
+ const {encode}=require('fast-png'),{convertPixelSmart,pixelSmartAction}=require('../../src/photo-pixel-smart.mjs'),{convertVectorSmart,vectorSmartAction}=require('../../src/photo-vector-smart.mjs'),a=await open('smart-history'),b=await open('smart-history-portable'),{graph}=await source(a);
+ graph.vectorLayers=[{id:'smart-vector',type:'shape',shape:'rect',name:'Smart history shape',x:3,y:3,w:8,h:6,fill:'#30a050',mask:[],transforms:[]}];const prefix=await a.renderer.render({id:'smart-history-prefix',graph}),checkpoint=await a.store.read('graphs',prefix.nativeProject.id),file=path.join(a.folder,'reviewed-replacement.png');await fs.writeFile(file,Buffer.from(encode({width:24,height:16,channels:4,data:Uint8Array.from({length:24*16*4},(_,index)=>[210,30,80,255][index%4])})));const replacement=await a.files.import(file);if(replacement.warnings.length)await a.files.accept(replacement.nativeSource.id);const retained=await a.store.read('imports',replacement.nativeSource.id),bytes=await fs.readFile(retained.original);
+ beginPhotoReplay(graph,graph.nativeSource.sourceHash);const targets=[{kind:'pixel',id:'inside'},{kind:'vector',id:'smart-vector'}];
+ for(const target of targets){let before=structuredClone(graph);if(target.kind==='pixel')convertPixelSmart(graph,target.id);else convertVectorSmart(graph,target.id);recordPhotoReplay(before,graph);
+  before=structuredClone(graph);const layer=graph[target.kind==='pixel'?'pixelLayers':'vectorLayers'].find(row=>row.id===target.id),move={matrix:[1,0,0,1,2,0],afterMask:0,interpolation:'nearest',...(target.kind==='pixel'?{after:0}:{})};layer[target.kind==='pixel'?'moves':'transforms'].push(move);recordPhotoReplay(before,graph);
+  for(const action of [{kind:'resetSmart'},{kind:'replaceContents',nativeSource:replacement.nativeSource,linked:true},{kind:'embedSmart'}]){before=structuredClone(graph);(target.kind==='pixel'?pixelSmartAction:vectorSmartAction)(graph,target,action);recordPhotoReplay(before,graph);}
+ }
+ const actual=await a.renderer.render({id:'smart-history-actual',graph}),opened=await a.engine.request('doc.open',{path:checkpoint.checkpoint}),execute=(command,params={})=>a.engine.request('engine.execute',{command,params});let expected;
+ try{for(const target of targets){const id=checkpoint.layerIds[target.kind+':'+target.id],converted=await execute('layer.smartObjects.convertToSmartObject',{layer:id});await execute('edit.transform',{layers:[converted.layer],rect:[0,0,24,16],matrix:[1,0,0,1,2,0],interpolation:'nearest'});await a.engine.request('canvas.smartObjectAction',{layer:converted.layer,action:'reset-transform'});await a.engine.request('doc.replaceSmartObject',{layer:converted.layer,path:retained.checkpoint});await a.engine.request('canvas.smartObjectAction',{layer:converted.layer,action:'embed'});}expected=await a.engine.request('canvas.render',{maxSide:4096});}finally{await a.engine.request('doc.close',{index:opened.index});}
+ assert.deepEqual(pixels(actual),pixels(expected));assert.equal(graph.replay.events.length,10);assert.deepEqual(await fs.readFile(retained.original),bytes);
+ const document={pages:[{objects:[{canvasPhoto:{graph}}]}]},bundle=await a.archive.export(document),restored=await b.archive.restore(document,bundle);assert.deepEqual(pixels(await b.renderer.render({id:'smart-history-restored',graph:restored.document.pages[0].objects[0].canvasPhoto.graph})),pixels(actual));await b.archive.finish(restored.token,true);
+}));
+
+test('Mixed group capture retains editable immutable subtree members without rasterizing their native sources',{timeout:60000},()=>fixture(async({open})=>{
+ const a=await open('subtree-capture'),{graph,group}=await source(a);beginPhotoReplay(graph,graph.nativeSource.sourceHash);
+ const rendered=await a.renderer.render({id:'subtree-original',graph}),before=await a.store.read('graphs',rendered.nativeProject.id);
+ const captured=await a.renderer.captureSubtree({id:'subtree-capture',graph,layer:group.id});
+ try{
+  assert.equal(captured.reference.layer,'native:'+group.id);assert.match(captured.reference.checkpointHash,/^[a-f0-9]{64}$/);
+  assert(captured.metadata.members.some(row=>row.key==='pixel:inside'));assert.equal(captured.metadata.members[0].kind,'Group');
+  const record=await a.store.read('history',captured.token);assert.equal(record.kind,'subtree');assert.equal(record.checkpointHash,captured.reference.checkpointHash);
+  const {checkpointHash}=require('../../src/native/subtree-context.cjs');assert.equal(await checkpointHash(a.folder,record.checkpoint),record.checkpointHash);
+  const opened=await a.engine.request('doc.open',{path:record.checkpoint});try{
+   const tree=nativeLayers((await a.engine.request('doc.inspect')).layers),root=tree.find(row=>row.id===record.layers['native:'+group.id]);assert.equal(root.kind,'Group');
+   assert(tree.some(row=>row.id===record.layers['pixel:inside']));assert.equal(tree.find(row=>row.id===record.layers['pixel:inside']).kind,'Pixel');
+   const {copyRetainedSubtree}=require('../../src/native/retained-layers.cjs'),copied=await copyRetainedSubtree({engine:a.engine,store:a.store,root:a.folder,sourceHash:record.sourceHash,width:record.width,height:record.height},captured.reference,{original:record.layers[captured.reference.layer],metadata:captured.metadata});
+   assert.equal(copied.layers.size,captured.metadata.members.length);const after=nativeLayers((await a.engine.request('doc.inspect')).layers);assert.equal(after.find(row=>row.id===copied.root).kind,'Group');assert.equal(after.find(row=>row.id===copied.layers.get('pixel:inside')).kind,'Pixel');
+
+  }finally{await a.engine.request('doc.close',{index:opened.index});}
+
+  const originalGraph=structuredClone(graph),action=duplicateImportedLayer(graph,group.id,{capture:captured});recordPhotoReplay(originalGraph,graph);
+  const projected=require('../../src/photo-imported-layers.mjs').retainedImportedLayers(graph);assert(projected.some(row=>row.id===action.generatedMembers.find(row=>row.source==='pixel:inside').id&&row.kind==='Pixel'));
+  const copiedRender=await a.renderer.render({id:'subtree-connected-copy',graph}),saved=await a.store.read('graphs',copiedRender.nativeProject.id);
+  for(const member of [...action.members,...action.generatedMembers])assert(Number.isSafeInteger(saved.layerIds['native:'+member.id]));
+  const direct=await a.engine.request('doc.open',{path:before.checkpoint});try{const execute=(command,params={})=>a.engine.request('engine.execute',{command,params});await execute('layer.select',{layer:group.id});await execute('layer.duplicate',{layer:group.id,inPlace:true,name:action.name});assert.deepEqual(pixels(copiedRender),pixels(await a.engine.request('canvas.render',{maxSide:4096})));}finally{await a.engine.request('doc.close',{index:direct.index});}
+
+  const document={canvasPhoto:{graph:{...graph,fixtureCopy:{nativeCopySource:captured.reference}}}},bundle=await a.archive.export(document),restored=await a.archive.restore(document,bundle);
+  try{const ref=restored.document.canvasPhoto.graph.fixtureCopy.nativeCopySource;assert.notEqual(ref.id,captured.reference.id);assert.equal(ref.checkpointHash,captured.reference.checkpointHash);assert.equal(ref.contextHash,captured.reference.contextHash);}finally{await a.archive.finish(restored.token,false);}
+  const malformed=structuredClone(bundle);malformed.records.find(row=>row.record.kind==='subtree').record.checkpointHash='f'.repeat(64);await assert.rejects(a.archive.restore(document,malformed),/immutable source/);
+ }finally{await a.renderer.finishSubtree(captured.token,false);}
+ await assert.rejects(fs.stat(path.join(a.folder,'history',captured.token+'.pcraft')),e=>e.code==='ENOENT');assert.equal(await a.store.read('history',captured.token),null);
+}));
+
+test('Copied mixed-group Type retains its frozen editable source across later original revisions and portable replay',{timeout:90000},()=>fixture(async({open})=>{
+ const a=await open('mixed-type'),b=await open('mixed-type-portable'),{graph,group}=await source(a);graph.vectorLayers=[{id:'title',type:'text',text:'Old',font:'Inter',size:4,x:1,y:1,w:20,h:12,nativePlacement:{above:{kind:'native',id:group.id},position:'into',parent:group.id}}];beginPhotoReplay(graph,graph.nativeSource.sourceHash);
+ const captured=await a.renderer.captureSubtree({id:'type-subtree-capture',graph,layer:group.id});let keep=false;
+ try{
+  assert(captured.metadata.members.some(row=>row.key==='vector:title'&&row.kind==='Type'));
+  const before=structuredClone(graph),action=duplicateImportedLayer(graph,group.id,{capture:captured});recordPhotoReplay(before,graph);const copied=action.generatedMembers.find(row=>row.source==='vector:title').id;
+  appendPhotoReplay(graph,'sourceRevision',{kind:'vector',id:'title'},{origin:'initial',patch:{text:'New original'}});
+  const malformed=structuredClone(graph);for(const entry of [...malformed.nativeEdits,...Object.values(malformed.replay.payloads).map(value=>value?.action).filter(Boolean)])if(entry.nativeCopySource)entry.nativeCopySource.contextHash='f'.repeat(64);
+  const request=a.engine.request;let calls=0;a.engine.request=function(...args){calls++;return request.apply(this,args);};
+  try{await assert.rejects(a.renderer.render({id:'malformed-copy-admission',graph:malformed}),/immutable source record/);}finally{a.engine.request=request;}assert.equal(calls,0);assert.equal(await a.store.read('graphs',require('node:crypto').createHash('sha256').update('malformed-copy-admission').digest('hex')),null);
+  const inspect=async(result,key)=>{const record=await a.store.read('graphs',result.nativeProject.id),opened=await a.engine.request('doc.open',{path:record.checkpoint});try{return await a.engine.request('engine.execute',{command:'type.info',params:{layer:record.layerIds[key]}});}finally{await a.engine.request('doc.close',{index:opened.index});}};
+  const result=await a.renderer.render({id:'mixed-type-copy',graph});assert.equal((await inspect(result,'vector:title')).text,'New original');assert.equal((await inspect(result,'native:'+copied)).text,'Old');
+  const previous=structuredClone(graph);require('../../src/photo-native-type.mjs').editImportedType(graph,copied,{text:'Edited copy',format:{style:{font:'Inter',size:5}}});recordPhotoReplay(previous,graph);
+  const edited=await a.renderer.render({id:'mixed-type-copy-edited',graph});assert.equal((await inspect(edited,'native:'+copied)).text,'Edited copy');assert.equal((await inspect(edited,'vector:title')).text,'New original');
+  const document={pages:[{objects:[{canvasPhoto:{graph}}]}]},bundle=await a.archive.export(document),restored=await b.archive.restore(document,bundle);
+  try{const portable=await b.renderer.render({id:'portable-mixed-type-copy',graph:restored.document.pages[0].objects[0].canvasPhoto.graph});assert.equal(portable.base64,edited.base64);await b.archive.finish(restored.token,true);}catch(error){if(b.archive.pending.has(restored.token))await b.archive.finish(restored.token,false);throw error;}
+  keep=true;
+ }finally{await a.renderer.finishSubtree(captured.token,keep);}
+}));
+
+test('Style lifetimes preserve legacy prefix bytes and match native style-copy-revision chronology',{timeout:90000},()=>fixture(async({open})=>{
+ const {revisePhotoReplayStyle}=require('../../src/photo-replay.mjs'),{nativeStyle}=require('../../src/native/styles.cjs'),a=await open('style-lifetime'),b=await open('style-portable'),{graph,group}=await source(a);
+ const prefix=await a.renderer.render({id:'style-source-prefix',graph}),checkpoint=await a.store.read('graphs',prefix.nativeProject.id),style={id:'shadow-lifetime',label:'Layer styles',target:{kind:'pixel',id:'inside'},settings:{effect:'drop shadow',size:2,distance:1,angle:0,opacity:60,paintColor:'#603020'},enabled:true,opacity:100};
+ const legacy=structuredClone(graph);legacy.operations=[structuredClone(style)];const bytes=JSON.stringify(legacy),legacyPixels=await a.renderer.render({id:'legacy-style-prefix',graph:legacy});beginPhotoReplay(legacy,legacy.nativeSource.sourceHash,{styles:true});const journalPixels=await a.renderer.render({id:'journal-style-prefix',graph:legacy});assert.deepEqual(pixels(journalPixels),pixels(legacyPixels));assert.equal(JSON.stringify(legacy.replay.initial.operations),JSON.stringify([style]));assert.equal(JSON.stringify({...legacy,replay:undefined}),bytes);
+ beginPhotoReplay(graph,graph.nativeSource.sourceHash);appendPhotoReplay(graph,'styleCreate',null,{operation:style});appendPhotoReplay(graph,'native',null,{action:{kind:'transform',layer:group.id,matrix:[1,0,0,1,3,0],interpolation:'nearest'},consumed:[],changes:[],imageProps:{}});
+ const captured=await a.renderer.captureSubtree({id:'styled-subtree',graph,layer:group.id});let keep=false;
+ try{
+  const beforeCopy=structuredClone(graph),action=duplicateImportedLayer(graph,group.id,{capture:captured});recordPhotoReplay(beforeCopy,graph,{styleEvents:true});revisePhotoReplayStyle(graph,style.id,{settings:{size:5,paintColor:'#205090'}});
+  const actual=await a.renderer.render({id:'styled-copy-revised',graph}),execute=(command,params={})=>a.engine.request('engine.execute',{command,params}),opened=await a.engine.request('doc.open',{path:checkpoint.checkpoint});let expected;
+  try{
+   const target=checkpoint.layerIds['pixel:inside'],old=nativeStyle(style,{depth:32});await execute(old.command,{...old.params,layer:target});await execute('edit.transform',{layers:[group.id],rect:[0,0,24,16],matrix:[1,0,0,1,3,0],interpolation:'nearest'});await execute('layer.duplicate',{layer:group.id,inPlace:true,name:action.name});const revised=nativeStyle({...style,settings:{...style.settings,size:5,paintColor:'#205090'}},{depth:32});await execute(revised.command,{...revised.params,layer:target});expected=await a.engine.request('canvas.render',{maxSide:4096});
+  }finally{await a.engine.request('doc.close',{index:opened.index});}
+  assert.deepEqual(pixels(actual),pixels(expected));const preConvert=structuredClone(graph);convertImportedSmart(graph,group.id,{chronological:true});recordPhotoReplay(preConvert,graph,{styleEvents:true});const converted=await a.renderer.render({id:'styled-group-converted',graph});assert.deepEqual(pixels(converted),pixels(actual));
+  const document={canvasPhoto:{graph}},bundle=await a.archive.export(document),restored=await b.archive.restore(document,bundle);try{const portable=await b.renderer.render({id:'portable-style-lifetimes',graph:restored.document.canvasPhoto.graph});assert.deepEqual(pixels(portable),pixels(converted));await b.archive.finish(restored.token,true);}catch(error){if(b.archive.pending.has(restored.token))await b.archive.finish(restored.token,false);throw error;}keep=true;
+ }finally{await a.renderer.finishSubtree(captured.token,keep);}
+}));
+
+test('Recorded native and generated Type child styles convert with exact descendants, disable, delete and source preservation',{timeout:90000},()=>fixture(async({open})=>{
+ const {revisePhotoReplayStyle,deletePhotoReplayStyle}=require('../../src/photo-replay.mjs'),a=await open('style-child-convert'),{graph,group}=await source(a),words=graph.importedLayers.find(row=>row.kind==='Type');
+ graph.vectorLayers=[{id:'styled-title',type:'text',text:'Ab',font:'Inter',size:4,x:1,y:1,w:20,h:12,nativePlacement:{above:{kind:'native',id:group.id},position:'into',parent:group.id}}];beginPhotoReplay(graph,graph.nativeSource.sourceHash);
+ appendPhotoReplay(graph,'styleCreate',null,{operation:{id:'native-words-style',label:'Layer styles',target:{kind:'native',id:words.id},settings:{effect:'drop shadow',distance:1,size:1,opacity:55,paintColor:'#205090'},enabled:true,opacity:100}});
+ appendPhotoReplay(graph,'styleCreate',null,{operation:{id:'generated-title-style',label:'Layer styles',target:{kind:'vector',id:'styled-title'},settings:{effect:'stroke',size:1,position:'outside',paintColor:'#204060',opacity:45},enabled:true,opacity:100}});
+ const before=await a.renderer.render({id:'styled-native-and-generated',graph}),prior=structuredClone(graph);convertImportedSmart(graph,group.id,{chronological:true});recordPhotoReplay(prior,graph,{styleEvents:true});assert.deepEqual(graph.pixelLayers,[]);assert.deepEqual(graph.vectorLayers,[]);const event=graph.replay.events.find(event=>event.kind==='native'&&graph.replay.payloads[event.payload].action.kind==='convertSmart');assert.deepEqual(graph.replay.payloads[event.payload].consumed.map(target=>target.kind).sort(),['pixel','vector']);
+ const converted=await a.renderer.render({id:'styled-children-converted',graph});assert.deepEqual(pixels(converted),pixels(before));const frozen=JSON.stringify(graph.replay.payloads.p1);revisePhotoReplayStyle(graph,'native-words-style',{enabled:false});deletePhotoReplayStyle(graph,'generated-title-style');const removed=await a.renderer.render({id:'styled-children-disabled',graph});assert.notDeepEqual(pixels(removed),pixels(converted));assert.equal(JSON.stringify(graph.replay.payloads.p1),frozen);
+}));
+
+test('Native style replay parses one exact pattern source per render and rejects hidden malformed lifetimes before engine work',{timeout:90000},async()=>{
+ const patternModule=require('../../src/native/pattern-tile.cjs'),real=patternModule.patternTile,graphPath=require.resolve('../../src/native/graph.cjs'),originalModule=require.cache[graphPath];let parses=0;patternModule.patternTile=source=>{parses++;return real(source);};delete require.cache[graphPath];const {GraphRenderer:CountingRenderer}=require(graphPath);patternModule.patternTile=real;
+ try{await fixture(async({open})=>{
+  const {encode}=require('fast-png'),{revisePhotoReplayStyle}=require('../../src/photo-replay.mjs'),a=await open('style-pattern-lifetime');a.renderer=new CountingRenderer({engine:a.engine,store:a.store,root:a.folder});const {graph}=await source(a),png='data:image/png;base64,'+Buffer.from(encode({width:2,height:2,channels:4,data:Uint8Array.from({length:16},(_,i)=>[20,90,160,255][i%4])})).toString('base64');beginPhotoReplay(graph,graph.nativeSource.sourceHash);appendPhotoReplay(graph,'styleCreate',null,{operation:{id:'pattern-life',label:'Layer styles',target:{kind:'pixel',id:'inside'},settings:{effect:'pattern overlay',pattern:'custom',patternSource:png,scale:100},enabled:true,opacity:100}});for(let i=0;i<12;i++)revisePhotoReplayStyle(graph,'pattern-life',{opacity:40+i});
+  parses=0;await a.renderer.render({id:'valid-pattern-life',graph});assert.equal(parses,1);
+  for(const kind of ['size','png']){const invalid=structuredClone(graph);revisePhotoReplayStyle(invalid,'pattern-life',{settings:kind==='size'?{size:10000}:{patternSource:'data:image/png;base64,broken'}});revisePhotoReplayStyle(invalid,'pattern-life',{settings:kind==='size'?{size:4}:{patternSource:png}});const request=a.engine.request;let calls=0;a.engine.request=function(...args){calls++;return request.apply(this,args);};try{await assert.rejects(a.renderer.render({id:'invalid-style-'+kind,graph:invalid}),kind==='size'?/style size/:/pattern PNG/);}finally{a.engine.request=request;}assert.equal(calls,0);assert.equal(await a.store.read('graphs',require('node:crypto').createHash('sha256').update('invalid-style-'+kind).digest('hex')),null);}
+ });}finally{patternModule.patternTile=real;require.cache[graphPath]=originalModule;}
+});
+
+test('Styled native subtree deletion consumes generated Type and pixel members and ends only owned style lifetimes',{timeout:60000},()=>fixture(async({open})=>{
+ const a=await open('style-delete-subtree'),{graph,group}=await source(a),words=graph.importedLayers.find(row=>row.kind==='Type');graph.vectorLayers=[{id:'deleted-title',type:'text',text:'Delete',font:'Inter',size:4,x:1,y:1,w:20,h:12,nativePlacement:{above:{kind:'native',id:group.id},position:'into',parent:group.id}}];beginPhotoReplay(graph,graph.nativeSource.sourceHash);
+ for(const [id,target]of [['native-delete-style',{kind:'native',id:words.id}],['generated-delete-style',{kind:'vector',id:'deleted-title'}]])appendPhotoReplay(graph,'styleCreate',null,{operation:{id,label:'Layer styles',target,settings:{effect:'color overlay',paintColor:'#408020',opacity:30},opacity:100,enabled:true}});
+ const sourceBytes=JSON.stringify(graph.replay.payloads);deleteImportedLayer(graph,group.id);assert.deepEqual(graph.pixelLayers,[]);assert.deepEqual(graph.vectorLayers,[]);assert.deepEqual(graph.operations,[]);assert.equal(graph.replay.events.filter(event=>event.kind==='styleDelete').length,2);assert(JSON.stringify(graph.replay.payloads).includes('native-delete-style'));const result=await a.renderer.render({id:'styled-subtree-deleted',graph});assert(pixels(result).every((value,index)=>index%4!==3||value===0));assert(sourceBytes.includes('generated-delete-style'));
+}));

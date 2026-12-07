@@ -22,4 +22,37 @@ async function copyRetainedLayer({engine,store,sourceHash,width,height,profile,d
  }catch(error){primaryError=error;if(copy!==undefined)try{await execute('document.activate',{document:destination});await execute('layer.delete',{layer:copy});}catch(cleanup){throw new AggregateError([error,cleanup],'Retained layer restoration failed and temporary layer cleanup needs recovery.');}throw error;}
  finally{if(source)try{await engine.request('doc.close',{index:source.index});await execute('document.activate',{document:destination});}catch(cleanup){if(primaryError)throw new AggregateError([primaryError,cleanup],'Retained layer restoration failed and its source document could not close.');throw cleanup;}}
 }
-module.exports={layerReference,copyRetainedLayer};
+
+async function copyRetainedSubtree({engine,store,root,sourceHash,width,height},reference,{original,metadata}){
+ const {subtreeReference,subtreeMetadata}=require('../photo-subtree-copy.mjs'),{checkpointHash}=require('./subtree-context.cjs');
+ const ref=subtreeReference(reference),record=await store.read('history',ref.id);subtreeMetadata(metadata);
+ if(!record||record.kind!=='subtree'||record.sourceHash!==sourceHash||ref.sourceHash!==sourceHash||record.checkpointHash!==ref.checkpointHash||record.contextHash!==ref.contextHash||record.width!==width||record.height!==height||JSON.stringify(record.copyMetadata)!==JSON.stringify(metadata))throw Error('Restore the exact content-bound editable subtree before copying it.');
+ await checkpointHash(root,record.checkpoint,ref.checkpointHash);
+ const previous=await engine.request('session.list'),destination=previous.active,execute=(command,params={})=>engine.request('engine.execute',{command,params});if(!Number.isInteger(destination)||destination!==previous.documents.length-1||!Number.isSafeInteger(original))throw Error('Open one owned destination photo before copying its retained subtree.');
+ let source,token,primary;
+ try{
+  await execute('select.deselectLayers');
+  source=await engine.request('doc.open',{path:record.checkpoint});if(source.index!==destination+1||source.warnings?.length||source.width!==width||source.height!==height)throw Error('Restore a compatible editable subtree checkpoint at its original dimensions.');
+  await checkpointHash(root,record.checkpoint,ref.checkpointHash);
+  const info=await engine.request('doc.inspect'),all=nativeLayers(info.layers),selected=all.find(row=>row.id===record.layers[ref.layer]),tree=selected&&nativeLayers([selected]);
+  if(!selected||selected.kind!=='Group'||tree.length!==metadata.members.length)throw Error('Restore every native member of this copied subtree.');
+  const ids=new Set();for(const [index,row]of metadata.members.entries()){
+   const item=tree[index],id=record.layers[row.key];if(!Number.isSafeInteger(id)||ids.has(id)||item.id!==id||item.kind!==row.kind||item.name!==row.name||index&&item.parent!==record.layers[row.parent])throw Error('Restore matching native identities, kinds and parents for every copied subtree member.');ids.add(id);
+  }
+  await execute('layer.select',{layer:selected.id});
+  const staged=await engine.request('canvas.smartObjectAction',{action:'stage-subtree-copy',source:source.index,destination,layer:selected.id,original,checkpointHash:ref.checkpointHash,contextHash:ref.contextHash});token=staged.token;
+  if(!Number.isSafeInteger(token)||staged.members!==tree.length)throw Error('Restore the staged native subtree receipt before copying.');
+  const copied=await execute('layer.copyToDocument',{document:destination,layers:[selected.id]});if(!Array.isArray(copied.layers)||copied.layers.length!==1)throw Error('Retain one unique copied native group.');
+  const copy=copied.layers[0];await engine.request('canvas.smartObjectAction',{action:'bind-subtree-copy',token,layer:copy,checkpointHash:ref.checkpointHash,contextHash:ref.contextHash});token=undefined;
+  const result=nativeLayers((await engine.request('doc.inspect')).layers).find(row=>row.id===copy),members=result&&nativeLayers([result]);if(!members||members.length!==metadata.members.length)throw Error('Preserve every editable member of the copied subtree.');
+  const layers=new Map();for(const [index,member]of metadata.members.entries()){if(members[index].kind!==member.kind)throw Error('Preserve each copied native member kind.');layers.set(member.key,members[index].id);}
+  return {root:copy,layers};
+ }catch(error){primary=error;throw error;}
+ finally{
+  const errors=[];if(token!==undefined)try{await engine.request('canvas.smartObjectAction',{action:'cancel-subtree-copy',token});}catch(error){errors.push(error);}
+  if(source)try{await engine.request('doc.close',{index:source.index});await execute('document.activate',{document:destination});}catch(error){errors.push(error);}
+  if(errors.length)throw new AggregateError([primary,...errors].filter(Boolean),'Native subtree restoration failed to close its owned source or release its receipt. Preserve the photo before retrying.');
+ }
+}
+
+module.exports={layerReference,copyRetainedLayer,copyRetainedSubtree};

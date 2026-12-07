@@ -9,3 +9,10 @@ test('Refined copies anchor above their source using current native ancestry and
  const pixel=duplicatePhotoLayer(image,'pixel','refined','copy');assert.deepEqual(pixel.nativePlacement,{above:{kind:'pixel',id:'refined'},parent:1});assert.equal(pixel.mask[0].nativeMaskSource.id,'immutable');
  const vector=duplicatePhotoLayer(image,'vector','shape','shape-copy');assert.deepEqual([vector.x,vector.y],[1,2]);assert.equal(vector.transforms,undefined);assert.deepEqual(vector.mask,image.vectorLayers[0].mask);const before=structuredClone(image);assert.throws(()=>duplicatePhotoLayer(image,'pixel','refined','copy'),/unique/);assert.deepEqual(image,before);
 });
+
+test('Generated vector copies retain the immediate source slot inside their current native group',()=>{
+ const {beginPhotoReplay,recordPhotoReplay}=require('../src/photo-replay.mjs'),{photoPlacementStack}=require('../src/photo-placement.mjs');
+ const image={source:'data:image/png;base64,AA==',importedLayers:[{id:1,kind:'Group',name:'Group',parent:null,depth:0}],vectorLayers:[{id:'source',type:'text',text:'Old',nativePlacement:{above:{kind:'native',id:1},position:'into'}},{id:'top',type:'text',text:'Top',nativePlacement:{above:{kind:'native',id:1},position:'into'}}],layerOrder:['vector:source','vector:top']};beginPhotoReplay(image,'a'.repeat(64));const before=structuredClone(image);
+ const copy=duplicatePhotoLayer(image,'vector','source','copy');recordPhotoReplay(before,image);
+ assert.deepEqual(copy.nativePlacement,{above:{kind:'vector',id:'source'},parent:1});const keys=photoPlacementStack(image).map(row=>row.key);assert.equal(keys.indexOf('vector:copy')+1,keys.indexOf('vector:source'));assert(keys.indexOf('vector:top')<keys.indexOf('vector:copy'));
+});

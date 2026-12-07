@@ -5,6 +5,27 @@ use photocraft_color::{ColorMode, SampleType};
 use photocraft_cms::{Builtin,Intent,Transform};
 use serde_json::{Value, json};
 
+pub(crate) struct DisplayRgb { transform: Option<Transform>, linear_srgb: bool }
+impl DisplayRgb {
+    pub(crate) fn new(doc: &photocraft_doc::Document) -> Result<Self, String> {
+        let source = crate::color_profiles::source_profile(doc)?;
+        let srgb = Builtin::Srgb.profile().to_bytes();
+        let is_srgb = source.to_bytes().as_slice() == srgb.as_slice();
+        let transform = if is_srgb { None } else {
+            let source = if doc.depth == SampleType::F32 { crate::color_profiles::linear(&source) } else { (*source).clone() };
+            Some(Transform::new(&source, Builtin::Srgb.profile(), Intent::RelativeColorimetric, true).map_err(|e| e.to_string())?)
+        };
+        Ok(Self { transform, linear_srgb: is_srgb && doc.depth == SampleType::F32 })
+    }
+    pub(crate) fn apply(&self, buffer: &mut photocraft_compose::Buffer) {
+        if self.linear_srgb {
+            for pixel in &mut buffer.px { for value in &mut pixel[..3] { *value = photocraft_color::convert::linear_to_srgb(value.max(0.0)); } }
+        } else if let Some(transform) = &self.transform {
+            for pixel in &mut buffer.px { let original = *pixel; transform.eval(&original[..3], &mut pixel[..3]); }
+        }
+    }
+}
+
 /// Convert document RGB to display sRGB before raster encoding; float samples are linear.
 pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Renderer) -> Result<Value, String> {
     let side = params.get("maxSide").and_then(Value::as_u64).unwrap_or(2048);
@@ -37,17 +58,11 @@ pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Rend
     let doc=matte_doc.as_ref().unwrap_or(doc);
 
     if doc.mode != ColorMode::Rgb { return Err("Convert the image to an RGB working space before previewing.".into()); }
-    let source=crate::color_profiles::source_profile(doc)?;
+    let display = DisplayRgb::new(doc)?;
     let srgb = Builtin::Srgb.profile().to_bytes();
     let mode = match params.get("mode") { Some(value) => value.as_str().ok_or("Choose Auto or CPU only in Canvas Rendering settings.")?, None => "cpu" };
     let (mut buffer, rendering) = renderer.composite(doc, side as u32, mode)?;
-    if source.to_bytes().as_slice()==srgb.as_slice(){
-        if doc.depth==SampleType::F32{for pixel in &mut buffer.px{for value in &mut pixel[..3]{*value=photocraft_color::convert::linear_to_srgb(value.max(0.0));}}}
-    }else{
-        let source=if doc.depth==SampleType::F32{crate::color_profiles::linear(&source)}else{(*source).clone()};
-        let transform=Transform::new(&source,Builtin::Srgb.profile(),Intent::RelativeColorimetric,true).map_err(|e|e.to_string())?;
-        for pixel in &mut buffer.px{let original=*pixel;transform.eval(&original[..3],&mut pixel[..3]);}
-    }
+    display.apply(&mut buffer);
     let image = buffer.to_rgba8();
     let (mime,bytes)=if let Some((quality,progressive,max_bytes))=jpeg{
         if u64::from(image.width)*u64::from(image.height)>16_000_000{return Err("Keep JPEG output within sixteen megapixels.".into());}

@@ -52,3 +52,39 @@ test('Verified imported content identity survives archive UUID remapping and exp
  const invalid=structuredClone(original);invalid.pixelLayers[0].opacity=13;assert.throws(()=>recordPhotoReplay(current,invalid,{producer:'restoreOriginal'}),/projection differ/);
  const legacy={source:'retained-original'};recordPhotoReplay(current,legacy,{producer:'restoreOriginal'});assert.deepEqual(legacy,{source:'retained-original'});
 });
+test('Explicit vector source revisions keep original origins and independent copies immutable while replaying later events',()=>{
+ const {duplicatePhotoLayer}=require('../src/photo-duplicate.mjs'),vector={id:'source',name:'Source',type:'shape',shape:'rect',x:1,y:2,w:8,h:6,fill:'#cc4400',mask:[],transforms:[]},image={vectorLayers:[vector]};beginPhotoReplay(image,hash);const initial=structuredClone(image.replay.initial);
+ const beforeCopy=structuredClone(image);duplicatePhotoLayer(image,'vector','source','copy');recordPhotoReplay(beforeCopy,image);const copied=structuredClone(image.replay.payloads[image.replay.events.find(event=>event.kind==='create').payload]);
+ const before=structuredClone(image);image.vectorLayers[0].x=7;image.vectorLayers[0].fill='#0044cc';assert.throws(()=>recordPhotoReplay(before,image),/typed event/);recordPhotoReplay(before,image,{sourceRevision:{kind:'vector',id:'source'}});
+ const program=compilePhotoReplay(image);assert.equal(program.initial.vectorLayers[0].x,7);assert.equal(program.originalInitial.vectorLayers[0].x,1);assert.deepEqual(image.replay.initial,initial);assert.deepEqual(image.replay.payloads[image.replay.events.find(event=>event.kind==='create').payload],copied);assert.equal(image.vectorLayers[1].fill,'#cc4400');assert.equal(image.replay.events.at(-1).kind,'sourceRevision');assert.equal(image.replay.payloads[image.replay.events.at(-1).payload].origin,'initial');
+ const fresh={vectorLayers:[]};beginPhotoReplay(fresh,hash);appendPhotoReplay(fresh,'create',{kind:'vector',id:'created'},{layer:{...vector,id:'created'}});const original=structuredClone(fresh.replay.payloads);const old=structuredClone(fresh);fresh.vectorLayers[0].w=10;recordPhotoReplay(old,fresh,{sourceRevision:{kind:'vector',id:'created'}});const compiled=compilePhotoReplay(fresh);assert.equal(compiled.events[0].value.layer.w,10);assert.equal(compiled.originalEvents[0].value.layer.w,8);assert.deepEqual(fresh.replay.payloads.p1,original.p1);
+});
+test('Vector mask and outer transform events stay ordered and malformed source revisions cannot repair hidden history',()=>{
+ const {revisePhotoReplaySource}=require('../src/photo-replay.mjs'),image={vectorLayers:[{id:'shape',type:'shape',shape:'rect',x:1,y:1,w:6,h:5,fill:'#cc4400',mask:[],transforms:[]}]};beginPhotoReplay(image,hash);const before=structuredClone(image);image.vectorLayers[0].mask.push({id:'mask',tool:'brush',points:[{x:3,y:3}],size:1});image.vectorLayers[0].transforms.push({matrix:[1,0,0,1,2,0],afterMask:1});recordPhotoReplay(before,image);assert.deepEqual(image.replay.events.map(event=>event.kind),['mask','transform']);
+ for(const patch of [{w:-2},{x:NaN},{mask:[]},{shape:'unknown'},{fill:'javascript:bad'}]){const old=structuredClone(image);assert.throws(()=>revisePhotoReplaySource(image,{kind:'vector',id:'shape'},patch));assert.deepEqual(image,old);}
+ const invalid=structuredClone(image);invalid.replay.payloads.p3={origin:'initial',patch:{w:-2}};invalid.replay.payloads.p4={origin:'initial',patch:{w:6}};invalid.replay.events.push({id:'e3',kind:'sourceRevision',target:{kind:'vector',id:'shape'},payload:'p3'},{id:'e4',kind:'sourceRevision',target:{kind:'vector',id:'shape'},payload:'p4'});assert.throws(()=>compilePhotoReplay(invalid),/native bounds/);
+});
+
+test('Effective origin metadata keeps the latest source parameters at every earlier revision marker without modifying a frozen copy',()=>{
+ const {duplicatePhotoLayer}=require('../src/photo-duplicate.mjs'),image={vectorLayers:[]};beginPhotoReplay(image,hash);appendPhotoReplay(image,'create',{kind:'vector',id:'shape'},{layer:{id:'shape',type:'shape',shape:'rect',w:6,h:5,fill:'#cc4400'}});
+ let before=structuredClone(image);image.vectorLayers[0].w=8;recordPhotoReplay(before,image,{sourceRevision:{kind:'vector',id:'shape'}});before=structuredClone(image);duplicatePhotoLayer(image,'vector','shape','copy');recordPhotoReplay(before,image);before=structuredClone(image);image.vectorLayers[0].w=12;recordPhotoReplay(before,image,{sourceRevision:{kind:'vector',id:'shape'}});
+ for(const step of compilePhotoReplay(image).steps)assert.equal(step.after.vectorLayers.find(row=>row.id==='shape').w,12);
+ assert.equal(image.vectorLayers.find(row=>row.id==='copy').w,8);
+});
+
+test('Source-origin and reused-identity refusal preserve complete caller bytes, and late compile failure never publishes a replacement journal',()=>{
+ const image={source:'retained-original-bytes',vectorLayers:[{id:'shape',type:'shape',shape:'rect',w:6,h:5,fill:'#cc4400'}]};beginPhotoReplay(image,hash);
+ for(const origin of ['e999','e1']){const before=JSON.stringify(image);assert.throws(()=>appendPhotoReplay(image,'sourceRevision',{kind:'vector',id:'shape'},{origin,patch:{w:8}}),/original creation event/);assert.equal(JSON.stringify(image),before);}
+ appendPhotoReplay(image,'delete',{kind:'vector',id:'shape'},null);const before=JSON.stringify(image);assert.throws(()=>appendPhotoReplay(image,'create',{kind:'vector',id:'shape'},{layer:{id:'shape',type:'shape',shape:'rect',w:8,h:5,fill:'#cc4400'}}),/Never reuse/);assert.equal(JSON.stringify(image),before);
+ const invalid={source:'same-retained-original',pixelLayers:[pixel('pixel')]};beginPhotoReplay(invalid,hash);invalid.replay.sourceHash='invalid';const prior=structuredClone(invalid);invalid.pixelLayers[0].opacity=45;const attempted=JSON.stringify(invalid),journal=invalid.replay;assert.throws(()=>recordPhotoReplay(prior,invalid),/source identity/);assert.equal(invalid.replay,journal);assert.equal(JSON.stringify(invalid),attempted);assert.equal(invalid.source,'same-retained-original');
+});
+test('Later generated Smart actions require a real prior conversion and isolated validation never adds source history',()=>{
+ for(const kind of ['pixel','vector']){
+  const field=kind==='pixel'?'pixelLayers':'vectorLayers',image={[field]:[kind==='pixel'?{id:'source',strokes:[],mask:[],moves:[]}:{id:'source',type:'shape',shape:'rect',w:6,h:5,mask:[],transforms:[]}]},target={kind,id:'source'};beginPhotoReplay(image,hash);
+  const position=kind==='pixel'?{after:0,afterMask:0}:{afterMask:0};
+  for(const action of ['resetSmart','replaceContents','embedSmart']){const bytes=JSON.stringify(image);assert.throws(()=>appendPhotoReplay(image,'transform',target,{kind:action,...position}),/before its later/);assert.equal(JSON.stringify(image),bytes);}
+  appendPhotoReplay(image,'transform',target,{kind:'convertSmart',...position,maskPresent:false,maskEnabled:true});appendPhotoReplay(image,'transform',target,{kind:'resetSmart',...position});appendPhotoReplay(image,'transform',target,{kind:'replaceContents',nativeSource:{id:'replacement',sourceHash:hash},...position});appendPhotoReplay(image,'transform',target,{kind:'embedSmart',...position});
+  compilePhotoReplay(image);assert.equal(image.replay.events.length,4);assert.deepEqual(image[field][0][kind==='pixel'?'moves':'transforms'].map(action=>action.kind),['convertSmart','resetSmart','replaceContents','embedSmart']);
+  const bytes=JSON.stringify(image);assert.throws(()=>appendPhotoReplay(image,'transform',target,{kind:'convertSmart',...position,maskPresent:false,maskEnabled:true}),/once/);assert.equal(JSON.stringify(image),bytes);
+ }
+});

@@ -18,7 +18,7 @@ export function refinementGraph(graph,target,result,id){
    next.nativeLayerChanges||=[];let change=next.nativeLayerChanges.find(layer=>layer.id===target.id);
    if(!change){change={id:target.id};next.nativeLayerChanges.push(change);}Object.assign(change,{maskPresent:true,maskEnabled:result.mask.enabled,maskLinked:result.mask.linked});
   }else Object.assign(owner,{maskPresent:true,maskEnabled:result.mask.enabled,maskLinked:result.mask.linked});
-  owner.mask||=[];owner.mask.push(action);if(graph.replay)recordPhotoReplay(graph,next);return next;
+  owner.mask||=[];owner.mask.push(action);if(graph.replay)recordPhotoReplay(graph,next,{styleEvents:true});return next;
  }
  if(!id||next.pixelLayers?.some(layer=>layer.id===id))throw Error('Choose a unique refined layer identity.');
  const layer={id,name:result.name||'Refined layer',visible:true,opacity:100,strokes:[],nativeLayerSource:reference(result.preview)};
@@ -32,7 +32,7 @@ export function refinementGraph(graph,target,result,id){
  else{owner.visible=false;if(owner.nativePlacement)layer.nativePlacement={above:{kind:'pixel',id:owner.id},parent:retainedPixelParent(next,owner)};}
  next.pixelLayers||=[];next.pixelLayers.push(layer);
  const index=field?order.indexOf(target.kind+':'+target.id)+1:0;order.splice(index,0,'pixel:'+id);next.layerOrder=order;
- if(graph.replay)recordPhotoReplay(graph,next,{producer:'refinement'});
+ if(graph.replay)recordPhotoReplay(graph,next,{producer:'refinement',styleEvents:true});
  else if(layer.nativePlacement&&result.reference?.sourceHash&&next.vectorMasks===undefined&&!(next.operations||[]).some(op=>op.enabled!==false&&!['Image color and depth','Image size and resampling'].includes(op.label)))beginPhotoReplay(next,result.reference.sourceHash);
  return next;
 }

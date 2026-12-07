@@ -1,0 +1,13 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {createPhotoGraphRequest} from '../src/photo-graph-request.mjs';
+const gate=()=>{let resolve,reject;return{promise:new Promise((yes,no)=>{resolve=yes;reject=no;}),resolve:value=>resolve(value),reject:error=>reject(error)};};
+test('Photo request cancellation targets its accepted token and waits for physical cleanup reply',async()=>{
+ const result=gate(),cleanup=gate(),calls=[],controller=new AbortController(),send=value=>{calls.push(value);return value.action==='cancel-graph'?cleanup.promise:result.promise;},request=createPhotoGraphRequest(send),running=request({action:'preview-graph',id:'same-image'},{signal:controller.signal});controller.abort();const rejection=assert.rejects(running,/canceled/);result.reject(Error('Photo canceled'));let finished=false;running.finally(()=>{finished=true;}).catch(()=>{});await new Promise(resolve=>setImmediate(resolve));assert.equal(finished,false);assert.equal(calls[1].operationToken,calls[0].operationToken);assert(!('signal'in calls[0]));cleanup.resolve({requested:true});await rejection;assert.equal(finished,true);
+});
+test('Deactivation cancels each pending Photo token without adopting an unrelated request',async()=>{
+ const pending=[],cancels=[],request=createPhotoGraphRequest(value=>{if(value.action==='cancel-graph'){cancels.push(value.operationToken);return Promise.resolve({requested:true});}const task=gate();pending.push({value,task});return task.promise;});
+ const a=request({action:'preview-graph',id:'first'}),b=request({action:'prepare-path',width:10,height:10}),ordinary=request({action:'inspect'});await request.cancelAll();assert.equal(cancels.length,2);assert.notEqual(cancels[0],cancels[1]);assert.equal(pending[2].value.operationToken,undefined);for(const item of pending)item.task.resolve({ok:true});await Promise.all([a,b,ordinary]);
+});
+test('The visible cancel control preserves cleanup errors and can retry a held owner after its request ends',async()=>{
+ const result=gate(),cleanupError=Error('The owned descriptor is still open.'),calls=[],request=createPhotoGraphRequest(value=>{calls.push(value);if(value.action==='cancel-graph')return Promise.reject(cleanupError);if(value.action==='recover-graph')return Promise.resolve({requested:true});return result.promise;}),running=request({action:'import-file'}),failed=assert.rejects(running,error=>error instanceof AggregateError&&error.errors.includes(cleanupError));
+ await assert.rejects(request.cancelAll(),error=>error===cleanupError);result.reject(Error('Local source cleanup failed.'));await failed;assert.deepEqual(await request.cancelAll(),[{requested:true}]);assert.equal(calls.at(-1).action,'recover-graph');
+});

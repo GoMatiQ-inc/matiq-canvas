@@ -11,7 +11,7 @@ async function stopOwnedProcess(child,exited,isClosed){
       if(!await wait(5000))throw Error('The canceled native worker has not stopped. Keep Canvas open and retry cleanup.');
     }
   }
-  await exited;
+  if(!await wait(5000))throw Error('The owned native worker exited but its streams have not closed. Keep its files and retry cleanup before starting another job.');
 }
 class PhotoEngine {
   constructor({binary, root, timeout = 120000, args, label = "photo", renderMode = "cpu"}) {

@@ -9,6 +9,7 @@ const named={
 export const brushPresetNames=Object.freeze(['Soft round','Hard round','Pencil',...Object.keys(named)]);
 export function nativeBrushPreset(name){return named[name]?.native||null;}
 export function brushPresetDefaults(name){
+ if(typeof name==='string'&&/^asset:[a-f0-9]{64}$/.test(name))return {...base,preset:name,asset:name.slice(6)};
  if(!brushPresetNames.includes(name))throw Error('Choose an exact listed brush preset before saving. Watercolor and Texture legacy labels need a precise choice.');
  return {...base,...(named[name]?{Smoothing:true,'Texture depth':100}:{}),...named[name]?.fields,preset:name};
 }

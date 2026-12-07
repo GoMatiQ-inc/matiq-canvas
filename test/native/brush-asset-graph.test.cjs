@@ -1,0 +1,15 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{createHash}=require('node:crypto'),{encode,decode}=require('fast-png');
+const {PhotoEngine}=require('../../src/native/photo.cjs'),{GraphRenderer}=require('../../src/native/graph.cjs'),{createStore}=require('../../src/native/store.cjs'),{brushPresetDefaults}=require('../../src/photo-brush-presets.mjs');
+test('Graph paint uses the exact retained sampled preset and keeps its original asset through reopen',{timeout:30000},async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-brush-graph-')),engine=new PhotoEngine({binary:process.env.CANVAS_NATIVE_ENGINE,root}),store=createStore(path.join(root,'records')),renderer=new GraphRenderer({engine,root,store});let pid;
+ try{
+  const pixels=new Uint8Array(64*48*4);for(let i=0;i<pixels.length;i+=4)pixels.set([255,255,255,255],i);const original=Buffer.from(encode({width:64,height:48,channels:4,data:pixels})),tipPixels=new Uint8Array(4*4*4);for(let y=0;y<4;y++)for(let x=0;x<4;x++)tipPixels.set(x===0||y===0?[0,0,0,255]:[255,255,255,255],(y*4+x)*4);
+  const tip=Buffer.from(encode({width:4,height:4,channels:4,data:tipPixels})),hash=createHash('sha256').update(tip).digest('hex'),asset={hash,name:'Asymmetric original',source:'data:image/png;base64,'+tip.toString('base64'),width:4,height:4},graph={source:'data:image/png;base64,'+original.toString('base64'),brushAssets:[asset],strokes:[{id:'tip-stroke',tool:'brush',color:'#00ff00',size:16,opacity:100,points:[{x:20,y:20}],brush:brushPresetDefaults('asset:'+hash)}]};
+  const output=await renderer.render({id:'sampled-asset-graph',graph});pid=engine.child.pid;
+  const file=path.join(root,'reference.png');await fs.writeFile(file,original);const opened=await engine.request('doc.open',{path:file});await engine.request('canvas.convertRgbProfile',{profile:'srgb',depth:32,intent:'relative',bpc:true});await engine.request('engine.execute',{command:'paint.stroke',params:{preset:'Canvas Brush '+hash,points:[[20,20,1,0,0,0,0]],size:16,opacity:1,color:[0,1,0,1],target:'pixels',seed:0}});
+  const expected=await engine.request('canvas.render',{maxSide:4096});await engine.request('doc.close',{index:opened.index});
+  assert.deepEqual(decode(Buffer.from(output.base64,'base64')).data,decode(Buffer.from(expected.base64,'base64')).data,'Match the independent native preset paint instead of a round-tip fallback.');
+  const record=await store.read('graphs',output.nativeProject.id);assert.deepEqual(record.graph.brushAssets,[asset]);assert.equal(record.graph.strokes[0].brush.asset,hash);
+  const reopened=await renderer.render({id:'sampled-asset-reopened',graph:record.graph});assert.deepEqual(decode(Buffer.from(reopened.base64,'base64')).data,decode(Buffer.from(expected.base64,'base64')).data);
+ }finally{if(engine.busy)await engine.abort(Error('Owned brush graph cleanup'));await engine.dispose();if(pid)assert.throws(()=>process.kill(pid,0),e=>e.code==='ESRCH');await fs.rm(root,{recursive:true});await assert.rejects(fs.stat(root),e=>e.code==='ENOENT');}
+});

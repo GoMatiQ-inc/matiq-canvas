@@ -7,9 +7,9 @@ use photocraft_raster::Interrupt;
 use serde_json::{Value, json};
 
 enum State { Untried, Ready(NativeContext, Compositor), Unavailable(String) }
-pub struct Renderer { state: State, initializations: u64 }
+pub struct Renderer { state: State, initializations: u64, proxy_scale: u32 }
 impl Default for Renderer {
-    fn default() -> Self { Self { state: State::Untried, initializations: 0 } }
+    fn default() -> Self { Self { state: State::Untried, initializations: 0, proxy_scale: 1 } }
 }
 impl Renderer {
     pub fn composite(&mut self, doc: &Document, side: u32, mode: &str) -> Result<(Buffer, Value), String> {
@@ -33,7 +33,7 @@ impl Renderer {
         })))
     }
     fn gpu(&mut self, doc: &Document, side: u32) -> Result<(Buffer, Value), String> {
-        // Fail unsupported trees before device initialization or recursive GPU planning.
+        // Refuse unsupported trees before the proxy's recursive traversal or allocation.
         photocraft_gpu::plan(doc).map_err(|error| error.to_string())?;
         if matches!(self.state, State::Untried) {
             self.initializations += 1;
@@ -56,9 +56,16 @@ impl Renderer {
             return Err(match &self.state { State::Unavailable(error) => error.clone(), _ => "GPU initialization did not finish; rendering uses the CPU.".into() });
         };
         if !context.is_healthy() { return Err("The GPU device was lost; rendering uses the CPU until Rendering settings are reviewed or Canvas reopens.".into()); }
+        // Reuse the pinned CPU thumbnail's conservative proxy admission. Original pixels stay
+        // untouched; effects and vector masks that do not scale retain full-source compositing.
+        let size=photocraft_compose::thumbnail_size(doc,side);
+        let proxy=photocraft_compose::thumbnail_proxy(doc,side);
+        let scale=if proxy.is_some(){doc.bounds().width().max(doc.bounds().height()).max(1)/side.max(1).saturating_mul(2)}else{1};
+        let doc=proxy.as_ref().unwrap_or(doc);
+        if self.proxy_scale!=scale { compositor.reset_cache();self.proxy_scale=scale; }
         compositor.retain_docs(|id| id == doc.id);
         let bounds = doc.bounds();
-        let (width, height) = photocraft_compose::thumbnail_size(doc, side);
+        let (width, height) = size;
         let mut output = Buffer::transparent(Rect::new(0, 0, width as i32, height as i32));
         render_bands(compositor, context.device(), context.queue(), doc, bounds, 64, 32 * 1024 * 1024, &Interrupt::NONE, |band, pixels| {
             reduce_band(&mut output, bounds, band, &pixels);
@@ -73,7 +80,8 @@ impl Renderer {
             "backend":"gpu", "precision":"f32", "adapter":context.adapter_name(),
             "api":format!("{:?}",context.backend()), "software":context.is_software(),
             "fallback":null, "memoryBudget":compositor.memory_budget(),
-            "residentBytes":compositor.resident_bytes(), "compositeCacheBytes":compositor.composite_cache_bytes()
+            "residentBytes":compositor.resident_bytes(), "compositeCacheBytes":compositor.composite_cache_bytes(),
+            "proxyScale":scale, "compositedWidth":bounds.width(), "compositedHeight":bounds.height()
         })))
     }
 }
@@ -141,6 +149,33 @@ mod tests {
         assert_eq!(info["backend"],"cpu");assert_eq!(info["initializations"],0);
         assert!(renderer.composite(&doc,64,"unknown").is_err());
         assert_eq!(renderer.initializations,0);
+    }
+    #[test]
+    fn large_proxy_preview_matches_pinned_cpu_without_changing_source() {
+        let mut doc=Document::new("Retained large source",Size::new(6001,4001),ColorMode::Rgb,SampleType::F32);
+        let mut layer=Layer::new("Signed HDR fill",photocraft_doc::LayerContent::Fill(photocraft_doc::Fill::Solid(Color::rgb(2.0,-0.25,0.5))));
+        layer.opacity=0.5;doc.layers.push(layer);
+        let original=doc.clone();let side=96;
+        let proxy=photocraft_compose::thumbnail_proxy(&doc,side).expect("Reuse the pinned faithful proxy for this large fill");
+        assert!(proxy.size.width<doc.size.width/2);
+        let (w,h)=photocraft_compose::thumbnail_size(&doc,side);
+        let mut actual=Buffer::transparent(Rect::new(0,0,w as i32,h as i32));
+        photocraft_compose::render_bands(&proxy,proxy.bounds(),7,|band|{
+            reduce_band(&mut actual,proxy.bounds(),band.rect,&band.px);Ok::<(),String>(())
+        }).expect("Reduce owned proxy bands");
+        for pixel in &mut actual.px {if pixel[3]>0.0 {for i in 0..3 {pixel[i]/=pixel[3];}}}
+        let expected=photocraft_compose::thumbnail_buffer(&doc,side);
+        assert_eq!(actual.rect,expected.rect);
+        assert!(actual.px.iter().any(|p|p[0]>1.0&&p[1]<0.0&&p[3]>0.0&&p[3]<1.0),"Keep HDR, signed channels and partial alpha in the proxy");
+        for (a,b) in actual.px.iter().zip(&expected.px) {for i in 0..4 {assert!((a[i]-b[i]).abs()<1e-5,"Preserve signed HDR proxy reduction: {a:?} vs {b:?}");}}
+        assert_eq!(doc.size,original.size);assert_eq!(doc.layers[0].opacity,original.layers[0].opacity);
+        assert_eq!(doc.layers[0].content,original.layers[0].content);
+        doc.layers[0].effects.items.push(photocraft_doc::Effect::default_drop_shadow());
+        assert!(photocraft_compose::thumbnail_proxy(&doc,side).is_none(),"Keep unscaled effects on the exact compositor");
+        doc.layers[0].effects.items.clear();
+        doc.layers[0].vector_mask=Some(photocraft_doc::vector::VectorMask::new(photocraft_doc::vector::Path::new(vec![photocraft_doc::vector::Subpath::default()])));
+        doc.layers[0].vector_mask.as_mut().unwrap().path.subpaths[0].knots.push(photocraft_doc::vector::Knot::corner(12.0,8.0));
+        assert!(photocraft_compose::thumbnail_proxy(&doc,side).is_none(),"Keep vector mask geometry on the exact compositor");
     }
     #[test]
     fn fractional_band_reduction_preserves_premultiplied_hdr() {
@@ -220,6 +255,18 @@ mod tests {
                 let expected=b*(1.0-alpha)+blend*alpha;
                 assert!((f64::from(buffer.px[0][index])-expected).abs()<2e-6,"{mode:?} channel {index}: {:?} vs {expected}",buffer.px[0]);
             }
+        }
+        let mut large=Document::new("GPU proxy ownership",Size::new(6001,4001),ColorMode::Rgb,SampleType::F32);
+        let mut fill=Layer::new("Signed HDR fill",photocraft_doc::LayerContent::Fill(photocraft_doc::Fill::Solid(Color::rgb(2.0,-0.25,0.5))));
+        fill.opacity=0.5;large.layers.push(fill);
+        for side in [96,128,96] {
+            let expected=photocraft_compose::thumbnail_buffer(&large,side);
+            let (actual,info)=renderer.composite(&large,side,"auto").expect("Render the large preview on the actual GPU");
+            assert_eq!(info["backend"],"gpu","A CPU fallback does not qualify GPU proxy rendering");
+            assert!(info["proxyScale"].as_u64().unwrap()>1);
+            assert_eq!(info["initializations"],1,"Reuse one device across proxy changes");
+            assert_eq!(actual.rect,expected.rect);
+            for (a,b) in actual.px.iter().zip(&expected.px) {for i in 0..4 {assert!((a[i]-b[i]).abs()<1e-5,"Preserve proxy HDR/alpha across cache scale changes: {a:?} vs {b:?}");}}
         }
         doc.layers[1].blend=BlendMode::Normal;
         let hdr=[70000.125_f32,-0.1234567,0.5001001,1.0];

@@ -21,6 +21,8 @@ impl Drop for Scoped<'_>{fn drop(&mut self){self.session.authorize=Some(self.pre
 /// Only a selected, memory-backed smart object may enter these operations.
 /// Nested file reads retain the original gate; the general automation commands stay disabled.
 pub fn action(engine:&mut Headless,params:&Value)->Result<Value,String>{
+ if params["action"]=="capture-subtree-document"{return capture_subtree_document(engine,params);}
+ if params["action"].as_str().is_some_and(|s|matches!(s,"stage-subtree-copy"|"bind-subtree-copy"|"cancel-subtree-copy")){return copy_action(engine,params);}
  if !params.as_object().is_some_and(|o|o.len()==2&&o.contains_key("layer")&&o.contains_key("action")){return Err("Choose a smart-object action and layer without file paths or extra parameters.".into());}
  let id=LayerId(params["layer"].as_u64().ok_or("Choose a retained native smart object.")?);
  let command=match params["action"].as_str(){Some("reset-transform")=>"layer.smartObjects.resetTransform",Some("independent-copy")=>"layer.smartObjects.newSmartObjectViaCopy",Some("embed")=>"layer.smartObjects.convertToEmbedded",_=>return Err("Choose Reset Transform, Independent Copy or Embed Contents.".into())};
@@ -48,7 +50,7 @@ mod tests{
  use super::*;
  use photocraft_doc::{Document,ColorMode,SampleType,Size,Rect,Layer,PixelFormat};
  use photocraft_raster::Surface;
- fn seed()->(Headless,LayerId){
+ pub(super) fn seed()->(Headless,LayerId){
   let mut engine=Headless::new();let mut doc=Document::new("Owned source",Size::new(2,2),ColorMode::Rgb,SampleType::F32);let mut pixels=Surface::new(PixelFormat::RGBA32F);pixels.fill_rect(Rect::new(0,0,2,2),&[0.2,0.4,0.6,1.]);let layer=Layer::new("Pixels",LayerContent::Raster(pixels));let id=layer.id;doc.layers.push(layer);engine.session.add_document(doc,None);engine.session.set_active_layer(Some(id));let result=engine.command_run("layer.smartObjects.convertToSmartObject",json!({"layer":id.0})).unwrap();(engine,LayerId(result["layer"].as_u64().unwrap()))
  }
  #[test]fn memory_actions_restore_the_original_boundary(){
@@ -95,4 +97,196 @@ fn converted_type_gamma_tag_is_narrow_and_versioned(){
     layer.content=LayerContent::Raster(photocraft_raster::Surface::new(PixelFormat::RGBA32F));assert_eq!(text_gamma(&layer),1.);
 }
 
+}
+
+use std::{cell::RefCell,sync::Arc};
+use photocraft_doc::{Document,Layer,SmartContentsId};
+
+struct CopyReceipt{
+ token:u64,source:usize,destination:usize,snapshot:Arc<Document>,before:Arc<Document>,
+ snapshot_root:LayerId,original_root:LayerId,checkpoint:String,context:String,
+}
+thread_local!{
+ static COPY_RECEIPT:RefCell<Option<CopyReceipt>>=const{RefCell::new(None)};
+ static COPY_SEQUENCE:Cell<u64>=const{Cell::new(0)};
+}
+fn copy_error()->String{"Restore the exact staged native subtree and retry its owned copy.".into()}
+fn hash_tag(value:&Value)->Result<String,String>{
+ let text=value.as_str().ok_or_else(copy_error)?;
+ if text.len()!=64||!text.bytes().all(|c|c.is_ascii_hexdigit()&& !c.is_ascii_uppercase()){return Err(copy_error());}
+ Ok(text.into())
+}
+fn subtree<'a>(layer:&'a Layer,out:&mut Vec<&'a Layer>,depth:usize)->Result<(),String>{
+ if depth>64||out.len()>=4096{return Err("Keep a copied subtree within 4096 layers and 64 groups.".into());}
+ out.push(layer);if let Some(children)=layer.children(){for child in children{subtree(child,out,depth+1)?;}}Ok(())
+}
+fn same_shape(a:&Layer,b:&Layer)->bool{
+ a.content.kind_name()==b.content.kind_name()&&match(a.children(),b.children()){
+  (Some(x),Some(y))=>x.len()==y.len()&&x.iter().zip(y).all(|(x,y)|same_shape(x,y)),
+  (None,None)=>true,_=>false,
+ }
+}
+fn memory_contents<'a>(doc:&'a Document,source:&'a SmartSource)->Result<&'a [u8],String>{
+ match source{
+  SmartSource::Embedded{bytes,..}=>Ok(bytes.as_slice()),
+  SmartSource::Linked{path}=>photocraft_io::linked::embedded_payload(&doc.metadata,path).map(|(_,bytes)|bytes).ok_or("Embed copied Smart contents before retaining this subtree.".into()),
+ }
+}
+fn smart_pairs(snapshot:&Document,original:&Document,a:&[&Layer],b:&[&Layer])->Result<Vec<(LayerId,SmartContentsId)>,String>{
+ let mut result=Vec::new();let(mut forward,mut reverse)=(std::collections::BTreeMap::new(),std::collections::BTreeMap::new());
+ for (a,b) in a.iter().zip(b){if let(LayerContent::Smart(x),LayerContent::Smart(y))=(&a.content,&b.content){
+  let left=memory_contents(snapshot,&x.source)?;let right=memory_contents(original,&y.source)?;
+  if !std::ptr::eq(left,right)&&left!=right{return Err("Restore matching in-memory Smart contents before copying this subtree.".into());}
+  if forward.get(&x.contents_id).is_some_and(|id|*id!=y.contents_id)||reverse.get(&y.contents_id).is_some_and(|id|*id!=x.contents_id){return Err("Preserve the captured subtree's shared Smart contents identities.".into());}
+  forward.insert(x.contents_id,y.contents_id);reverse.insert(y.contents_id,x.contents_id);result.push((a.id,y.contents_id));
+ }}Ok(result)
+}
+fn copy_action(engine:&mut Headless,p:&Value)->Result<Value,String>{
+ let name=p["action"].as_str().ok_or_else(copy_error)?;
+ if name=="cancel-subtree-copy"{
+  if !p.as_object().is_some_and(|o|o.len()==2&&o.contains_key("token")){return Err(copy_error());}
+  let token=p["token"].as_u64().ok_or_else(copy_error)?;
+  return COPY_RECEIPT.with(|slot|{let mut slot=slot.borrow_mut();if slot.as_ref().is_some_and(|r|r.token==token){slot.take();Ok(json!({"released":true}))}else{Err(copy_error())}});
+ }
+ if name=="stage-subtree-copy"{
+  if !p.as_object().is_some_and(|o|o.len()==7&&["action","source","destination","layer","original","checkpointHash","contextHash"].iter().all(|k|o.contains_key(*k))){return Err(copy_error());}
+  let source=usize::try_from(p["source"].as_u64().ok_or_else(copy_error)?).map_err(|_|copy_error())?;
+  let destination=usize::try_from(p["destination"].as_u64().ok_or_else(copy_error)?).map_err(|_|copy_error())?;
+  let snapshot_root=LayerId(p["layer"].as_u64().ok_or_else(copy_error)?);
+  let original_root=LayerId(p["original"].as_u64().ok_or_else(copy_error)?);
+  let checkpoint=hash_tag(&p["checkpointHash"])?;let context=hash_tag(&p["contextHash"])?;
+  if source!=destination+1||source+1!=engine.session.documents().len()||engine.session.active_index()!=Some(source){return Err(copy_error());}
+  let from=&engine.session.documents()[source];let to=&engine.session.documents()[destination];
+  if to.active_layer.is_some()||from.active_layer!=Some(snapshot_root)||from.doc.size!=to.doc.size||from.doc.size.width>4096||from.doc.size.height>4096{return Err(copy_error());}
+  let a=from.doc.layer(snapshot_root).ok_or_else(copy_error)?;let b=to.doc.layer(original_root).ok_or_else(copy_error)?;
+  if !matches!(a.content,LayerContent::Group(_))||!same_shape(a,b){return Err(copy_error());}
+  let(mut aa,mut bb)=(Vec::new(),Vec::new());subtree(a,&mut aa,0)?;subtree(b,&mut bb,0)?;
+  smart_pairs(&from.doc,&to.doc,&aa,&bb)?;
+  if engine.session.smart_links.iter().any(|l|l.parent==from.doc.id||l.parent==to.doc.id||l.child==from.doc.id||l.child==to.doc.id){return Err("Close Smart contents editors before retaining a subtree copy.".into());}
+  return COPY_RECEIPT.with(|slot|{let mut slot=slot.borrow_mut();if slot.is_some(){return Err("Finish or cancel the staged subtree copy first.".into());}
+   let token=COPY_SEQUENCE.with(|v|{let next=v.get().checked_add(1).ok_or_else(copy_error)?;v.set(next);Ok::<u64,String>(next)})?;
+   *slot=Some(CopyReceipt{token,source,destination,snapshot:from.doc.clone(),before:to.doc.clone(),snapshot_root,original_root,checkpoint,context});Ok(json!({"token":token,"members":aa.len()}))
+  });
+ }
+ if name!="bind-subtree-copy"||!p.as_object().is_some_and(|o|o.len()==5&&["action","token","layer","checkpointHash","contextHash"].iter().all(|k|o.contains_key(*k))){return Err(copy_error());}
+ let token=p["token"].as_u64().ok_or_else(copy_error)?;let root=LayerId(p["layer"].as_u64().ok_or_else(copy_error)?);
+ let checkpoint=hash_tag(&p["checkpointHash"])?;let context=hash_tag(&p["contextHash"])?;
+ COPY_RECEIPT.with(|slot|{
+  let mut slot=slot.borrow_mut();let receipt=slot.as_ref().ok_or_else(copy_error)?;
+  if token!=receipt.token||checkpoint!=receipt.checkpoint||context!=receipt.context||engine.session.active_index()!=Some(receipt.destination)||engine.session.documents().len()!=receipt.source+1{return Err(copy_error());}
+  let from=&engine.session.documents()[receipt.source];let to=&engine.session.documents()[receipt.destination];
+  if !Arc::ptr_eq(&from.doc,&receipt.snapshot)||to.active_layer!=Some(root)||receipt.before.layer(root).is_some()||to.history.undo_label()!=Some("Duplicate Layer"){return Err(copy_error());}
+  let n=to.history.entries().len();let previous=n.checked_sub(2).and_then(|i|to.history.state(i)).ok_or_else(copy_error)?;
+  if !Arc::ptr_eq(&previous,&receipt.before){return Err(copy_error());}
+  let a=from.doc.layer(receipt.snapshot_root).ok_or_else(copy_error)?;let b=to.doc.layer(root).ok_or_else(copy_error)?;
+  if !same_shape(a,b)||to.doc.layer(receipt.original_root)!=receipt.before.layer(receipt.original_root){return Err(copy_error());}
+  let(mut aa,mut bb,mut oo)=(Vec::new(),Vec::new(),Vec::new());subtree(a,&mut aa,0)?;subtree(b,&mut bb,0)?;subtree(receipt.before.layer(receipt.original_root).ok_or_else(copy_error)?,&mut oo,0)?;
+  let added:std::collections::BTreeSet<_>=to.doc.walk().into_iter().filter(|(_,_,l)|receipt.before.layer(l.id).is_none()).map(|(_,_,l)|l.id).collect();
+  if added.len()!=bb.len()||bb.iter().any(|l|!added.contains(&l.id)){return Err(copy_error());}
+  smart_pairs(&from.doc,&to.doc,&aa,&bb)?;
+  let targets=smart_pairs(&from.doc,&receipt.before,&aa,&oo)?;
+  let links:Vec<_>=aa.iter().zip(&bb).filter_map(|(a,b)|targets.iter().find(|(id,_)|*id==a.id).map(|(_,contents)|(b.id,*contents))).collect();
+  let original_root=receipt.original_root;let clipped=a.clipped;
+  engine.session.edit("Retain copied Smart contents sharing",|doc,_|{
+   let mut copied=doc.remove(root).ok_or(EngineError::NoLayer(root))?;copied.clipped=clipped;photocraft_engine::layer_place::insert_new(doc,Some(original_root),copied,photocraft_engine::layer_place::Place::Above);
+   for (id,contents) in &links{let LayerContent::Smart(smart)=&mut doc.layer_mut(*id).ok_or(EngineError::NoLayer(*id))?.content else{return Err(EngineError::Other(copy_error()));};smart.contents_id=*contents;}Ok(())
+  }).map_err(|e|e.to_string())?;
+  slot.take();Ok(json!({"layer":root.0,"shared":links.len()}))
+ })
+}
+
+#[cfg(test)]
+mod subtree_copy_tests{
+ use super::*;
+ use super::tests::seed;
+ use photocraft_doc::Group;
+ fn setup()->(Headless,LayerId,LayerId,LayerId){
+  let(mut engine,smart)=seed();
+  engine.session.edit("Owned Smart appearance",|doc,_|{let layer=doc.layer_mut(smart).unwrap();layer.opacity=0.43;layer.locks.all=true;layer.mask=Some(photocraft_doc::LayerMask{density:0.67,linked:false,..photocraft_doc::LayerMask::reveal_all()});Ok(())}).unwrap();
+  let group=Layer::new("Mixed",LayerContent::Group(Group{children:vec![engine.session.active().unwrap().doc.layer(smart).unwrap().clone()],expanded:true,artboard:None,frame_stroke:None}));
+  let root=group.id;
+  engine.session.edit("Owned group",|doc,_|{doc.layers=vec![group];Ok(())}).unwrap();
+  engine.session.set_active_layer(None);
+  let mut snapshot=(*engine.session.active().unwrap().doc).clone();
+  // A captured document has its own identity; retained layer IDs intentionally survive.
+  snapshot.id=photocraft_doc::DocId::fresh();
+  engine.session.add_document(snapshot,None);engine.session.set_active_layer(Some(root));
+  (engine,root,smart,root)
+ }
+ fn stage(engine:&mut Headless,root:LayerId)->Value{action(engine,&json!({"action":"stage-subtree-copy","source":1,"destination":0,"layer":root.0,"original":root.0,"checkpointHash":"a".repeat(64),"contextHash":"b".repeat(64)})).unwrap()}
+ fn bind(engine:&mut Headless,token:&Value,root:LayerId)->Result<Value,String>{action(engine,&json!({"action":"bind-subtree-copy","token":token["token"],"layer":root.0,"checkpointHash":"a".repeat(64),"contextHash":"b".repeat(64)}))}
+ fn duplicate(engine:&mut Headless,root:LayerId)->LayerId{
+  let result=engine.command_run("layer.copyToDocument",json!({"source":1,"document":0,"layers":[root.0]})).unwrap();
+  let _=result;engine.session.active().unwrap().active_layer.unwrap()
+ }
+ #[test]fn copied_subtree_shares_real_contents_preserves_properties_and_roundtrips(){
+  let(mut engine,root,smart,_)=setup();let token=stage(&mut engine,root);let copy=duplicate(&mut engine,root);
+  let before=engine.session.active().unwrap().doc.clone();
+  let LayerContent::Smart(original)=&before.layer(smart).unwrap().content else{panic!()};
+  let copied_smart=before.layer(copy).unwrap().children().unwrap()[0].id;
+  let LayerContent::Smart(independent)=&before.layer(copied_smart).unwrap().content else{panic!()};
+  assert_ne!(original.contents_id,independent.contents_id);
+  assert_eq!(bind(&mut engine,&token,copy).unwrap()["shared"],1);
+  let after=engine.session.active().unwrap().doc.clone();
+  let mut expected=before.layer(copied_smart).unwrap().clone();
+  let LayerContent::Smart(value)=&mut expected.content else{panic!()};value.contents_id=original.contents_id;
+  assert_eq!(after.layer(copied_smart).unwrap(),&expected);
+  assert_eq!(after.layer(smart),before.layer(smart));
+  assert!(engine.session.undo());assert_eq!(engine.session.active().unwrap().doc.layer(copied_smart),before.layer(copied_smart));
+  assert!(engine.session.redo());
+  // The public memory replacement path updates both instances, proving semantic sharing.
+  let bytes=photocraft_format::save_to_bytes(&Document::new("Replacement",photocraft_doc::Size::new(2,2),photocraft_doc::ColorMode::Rgb,photocraft_doc::SampleType::F32),&Default::default()).unwrap();
+  let result=photocraft_engine::smart_cmds::replace_contents_bytes(&mut engine.session,smart,"replacement.pcraft",bytes).unwrap();
+  assert_eq!(result["instances"].as_array().unwrap().len(),2);
+  let doc=&engine.session.active().unwrap().doc;
+  let native=photocraft_format::save_to_bytes(doc,&Default::default()).unwrap();
+  let reopened=photocraft_format::load_from_bytes(&native).unwrap();
+  let LayerContent::Smart(a)=&reopened.layer(smart).unwrap().content else{panic!()};let LayerContent::Smart(b)=&reopened.layer(copied_smart).unwrap().content else{panic!()};assert_eq!(a.contents_id,b.contents_id);
+  let psd=photocraft_io::export(doc,"psd",&photocraft_io::ExportOptions{read_linked_files:false,..Default::default()}).unwrap();
+  let reopened=photocraft_io::import("copy.psd",&psd.bytes).unwrap().document;
+  let smart_ids:Vec<_>=reopened.walk().into_iter().filter_map(|(_,_,l)|if let LayerContent::Smart(s)=&l.content{Some(s.contents_id)}else{None}).collect();
+  assert_eq!(smart_ids.len(),2);assert_eq!(smart_ids[0],smart_ids[1]);
+  assert!(COPY_RECEIPT.with(|s|s.borrow().is_none()));
+ }
+ #[test]fn stale_or_malformed_copy_receipts_refuse_without_mutation(){
+  let(mut engine,root,_,_)=setup();let token=stage(&mut engine,root);let copy=duplicate(&mut engine,root);
+  engine.session.edit("Intervening mutation",|doc,_|{doc.name="Changed".into();Ok(())}).unwrap();
+  let before=engine.session.active().unwrap().doc.clone();
+  assert!(bind(&mut engine,&token,copy).is_err());assert!(Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
+  assert!(action(&mut engine,&json!({"action":"cancel-subtree-copy","token":token["token"],"path":"/outside"})).is_err());
+  action(&mut engine,&json!({"action":"cancel-subtree-copy","token":token["token"]})).unwrap();
+  assert!(bind(&mut engine,&token,copy).is_err());
+ }
+ #[test]fn stage_rejects_external_or_mismatched_contents_and_extra_authority(){
+  let(mut engine,root,smart,_)=setup();
+  let before=engine.session.active().unwrap().doc.clone();
+  let mut invalid=json!({"action":"stage-subtree-copy","source":1,"destination":0,"layer":root.0,"original":root.0,"checkpointHash":"a".repeat(64),"contextHash":"b".repeat(64),"path":"/outside"});
+  assert!(action(&mut engine,&invalid).is_err());assert!(Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
+  invalid.as_object_mut().unwrap().remove("path");invalid["destination"]=json!(1);assert!(action(&mut engine,&invalid).is_err());
+  engine.session.edit("Owned external checkpoint",|doc,_|{let LayerContent::Smart(s)=&mut doc.layer_mut(smart).unwrap().content else{panic!()};s.source=SmartSource::Linked{path:"/never/read".into()};Ok(())}).unwrap();
+  invalid["destination"]=json!(0);let before=engine.session.active().unwrap().doc.clone();
+  assert!(action(&mut engine,&invalid).unwrap_err().contains("Embed"));assert!(Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
+  assert!(COPY_RECEIPT.with(|s|s.borrow().is_none()));
+ }
+
+ #[test]fn captured_subtree_document_keeps_editable_members_and_memory_payloads_only(){
+  let(mut engine,root,_,_)=setup();engine.session.set_active(0);engine.session.set_active_layer(Some(root));
+  engine.session.edit("Owned unrelated sibling",|doc,_|{doc.layers.push(Layer::new("Unrelated",LayerContent::Raster(photocraft_raster::Surface::new(photocraft_doc::PixelFormat::RGBA32F))));Ok(())}).unwrap();
+  let before=engine.session.active().unwrap().doc.clone();let result=action(&mut engine,&json!({"action":"capture-subtree-document","layer":root.0})).unwrap();
+  let captured=&engine.session.active().unwrap().doc;assert_eq!(captured.layers.len(),1);assert_eq!(captured.layers[0],*before.layer(root).unwrap());assert_ne!(captured.id,before.id);assert!(Arc::ptr_eq(&before,&engine.session.documents()[0].doc));assert_eq!(result["members"],2);
+  assert!(action(&mut engine,&json!({"action":"capture-subtree-document","layer":root.0,"path":"/outside"})).is_err());
+ }
+
+}
+
+fn capture_subtree_document(engine:&mut Headless,p:&Value)->Result<Value,String>{
+ if !p.as_object().is_some_and(|o|o.len()==2&&o.contains_key("layer")){return Err("Capture one selected native group without extra authority.".into());}
+ let root=LayerId(p["layer"].as_u64().ok_or_else(copy_error)?);
+ let active=engine.session.active().ok_or_else(copy_error)?;
+ if active.active_layer!=Some(root)||active.doc.size.width>4096||active.doc.size.height>4096||engine.session.smart_links.iter().any(|l|l.parent==active.doc.id||l.child==active.doc.id){return Err(copy_error());}
+ let layer=active.doc.layer(root).ok_or_else(copy_error)?;if !matches!(layer.content,LayerContent::Group(_)){return Err(copy_error());}
+ let mut members=Vec::new();subtree(layer,&mut members,0)?;for member in &members{if let LayerContent::Smart(smart)=&member.content{memory_contents(&active.doc,&smart.source)?;}}
+ // Document resources remain attached; unrelated layer trees never enter the checkpoint.
+ let mut doc=(*active.doc).clone();doc.id=photocraft_doc::DocId::fresh();doc.name="Retained editable subtree".into();doc.layers=vec![layer.clone()];doc.selection=None;
+ let count=members.len();let index=engine.session.add_document(doc,None);engine.session.set_active_layer(Some(root));Ok(json!({"document":index,"layer":root.0,"members":count}))
 }

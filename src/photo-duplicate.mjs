@@ -1,12 +1,13 @@
 import {pixelIsSmart} from './photo-pixel-smart.mjs';
 import {photoLayers} from './photo-layer-order.mjs';
 import {retainedPixelParent} from './photo-imported-layers.mjs';
+import {photoPlacementParent} from './photo-placement.mjs';
 export function duplicatePhotoLayer(image,kind,id,copyId){
  const field={pixel:'pixelLayers',vector:'vectorLayers',adjustment:'adjustments'}[kind],source=image[field]?.find(layer=>layer.id===id),order=photoLayers(image).map(entry=>entry.key);
  if(!field||!source)throw Error('Select an editable Photo layer before duplicating it.');
  if(typeof copyId!=='string'||!copyId.length||image[field].some(layer=>layer.id===copyId))throw Error('Choose a unique identity for the copied Photo layer.');
  const copy=structuredClone(source);copy.id=copyId;if(copy.name!==undefined)copy.name+=' copy';
- if(kind==='pixel'&&source.nativePlacement)copy.nativePlacement={above:{kind:'pixel',id},parent:retainedPixelParent(image,source)};
+ if(source.nativePlacement){const key=kind==='pixel'?null:photoPlacementParent(image,kind+':'+id),parent=kind==='pixel'?retainedPixelParent(image,source):key===null?null:typeof key==='string'&&key.startsWith('native:')?Number(key.slice(7)):undefined;if(parent===undefined)throw Error('Restore the current native parent before duplicating this Photo layer.');copy.nativePlacement={above:{kind,id},parent};}
  const ids=new Set((image.operations||[]).map(op=>op.id)),operations=(image.operations||[]).filter(op=>op.target?.kind===kind&&op.target.id===id).map((operation,index)=>{
   let name='duplicate-'+kind+'-'+copyId+'-'+index;while(ids.has(name))name+='-copy';ids.add(name);return {...structuredClone(operation),id:name,target:{kind,id:copyId}};
  });

@@ -32,3 +32,23 @@ test('Legal short reads retain a complete format prefix without changing digest 
  let result;try{result=await readSourceFile(source,{target});}finally{fs.open=open;}
  assert.deepEqual(result.prefix,bytes.subarray(0,8));assert.equal(result.sourceHash,createHash('sha256').update(bytes).digest('hex'));assert.deepEqual(await fs.readFile(target),bytes);
 }));
+
+test('Canceled streaming reads close descriptors and remove partial copies before publishing an original',{timeout:10000},()=>fixture(async root=>{
+ const source=path.join(root,'source.psd'),target=path.join(root,'retained','original.psd'),bytes=Buffer.alloc(256*1024,71);await fs.writeFile(source,bytes);const controller=new AbortController(),open=fs.open;let readBytes=0,closed=false;
+ fs.open=async(...args)=>{const handle=await open(...args);if(args[0]===source){const read=handle.read.bind(handle),close=handle.close.bind(handle);handle.read=async(...params)=>{const result=await read(...params);readBytes+=result.bytesRead;controller.abort();return result;};handle.close=async()=>{await close();closed=true;};}return handle;};
+ try{await assert.rejects(readSourceFile(source,{target,signal:controller.signal}),{name:'AbortError'});}finally{fs.open=open;}
+ assert.equal(readBytes,65536);assert(closed);await assert.rejects(fs.stat(target),{code:'ENOENT'});assert.deepEqual(await fs.readdir(path.dirname(target)),[]);assert.deepEqual(await fs.readFile(source),bytes);
+ const preflight=new AbortController();preflight.abort();await assert.rejects(readSourceFile(path.join(root,'missing'),{signal:preflight.signal}),{name:'AbortError'});
+}));
+test('Cancellation after fsync still cannot publish a retained copy',{timeout:10000},()=>fixture(async root=>{
+ const source=path.join(root,'source.png'),target=path.join(root,'retained.png');await fs.writeFile(source,'complete source');const controller=new AbortController(),open=fs.open;
+ fs.open=async(...args)=>{const handle=await open(...args);if(args[0].startsWith(target+'.')){const sync=handle.sync.bind(handle);handle.sync=async()=>{await sync();controller.abort();};}return handle;};
+ try{await assert.rejects(readSourceFile(source,{target,signal:controller.signal}),{name:'AbortError'});}finally{fs.open=open;}
+ assert.deepEqual(await fs.readdir(root),['source.png']);assert.equal(await fs.readFile(source,'utf8'),'complete source');
+}));
+
+test('A failed source close retains its exact handle and temporary bytes until explicit cleanup succeeds',{timeout:10000},()=>fixture(async root=>{
+ const source=path.join(root,'source.psd'),target=path.join(root,'retained','original.psd');await fs.writeFile(source,Buffer.alloc(128*1024,11));const controller=new AbortController(),open=fs.open;let allowClose=false,handle,failure;
+ fs.open=async(...args)=>{const current=await open(...args);if(args[0]===source){handle=current;const read=current.read.bind(current),close=current.close.bind(current);current.read=async(...params)=>{const result=await read(...params);controller.abort();return result;};current.close=async()=>{if(!allowClose)throw Error('Synthetic retained descriptor close failure.');return close();};}return current;};
+ try{await assert.rejects(readSourceFile(source,{target,signal:controller.signal}),error=>{failure=error;return error instanceof AggregateError&&typeof error.retryCleanup==='function';});assert(handle.fd>=0);assert((await fs.readdir(path.dirname(target))).some(name=>name.endsWith('.tmp')));await assert.rejects(fs.stat(target),{code:'ENOENT'});allowClose=true;await failure.retryCleanup();assert.equal(handle.fd,-1);assert.deepEqual(await fs.readdir(path.dirname(target)),[]);}finally{fs.open=open;allowClose=true;if(failure)await failure.retryCleanup();}
+}));
