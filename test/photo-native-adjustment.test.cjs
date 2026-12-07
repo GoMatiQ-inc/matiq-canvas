@@ -26,3 +26,9 @@ test('Native Adjustment boundary admission follows legacy contrast, Colorize and
  assert.deepEqual(nativeAdjustmentPatch('hueSaturation',{hue:300,colorize:true}),{hue:300,colorize:true});assert.throws(()=>nativeAdjustmentPatch('hueSaturation',{hue:300,colorize:false}),/Colorize range/);assert.throws(()=>nativeAdjustmentPatch('hueSaturation',{saturation:-5},{colorize:true}),/Colorize saturation/);
  assert.throws(()=>nativeAdjustmentPatch('threshold',{level:0}));assert.throws(()=>nativeAdjustmentPatch('posterize',{levels:2.5}));assert.throws(()=>nativeAdjustmentPatch('levels',{inBlack:50},{inWhite:51}),/two units/);
 });
+
+test('Historical contextual parameter admission projects only earlier declared patches without changing immutable metadata',()=>{
+ const action=(kind,patch)=>({event:{kind:'native'},value:{action:{kind:'adjustment',layer:2,adjustmentKind:kind,patch}}}),layers=[{id:2,kind:'Adjustment',parent:null,name:'HSL',adjustment:{kind:'hueSaturation',params:{colorize:false,hue:0,saturation:0,lightness:0}}}],original=structuredClone(layers);
+ const program={originalInitial:{},originalEvents:[action('hueSaturation',{colorize:true}),action('hueSaturation',{saturation:-20})]};assert.throws(()=>validateNativeAdjustmentTargets(program,layers,{}),/Colorize saturation/);assert.deepEqual(layers,original);
+ const levels=[{id:2,kind:'Adjustment',parent:null,name:'Levels',adjustment:{kind:'levels',params:{red:{inBlack:0,inWhite:255,gamma:1}}}}],before=structuredClone(levels),nested={originalInitial:{},originalEvents:[action('levels',{red:{inWhite:50}}),action('levels',{red:{inBlack:49}})]};assert.throws(()=>validateNativeAdjustmentTargets(nested,levels,{}),/two units/);assert.deepEqual(levels,before);
+});
