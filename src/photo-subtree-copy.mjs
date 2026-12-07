@@ -19,7 +19,7 @@ export function subtreeMetadata(metadata){
   if(seen.has(member.key)||!KINDS.includes(member.kind)||typeof member.name!=='string'||member.name.length>10000||member.name.includes('\0')||!Number.isInteger(member.depth)||member.depth<0||member.depth>4096||typeof member.opacity!=='number'||!Number.isFinite(member.opacity)||member.opacity<0||member.opacity>1||typeof member.blend!=='string'||!member.blend.length||member.blend.length>100||!Array.isArray(member.bounds)||member.bounds.length!==4||!member.bounds.every(Number.isSafeInteger))throw Error('Restore exact copied member identities, bounds and appearance.');
   for(const field of ['visible','locked','hasMask','hasVectorMask','maskEnabled','maskLinked'])if(typeof member[field]!=='boolean')throw Error('Restore explicit copied member '+field+' state.');
   if(member.fillKind!==undefined&&!['solid','gradient','pattern'].includes(member.fillKind))throw Error('Restore a supported native Fill identity.');
-  if(index===0){if(member.key!==metadata.root||member.kind!=='Group')throw Error('Capture one retained native group as the copied root.');}
+  if(index===0){if(member.key!==metadata.root||!['Group','Smart Object'].includes(member.kind))throw Error('Capture one retained native group or Smart object as the copied root.');}
   else if(!seen.has(member.parent)||member.depth!==seen.get(member.parent).depth+1)throw Error('Restore topologically ordered copied parent identities.');
   seen.set(member.key,member);
  }

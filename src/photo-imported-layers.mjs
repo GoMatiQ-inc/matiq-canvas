@@ -8,7 +8,7 @@ export function importedSubtree(layers,id){
  return layers.filter(layer=>ids.has(layer.id));
 }
 export function retainedImportedLayers(image={}){
- image=image??{};let layers=structuredClone(image.importedLayers||[]);
+ image=image??{};let layers=structuredClone(image.importedLayers||[]),baseSource;
  for(const change of (image.nativeEdits?image.nativeBaselineChanges:image.nativeLayerChanges)||[]){const layer=layers.find(l=>l.id===change.id);if(layer)Object.assign(layer,change);}
  for(const action of image.nativeEdits||[]){
   if(action.kind==='props'){const layer=layers.find(l=>l.id===action.layer);if(layer)Object.assign(layer,action.patch);}
@@ -25,11 +25,19 @@ export function retainedImportedLayers(image={}){
    const moving=importedSubtree(layers,source.id),ids=new Set(moving.map(l=>l.id));layers=layers.filter(l=>!ids.has(l.id));
    const index=layers.findIndex(l=>l.id===target.id)+(action.position==='below'?importedSubtree(layers,target.id).length:0);layers.splice(index,0,...moving);
   }
+  if(action.kind==='groupSources'){
+   const members=[...new Set(action.members.flatMap(member=>member.kind==='native'?[member.id]:member.kind==='base'&&baseSource!==undefined?[baseSource]:[]))],selected=new Set(members),roots=layers.filter(row=>row.parent===null||row.parent===undefined);
+   if(members.some(id=>!roots.some(row=>row.id===id))||action.all&&(members.length!==roots.length||roots.some(row=>!selected.has(row.id)))||layers.some(row=>row.id===action.id))throw Error('Restore the exact root-native inventory for the complete filter source.');
+   const affected=new Set(members.flatMap(id=>importedSubtree(layers,id).map(row=>row.id))),at=members.length?Math.min(...members.map(id=>layers.findIndex(row=>row.id===id))):layers.length;
+   layers=layers.map(row=>affected.has(row.id)?{...row,parent:selected.has(row.id)?action.id:row.parent,depth:(row.depth??0)+1}:row);
+   layers.splice(at,0,{id:action.id,name:action.name,kind:'Group',parent:null,depth:0,visible:action.all?true:action.sourceVisible,opacity:1,locked:false,blend:'normal'});
+   if(action.members.some(member=>member.kind==='base')||baseSource!==undefined&&affected.has(baseSource))baseSource=action.id;
+  }
   if(action.kind==='group'){
    const source=layers.find(l=>l.id===action.layer);if(!source||layers.some(l=>l.id===action.id))throw Error('Restore a unique group identity and its retained source layer.');
    const members=new Set(importedSubtree(layers,source.id).map(l=>l.id)),index=layers.indexOf(source);
    layers=layers.map(l=>members.has(l.id)?{...l,parent:l.id===source.id?action.id:l.parent,depth:(l.depth??0)+1}:l);
-   layers.splice(index,0,{id:action.id,name:action.name,kind:'Group',parent:source.parent??null,depth:source.depth??0,visible:true,locked:false,opacity:1,blend:'passThrough',bounds:source.bounds});
+   layers.splice(index,0,{id:action.id,name:action.name,kind:'Group',parent:source.parent??null,depth:source.depth??0,visible:action.appearance?.visible??true,locked:false,opacity:action.appearance?.opacity??1,blend:action.appearance?.blend??'passThrough',bounds:source.bounds});
   }
   if((action.kind==='convertSmart'||action.kind==='transform'&&action.settings?.transform==='puppet warp')&&action.layer!=='base'){
    const source=layers.find(l=>l.id===action.layer);if(action.kind==='transform'&&source?.kind==='Smart Object')continue;if(!source||!['Pixel','Shape','Type','Group'].includes(source.kind))throw Error('Restore the retained layer before converting it to a smart object.');
@@ -45,13 +53,13 @@ export function retainedImportedLayers(image={}){
  for(const change of image.nativeLayerChanges||[]){const layer=layers.find(l=>l.id===change.id);if(layer)Object.assign(layer,change);}
  return layers;
 }
-function createdImportedIds(image){return (image.nativeEdits||[]).flatMap(a=>a.kind==='duplicate'?[...a.members,...(a.generatedMembers||[])].map(m=>m.id):a.kind==='group'?[a.id]:[]);}
+function createdImportedIds(image){return (image.nativeEdits||[]).flatMap(a=>a.kind==='duplicate'?[...a.members,...(a.generatedMembers||[])].map(m=>m.id):['group','groupSources'].includes(a.kind)?[a.id]:[]);}
 export function duplicateImportedLayer(image,id,{independent=false,capture}={}){
  const layers=retainedImportedLayers(image),source=importedSubtree(layers,id),root=source.find(l=>l.id===id);
  if(!root)throw Error('Select a retained imported layer before duplicating it.');
  if(independent&&root.kind!=='Smart Object')throw Error('Choose a retained smart object before making independent contents.');
  const memberIds=new Set(source.map(layer=>layer.id));if(!capture&&(image.pixelLayers||[]).some(layer=>memberIds.has(retainedPixelParent(image,layer))))throw Error('Convert this mixed group to a smart object before duplicating it; copied refinement identities are not connected yet.');
- if(capture){if(!image.replay||independent||root.kind!=='Group')throw Error('Capture a chronological native group before duplicating its editable members.');subtreeReference(capture.reference);subtreeMetadata(capture.metadata);if(capture.reference.layer!=='native:'+id||capture.metadata.root!=='native:'+id)throw Error('Restore the selected copied group capture.');}
+ if(capture){if(!image.replay||independent||!['Group','Smart Object'].includes(root.kind))throw Error('Capture a chronological native group before duplicating its editable members.');subtreeReference(capture.reference);subtreeMetadata(capture.metadata);if(capture.reference.layer!=='native:'+id||capture.metadata.root!=='native:'+id)throw Error('Restore the selected copied group capture.');}
  const allocated=createdImportedIds(image);
  const count=capture?capture.metadata.members.length:source.length;if(layers.length+count>4096||allocated.length+count>4096)throw Error('Keep the imported layer tree and copied identities within 4096 layers.');
  let next=Math.min(0,...allocated)-1;const members=source.map(layer=>({source:layer.id,id:next--})),mapping=new Map(members.map(m=>[m.source,m.id])),action={kind:'duplicate',layer:id,name:root.name+' copy',members,...(independent?{independentContents:true}:{})};

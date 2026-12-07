@@ -17,7 +17,9 @@
     "Omit optional CIDSet fields for PDF/X-4 while retaining font programs and Unicode maps",
     "Update affected PDF/X assertions and add an output-intent-aware test-only soft proof; do not alter delivered files for screen-renderer compatibility",
     "Accept explicitly supplied local font bytes and imported font aliases for SVG export",
-    "Use managed sRGB for SVG content without reusing the CMYK print intent as an ICCBased resource"
+    "Use managed sRGB for SVG content without reusing the CMYK print intent as an ICCBased resource",
+    "Add bounded source-owned calculator shading for one gradient over its verified opaque backdrop, preserving PDF vectors, clips, source profiles and print intents",
+    "Compose bounded ordinary-PDF overlap regions as original clipped vector PDF forms from exact source colors and geometry; retain PDF/X overlap refusal until print-profile backdrop ownership is connected"
   ],
   "qualification": "Retained library regressions, independent PDF proof and connected workflow tests are documented in native/README.md. Full artifact and target qualification remains separate."
 }

@@ -1,4 +1,5 @@
-import {exportLocalProject,importLocalProject,type ProjectArchiveHooks} from '@/lib/local/projectArchive';
+import {collectLocalAssetIds} from '@/lib/document';
+import {exportLocalProject,importLocalProject,restoreLocalProjectManifest,projectFilename,type ProjectArchiveHooks} from '@/lib/local/projectArchive';
 import type {LocalRepository} from '@/lib/local/repository';
 import {projectNativeRefs,remapProjectNative} from './project-native-refs.mjs';
 
@@ -23,5 +24,32 @@ function hooks(bridge:any):ProjectArchiveHooks{
   },
  };
 }
-export const exportCanvasProject=(id:string,repository:LocalRepository,bridge:any)=>exportLocalProject(id,repository,hooks(bridge));
+export async function exportCanvasProject(id:string,repository:LocalRepository,bridge:any):Promise<{blob:Blob;filename:string}|{saved:true}|{canceled:true}>{
+ const context=await bridge.request('context');
+ if(context.simulated)return exportLocalProject(id,repository,hooks(bridge));
+ const design=await repository.getDesign(id);if(!design)throw Error('Save this project successfully before exporting its backup.');
+ return bridge.request('project-native',{action:'export-file',id,name:projectFilename(design.title).replace(/\.doory$/i,'.mqcanvas'),assetIds:collectLocalAssetIds(design.document)});
+}
 export const importCanvasProject=(file:Blob,repository:LocalRepository,bridge:any)=>importLocalProject(file,repository,hooks(bridge));
+
+export async function importCanvasProjectFromDevice(repository:LocalRepository,bridge:any){
+ const staged=await bridge.request('project-native',{action:'import-file'});if(staged.canceled)return null;
+ let nativeRestoreAttempted=false;
+ try{
+  return await restoreLocalProjectManifest(staged.manifest,async path=>{
+   const entry=await bridge.request('project-native',{action:'import-entry',token:staged.token,path});
+   if(!entry||entry.encoding!=='base64'||typeof entry.data!=='string'||!Number.isSafeInteger(entry.size)||entry.size<0||entry.size>40*1024*1024)throw Error('The staged project entry is incomplete. Preserve the backup and retry.');
+   const bytes=Uint8Array.from(atob(entry.data),c=>c.charCodeAt(0));if(bytes.length!==entry.size)throw Error('The staged project entry changed. Preserve the backup and retry.');return bytes;
+  },repository,{
+   async pack(){throw Error('Use the project backup export command.');},
+   async restore(document){
+    nativeRestoreAttempted=true;
+    const result=await bridge.request('project-native',{action:'import-restore',token:staged.token,document});
+    return {document:result.document,async finish(keep){await bridge.request('project-native',{action:'import-finish',token:staged.token,keep});}};
+   },
+  });
+ }catch(error){
+  if(!nativeRestoreAttempted)try{await bridge.request('project-native',{action:'import-finish',token:staged.token,keep:false});}catch(cleanup){throw new AggregateError([error,cleanup],'Project import failed and its owned archive staging needs cleanup. Preserve the backup and retry.');}
+  throw error;
+ }
+}

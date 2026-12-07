@@ -35,7 +35,7 @@ async function copyRetainedSubtree({engine,store,root,sourceHash,width,height},r
   source=await engine.request('doc.open',{path:record.checkpoint});if(source.index!==destination+1||source.warnings?.length||source.width!==width||source.height!==height)throw Error('Restore a compatible editable subtree checkpoint at its original dimensions.');
   await checkpointHash(root,record.checkpoint,ref.checkpointHash);
   const info=await engine.request('doc.inspect'),all=nativeLayers(info.layers),selected=all.find(row=>row.id===record.layers[ref.layer]),tree=selected&&nativeLayers([selected]);
-  if(!selected||selected.kind!=='Group'||tree.length!==metadata.members.length)throw Error('Restore every native member of this copied subtree.');
+  if(!selected||!['Group','Smart Object'].includes(selected.kind)||tree.length!==metadata.members.length)throw Error('Restore every native member of this copied subtree.');
   const ids=new Set();for(const [index,row]of metadata.members.entries()){
    const item=tree[index],id=record.layers[row.key];if(!Number.isSafeInteger(id)||ids.has(id)||item.id!==id||item.kind!==row.kind||item.name!==row.name||index&&item.parent!==record.layers[row.parent])throw Error('Restore matching native identities, kinds and parents for every copied subtree member.');ids.add(id);
   }

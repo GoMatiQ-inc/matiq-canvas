@@ -67,7 +67,7 @@ function blobFrom(bytes: Uint8Array, type: string): Blob {
   return new Blob([buffer], { type })
 }
 
-function projectFilename(title: string): string {
+export function projectFilename(title: string): string {
   const clean = title
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -210,6 +210,12 @@ export async function importLocalProject(file: Blob, repository: LocalRepository
     throw new ProjectArchiveError('This project backup does not contain valid project data.', { cause: error })
   }
 
+  return restoreLocalProjectManifest(manifest, async path => entries[path], repository, hooks, entries)
+}
+
+/** Shared browser/desktop transaction; desktop supplies bounded entries on demand. */
+export async function restoreLocalProjectManifest(value: unknown, readEntry: (path: string) => Promise<Uint8Array | undefined>, repository: LocalRepository = localRepository, hooks?: ProjectArchiveHooks, nativeEntries: Record<string, Uint8Array> = {}) {
+  const manifest = parseManifest(value)
   const { migrateDocument } = await import('@/editor/engine/migrations')
   let document: DoryDocument
   try {
@@ -224,31 +230,43 @@ export async function importLocalProject(file: Blob, repository: LocalRepository
   if (manifest.sidecar !== undefined && !hooks) throw new ProjectArchiveError('Open this native project backup in Canvas desktop.')
   let restored: Awaited<ReturnType<ProjectArchiveHooks['restore']>> | undefined
   let createdDesign: string | undefined
+  let published = false
   const replacements = new Map<string, { url: string }>()
   const createdAssets: string[] = []
   try {
     for (const oldId of referenced) {
       const asset = archived.get(oldId)!
-      const assetBytes = entries[asset.path]
+      const assetBytes = await readEntry(asset.path)
       if (!assetBytes) throw new ProjectArchiveError(`The project backup is missing “${asset.name || 'a local file'}”.`)
       const id = newId().toLowerCase()
-      await repository.putAsset({ id, blob: blobFrom(assetBytes, asset.mime), name: asset.name, mime: asset.mime, width: asset.width, height: asset.height })
       createdAssets.push(id)
+      await repository.putAsset({ id, blob: blobFrom(assetBytes, asset.mime), name: asset.name, mime: asset.mime, width: asset.width, height: asset.height })
       replacements.set(oldId, { url: `idb://${id}` })
     }
-    const thumbnail = manifest.thumbnail ? entries[manifest.thumbnail.path] : undefined
+    const thumbnail = manifest.thumbnail ? await readEntry(manifest.thumbnail.path) : undefined
     if (manifest.thumbnail && !thumbnail) throw new ProjectArchiveError('The project backup is missing its thumbnail.')
-    if (hooks) { restored = await hooks.restore(document, manifest.sidecar, entries); document = restored.document }
-    const design = await repository.createDesign({
+    if (hooks) { restored = await hooks.restore(document, manifest.sidecar, nativeEntries); document = restored.document }
+    createdDesign = newId()
+    const design = await repository.saveDesign({
+      id: createdDesign,
       title: manifest.title,
       document: rewriteLocalAssetSrcs(document, replacements),
       ...(thumbnail ? { thumbnail: blobFrom(thumbnail, manifest.thumbnail!.mime) } : {}),
     })
-    createdDesign = design.id
+    published = true
     await restored?.finish(true)
     return design
   } catch (error) {
-    const cleanup = await Promise.allSettled([...(restored ? [restored.finish(false)] : []), ...(createdDesign ? [repository.deleteDesign(createdDesign, { keepAssets: true })] : []), ...createdAssets.map(id => repository.deleteAsset(id))])
+    if (published) throw new ProjectArchiveError('The restored project is saved, but backup cleanup failed. Keep its files and retry cleanup before importing again.', { cause: error })
+    if (createdDesign) {
+      try {
+        await repository.deleteDesign(createdDesign, { keepAssets: true })
+        if (await repository.getDesign(createdDesign)) throw new Error('The restored project record remains present.')
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'Project publication needs recovery. Preserve its native sources and assets until the project record is removed.')
+      }
+    }
+    const cleanup = await Promise.allSettled([...(restored ? [restored.finish(false)] : []), ...createdAssets.map(id => repository.deleteAsset(id))])
     const failures = cleanup.filter(result => result.status === 'rejected').map(result => (result as PromiseRejectedResult).reason)
     if (failures.length) throw new AggregateError([error, ...failures], 'Project restore failed; preserve local data and retry cleanup.')
     if (error instanceof ProjectArchiveError) throw error

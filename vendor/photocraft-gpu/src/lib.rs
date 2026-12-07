@@ -143,6 +143,8 @@ mod kit;
 mod paging;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod readback;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mip_preview;
 mod setup;
 pub use setup::{BuildFailure, BuildFailureKind};
 mod textures;

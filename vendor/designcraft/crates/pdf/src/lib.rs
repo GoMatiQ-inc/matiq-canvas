@@ -282,3 +282,6 @@ mod image_content_cache_collision_exports;
 #[cfg(test)]
 #[path = "../tests/support/image_fixtures.rs"]
 mod image_fixtures;
+
+mod analytic_gradient;
+pub use analytic_gradient::{AnalyticGradient, analytic_gradient};

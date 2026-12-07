@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {nativeSvgImage} from '../src/design-svg-images.mjs';
+import {nativeSvgImage,nativeSvgImageNeedsField,nativeSvgImageField} from '../src/design-svg-images.mjs';
 const {encode}=createRequire(import.meta.url)('fast-png'),source='data:image/png;base64,'+Buffer.from(encode({width:4,height:4,data:new Uint8Array(64).fill(128),channels:4,depth:8})).toString('base64');
 const image=()=>({kind:'image',objectId:'original',graph:{source},matrix:[1,0,0,1,4,4],opacity:.6});
 test('Linear SVG retains original PNG bytes, opacity and integral crop geometry',()=>{
@@ -18,4 +18,12 @@ test('Unknown image color, graph, resampling and resource ownership fail before 
 test('ICC, HDR, animation and orientation metadata require separate color ownership',()=>{
  const original=Buffer.from(source.split(',')[1],'base64');assert.equal(original.toString('ascii',37,41),'IDAT');
  for(const kind of ['iCCP','gAMA','cHRM','cICP','acTL','eXIf']){const bytes=Buffer.from(original);bytes.write(kind,37,'ascii');const n=image(),budget={};n.graph.source='data:image/png;base64,'+bytes.toString('base64');assert.throws(()=>nativeSvgImage(n,budget),/ICC, HDR/);assert.deepEqual(budget,{});}
+});
+
+const field=()=>({source:2,x:0,y:0,width:4,height:4,sourceScale:[1,1],mime:'image/png',profile:'sRGB',normalized:true,normalizedRange:{min:[0,0,0,0],max:[1,1,1,1]},base64:source.split(',')[1]});
+test('Edited sources require native range/identity proof and preserve retained graph records',()=>{
+ const n=image();n.graph.operations=[];const before=structuredClone(n);assert(nativeSvgImageNeedsField(n));const result=nativeSvgImageField(n,field(),2,{});assert(result.markup.includes(source));assert.deepEqual(n,before);
+ const scaled={...n,matrix:[.5,0,0,.5,4,4]},f=field();f.sourceScale=[2,2];assert(nativeSvgImageField(scaled,f,2,{}).markup.includes('matrix(1 0 0 1 4 4)'));
+ for(const edit of [f=>f.source=3,f=>f.x=1,f=>f.width=3,f=>f.profile='Adobe RGB',f=>f.normalized='true',f=>f.normalizedRange.min[0]=-.01,f=>f.normalizedRange.max[0]=1.01,f=>f.normalizedRange.min[0]=NaN,f=>f.normalizedRange.min[0]=2,f=>f.sourceScale=[.5,1],f=>f.base64='<bad>']){const f=field(),budget={};edit(f);assert.throws(()=>nativeSvgImageField(n,f,2,budget));assert.deepEqual(budget,{});}
+ assert(!nativeSvgImageNeedsField(image()));const imported=structuredClone(n);imported.graph.nativeSource={id:'retained'};assert.throws(()=>nativeSvgImageNeedsField(imported),/ICC\/HDR/);
 });

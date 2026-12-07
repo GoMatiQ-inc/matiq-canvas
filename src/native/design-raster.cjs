@@ -1,6 +1,8 @@
 function designCanceled(){const error=Error('Design PNG export canceled. Your design remains open.');error.name='AbortError';return error;}
 const {NativeFonts}=require('./fonts.cjs');
 const {projectNativeRefs}=require('../project-native-refs.mjs');
+const {nativePhotoGraph}=require('../photo-native-source.mjs');
+const {readSourceFile}=require('./source-file.cjs');
 const SOURCE_CACHE_BYTES=64*1024*1024,SOURCE_CACHE_ENTRIES=32;
 const {nativePathD,validateNativePath}=require('../photo-path-data.mjs');
 const {nativeDesignBlendModes}=require('../design-blends.mjs');
@@ -132,7 +134,7 @@ class DesignRaster{
  async cleanup(entry){await entry.engine.dispose();for(const record of entry.captured){await this.store.remove('history',record.id);await fs.rm(record.path,{force:true});}await fs.rm(entry.root,{recursive:true,force:true});this.active.delete(entry.id);}
  async sourceKey(graph){
   if(graph.localTypeFaces?.length)return null;
-  const input=structuredClone(graph);delete input.nativeProject;
+  const input=nativePhotoGraph(graph);delete input.nativeProject;
   const hash=createHash('sha256').update(JSON.stringify([this.photoEngine.renderMode,input])),seen=new Set();let bytes=0;
   for(const {kind,ref}of projectNativeRefs({canvasPhoto:{graph:input}})){
    const key=kind+':'+ref.id;if(seen.has(key))continue;seen.add(key);
@@ -141,7 +143,7 @@ class DesignRaster{
    for(const file of [...new Set([record.original,record.checkpoint].filter(Boolean))]){
     let stat;try{stat=await fs.stat(file);}catch(error){if(error.code==='ENOENT')return null;throw error;}
     if(!stat.isFile()||stat.size>SOURCE_CACHE_BYTES-bytes)return null;bytes+=stat.size;
-    const data=await fs.readFile(file);if(data.length!==stat.size)return null;hash.update(data);
+    const data=await readSourceFile(file,{expectedSourceHash:file===record.original?record.sourceHash:record.checkpointHash,signal:this.renderer.jobs?.signal});if(data.size!==stat.size)return null;hash.update(data.sourceHash);
    }
   }
   return hash.digest('hex');
@@ -219,7 +221,7 @@ class DesignRaster{
   }catch(error){failure=error;throw error;}finally{entry.settled=true;this.active.delete(entry.id);if(failure){try{await this.closePreview(entry.id);}catch(error){throw new AggregateError([failure,error],'Native preview processing and cleanup failed. Keep the design open and retry cleanup.');}}}
  }
  async cancel(id){if(id===undefined){if(this.retained?.releaseFailed)await this.closePreview();for(const entry of this.active.values())if(entry.settled)await this.cleanup(entry);return {canceled:false};}const entry=this.active.get(id);if(!entry)return {canceled:false};entry.canceled=true;entry.cancelError=designCanceled();if(entry.settled){await this.cleanup(entry);return {canceled:true};}await entry.engine.abort(entry.cancelError);return {canceled:true};}
- async render(id,scene,{retain=false,matte,jpeg,avif,outlineTargets,maskSources,maskFrame,shadowFrame,shadowObjects,shadowGroups,paintTargets}={}){
+ async render(id,scene,{retain=false,matte,jpeg,avif,outlineTargets,maskSources,maskFrame,shadowFrame,shadowObjects,shadowGroups,paintTargets,imageSources}={}){
   if(outlineTargets!==undefined&&(retain||!Array.isArray(outlineTargets)||outlineTargets.length>2000||new Set(outlineTargets).size!==outlineTargets.length||outlineTargets.some(id=>typeof id!=='string'||!id.length||id.length>200)))throw Error('Choose bounded SVG text identities for a non-retained export.');
   if(avif!==undefined&&(retain||jpeg!==undefined))throw Error('Use AVIF encoding only for non-retained exports with one encoder.');
   if(jpeg!==undefined&&(retain||matte!=='white'))throw Error('Use JPEG encoding only for white-matted non-retained exports.');
@@ -228,6 +230,7 @@ class DesignRaster{
    if(retain||!Array.isArray(maskSources)||!maskSources.length||maskSources.length>1000||new Set(maskSources).size!==maskSources.length||maskSources.some(i=>!Number.isInteger(i)||i<0||scene?.masks?.[i]?.kind!=='image')||!scene.objects?.length)throw Error('Request current image-mask indices only for a non-retained export.');
    if(!maskFrame||['x','y','width','height'].some(k=>!Number.isSafeInteger(maskFrame[k]))||Math.abs(maskFrame.x)>1e6||Math.abs(maskFrame.y)>1e6||maskFrame.width<1||maskFrame.height<1||maskFrame.width>4096||maskFrame.height>4096||maskFrame.width*maskFrame.height>16_000_000||Math.abs(maskFrame.x+maskFrame.width)>1e6||Math.abs(maskFrame.y+maskFrame.height)>1e6||maskSources.length*maskFrame.width*maskFrame.height>64_000_000)throw Error('Keep image-mask frames within 4096 pixels per side, 16 MP each and 64 MP per page; reduce page size or bleed.');
   }
+  if(imageSources!==undefined&&(retain||!Array.isArray(imageSources)||!imageSources.length||imageSources.length>64||new Set(imageSources).size!==imageSources.length||imageSources.some(i=>!Number.isInteger(i)||i<0||scene?.objects?.[i]?.kind!=='image')))throw Error('Request at most sixty-four unique current image indices for a non-retained export.');
   if(paintTargets!==undefined&&(!Array.isArray(paintTargets)||!paintTargets.length||paintTargets.length>1000||paintTargets.some(id=>typeof id!=='string'||!outlineTargets?.includes(id))))throw Error('Choose existing vector text targets before reading SVG paint fields.');
   if(shadowObjects!==undefined&&(retain||!shadowFrame||!Array.isArray(shadowObjects)||!shadowObjects.length||shadowObjects.length>64||new Set(shadowObjects).size!==shadowObjects.length||shadowObjects.some(i=>!Number.isInteger(i)||i<0||!scene?.objects?.[i]||scene.objects[i].styles?.length!==1||scene.objects[i].styles[0].kind!=='dropShadow')))throw Error('Request at most sixty-four current object indices with one owned native drop shadow.');
   if(shadowGroups!==undefined&&(retain||!shadowFrame||!Array.isArray(shadowGroups)||!shadowGroups.length||shadowGroups.length>64||new Set(shadowGroups).size!==shadowGroups.length||shadowGroups.some(i=>{const g=scene?.groups?.[i];return !Number.isInteger(i)||i<0||!g||g.styles?.length!==1||g.styles[0].kind!=='dropShadow'||scene.objects.slice(g.start,g.end).some(n=>n.styles?.length)||scene.groups.some((child,j)=>j!==i&&child.start>=g.start&&child.end<=g.end&&child.styles?.length);})))throw Error('Request at most sixty-four current groups with one owned drop shadow and no nested effects.');
@@ -251,7 +254,7 @@ class DesignRaster{
    if(shape.inverted||shape.fillRule!=='nonzero'||shape.subpaths.some(s=>!s.closed||!['combine','join'].includes(s.op)))throw Error('Keep expanded vector strokes as closed, nonzero union contours before SVG/PDF export.');
    const paths=strokePaths.get(node.textId)||[],start=paths.length;if(!Array.isArray(result.unionPaths)||result.unionPaths.length>20000||result.unionPaths.some(d=>typeof d!=='string'||!/^[MLZ0-9eE+ .-]+$/.test(d)))throw Error('Restore complete native union contours before vector export.');for(const d of result.unionPaths){strokeBytes+=Buffer.byteLength(d);if(strokeBytes>16*1024*1024)throw Error('Keep expanded vector strokes below sixteen MiB; split the page before exporting.');paths.push(d);}strokePaths.set(node.textId,paths);if(paths.length>start&&node.lines.some(l=>(l.runs||[]).some(r=>Object.hasOwn(r,'stroke')))){const parts=strokePaints.get(node.textId)||[];parts.push({fill:vectorPaint(fill),indices:Array.from({length:paths.length-start},(_,i)=>start+i)});strokePaints.set(node.textId,parts);}
   };
-  let result,failure;
+  let result,failure;const imageFields=[];let imageBytes=0,imagePixels=0;
   try{
    await fs.mkdir(root,{recursive:true,mode:0o700});
    const nodes=[...(scene.masks||[]).map((node,index)=>['mask-'+index,node]),...scene.objects.entries()],nodeByKey=new Map(nodes),sources=new Map(),sourceScales=new Map(),previous=await this.photoEngine.request('session.list');
@@ -269,7 +272,15 @@ class DesignRaster{
     }
     check();
     await sourceFonts.prepareGraph(graph);
-    const opened=await entry.engine.request('doc.open',{path:file});try{if(opened.warnings?.length)throw Error('Review Photo source warnings before design export: '+opened.warnings.join('; '));if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}const resize=outputResample(graph);if(resize){sourceScales.set(index,[Math.round(graph.crop?.w||opened.width)/resize.width,Math.round(graph.crop?.h||opened.height)/resize.height]);await this.renderer.resample(entry.engine,resize);}await execute('canvas.freezePhotoSource',{});if(nodeByKey.get(index)?.imageFilters?.length)await execute('canvas.designImageFilters',{filters:nodeByKey.get(index).imageFilters});if(nodeByKey.get(index)?.imageCrop){const c=nodeByKey.get(index).imageCrop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}const saved=await entry.engine.request('doc.save',{path:file,format:'pcraft'});if(saved.warnings?.length)throw Error('The design source requires review: '+saved.warnings.join('; '));if([...tileIds.values()].includes(index)){
+    const opened=await entry.engine.request('doc.open',{path:file});try{if(opened.warnings?.length)throw Error('Review Photo source warnings before design export: '+opened.warnings.join('; '));if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}const resize=outputResample(graph);if(resize){sourceScales.set(index,[Math.round(graph.crop?.w||opened.width)/resize.width,Math.round(graph.crop?.h||opened.height)/resize.height]);await this.renderer.resample(entry.engine,resize);}await execute('canvas.freezePhotoSource',{});if(nodeByKey.get(index)?.imageFilters?.length)await execute('canvas.designImageFilters',{filters:nodeByKey.get(index).imageFilters});if(nodeByKey.get(index)?.imageCrop){const c=nodeByKey.get(index).imageCrop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}const saved=await entry.engine.request('doc.save',{path:file,format:'pcraft'});if(saved.warnings?.length)throw Error('The design source requires review: '+saved.warnings.join('; '));if(imageSources?.includes(index)){
+     const remaining=24*1024*1024-imageBytes;if(remaining<1)throw Error('Keep sampled image fields below 24 MiB and 64 MP per page; split the page or choose PNG.');
+     const out=await entry.engine.request('canvas.designImageField',{maxBytes:remaining});check();
+     if(out.x!==0||out.y!==0||out.mime!=='image/png'||out.profile!=='sRGB'||out.normalized!==true||!Number.isSafeInteger(out.width)||!Number.isSafeInteger(out.height)||out.width<1||out.height<1||out.width>4096||out.height>4096||out.width*out.height>16_000_000||typeof out.base64!=='string'||!/^[A-Za-z0-9+/]*={0,2}$/.test(out.base64)||out.base64.length>32*1024*1024)throw Error('Restore the exact normalized native image field before SVG export, or choose PNG.');
+     const range=out.normalizedRange;if(!range||!Array.isArray(range.min)||!Array.isArray(range.max)||range.min.length!==4||range.max.length!==4||range.min.some((v,i)=>!Number.isFinite(v)||!Number.isFinite(range.max[i])||v<0||range.max[i]>1||v>range.max[i]))throw Error('Preserve image HDR and color range until the native source can prove normalized RGBA samples before encoding.');
+     const length=Buffer.byteLength(out.base64,'base64');if(length>remaining||imagePixels+out.width*out.height>64_000_000)throw Error('Keep sampled image fields below 24 MiB and 64 MP per page; split the page or choose PNG.');
+     const bytes=Buffer.from(out.base64,'base64');if(bytes.length<33||!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||bytes.toString('ascii',12,16)!=='IHDR'||bytes.readUInt32BE(16)!==out.width||bytes.readUInt32BE(20)!==out.height||bytes[24]!==8||bytes[25]!==6)throw Error('Restore exact full-size RGBA8 PNG image-field geometry before exporting.');
+     imageBytes+=length;imagePixels+=out.width*out.height;imageFields.push({source:index,...out,sourceScale:sourceScales.get(index)||[1,1]});
+    }if([...tileIds.values()].includes(index)){
      const out=await entry.engine.request('canvas.render',{maxSide:4096}),ids=[...tileIds].filter(([,key])=>key===index).map(([id])=>id);
      if(out.mime!=='image/png'||!Number.isInteger(out.width)||!Number.isInteger(out.height)||out.width<1||out.height<1||out.width>4096||out.height>4096||out.width*out.height>16_000_000||typeof out.base64!=='string'||!/^[A-Za-z0-9+/]*={0,2}$/.test(out.base64))throw Error('Restore bounded native PNG pattern tiles before vector export.');
      tileBytes+=Buffer.byteLength(out.base64,'base64')*ids.length;tilePixels+=out.width*out.height*ids.length;if(tileBytes>32*1024*1024||tilePixels>64_000_000)throw Error('Keep vector pattern tiles below 32 MiB and 64 MP per page.');
@@ -415,6 +426,7 @@ class DesignRaster{
    }
    if(shadowObjects){result.shadows=[];for(const object of shadowObjects){const layers=entry.layers.get(object);if(layers?.length!==1)throw Error('Restore one retained appearance layer for the requested object shadow.');const image=await vectorShadow(entry.engine,layers[0],shadowFrame);shadowBytes+=Buffer.byteLength(image.base64,'base64');if(shadowBytes>32*1024*1024)throw Error('Keep native vector shadow images below 32 MiB per page.');check();result.shadows.push({object,...image});}}
    if(shadowGroups){result.groupShadows=[];for(const group of shadowGroups){const layer=entry.groups[group];if(!Number.isInteger(layer))throw Error('Restore the exact retained group appearance before sampling its shadow.');const image=await vectorShadow(entry.engine,layer,shadowFrame);shadowBytes+=Buffer.byteLength(image.base64,'base64');if(shadowBytes>32*1024*1024)throw Error('Keep native vector shadow images below 32 MiB per page.');check();result.groupShadows.push({group,...image});}}
+   if(imageSources){if(imageFields.length!==imageSources.length)throw Error('Restore every requested current image source before SVG export.');result.imageFields=imageFields;}
    if(tileIds.size)result.patternTiles=patternTiles;
    if(maskSources){result.alphaMasks=[];let bytes=0;const layer=entry.layers.get(0)?.[0];if(!layer)throw Error('Restore a visible design object before reading image masks.');
     for(const source of maskSources){const out=await entry.engine.request('canvas.designClipMask',{layer,clips:[clipSources({source},entry.layers)],bounds:maskFrame});check();

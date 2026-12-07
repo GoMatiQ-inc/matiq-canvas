@@ -40,3 +40,12 @@ test('Main-session derived imports hand only failed source handles to their pare
  const token=jobs.register('main-source-cleanup-token');
  try{await assert.rejects(jobs.run(token,()=>files.import(source)),/cleanup need recovery/);await assert.rejects(cancellation,/cleanup/);assert(jobs.recovery&&handle.fd>=0);assert.equal(main.child.pid,pid);assert.deepEqual(await main.request('session.list'),before);allowClose=true;assert.equal((await jobs.cancel(token)).requested,true);assert.equal(handle.fd,-1);assert(!jobs.busy);assert.deepEqual(await fs.readdir(path.join(root,'imports')),[]);assert.equal(main.child.pid,pid);assert.deepEqual(await main.request('session.list'),before);}finally{fs.open=open;allowClose=true;if(jobs.active)await jobs.cancel(jobs.active.token);}
 }));
+
+test('Import publication recovery durably removes only its exact unreturned record without manual metadata edits',{timeout:20000},()=>fixture(async({root,main,store,jobs,files})=>{
+ const source=path.join(root,'source.png'),bytes=Buffer.from(encode({width:32,height:24,channels:4,data:new Uint8Array(32*24*4)}));await fs.writeFile(source,bytes);await main.request('doc.new',{width:7,height:5});const previous=await main.request('session.list'),pid=main.child.pid,open=fs.open;let recover=false,failures=0;
+ fs.open=async(...args)=>{const handle=await open(...args);if(args[0]===path.join(root,'records','imports')){const sync=handle.sync.bind(handle);handle.sync=async()=>{if(!recover){failures++;throw Error('Synthetic import record-directory fsync failure.');}return sync();};}return handle;};
+ try{
+  await assert.rejects(files.import(source),/cleanup need recovery/);assert(failures>=2);assert(jobs.busy&&jobs.recovery);const [id]=await fs.readdir(path.join(root,'imports')),folder=path.join(root,'imports',id);await fs.stat(path.join(folder,'checkpoint.pcraft'));assert.deepEqual(await fs.readFile(path.join(folder,'original.png')),bytes);
+  recover=true;assert.equal((await jobs.recover()).requested,true);assert(!jobs.busy);assert.equal(await store.read('imports',id),null);assert.deepEqual(await fs.readdir(folder),['original.png']);assert.equal(main.child.pid,pid);assert.deepEqual(await main.request('session.list'),previous);
+ }finally{fs.open=open;recover=true;if(jobs.active)await jobs.recover();}
+}));

@@ -156,7 +156,7 @@ export async function serverPdfFile(ctx: ExportContext, standard: 'pdf'|'pdfx4'=
     throwIfAborted(ctx.signal)
     const { page } = ctx.pages[i]
     // The SVG shows the bleed around the page (its viewBox starts at -bleed), so the server places it 1:1.
-    svgPages.push(await renderPageToSvg(page, pageSize(ctx.document, page), ctx.engine.loadContext, { bleed: bleedPx, links: true, bare: true, nativeText: ctx.nativeTextPages?.get(page.id), nativeImages: ctx.nativeImagePages?.get(page.id), nativeGroupClips: ctx.nativeGroupClipPages?.get(page.id), nativePageCompose: ctx.nativePageComposers?.get(page.id) }))
+    svgPages.push(await renderPageToSvg(page, pageSize(ctx.document, page), ctx.engine.loadContext, { bleed: bleedPx, links: true, bare: true, gradientTarget: ctx.nativePdfAnalytic ? 'pdf-analytic' : 'pdf', nativeText: ctx.nativeTextPages?.get(page.id), nativeImages: ctx.nativeImagePages?.get(page.id), nativeGroupClips: ctx.nativeGroupClipPages?.get(page.id), nativePageCompose: ctx.nativePageComposers?.get(page.id) }))
     ctx.onProgress(((i + 1) / total) * 0.5, 'rendering')
   }
   // The first page's size is for servers that predate `sizes`; every page is also listed with its own.
@@ -168,6 +168,7 @@ export async function serverPdfFile(ctx: ExportContext, standard: 'pdf'|'pdfx4'=
   const blob = await exportPdf({
     svgPages,
     standard,
+    ...(ctx.nativePdfAnalytic ? { analyticGradient: true, ...(ctx.nativePdfOverlap ? { analyticOverlap: true } : {}) } : {}),
     width: size.width,
     height: size.height,
     sizes,

@@ -21,10 +21,11 @@ pub fn open(engine:&mut Headless,root:&Path,params:&Value)->Result<Value,String>
     let (raw,pdf)={
         let workspace=AuthorizedWorkspace::new(Some(root),None).map_err(|error| error.to_string())?;
         let (bytes,_)=workspace.read_with_save_path(name).map_err(|error| error.to_string())?;
-        (photocraft_io::raw::is_raw(&bytes),bytes.starts_with(b"%PDF-")||(Path::new(name).extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("pdf"))&&photocraft_codecs::detect(&bytes).is_none()))
+        let is_raw=photocraft_io::raw::is_raw(&bytes);if !is_raw{crate::import_admission::check(&bytes)?;}
+        (is_raw,bytes.starts_with(b"%PDF-")||(Path::new(name).extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("pdf"))&&photocraft_codecs::detect(&bytes).is_none()))
     };
     if params.get("pdf").is_some()&&!pdf {return Err("Choose a PDF source before setting PDF page options.".into());}
-    let options=photocraft_io::ImportOptions{demosaic,pdf_dpi:dpi,pdf_pages:pdf.then_some(pages),flat_max_pixel_bytes:if pdf {256<<20}else{0},..Default::default()};
+    let options=photocraft_io::ImportOptions{demosaic,pdf_dpi:dpi,pdf_pages:pdf.then_some(pages),flat_max_pixel_bytes:if pdf {256<<20}else{crate::import_admission::FLAT_PIXEL_BYTES},..Default::default()};
     let mut opened=engine.open_with_options(Path::new(name),&options).map_err(|error| error.to_string())?;
     if pdf {
         let doc=&engine.session.active().ok_or("Restore the imported PDF document.")?.doc;

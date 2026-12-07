@@ -110,7 +110,7 @@ pub(crate) fn has_entry(dict: &Dict<'_>, key: &[u8]) -> bool {
 }
 
 /// Validates the cross-reference chain, rejects encrypted trailers, and returns `(prev, trailer, size)`.
-fn trailer_and_size<'a>(bytes: &'a [u8], damaged: fn() -> PdfError, encrypted: fn() -> PdfError) -> Result<(usize, Dict<'a>, i32)> {
+pub(crate) fn trailer_and_size<'a>(bytes: &'a [u8], damaged: fn() -> PdfError, encrypted: fn() -> PdfError) -> Result<(usize, Dict<'a>, i32)> {
     let at = crate::transitions::rfind(bytes, b"startxref").ok_or_else(damaged)?;
     let tail = std::str::from_utf8(bytes.get(at..).ok_or_else(damaged)?).map_err(|_| damaged())?;
     let prev = crate::transitions::int_after(tail, "startxref").ok_or_else(damaged)?;

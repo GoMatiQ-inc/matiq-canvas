@@ -1,5 +1,6 @@
 const filesystem = require('node:fs/promises');
 const path = require('node:path');
+const {isDeepStrictEqual} = require('node:util');
 const {writeAtomicFile,syncDirectory} = require('./atomic-file.cjs');
 
 function createStore(root, {fs = filesystem} = {}) {
@@ -19,13 +20,14 @@ function createStore(root, {fs = filesystem} = {}) {
     tail = result.then(() => {}, () => {});
     return result;
   }
-  async function readFile(target) {
-    try { return JSON.parse(await fs.readFile(target, 'utf8')); }
+  async function readEntry(target) {
+    try { return {exists:true,value:JSON.parse(await fs.readFile(target, 'utf8'))}; }
     catch (error) {
-      if (error.code === 'ENOENT') return null;
+      if (error.code === 'ENOENT') return {exists:false,value:null};
       throw Error('Could not read Canvas data. Preserve the local file and retry or recover a backup: ' + error.message, {cause: error});
     }
   }
+  async function readFile(target) { return (await readEntry(target)).value; }
   return {
     async read(kind, id) { const target = file(kind, id); await tail; return readFile(target); },
     write(kind, id, value) {
@@ -33,6 +35,20 @@ function createStore(root, {fs = filesystem} = {}) {
       const bytes = JSON.stringify(value);
       if (bytes === undefined) throw Error('Save a JSON Canvas record rather than an undefined value.');
       return enqueue(() => writeAtomicFile(target,bytes,{fs}));
+    },
+    reconcilePublication(kind, id, candidate, previous, cleanup) {
+      if(!['graphs','imports'].includes(kind)||candidate!==null&&(!candidate||typeof candidate!=='object'||Array.isArray(candidate))||previous!==null&&(!previous||typeof previous!=='object'||Array.isArray(previous))||typeof cleanup!=='function')throw Error('Reconcile only an exact owned Graph or import publication with its previous record and file cleanup.');
+      const target=file(kind,id),expected=candidate===null?null:JSON.parse(JSON.stringify(candidate)),prior=previous===null?null:JSON.parse(JSON.stringify(previous)),priorBytes=prior===null?null:JSON.stringify(prior);
+      if(expected!==null&&prior!==null&&isDeepStrictEqual(expected,prior))throw Error('Retain distinct candidate and previous publication snapshots before deleting owned output.');
+      return enqueue(async()=>{
+        const current=await readEntry(target),already=prior===null?!current.exists:current.exists&&isDeepStrictEqual(current.value,prior);
+        if(!already&&(expected===null||!current.exists||!isDeepStrictEqual(current.value,expected))){const error=Error('The saved record changed during publication recovery. Preserve both checkpoints; this operation cannot replace another writer’s record.');error.code='CANVAS_PUBLICATION_CONFLICT';throw error;}
+        if(!already){if(prior===null){await fs.rm(target);await syncDirectory(path.dirname(target),fs);}else await writeAtomicFile(target,priorBytes,{fs});}
+        else try{await syncDirectory(path.dirname(target),fs);}catch(error){if(error.code!=='ENOENT')throw error;try{await fs.stat(path.dirname(target));}catch(missing){if(missing.code==='ENOENT'){await cleanup();return {restored:false};}throw missing;}throw error;}
+        // Keep metadata reconciliation and owned-file deletion in one writer queue turn.
+        // The callback must use filesystem operations only, never this store’s queue.
+        await cleanup();return {restored:!already};
+      });
     },
     async list(kind) {
       const folder = directory(kind); await tail;

@@ -2,16 +2,31 @@
 use photocraft_compose::Buffer;
 use photocraft_doc::Document;
 use photocraft_geom::Rect;
-use photocraft_gpu::{Compositor, context::NativeContext, readback::render_bands};
+use photocraft_gpu::{Compositor, context::NativeContext, readback::render_bands, mip_preview::{MipPreview,CACHE_BYTES}};
 use photocraft_raster::Interrupt;
 use serde_json::{Value, json};
 
 enum State { Untried, Ready(NativeContext, Compositor), Unavailable(String) }
-pub struct Renderer { state: State, initializations: u64, proxy_scale: u32 }
+pub struct Renderer { state: State, initializations: u64, proxy_scale: u32, mips:Option<MipPreview>, mip_error:Option<String> }
 impl Default for Renderer {
-    fn default() -> Self { Self { state: State::Untried, initializations: 0, proxy_scale: 1 } }
+    fn default() -> Self { Self { state: State::Untried, initializations: 0, proxy_scale: 1, mips:None, mip_error:None } }
 }
 impl Renderer {
+    /// Reconcile every command, including doc.close and source replacement.
+    /// Mutations release the single stale COW source snapshot before reply.
+    pub fn synchronize_documents(&mut self,documents:&[&Document]){
+        if let State::Ready(_,compositor)=&mut self.state{
+            compositor.retain_docs(|id|documents.iter().any(|doc|doc.id==id));
+            if let Some(mips)=&mut self.mips{
+                if let Some(id)=mips.snapshot_id(){
+                    let current=documents.iter().find(|doc|doc.id==id);
+                    if current.is_none()||!mips.snapshot_matches(current.unwrap()){
+                        mips.clear();compositor.forget_doc(id);
+                    }
+                }
+            }
+        }
+    }
     pub fn composite(&mut self, doc: &Document, side: u32, mode: &str) -> Result<(Buffer, Value), String> {
         if !matches!(mode, "auto" | "cpu") { return Err("Choose Auto or CPU only in Canvas Rendering settings.".into()); }
         let mut fallback = None;
@@ -21,11 +36,11 @@ impl Renderer {
                     info["requested"] = json!(mode); info["initializations"] = json!(self.initializations);
                     return Ok((buffer, info));
                 }
-                Err(error) => fallback = Some(error),
+                Err(error) => {if let Some(mips)=&mut self.mips{mips.clear();}fallback = Some(error);},
             }
         } else {
             // An explicit return to CPU releases cached GPU resources and permits a later explicit retry.
-            self.state = State::Untried;
+            self.state = State::Untried;self.mips=None;self.mip_error=None;
         }
         Ok((photocraft_compose::thumbnail_buffer(doc, side), json!({
             "requested":mode, "backend":"cpu", "precision":"f32", "fallback":fallback,
@@ -59,27 +74,43 @@ impl Renderer {
         // Reuse the pinned CPU thumbnail's conservative proxy admission. Original pixels stay
         // untouched; effects and vector masks that do not scale retain full-source compositing.
         let size=photocraft_compose::thumbnail_size(doc,side);
-        let proxy=photocraft_compose::thumbnail_proxy(doc,side);
+        let analytic=doc.walk().iter().all(|(_,_,layer)|layer.mask.is_none()&&matches!(&layer.content,photocraft_doc::LayerContent::Fill(photocraft_doc::Fill::Solid(_)|photocraft_doc::Fill::Gradient{..})|photocraft_doc::LayerContent::Group(_)));
+        let proxy=if analytic{photocraft_compose::thumbnail_proxy(doc,side)}else{None};
         let scale=if proxy.is_some(){doc.bounds().width().max(doc.bounds().height()).max(1)/side.max(1).saturating_mul(2)}else{1};
         let doc=proxy.as_ref().unwrap_or(doc);
         if self.proxy_scale!=scale { compositor.reset_cache();self.proxy_scale=scale; }
         compositor.retain_docs(|id| id == doc.id);
         let bounds = doc.bounds();
         let (width, height) = size;
-        let mut output = Buffer::transparent(Rect::new(0, 0, width as i32, height as i32));
-        render_bands(compositor, context.device(), context.queue(), doc, bounds, 64, 32 * 1024 * 1024, &Interrupt::NONE, |band, pixels| {
-            reduce_band(&mut output, bounds, band, &pixels);
-            Ok::<(), std::convert::Infallible>(())
-        }).map_err(|error| error.to_string())?;
-        if width != bounds.width() || height != bounds.height() {
-            for pixel in &mut output.px {
-                if pixel[3] > 0.0 { for index in 0..3 { pixel[index] /= pixel[3]; } }
+        let reduced=width!=bounds.width()||height!=bounds.height();
+        let (output,mip_stats)=if reduced{
+            if compositor.memory_budget()!=128*1024*1024-CACHE_BYTES{compositor.reset_cache();compositor.set_memory_budget(128*1024*1024-CACHE_BYTES);}
+            if self.mips.is_none(){
+                if let Some(error)=&self.mip_error{return Err(error.clone());}
+                match MipPreview::new(context.device()){Ok(mips)=>self.mips=Some(mips),Err(error)=>{self.mip_error=Some(error.to_string());return Err(error.to_string());}}
             }
-        }
+            let mips=self.mips.as_mut().ok_or("Initialize the GPU mip sampler before rendering.")?;
+            let (output,stats)=mips.render(compositor,context.device(),context.queue(),doc,(width,height),&Interrupt::NONE).map_err(|e|e.to_string())?;
+            (output,Some(stats))
+        }else{
+            if let Some(mips)=&mut self.mips{mips.clear();}
+            compositor.set_memory_budget(128*1024*1024);
+            let mut output=Buffer::transparent(Rect::new(0,0,width as i32,height as i32));
+            render_bands(compositor,context.device(),context.queue(),doc,bounds,64,32*1024*1024,&Interrupt::NONE,|band,pixels|{reduce_band(&mut output,bounds,band,&pixels);Ok::<(),std::convert::Infallible>(())}).map_err(|e|e.to_string())?;
+            (output,None)
+        };
+        let mip_budget=if reduced{self.mips.as_ref().map_or(CACHE_BYTES,MipPreview::budget)}else{0};
+        let(snapshot_tiles,snapshot_source_bytes)=self.mips.as_ref().map_or((0,0),MipPreview::snapshot_tiles);
         Ok((output, json!({
             "backend":"gpu", "precision":"f32", "adapter":context.adapter_name(),
             "api":format!("{:?}",context.backend()), "software":context.is_software(),
-            "fallback":null, "memoryBudget":compositor.memory_budget(),
+            "fallback":null, "memoryBudget":compositor.memory_budget()+mip_budget,
+            "mipCacheBudget":mip_budget, "mipCacheBytes":self.mips.as_ref().map_or(0,MipPreview::resident_bytes),
+            "mipSnapshotCount":usize::from(self.mips.as_ref().is_some_and(|m|m.snapshot_id().is_some())),
+            "mipSnapshotReferencedTileBytes":snapshot_source_bytes, "mipSnapshotTileReferences":snapshot_tiles,
+            "mipLevelsGenerated":mip_stats.as_ref().map_or(0,|s|s.generated), "mipCacheHits":mip_stats.as_ref().map_or(0,|s|s.hits),
+            "gpuLodSamples":mip_stats.as_ref().map_or(0,|s|s.gpu_lod_samples), "mipEvictions":mip_stats.as_ref().map_or(0,|s|s.evicted),
+            "mipInvalidations":mip_stats.as_ref().map_or(0,|s|s.invalidations),
             "residentBytes":compositor.resident_bytes(), "compositeCacheBytes":compositor.composite_cache_bytes(),
             "proxyScale":scale, "compositedWidth":bounds.width(), "compositedHeight":bounds.height()
         })))
@@ -288,4 +319,72 @@ mod tests {
             assert!((f64::from(masked.px[0][index])-expected).abs()<tolerance,"Retain U16 mask low bits: {:?} vs {expected}",masked.px[0]);
         }
     }
+
+    fn mip_document(bounds:Rect)->Document{
+        let mut doc=Document::new("GPU LOD source",Size::new(bounds.width(),bounds.height()),ColorMode::Rgb,SampleType::F32);
+        let mut surface=Surface::new(photocraft_color::PixelFormat::new(ColorMode::Rgb,SampleType::F32,true));
+        let mut data=Vec::new();
+        for y in 0..bounds.height(){for x in 0..bounds.width(){data.extend_from_slice(&[x.rem_euclid(17) as f32/8.0-0.25,y.rem_euclid(11) as f32/5.0,if(x+y)%2==0{8.0}else{0.125},((x+3*y)%7) as f32/6.0]);}}
+        surface.write_region(bounds,&data);
+        let layer=Layer::new("Neighbor tiles",photocraft_doc::LayerContent::Raster(surface));
+        if bounds.x0!=0||bounds.y0!=0{let mut group=Layer::group("Negative source",vec![layer]);if let photocraft_doc::LayerContent::Group(g)=&mut group.content{let mut board=photocraft_doc::Artboard::new(bounds);board.background=photocraft_doc::ArtboardBackground::Transparent;g.artboard=Some(board);}doc.layers.push(group);}else{doc.layers.push(layer);}
+        doc
+    }
+    fn mip_reference(doc:&Document,side:u32)->Buffer{
+        let bounds=doc.bounds();let(w,h)=photocraft_compose::thumbnail_size(doc,side);let full=photocraft_compose::render(doc,bounds);
+        let mut output=Buffer::transparent(Rect::new(0,0,w as i32,h as i32));reduce_band(&mut output,bounds,bounds,&full.px);
+        for pixel in &mut output.px{if pixel[3]>0.0{for c in 0..3{pixel[c]/=pixel[3];}}}output
+    }
+    fn assert_mip_reference(actual:&Buffer,expected:&Buffer){
+        assert_eq!(actual.rect,expected.rect);for(index,(a,b))in actual.px.iter().zip(&expected.px).enumerate(){for c in 0..4{assert!((a[c]-b[c]).abs()<8e-5,"Keep exact premultiplied GPU LOD area at pixel{index} channel{c}: {a:?} vs {b:?}");}}
+    }
+    #[test]
+    fn actual_gpu_mip_snapshot_releases_obsolete_tiles_on_mutation_close_and_replacement(){
+        let mut renderer=Renderer::default();
+        let mut doc=mip_document(Rect::new(0,0,515,259));
+        let tile=std::sync::Arc::downgrade(doc.layers[0].surface().unwrap().tiles().next().unwrap().1);
+        let(_,info)=renderer.composite(&doc,63,"auto").unwrap();assert_eq!(info["backend"],"gpu","Require actual GPU ownership proof: {info}");
+        assert_eq!(info["mipSnapshotCount"],1);assert_eq!(info["mipSnapshotTileReferences"],6);assert_eq!(info["mipSnapshotReferencedTileBytes"],6*256*256*16);
+        renderer.synchronize_documents(&[&doc]);assert!(renderer.mips.as_ref().unwrap().resident_bytes()>0);
+        doc.layers[0].surface_mut().unwrap().fill_rect(Rect::new(0,0,515,259),&[0.2,0.4,0.6,0.8]);
+        assert!(tile.upgrade().is_some(),"The old snapshot holds the old tile until command reconciliation");
+        renderer.synchronize_documents(&[&doc]);
+        assert!(tile.upgrade().is_none(),"Release obsolete source tile pins before replying to the mutation");
+        assert_eq!(renderer.mips.as_ref().unwrap().snapshot_id(),None);assert_eq!(renderer.mips.as_ref().unwrap().resident_bytes(),0);
+        let tile=std::sync::Arc::downgrade(doc.layers[0].surface().unwrap().tiles().next().unwrap().1);
+        let(_,info)=renderer.composite(&doc,63,"auto").unwrap();assert_eq!(info["backend"],"gpu");
+        drop(doc);assert!(tile.upgrade().is_some());
+        renderer.synchronize_documents(&[]);
+        assert!(tile.upgrade().is_none(),"Normal doc.close releases compositor and mip snapshot source pins");
+        assert_eq!(renderer.mips.as_ref().unwrap().snapshot_id(),None);assert_eq!(renderer.mips.as_ref().unwrap().resident_bytes(),0);
+        let replacement=mip_document(Rect::new(0,0,258,129));
+        let(_,info)=renderer.composite(&replacement,31,"auto").unwrap();assert_eq!(info["backend"],"gpu");assert_eq!(info["mipSnapshotCount"],1);
+        renderer.synchronize_documents(&[]);
+        assert_eq!(renderer.mips.as_ref().unwrap().snapshot_id(),None);
+        if let State::Ready(_,comp)=&renderer.state{assert_eq!(comp.resident_bytes(),0);assert_eq!(comp.composite_cache_bytes(),0);}
+    }
+    #[test]
+    fn actual_gpu_mips_preserve_area_seams_revision_eviction_and_device_loss(){
+        let mut renderer=Renderer::default();let mut doc=mip_document(Rect::new(0,0,515,259));let original=doc.clone();let side=63;
+        let(first,info)=renderer.composite(&doc,side,"auto").expect("Run the actual admitted GPU mip path");
+        assert_eq!(info["backend"],"gpu","A CPU fallback does not verify GPU mip generation: {info}");
+        assert_eq!(info["proxyScale"],1,"Raster minification must not use the CPU proxy");
+        assert_eq!(info["compositedWidth"],515);assert!(info["mipLevelsGenerated"].as_u64().unwrap()>0);
+        assert!(info["gpuLodSamples"].as_u64().unwrap()>0,"Read the actual shader's explicit-LOD counter");
+        assert!(info["mipCacheBytes"].as_u64().unwrap()<=CACHE_BYTES);
+        eprintln!("Actual GPU mip adapter and work: {info}");assert_mip_reference(&first,&mip_reference(&doc,side));assert_eq!(doc.layers,original.layers);
+        let(warm,warm_info)=renderer.composite(&doc,side,"auto").expect("Reuse exact unchanged GPU mip chunks");
+        assert_eq!(warm_info["backend"],"gpu");assert_eq!(warm_info["mipLevelsGenerated"],0);assert!(warm_info["mipCacheHits"].as_u64().unwrap()>0);assert!(warm_info["gpuLodSamples"].as_u64().unwrap()>0);assert_mip_reference(&warm,&first);
+        doc.layers[0].surface_mut().expect("Keep the original raster").fill_rect(Rect::new(255,255,258,258),&[3.25,-0.5,7.5,0.35]);
+        let(changed,changed_info)=renderer.composite(&doc,side,"auto").expect("Invalidate source and neighboring tile seams");
+        assert_eq!(changed_info["backend"],"gpu");assert!(changed_info["mipInvalidations"].as_u64().unwrap()>0);assert!(changed_info["mipLevelsGenerated"].as_u64().unwrap()>0);assert_mip_reference(&changed,&mip_reference(&doc,side));assert_ne!(first.px,changed.px);
+        renderer.mips.as_mut().expect("Keep the same device's sampler").set_budget(2<<20);
+        let(evicted,evicted_info)=renderer.composite(&doc,side,"auto").expect("Evict bounded mip textures and still sample correctly");assert_eq!(evicted_info["backend"],"gpu");assert!(evicted_info["mipEvictions"].as_u64().unwrap()>0);assert!(evicted_info["mipCacheBytes"].as_u64().unwrap()<=2<<20);assert_mip_reference(&evicted,&mip_reference(&doc,side));
+        let negative=mip_document(Rect::new(-7,-5,508,254));let(negative_out,negative_info)=renderer.composite(&negative,side,"auto").expect("Keep global fractional coverage at negative origins");assert_eq!(negative_info["backend"],"gpu");assert_mip_reference(&negative_out,&mip_reference(&negative,side));
+        if let State::Ready(context,_)=&renderer.state{context.device().destroy();let _=context.health().poll(context.device());}
+        let(fallback,fallback_info)=renderer.composite(&negative,side,"auto").expect("Keep CPU fallback after owned device destruction");assert_eq!(fallback_info["backend"],"cpu");assert!(fallback_info["fallback"].as_str().unwrap().contains("lost"));assert_eq!(renderer.mips.as_ref().unwrap().resident_bytes(),0);
+        assert_eq!(fallback.px,photocraft_compose::thumbnail_buffer(&negative,side).px);
+        renderer.composite(&negative,side,"cpu").expect("Explicit CPU choice releases all GPU resources");assert!(renderer.mips.is_none());
+    }
+
 }

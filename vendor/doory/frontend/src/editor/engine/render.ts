@@ -22,6 +22,7 @@ export interface RenderOptions {
 }
 
 export interface PageSvgOptions {
+  gradientTarget?: 'svg' | 'pdf' | 'pdf-analytic'
   nativePageCompose?: (parts: readonly string[], blends: readonly string[], effects?: readonly ({ shadow: string; opacity: number } | undefined)[]) => string
   /** Tool-owned document-space glyph markup for exact native text deformation. */
   nativeImages?: ReadonlyMap<string, string | { markup: string; shadow: string; opacity: number }>
@@ -159,11 +160,11 @@ export async function renderPageToSvg(page: DocPage, size: { width: number; heig
     const blends = new WeakMap<FabricObject, string>(), effects = new WeakMap<FabricObject, { shadow: string; opacity: number }>()
     const remember = (objects: readonly FabricObject[]): void => { for (const object of objects) { blends.set(object, object.globalCompositeOperation); if (object instanceof Group) remember(object.getObjects()) } }
     if (options.nativePageCompose || options.nativeGroupClips) remember(canvas.getObjects())
-    if (options.nativeText || options.nativeImages || options.nativeGroupClips) {
+    {
       const visit = (objects: readonly FabricObject[]): void => {
         for (const object of objects) {
-          if (options.nativePageCompose) { normalizeSvgGradientOpacity(object.fill); normalizeSvgGradientOpacity(object.stroke) }
           const markup = options.nativeText?.get(asDory(object).id) ?? options.nativeImages?.get(asDory(object).id)
+          if (markup === undefined) { normalizeSvgGradientOpacity(object.fill, options.gradientTarget); normalizeSvgGradientOpacity(object.stroke, options.gradientTarget) }
           if (markup !== undefined) {
             const inverse = object.group ? util.invertTransform(object.group.calcTransformMatrix()) : [1, 0, 0, 1, 0, 0]
             if (typeof markup !== 'string') effects.set(object, { shadow: markup.shadow, opacity: markup.opacity })
@@ -191,6 +192,12 @@ export async function renderPageToSvg(page: DocPage, size: { width: number; heig
             const inverse = object.group ? util.invertTransform(object.group.calcTransformMatrix()) : [1, 0, 0, 1, 0, 0]
             object.clipPath = undefined
             object.toSVG = (reviver) => '<g transform="matrix(' + inverse.join(' ') + ')">' + clip.before + '<g transform="matrix(' + parent.join(' ') + ')">' + svg(reviver) + '</g>' + clip.after + '</g>'
+          }
+          if (options.gradientTarget === 'pdf-analytic' && !['source-over', 'normal'].includes(object.globalCompositeOperation)) {
+            const mode = object.globalCompositeOperation
+            if (!['multiply', 'screen'].includes(mode)) throw new Error('Keep this unsupported print blend editable and choose SVG or PNG.')
+            const svg = object.toSVG.bind(object)
+            object.toSVG = (reviver) => '<g style="mix-blend-mode:' + mode + '">' + svg(reviver) + '</g>'
           }
           if (object instanceof Group) visit(object.getObjects())
         }

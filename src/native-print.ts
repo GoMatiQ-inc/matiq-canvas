@@ -72,7 +72,7 @@ export async function configureNativePrint(adapter:EditorAdapter){
    input.signal?.throwIfAborted();
    input.onUploadProgress?.(1);
    const prepared=preparePages(input);
-   const result=await bridge.request('print',{id,input:{...prepared,bleedMm:input.bleedMm||0,cropMarks:!!input.cropMarks,imposition:null,title:input.title,standard:input.standard||'pdf',fonts}});
+   const result=await bridge.request('print',{id,input:{...prepared,...(input.analyticGradient?{analyticGradient:true}:{}),...(input.analyticOverlap?{analyticOverlap:true}:{}),bleedMm:input.bleedMm||0,cropMarks:!!input.cropMarks,imposition:null,title:input.title,standard:input.standard||'pdf',fonts}});
    input.signal?.throwIfAborted();
    const bytes=Uint8Array.from(atob(result.base64),c=>c.charCodeAt(0));return new Blob([bytes],{type:'application/pdf'});
   }catch(error){if(input.signal?.aborted)throw new DOMException('Print export canceled. Your design remains open.','AbortError');throw error;}finally{input.signal?.removeEventListener('abort',cancel);await cancellation;if(cancelError)throw Error('Print cancellation needs recovery. Keep Canvas open and retry Cancel: '+cancelError.message);}

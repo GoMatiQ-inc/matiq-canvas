@@ -32,18 +32,27 @@ function placementTree(image){
  const remove=node=>{detach(node);const visit=current=>{for(const child of current.children)visit(child);nodes.delete(current.key);};visit(node);};
  const move=(node,target,position)=>{if(node===target)return;const parent=position==='into'?target.key:target.parent;if(position==='into'&&target.type!=='Group')throw Error('Choose a retained native group before placing a Photo layer inside it.');for(let at=target;at;at=at.parent===null?null:nodes.get(at.parent))if(at===node)throw Error('Keep retained placements acyclic.');detach(node);node.parent=parent;const siblings=list(node);if(!siblings)throw Error('Restore the retained placement parent.');siblings.splice(position==='into'?0:siblings.indexOf(target)+(position==='below'?1:0),0,node);};
  const place=(node,placement)=>{if(!placement){detach(node);node.parent=null;roots.unshift(node);return;}const target=placement.above.kind==='root'?roots.at(-1):nodes.get(key(placement.above)),position=placement.position||'above';if(!target)throw Error('Restore the immediate retained placement anchor.');const parent=position==='into'?target.key:target.parent;if(Object.hasOwn(placement,'parent')&&(placement.parent===null?null:'native:'+placement.parent)!==parent)throw Error('Restore the recorded retained placement parent.');move(node,target,position);};
- const subtree=node=>[node,...node.children.flatMap(subtree)];
- for(const event of image.replay.events){
-  const value=image.replay.payloads[event.payload],target=event.target&&nodes.get(key(event.target));
-  if(event.kind==='create'){const node={key:key(event.target),kind:event.target.kind,parent:null,children:[]};if(nodes.has(node.key))throw Error('Keep retained placement identities unique.');nodes.set(node.key,node);place(node,value.layer.nativePlacement);}
+ const subtree=node=>[node,...node.children.flatMap(subtree)];let baseNode;
+ function* events(){for(const event of image.replay.events){const value=image.replay.payloads[event.payload];if(event.kind==='filterCreate'){if(value.preparation.generated)yield {event:{kind:'generatedSmart',target:value.preparation.generated.target},value:null};else{yield {event:{kind:'native'},value:{action:value.preparation.group}};yield {event:{kind:'native'},value:value.preparation.convert};}}else yield {event,value};}}
+ for(const {event,value}of events()){
+  const target=event.target&&nodes.get(key(event.target));
+  if(event.kind==='generatedSmart'){if(!target)throw Error('Restore the generated filter source in its original parent.');target.type='Smart Object';}
+  else if(event.kind==='create'){const node={key:key(event.target),kind:event.target.kind,parent:null,children:[]};if(nodes.has(node.key))throw Error('Keep retained placement identities unique.');nodes.set(node.key,node);place(node,value.layer.nativePlacement);}
   else if(event.kind==='delete'){if(!target)throw Error('Restore the deleted retained layer identity.');remove(target);}
   else if(event.kind==='place'){if(!target)throw Error('Restore the retained layer before placing it.');place(target,value.placement);}
   else if(event.kind==='order'){const previous=new Map();for(const entry of value){const node=nodes.get(entry);if(!node)throw Error('Restore every retained stacking identity.');const anchor=previous.get(node.parent);if(anchor)move(node,anchor,'above');previous.set(node.parent,node);}}
   else if(event.kind==='native'){
-   const action=value.action,source=nodes.get('native:'+action.layer);if(['paint','mask'].includes(action.kind)||action.layer==='base')continue;if(!source)throw Error('Restore the native source before arranging its retained tree.');
+   const action=value.action;
+   if(action.kind==='groupSources'){
+    const members=action.members.map(member=>{if(member.kind==='base'){if(!baseNode){baseNode={key:'base',kind:'base',parent:null,children:[]};nodes.set(baseNode.key,baseNode);roots.push(baseNode);}return baseNode;}return nodes.get(key(member));});
+    if(members.some(node=>!node||node.parent!==null)||new Set(members).size!==members.length||action.all&&(members.length!==roots.length||roots.some(node=>!members.includes(node)))||nodes.has('native:'+action.id))throw Error('Restore the exact root-source inventory before grouping the complete filter image.');
+    const selected=roots.filter(node=>members.includes(node)),at=Math.min(...selected.map(node=>roots.indexOf(node))),group={key:'native:'+action.id,kind:'native',native:true,type:'Group',parent:null,children:selected};
+    for(const node of selected){detach(node);node.parent=group.key;}roots.splice(at,0,group);nodes.set(group.key,group);continue;
+   }
+   const source=nodes.get('native:'+action.layer);if(['paint','mask'].includes(action.kind)||action.layer==='base')continue;if(!source)throw Error('Restore the native source before arranging its retained tree.');
    if(action.kind==='delete'||action.kind==='convertSmart'||action.kind==='transform'&&action.settings?.transform==='puppet warp'&&source?.type!=='Smart Object'){
-    const generated=subtree(source).slice(1).filter(node=>node.kind!=='native').map(node=>node.key).sort(),consumed=(value.consumed||[]).map(key).sort();if(JSON.stringify(generated)!==JSON.stringify(consumed))throw Error('Retain every generated descendant consumed by this structural action.');
-    if(action.kind==='delete')remove(source);else{for(const child of [...source.children])remove(child);source.type='Smart Object';}
+    const containsBase=baseNode&&subtree(source).includes(baseNode),generated=subtree(source).slice(1).filter(node=>['pixel','vector','adjustment'].includes(node.kind)).map(node=>node.key).sort(),consumed=(value.consumed||[]).map(key).sort();if(JSON.stringify(generated)!==JSON.stringify(consumed))throw Error('Retain every generated descendant consumed by this structural action.');
+    if(action.kind==='delete'){remove(source);if(containsBase)baseNode=undefined;}else{for(const child of [...source.children])remove(child);source.type='Smart Object';if(containsBase)baseNode=source;}
    }else if(action.kind==='move'){const destination=nodes.get('native:'+action.target);if(!destination||source.parent!==destination.parent)throw Error('Choose retained native siblings before arranging them.');move(source,destination,action.position);}
    else if(action.kind==='reparent'){if(action.parent===null){detach(source);source.parent=null;roots.unshift(source);}else{const parent=nodes.get('native:'+action.parent);if(!parent)throw Error('Restore the retained native parent.');move(source,parent,'into');}}
    else if(action.kind==='group'){if(nodes.has('native:'+action.id))throw Error('Restore a unique retained group identity.');const parent=source.parent,siblings=list(source),at=siblings.indexOf(source),group={key:'native:'+action.id,kind:'native',native:true,type:'Group',parent,children:[source]};detach(source);source.parent=group.key;siblings.splice(at,0,group);nodes.set(group.key,group);}

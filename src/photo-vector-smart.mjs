@@ -3,7 +3,7 @@ export function vectorSmartKey(target){
  if(!target||target.kind!=='vector'||typeof target.id!=='string'||!target.id.length||target.id.length>100)throw Error('Choose a retained generated vector-layer target.');
  return 'vector:'+target.id;
 }
-export function vectorIsSmart(layer){return (layer?.transforms||[]).some(action=>action.kind==='convertSmart');}
+export function vectorIsSmart(layer){return (layer?.transforms||[]).some(action=>['convertSmart','filterWrapper'].includes(action.kind));}
 export function convertVectorSmart(image,id){
  const layer=image.vectorLayers?.find(layer=>layer.id===id);
  if(!layer||vectorIsSmart(layer))throw Error('Select unconverted generated text, a shape or an unlinked path.');

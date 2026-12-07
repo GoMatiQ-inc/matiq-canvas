@@ -88,6 +88,15 @@ pub fn render(root: &Path, params: &Value) -> Result<Value,String> {
     let standard=match job["standard"].as_str().unwrap_or("pdf") {"pdf"=>Standard::None,"pdfx4"=>Standard::PdfX4,_=>return Err("Choose PDF or PDF/X-4.".into())};
     if standard==Standard::PdfX4 && job["profile"].as_str()!=Some("fogra39") { return Err("Choose the verified Coated FOGRA39 profile before PDF/X-4 export.".into()); }
     let bleed=number(&job["bleedMm"],0.0,25.0,"bleed millimeters")?*72.0/25.4;
+    let overlap_requested=match job.get("analyticOverlap"){None|Some(Value::Null)|Some(Value::Bool(false))=>false,Some(Value::Bool(true))=>true,_=>return Err("Choose an explicit analytic overlap print mode.".into())};
+    if overlap_requested&&(job["analyticGradient"]!=true||job["links"].as_array().is_some_and(|pages|pages.iter().any(|p|p.as_array().is_some_and(|links|!links.is_empty())))){return Err("Analytic overlap print needs its explicit gradient mode without unowned hyperlink regions; preserve linked scenes and choose SVG or PNG.".into());}
+    if overlap_requested&&standard==Standard::PdfX4{return Err("PDF/X-4 cannot yet preserve this overlap backdrop through its print profile. Choose ordinary PDF or SVG; your editable design stays unchanged.".into());}
+    let mut overlap=None;
+    let analytic=match job.get("analyticGradient"){None|Some(Value::Null)|Some(Value::Bool(false))=>None,Some(Value::Bool(true))=>{
+        if pages.len()!=1||bleed!=0.||job["cropMarks"].as_bool().unwrap_or(false){return Err("Analytic gradient print currently needs one ordinary page without bleed or marks; keep your print settings and choose SVG or PNG.".into());}
+        let source=pages[0].as_str().ok_or("Supply SVG page text.")?;let width=number(&sizes[0]["width"],1.,100000.,"page width")?;let height=number(&sizes[0]["height"],1.,100000.,"page height")?;
+        if overlap_requested{overlap=Some(crate::linear_svg::parse_overlap(source,width,height)?);None}else{Some(crate::linear_svg::parse(source,width,height)?)}
+    },_=>return Err("Choose an explicit analytic gradient print mode.".into())};
     let (font_bytes,families,font_names)=fonts(&job)?;
     let title=job["title"].as_str().unwrap_or("Canvas design");
     let mut doc=Document::new(&NewDocument{title:title.into(),pages:pages.len(),facing_pages:false,bleed:[bleed;4],..Default::default()});
@@ -119,8 +128,9 @@ pub fn render(root: &Path, params: &Value) -> Result<Value,String> {
         }
     }
     let options=PdfOptions{svg_fonts:font_bytes,svg_font_names:font_names,managed_svg_rgb:true,standard,bleed:bleed>0.0,marks:Marks{crop:job["cropMarks"].as_bool().unwrap_or(false),..Marks::NONE},title:Some(title.into()),compress_images:false,..Default::default()};
-    let report=export_pdf_with_report(&doc,&Cache::new(),&options).map_err(|e|e.to_string())?;
+    let report=if let Some(plan)=overlap{crate::overlap::render(plan,sizes[0]["width"].as_f64().unwrap(),sizes[0]["height"].as_f64().unwrap(),title,&options)?}else{export_pdf_with_report(&doc,&Cache::new(),&options).map_err(|e|e.to_string())?};
     if !report.warnings.is_empty() { return Err(format!("Native print could not preserve every requested feature: {}",report.warnings.join("; "))); }
-    if report.bytes.len()>40*1024*1024 { return Err("The PDF exceeds the forty MiB native transport bound. Export fewer pages.".into()); }
-    Ok(json!({"base64":STANDARD.encode(&report.bytes),"pages":report.pages,"standard":job["standard"].as_str().unwrap_or("pdf")}))
+    let bytes=if let Some(gradient)=analytic {designcraft_pdf::analytic_gradient(&report.bytes,&gradient).map_err(|e|e.to_string())?}else{report.bytes};
+    if bytes.len()>40*1024*1024 { return Err("The PDF exceeds the forty MiB native transport bound. Export fewer pages.".into()); }
+    Ok(json!({"base64":STANDARD.encode(&bytes),"pages":report.pages,"standard":job["standard"].as_str().unwrap_or("pdf")}))
 }

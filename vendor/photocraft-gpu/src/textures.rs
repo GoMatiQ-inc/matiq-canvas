@@ -162,10 +162,14 @@ pub(crate) struct Tex {
 
 impl Tex {
     pub(crate) fn new(device: &wgpu::Device, label: &str, w: u32, h: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> Self {
+        Self::mipped(device,label,w,h,format,usage,1)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn mipped(device: &wgpu::Device, label: &str, w: u32, h: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages, levels:u32) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
-            mip_level_count: 1,
+            mip_level_count: levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
@@ -211,7 +215,7 @@ impl Tex {
             wgpu::TextureFormat::Rgba16Float => 8,
             _ => 4,
         };
-        s.width as usize * s.height as usize * bpp
+        (0..self.texture.mip_level_count()).map(|level|(s.width>>level).max(1) as usize*(s.height>>level).max(1) as usize*bpp).sum()
     }
 }
 

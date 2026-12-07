@@ -11,3 +11,14 @@ test('Invalid retained gradient opacity refuses atomically and opaque gradients 
  for(const opacity of [-1,2,NaN]){const gradient=new Gradient({type:'linear',coords:{x1:0,y1:0,x2:1,y2:0},colorStops:[{offset:0,color:'red',opacity:.5},{offset:1,color:'blue',opacity}]}),before=structuredClone(gradient.colorStops);assert.throws(()=>normalizeSvgGradientOpacity(gradient),/between zero and one/);assert.deepEqual(gradient.colorStops,before);}
  const gradient=new Gradient({type:'linear',coords:{x1:0,y1:0,x2:1,y2:0},colorStops:[{offset:0,color:'red'},{offset:1,color:'blue'}]}),stops=gradient.colorStops;normalizeSvgGradientOpacity(gradient);assert.equal(gradient.colorStops,stops);for(const value of [null,'red',{}])normalizeSvgGradientOpacity(value);
 });
+
+test('PDF refuses unproven working-color gradient transparency and keeps opaque/zero-alpha vectors',()=>{
+ for(const colorStops of [[{offset:0,color:'red',opacity:.2},{offset:1,color:'blue',opacity:.85}],[{offset:0,color:'rgba(255,0,0,0.5)'},{offset:1,color:'blue'}]]){
+  const gradient=new Gradient({type:'linear',coords:{x1:0,y1:0,x2:1,y2:0},colorStops}),before=structuredClone(gradient.colorStops);assert.throws(()=>normalizeSvgGradientOpacity(gradient,'pdf'),/PDF cannot yet preserve this gradient's transparency and working colors/);assert.deepEqual(gradient.colorStops,before);
+ }
+ for(const opacity of [0,1]){const gradient=new Gradient({type:'linear',coords:{x1:0,y1:0,x2:1,y2:0},colorStops:[{offset:0,color:'red',opacity},{offset:1,color:'blue',opacity}]});normalizeSvgGradientOpacity(gradient,'pdf');assert(gradient.colorStops.every(stop=>new Color(stop.color).getAlpha()===opacity));}
+});
+
+test('Verified native analytic PDF context folds alpha only on its detached gradient',()=>{
+ const stops=[{offset:0,color:'rgba(64,176,112,.5)',opacity:.4},{offset:1,color:'#d05090',opacity:.8}],before=structuredClone(stops),gradient=new Gradient({type:'linear',coords:{x1:0,y1:0,x2:1,y2:0},colorStops:stops});normalizeSvgGradientOpacity(gradient,'pdf-analytic');assert.equal(new Color(gradient.colorStops[0].color).getAlpha(),.2);assert.equal(new Color(gradient.colorStops[1].color).getAlpha(),.8);assert.deepEqual(stops,before);
+});

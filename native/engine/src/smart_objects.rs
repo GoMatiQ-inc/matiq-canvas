@@ -159,7 +159,7 @@ fn copy_action(engine:&mut Headless,p:&Value)->Result<Value,String>{
   let from=&engine.session.documents()[source];let to=&engine.session.documents()[destination];
   if to.active_layer.is_some()||from.active_layer!=Some(snapshot_root)||from.doc.size!=to.doc.size||from.doc.size.width>4096||from.doc.size.height>4096{return Err(copy_error());}
   let a=from.doc.layer(snapshot_root).ok_or_else(copy_error)?;let b=to.doc.layer(original_root).ok_or_else(copy_error)?;
-  if !matches!(a.content,LayerContent::Group(_))||!same_shape(a,b){return Err(copy_error());}
+  if !matches!(a.content,LayerContent::Group(_)|LayerContent::Smart(_))||!same_shape(a,b){return Err(copy_error());}
   let(mut aa,mut bb)=(Vec::new(),Vec::new());subtree(a,&mut aa,0)?;subtree(b,&mut bb,0)?;
   smart_pairs(&from.doc,&to.doc,&aa,&bb)?;
   if engine.session.smart_links.iter().any(|l|l.parent==from.doc.id||l.parent==to.doc.id||l.child==from.doc.id||l.child==to.doc.id){return Err("Close Smart contents editors before retaining a subtree copy.".into());}
@@ -248,6 +248,26 @@ mod subtree_copy_tests{
   assert_eq!(smart_ids.len(),2);assert_eq!(smart_ids[0],smart_ids[1]);
   assert!(COPY_RECEIPT.with(|s|s.borrow().is_none()));
  }
+ #[test]fn smart_root_capture_and_copy_keep_filter_appearance_and_shared_contents(){
+  let(mut engine,root)=seed();
+  engine.command_run("filter.blur.gaussianBlur",json!({"radius":2})).unwrap();
+  let before=engine.session.active().unwrap().doc.clone();
+  let capture=action(&mut engine,&json!({"action":"capture-subtree-document","layer":root.0})).unwrap();
+  assert_eq!(capture["members"],1);
+  assert_eq!(engine.session.active().unwrap().doc.layers[0],*before.layer(root).unwrap());
+  engine.session.set_active(0);engine.session.set_active_layer(None);engine.session.set_active(1);
+  let token=stage(&mut engine,root);let copy=duplicate(&mut engine,root);
+  assert_eq!(bind(&mut engine,&token,copy).unwrap()["shared"],1);
+  let doc=&engine.session.active().unwrap().doc;
+  let LayerContent::Smart(a)=&doc.layer(root).unwrap().content else{panic!()};
+  let LayerContent::Smart(b)=&doc.layer(copy).unwrap().content else{panic!()};
+  assert_eq!(a.contents_id,b.contents_id);
+  assert_eq!(a.smart_filters,b.smart_filters);
+  let bytes=photocraft_format::save_to_bytes(&Document::new("Changed shared source",photocraft_doc::Size::new(2,2),photocraft_doc::ColorMode::Rgb,photocraft_doc::SampleType::F32),&Default::default()).unwrap();
+  let changed=photocraft_engine::smart_cmds::replace_contents_bytes(&mut engine.session,root,"changed.pcraft",bytes).unwrap();
+  assert_eq!(changed["instances"].as_array().unwrap().len(),2);
+  assert!(COPY_RECEIPT.with(|s|s.borrow().is_none()));
+ }
  #[test]fn stale_or_malformed_copy_receipts_refuse_without_mutation(){
   let(mut engine,root,_,_)=setup();let token=stage(&mut engine,root);let copy=duplicate(&mut engine,root);
   engine.session.edit("Intervening mutation",|doc,_|{doc.name="Changed".into();Ok(())}).unwrap();
@@ -284,7 +304,7 @@ fn capture_subtree_document(engine:&mut Headless,p:&Value)->Result<Value,String>
  let root=LayerId(p["layer"].as_u64().ok_or_else(copy_error)?);
  let active=engine.session.active().ok_or_else(copy_error)?;
  if active.active_layer!=Some(root)||active.doc.size.width>4096||active.doc.size.height>4096||engine.session.smart_links.iter().any(|l|l.parent==active.doc.id||l.child==active.doc.id){return Err(copy_error());}
- let layer=active.doc.layer(root).ok_or_else(copy_error)?;if !matches!(layer.content,LayerContent::Group(_)){return Err(copy_error());}
+ let layer=active.doc.layer(root).ok_or_else(copy_error)?;if !matches!(layer.content,LayerContent::Group(_)|LayerContent::Smart(_)){return Err(copy_error());}
  let mut members=Vec::new();subtree(layer,&mut members,0)?;for member in &members{if let LayerContent::Smart(smart)=&member.content{memory_contents(&active.doc,&smart.source)?;}}
  // Document resources remain attached; unrelated layer trees never enter the checkpoint.
  let mut doc=(*active.doc).clone();doc.id=photocraft_doc::DocId::fresh();doc.name="Retained editable subtree".into();doc.layers=vec![layer.clone()];doc.selection=None;

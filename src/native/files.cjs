@@ -26,7 +26,7 @@ async function unlockedSmartContents(engine,layer){
 }
 class NativeFiles{
  constructor({engine,root,store,fontRoot,jobs,cleanupJobs}){this.engine=engine;this.root=root;this.store=store;this.jobs=jobs;this.cleanupJobs=cleanupJobs;this.fonts=new NativeFonts({engine,root,resources:fontRoot});}
- async ensureGraphFonts(graph){await this.fonts.prepareGraph(replayResourceGraph(graph,compilePhotoReplay(graph,{styles:true})));}
+ async ensureGraphFonts(graph){await this.fonts.prepareGraph(replayResourceGraph(graph,compilePhotoReplay(graph,{styles:true,filters:true})));}
  async import(source,options={}){
   if(this.jobs&&!this.jobs.active)return this.jobs.within(()=>this.import(source,options));
   const {demosaic='ahd',displayName,expectedSourceHash,linked=false,pdf}=options;
@@ -38,10 +38,11 @@ class NativeFiles{
   await fs.mkdir(path.dirname(directory),{recursive:true,mode:0o700});await fs.mkdir(directory,{mode:0o700});
   this.jobs?.track('import:'+id,async()=>{
    if(sourceCleanup)await sourceCleanup();
-   if(await this.store.read('imports',id))throw Error('The import may have finished saving. Preserve its original and checkpoint while recovering its publication.');
-   let retained=false;try{retained=(await fs.stat(original)).isFile();}catch(error){if(error.code!=='ENOENT')throw error;}
-   if(!retained)await fs.rm(directory,{recursive:true,force:true});
-   else for(const name of await fs.readdir(directory))if(name!==path.basename(original))await fs.rm(path.join(directory,name),{recursive:true,force:true});
+   await this.store.reconcilePublication('imports',id,candidateRecord??null,null,async()=>{
+    let retained=false;try{retained=(await fs.stat(original)).isFile();}catch(error){if(error.code!=='ENOENT')throw error;}
+    if(!retained)await fs.rm(directory,{recursive:true,force:true});
+    else for(const name of await fs.readdir(directory))if(name!==path.basename(original))await fs.rm(path.join(directory,name),{recursive:true,force:true});
+   });
   });
   try{
    const {sourceHash,prefix}=await readSourceFile(source,{target:original,expectedSourceHash,signal:(this.jobs||this.cleanupJobs)?.signal});if(pdfChoice&&!prefix.subarray(0,5).equals(Buffer.from('%PDF-'))&&path.extname(source).toLowerCase()!=='.pdf')throw Error('Choose a PDF source before setting page options.');

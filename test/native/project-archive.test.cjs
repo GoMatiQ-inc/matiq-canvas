@@ -71,3 +71,40 @@ test('Removal originals retain their independent native/history sources through 
  assert.notEqual(next.nativeSource.id,replacement.graph.nativeSource.id);assert.notEqual(next.modelOriginalGraph.nativeSource.id,original.nativeSource.id);assert.notEqual(next.modelOriginalGraph.historySnapshots[0].id,original.historySnapshots[0].id);assert.equal(next.modelOriginalGraph.nativeProject,undefined);
  await b.archive.finish(restored.token,true);await fs.rm(a.folder,{recursive:true,force:true});await b.renderer.render({id:'restored-before-removal',graph:next.modelOriginalGraph});assert.equal((await b.store.list('imports')).length,2);
 }));
+
+test('Desktop file-backed export restores through the existing portable format without reading native payloads into base64',{timeout:30000},()=>fixture(async({root,open})=>{
+ const {exportProjectFile}=require('../../src/native/project-file.cjs'),{unzipSync}=require('fflate');
+ const a=await open('stream-source'),b=await open('stream-destination'),{graph,bytes}=await source(a),document=doc(graph);
+ const id=require('node:crypto').randomUUID(),assetId=require('node:crypto').randomUUID(),target=path.join(root,'saved.mqcanvas');
+ document.pages[0].objects.push({type:'image',src:'idb://'+assetId});
+ await a.store.write('designs',id,{id,title:'Portable streaming',document});
+ await a.store.write('assets',assetId,{id:assetId,name:'Reference.png',mime:'image/png',width:32,height:24,blob:{encoding:'base64',data:bytes.toString('base64'),size:bytes.length}});
+ const read=fs.readFile,native=await a.store.read('imports',graph.nativeSource.id);
+ fs.readFile=async(file,...args)=>{assert(![native.original,native.checkpoint].includes(file),'Stream native payloads instead of reading the complete file.');return read(file,...args);};
+ try{assert.deepEqual(await exportProjectFile({archive:a.archive,store:a.store,id,assetIds:[assetId],root:a.folder,target}),{saved:true});}finally{fs.readFile=read;}
+ const entries=unzipSync(await fs.readFile(target)),manifest=JSON.parse(Buffer.from(entries['project.json']).toString());
+ assert.equal(manifest.version,2);assert.equal(manifest.title,'Portable streaming');assert.deepEqual(Buffer.from(entries['assets/'+assetId]),bytes);assert(!JSON.stringify(manifest).includes(a.folder));
+ const bundle={...manifest.sidecar,entries:Object.fromEntries(Object.entries(entries).filter(([name])=>name.startsWith('native/')).map(([name,data])=>[name,Buffer.from(data).toString('base64')]))};
+ const restored=await b.archive.restore(manifest.document,bundle);await b.archive.finish(restored.token,true);
+ const output=await b.renderer.render({id:'stream-restored',graph:restored.document.pages[0].objects[0].canvasPhoto.graph});assert.deepEqual(decode(Buffer.from(output.base64,'base64')).data,decode(bytes).data);
+ assert.deepEqual(await fs.readdir(path.join(a.folder,'archive-exports')),[]);
+ await fs.writeFile(native.original,Buffer.from('changed original'));await assert.rejects(exportProjectFile({archive:a.archive,store:a.store,id,assetIds:[assetId],root:a.folder,target}),/saved hash/);
+ assert.deepEqual(unzipSync(await fs.readFile(target))['project.json'],entries['project.json'],'A failed backup preserves the complete destination.');
+ assert.deepEqual(await fs.readdir(path.join(a.folder,'archive-exports')),[]);
+}));
+
+test('File-backed backup retains exact owned descriptors and staging until failed cleanup can retry',{timeout:20000},()=>fixture(async({root,open})=>{
+ const {exportProjectFile}=require('../../src/native/project-file.cjs');
+ for(const kind of ['close','remove']){
+  const a=await open('export-recovery-'+kind),id=require('node:crypto').randomUUID(),target=path.join(root,kind+'.mqcanvas'),recovery=new Map();
+  await a.store.write('designs',id,{id,title:'Recovery',document:{pages:[{objects:[]}]}});
+  const openFile=fs.open,remove=fs.rm;let blocked=true,held;
+  fs.open=async(file,...args)=>{const handle=await openFile(file,...args);if(String(file).includes('/archive-exports/')&&args[0]==='wx'){held=handle;const close=handle.close.bind(handle);handle.close=async()=>{if(kind==='close'&&blocked)throw Error('Synthetic owned archive descriptor close fault');return close();};}return handle;};
+  fs.rm=async(file,...args)=>{if(kind==='remove'&&blocked&&String(file).startsWith(path.join(a.folder,'archive-exports')+path.sep))throw Error('Synthetic owned archive staging removal fault');return remove(file,...args);};
+  try{
+   await assert.rejects(exportProjectFile({archive:a.archive,store:a.store,id,assetIds:[],root:a.folder,target,recovery}),/cleanup|staging removal/);assert.equal(recovery.size,1);assert.equal((await fs.readdir(path.join(a.folder,'archive-exports'))).length,1);
+   if(kind==='close'){assert.notEqual(held.fd,-1);await assert.rejects(fs.stat(target),{code:'ENOENT'});}else{assert.equal(held.fd,-1);assert((await fs.stat(target)).size>0);}
+   blocked=false;assert.deepEqual(await exportProjectFile({archive:a.archive,store:a.store,id,assetIds:[],root:a.folder,target,recovery}),{saved:true});assert.equal(recovery.size,0);assert.equal(held.fd,-1);assert.deepEqual(await fs.readdir(path.join(a.folder,'archive-exports')),[]);
+  }finally{blocked=false;fs.open=openFile;fs.rm=remove;for(const cleanup of recovery.values())await cleanup();}
+ }
+}));

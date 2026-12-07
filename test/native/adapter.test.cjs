@@ -198,3 +198,55 @@ for(const mode of ['standalone','hosted'])test(mode+': owned source import cance
   }finally{await request('photo',{action:'cancel-graph',operationToken:token});await pending;}
  },()=>{},{dialog:{async showOpenDialog(){return{canceled:false,filePaths:[chosen]};}}});
 });
+for(const mode of ['standalone','hosted'])test(mode+': recover-graph restores a failed publication through the public route without manual record edits',{timeout:30000},()=>fixture(mode,async({request,root,instance})=>{
+ await complete(request);const source='data:image/png;base64,'+Buffer.from(require('fast-png').encode({width:8,height:8,channels:4,data:Uint8Array.from({length:256},(_,i)=>[40,80,120,255][i%4])})).toString('base64'),graph={source},saved=await request('photo',{action:'render-graph',id:'public-publication',graph}),store=require('../../src/native/store.cjs').createStore(path.join(root,'canvas')),prior=await store.read('graphs',saved.nativeProject.id),checkpoint=await fs.readFile(prior.checkpoint);
+ await request('photo',{action:'new',params:{width:7,height:5,name:'Preserve publication neighbor'}});await request('photo',{action:'save'});const main=await request('photo',{action:'inspect'}),pixels=(await request('photo',{action:'render',maxSide:64})).base64,directory=path.join(root,'canvas','graphs'),open=fs.open;let fault=true,refuseRestore=false;
+ fs.open=async(target,...args)=>{if(fault&&refuseRestore&&path.dirname(target)===directory&&args[0]==='wx')throw Object.assign(Error('Synthetic restore write refusal.'),{code:'EACCES'});const handle=await open(target,...args);if(target===directory){const sync=handle.sync.bind(handle);handle.sync=async()=>{if(fault&&!refuseRestore){refuseRestore=true;throw Object.assign(Error('Synthetic publication committed before directory fsync failure.'),{code:'EIO'});}return sync();};}return handle;};
+ try{
+  await assert.rejects(request('photo',{action:'render-graph',id:'public-publication',graph:{...graph,adjustments:[{kind:'Exposure',value:10}]}}),/recovery/);const candidate=await store.read('graphs',saved.nativeProject.id);assert.notEqual(candidate.revision,prior.revision);await fs.stat(candidate.checkpoint);assert.equal((await instance.status()).busy,true);
+  await request('setup',{command:'reopen'});await assert.rejects(request('photo',{action:'recover-graph'}),/cleanup/);await fs.stat(candidate.checkpoint);fault=false;assert.equal((await request('photo',{action:'recover-graph'})).requested,true);
+  assert.deepEqual(await store.read('graphs',saved.nativeProject.id),prior);assert.deepEqual(await fs.readFile(prior.checkpoint),checkpoint);await assert.rejects(fs.stat(candidate.checkpoint),{code:'ENOENT'});await complete(request);assert.deepEqual(await request('photo',{action:'inspect'}),main);assert.equal((await request('photo',{action:'render',maxSide:64})).base64,pixels);assert.equal((await instance.status()).busy,false);
+ }finally{fault=false;fs.open=open;await request('photo',{action:'recover-graph'});}
+}));
+
+for(const mode of ['standalone','hosted'])test(mode+': file-backed project backup uses the chooser and returns no archive payload',{timeout:20000},async()=>{
+ let target,canceled=true,calls=0;
+ await fixture(mode,async({request,root})=>{
+  await assert.rejects(request('project-native',{action:'export-file'}),/Complete setup/);assert.equal(calls,0);await complete(request);
+  assert.deepEqual(await request('project-native',{action:'export-file'}),{canceled:true});
+  const id=require('node:crypto').randomUUID();target=path.join(root,'backup.mqcanvas');canceled=false;
+  await request('store',{kind:'designs',action:'put',record:{id,title:'Streamed design',document:{pages:[{objects:[]}]}}});
+  const result=await request('project-native',{action:'export-file',id,assetIds:[]});assert.deepEqual(result,{saved:true});
+  const entries=require('fflate').unzipSync(await fs.readFile(target)),manifest=JSON.parse(Buffer.from(entries['project.json']).toString());assert.equal(manifest.title,'Streamed design');assert.equal(manifest.version,1);assert.deepEqual(Object.keys(entries),['project.json']);
+  await assert.rejects(request('project-native',{action:'export-file',id,assetIds:[require('node:crypto').randomUUID()]}),/assets changed/);
+ },()=>{},{dialog:{async showSaveDialog(){calls++;return {canceled,filePath:target};}}});
+});
+
+for(const mode of ['standalone','hosted'])test(mode+': staged project import is chooser-owned and cleanup remains available after setup reopens',{timeout:20000},async()=>{
+ let chosen,canceled=true,calls=0;
+ await fixture(mode,async({instance,request,root})=>{
+  await assert.rejects(request('project-native',{action:'import-file'}),/Complete setup/);assert.equal(calls,0);await complete(request);
+  assert.deepEqual(await request('project-native',{action:'import-file'}),{canceled:true});
+  const assetId=require('node:crypto').randomUUID(),document={pages:[{objects:[{type:'image',src:'idb://'+assetId}]}]},manifest={format:'doory-project',version:1,title:'Device import',document,assets:[{id:assetId,path:'assets/'+assetId,name:'Reference.png',mime:'image/png',width:1,height:1}]};
+  const {zipSync}=require('fflate');chosen=path.join(root,'Input.mqcanvas');await fs.writeFile(chosen,zipSync({'project.json':Buffer.from(JSON.stringify(manifest)),['assets/'+assetId]:Buffer.from([1,2,3])}));canceled=false;
+  await request('photo',{action:'new',params:{width:7,height:5}});await request('photo',{action:'save'});const before=await request('photo',{action:'inspect'});
+  const staged=await request('project-native',{action:'import-file'});assert.deepEqual(staged.manifest,manifest);assert.equal((await instance.status()).busy,true);assert(!JSON.stringify(staged).includes(root));
+  assert.deepEqual(await request('project-native',{action:'import-entry',token:staged.token,path:'assets/'+assetId}),{encoding:'base64',size:3,data:'AQID'});
+  await assert.rejects(request('project-native',{action:'import-entry',token:staged.token,path:'project.json'}),/declared project asset/);
+  const restored=await request('project-native',{action:'import-restore',token:staged.token,document});assert.deepEqual(restored.document,document);assert.deepEqual(await request('photo',{action:'inspect'}),before);
+  await request('setup',{command:'reopen'});await assert.rejects(request('project-native',{action:'import-finish',token:staged.token}),/explicitly/);
+  assert.deepEqual(await request('project-native',{action:'import-finish',token:staged.token,keep:true}),{finished:true});assert.equal((await instance.status()).busy,false);
+  assert.deepEqual(await fs.readdir(path.join(root,'canvas/photo-engine/archive-imports')),[]);
+ },()=>{},{dialog:{async showOpenDialog(){calls++;return {canceled,filePaths:[chosen]};}}});
+});
+
+let projectExportRecoveryTarget;
+test('Failed project export cleanup holds the adapter until its exact owned staging is removed',{timeout:20000},()=>fixture('standalone',async({instance,request,root})=>{
+ await complete(request);const id=require('node:crypto').randomUUID(),target=path.join(root,'Recoverable.mqcanvas');projectExportRecoveryTarget=target;
+ await request('store',{kind:'designs',action:'put',record:{id,title:'Recovery',document:{pages:[{objects:[]}]}}});
+ const remove=fs.rm;let blocked=true;fs.rm=async(file,...args)=>{if(blocked&&String(file).startsWith(path.join(root,'canvas/photo-engine/archive-exports')+path.sep))throw Error('Synthetic archive removal fault');return remove(file,...args);};
+ try{
+  await assert.rejects(request('project-native',{action:'export-file',id,assetIds:[]}),/removal fault/);assert.equal((await instance.status()).busy,true);assert.match((await instance.status()).reason,/Retry project backup/);await assert.rejects(instance.dispose(),/Finish or save/);
+  blocked=false;assert.deepEqual(await request('project-native',{action:'export-file',id,assetIds:[]}),{saved:true});assert.equal((await instance.status()).busy,false);assert.deepEqual(await fs.readdir(path.join(root,'canvas/photo-engine/archive-exports')),[]);
+ }finally{blocked=false;fs.rm=remove;}
+},()=>{},{dialog:{async showSaveDialog(window,options){return {canceled:false,filePath:projectExportRecoveryTarget};}}}));

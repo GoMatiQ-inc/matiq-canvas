@@ -286,7 +286,7 @@ export interface EditorAdapter {
   /** Turn a stored `src` (`idb://…`, `/media/…`, `https://…`) into a URL Fabric can load. */
   resolveSrc(src: string): Promise<string>
   /** Guest-only portable backup of the editable project and its browser-owned files. */
-  exportProject?: () => Promise<{ blob: Blob; filename: string }>
+  exportProject?: () => Promise<{ blob: Blob; filename: string } | { saved: true } | { canceled: true }>
   services: EditorServices
   /** The design's live room; absent or `null` when real-time editing is not available (the editor saves over REST). */
   realtime?: RealtimeConnection | null
@@ -295,6 +295,8 @@ export interface EditorAdapter {
   /** Server-side vector PDF (account only). Absent → editor falls back to client-side PDF. */
   exportPdf?: (input: {
     standard?: "pdf" | "pdfx4"
+    analyticGradient?: boolean
+    analyticOverlap?: boolean
     /** One SVG document per page. Raster images are embedded as `data:` URIs (the server strips every other `href`). */
     svgPages: string[]
     /** The size of the first page in px (what a server without `sizes` uses for every page). */
