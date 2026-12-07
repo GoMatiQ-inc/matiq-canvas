@@ -1,3 +1,4 @@
+const {pdfImportOptions}=require('../photo-pdf-import.mjs');
 const {vectorSmartKey}=require('../photo-vector-smart.mjs');
 const {pixelSmartKey}=require('../photo-pixel-smart.mjs');
 const {photoOutputOptions}=require('../photo-output.mjs');
@@ -22,22 +23,23 @@ async function unlockedSmartContents(engine,layer){
 }
 class NativeFiles{
  constructor({engine,root,store}){this.engine=engine;this.root=root;this.store=store;}
- async import(source,{demosaic='ahd',displayName,expectedSourceHash,linked=false}={}){
+ async import(source,{demosaic='ahd',displayName,expectedSourceHash,linked=false,pdf}={}){
+  const pdfChoice=pdf===undefined?undefined:pdfImportOptions(pdf);
   if(typeof linked!=='boolean')throw Error('Choose whether to retain a local source link.');if(linked)source=await fs.realpath(source);
   if(!['ahd','mhc','bilinear'].includes(demosaic))throw Error('Choose AHD, MHC or bilinear RAW decoding.');
   const stat=await fs.stat(source);if(!stat.isFile()||stat.size>128*1024*1024)throw Error('Choose a regular native image/project below 128 MiB for this workflow.');
-  const bytes=await fs.readFile(source);if(bytes.length>128*1024*1024)throw Error('Keep this local source below 128 MiB.');const sourceHash=createHash('sha256').update(bytes).digest('hex');if(expectedSourceHash&&sourceHash!==expectedSourceHash)throw Error(linked?'The local source changed while reading. Preserve its snapshot and retry after saving the source.':'The retained RAW original has changed. Preserve its backup before decoding again.');const id=randomUUID(),directory=path.join(this.root,'imports',id),original=path.join(directory,'original'+path.extname(source).toLowerCase()),checkpoint=path.join(directory,'checkpoint.pcraft');await writeAtomicFile(original,bytes);
+  const bytes=await fs.readFile(source);if(bytes.length>128*1024*1024)throw Error('Keep this local source below 128 MiB.');const sourceHash=createHash('sha256').update(bytes).digest('hex');if(expectedSourceHash&&sourceHash!==expectedSourceHash)throw Error(linked?'The local source changed while reading. Preserve its snapshot and retry after saving the source.':'The retained original has changed. Preserve its backup before decoding again.');if(pdfChoice&&!bytes.subarray(0,5).equals(Buffer.from('%PDF-'))&&path.extname(source).toLowerCase()!=='.pdf')throw Error('Choose a PDF source before setting page options.');const id=randomUUID(),directory=path.join(this.root,'imports',id),original=path.join(directory,'original'+path.extname(source).toLowerCase()),checkpoint=path.join(directory,'checkpoint.pcraft');await writeAtomicFile(original,bytes);
   const previous=await this.engine.request('session.list');let opened,primaryError;
   try{
-   opened=await this.engine.request('canvas.openImage',{path:original,demosaic});appendedDocument(previous,opened);if(Math.max(opened.width,opened.height)>4096)throw Error('This linked native workflow currently supports originals up to 4096 pixels per side. Your imported original remains retained.');
+   opened=await this.engine.request('canvas.openImage',{path:original,demosaic,...(pdfChoice?{pdf:pdfChoice}:{})});appendedDocument(previous,opened);if(Math.max(opened.width,opened.height)>4096)throw Error('This linked native workflow currently supports originals up to 4096 pixels per side. Your imported original remains retained.');
    if(photoshopPathContainer(bytes))await this.engine.request('canvas.clippingMetadata',{action:'restore-psd'});
    await this.engine.request('canvas.restorePuppetPsd');const info=await this.engine.request('doc.inspect'),layerStates=await this.engine.request('canvas.layerStates'),paths=await readSavedPaths(this.engine,sourceHash);
    const workingProfile=info.mode==='Rgb'?(await this.engine.request('canvas.rgbWorkingProfile')).profile:null;
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'}),warnings=[...(opened.warnings||[]),...(saved.warnings||[])];
    if(info.mode==='Rgb')await this.engine.request('canvas.convertRgbProfile',{profile:'srgb',depth:32,intent:'relative',bpc:true});else{await this.engine.request('engine.execute',{command:'image.mode.bits32'});await this.engine.request('engine.execute',{command:'edit.convertToProfile',params:{profile:'srgb',intent:'relative',bpc:true}});}
    const preview=await this.engine.request('canvas.render',{maxSide:4096});
-   const record={id,original,checkpoint,sourceHash,...(linked?{localSource:source}:{}),name:displayName||path.basename(source),...(opened.rawDecode?{rawDecode:opened.rawDecode}:{}),width:opened.width,height:opened.height,depth:info.depth,workingProfile,layers:info.layers,layerStates,clippingRestored:true,paths:paths.map(({nativePath,...reference})=>reference),warnings,acceptedWarnings:!warnings.length};await this.store.write('imports',id,record);
-   return {...(record.rawDecode?{rawDecode:record.rawDecode}:{}),paths,nativePathsManaged:true,channels:(info.channels?.alpha||[]).filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),spotChannels:(info.channels?.alpha||[]).filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot})),nativeSource:{id,sourceHash},name:record.name,width:record.width,height:record.height,depth:record.depth,workingProfile:record.workingProfile,layers:nativeLayers(record.layers).map(layer=>({depth:layer.depth,parent:layer.parent,id:layer.id,name:layer.name,kind:layer.kind,fillKind:layerStates.find(state=>state.id===layer.id)?.fillKind,blend:layerStates.find(state=>state.id===layer.id)?.blend,hasMask:layer.hasMask,...(layerStates.find(state=>state.id===layer.id)?.mask?{maskEnabled:layerStates.find(state=>state.id===layer.id).mask.enabled,maskLinked:layerStates.find(state=>state.id===layer.id).mask.linked}:{}),visible:layer.visible,locked:layerStates.find(state=>state.id===layer.id)?.locked,opacity:layer.opacity,bounds:layer.bounds})),warnings,preview};
+   const record={id,original,checkpoint,sourceHash,...(linked?{localSource:source}:{}),name:displayName||path.basename(source),...(opened.rawDecode?{rawDecode:opened.rawDecode}:{}),...(opened.pdfImport?{pdfImport:opened.pdfImport}:{}),width:opened.width,height:opened.height,depth:info.depth,workingProfile,layers:info.layers,layerStates,clippingRestored:true,paths:paths.map(({nativePath,...reference})=>reference),warnings,acceptedWarnings:!warnings.length};await this.store.write('imports',id,record);
+   return {...(record.rawDecode?{rawDecode:record.rawDecode}:{}),...(record.pdfImport?{pdfImport:record.pdfImport}:{}),paths,nativePathsManaged:true,channels:(info.channels?.alpha||[]).filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),spotChannels:(info.channels?.alpha||[]).filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot})),nativeSource:{id,sourceHash},name:record.name,width:record.width,height:record.height,depth:record.depth,workingProfile:record.workingProfile,layers:nativeLayers(record.layers).map(layer=>({depth:layer.depth,parent:layer.parent,id:layer.id,name:layer.name,kind:layer.kind,fillKind:layerStates.find(state=>state.id===layer.id)?.fillKind,blend:layerStates.find(state=>state.id===layer.id)?.blend,hasMask:layer.hasMask,...(layerStates.find(state=>state.id===layer.id)?.mask?{maskEnabled:layerStates.find(state=>state.id===layer.id).mask.enabled,maskLinked:layerStates.find(state=>state.id===layer.id).mask.linked}:{}),visible:layer.visible,locked:layerStates.find(state=>state.id===layer.id)?.locked,opacity:layer.opacity,bounds:layer.bounds})),warnings,preview};
   }catch(error){primaryError=error;throw error;}finally{await closeFileDocument(this.engine,opened,previous,primaryError);}
  }
  async linkedSource(project,target,{refresh=false}={}){
@@ -55,7 +57,7 @@ class NativeFiles{
   catch(error){throw Error('The linked local source is unavailable. Preserve the current snapshot and relink a readable file below 128 MiB.',{cause:error});}
   const sourceHash=createHash('sha256').update(current).digest('hex');
   if(sourceHash===record.sourceHash)return {unchanged:true,name:record.name};
-  return this.import(record.localSource,{linked:true,expectedSourceHash:sourceHash,demosaic:record.rawDecode?.demosaic||'ahd'});
+  return this.import(record.localSource,{linked:true,expectedSourceHash:sourceHash,demosaic:record.rawDecode?.demosaic||'ahd',...(record.pdfImport?{pdf:{dpi:record.pdfImport.dpi,pages:record.pdfImport.pages}}:{})});
  }
  async graphImport(project,name){
   const record=await this.store.read('graphs',project?.id);
@@ -84,6 +86,11 @@ class NativeFiles{
   }catch(error){primaryError=error;throw error;}finally{
    try{await fs.rm(directory,{recursive:true,force:true});}catch(error){throw new AggregateError([primaryError,error].filter(Boolean),'Contents cleanup failed. Keep the parent and retry after restoring local storage.');}
   }
+ }
+ async reimportPdf(id,pdf){
+  const choice=pdfImportOptions(pdf),record=await this.store.read('imports',id);if(!record?.pdfImport)throw Error('Import and retain a PDF before changing its page choices.');
+  const result=await this.import(record.original,{pdf:choice,displayName:record.name,expectedSourceHash:record.sourceHash});
+  if(record.localSource){const next=await this.store.read('imports',result.nativeSource.id);await this.store.write('imports',next.id,{...next,localSource:record.localSource});}return result;
  }
  async redecode(id,demosaic){
   if(!['ahd','mhc','bilinear'].includes(demosaic))throw Error('Choose AHD, MHC or bilinear RAW decoding.');

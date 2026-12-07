@@ -1,3 +1,4 @@
+const {pdfImportMetadata}=require('../photo-pdf-import.mjs');
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
 const {projectNativeRefs,remapProjectNative}=require('../project-native-refs.mjs');
 const {writeAtomicFile}=require('./atomic-file.cjs');
@@ -8,7 +9,7 @@ const {readSavedPaths,restoreImportedClipping}=require('./saved-paths.cjs');
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const HASH=/^[a-f0-9]{64}$/,LIMIT=128*1024*1024;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-const fields=['schema','kind','id','name','createdAt','width','height','depth','sourceHash','layers','layerStates','warnings','acceptedWarnings','scope','targetKey','crop','rawDecode'];
+const fields=['schema','kind','id','name','createdAt','width','height','depth','sourceHash','layers','layerStates','warnings','acceptedWarnings','scope','targetKey','crop','rawDecode','pdfImport'];
 function references(document){const refs=projectNativeRefs(document),unique=new Map();for(const {kind,ref}of refs){if(typeof ref.id!=='string'||!UUID.test(ref.id))throw Error('Restore a valid retained Photo source identity before backing up this project.');const key=kind+':'+ref.id;unique.set(key,{kind,id:ref.id});}if(unique.size>512)throw Error('Keep at most 512 native sources in one project backup.');return [...unique.values()];}
 class NativeProjectArchive{
  constructor({engine,root,store}){this.engine=engine;this.root=root;this.store=store;this.pending=new Map();this.fonts=new NativeFonts({engine,root});}
@@ -42,6 +43,7 @@ class NativeProjectArchive{
     const {kind,id,record,files}=item||{},key=kind+':'+id;if(!wanted.delete(key)||!record||record.id!==id||!HASH.test(record.sourceHash)||![8,16,32].includes(record.depth)||!Number.isInteger(record.width)||!Number.isInteger(record.height)||record.width<1||record.height<1||record.width>4096||record.height>4096)throw Error('This project backup has invalid native source metadata.');
     if(Object.keys(record).some(key=>!fields.includes(key)))throw Error('This project backup contains unsupported native source metadata.');
     if(kind==='imports'&&(!Array.isArray(record.warnings)||typeof record.acceptedWarnings!=='boolean'||!Array.isArray(record.layers)))throw Error('Restore the native import warning review and layer metadata.');
+    if(record.pdfImport!==undefined){if(kind!=='imports')throw Error('Retain PDF page choices with their original import.');pdfImportMetadata(record.pdfImport);}
     if(record.rawDecode!==undefined&&(kind!=='imports'||!record.rawDecode||Object.keys(record.rawDecode).sort().join(',')!=='demosaic,stage'||!['ahd','mhc','bilinear'].includes(record.rawDecode.demosaic)||!['sensor','preview'].includes(record.rawDecode.stage)))throw Error('Restore a valid retained RAW decoder choice.');
     if(kind==='history'&&(!['history','retouch'].includes(record.kind)||!record.layers||Object.values(record.layers).some(id=>!Number.isSafeInteger(id))))throw Error('Restore valid history layer identities.');
     if(kind==='history'&&record.kind==='retouch'&&(!['current layer','current and below','all layers'].includes(record.scope)||!Number.isSafeInteger(record.layers[record.targetKey])||record.crop!==null&&(!Array.isArray(record.crop)||record.crop.length!==4||!record.crop.every(Number.isFinite))))throw Error('Restore the retained retouch scope, target and crop.');

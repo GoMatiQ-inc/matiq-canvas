@@ -9,7 +9,7 @@ class ModelProcess extends EventEmitter{
   this.exited=new Promise(resolve=>this.child.once(utility?'exit':'close',code=>{this.closed=true;this.emit('exit',this.completed?.code??code);resolve(code);}));
   this.child.stdout?.resume();this.child.stderr?.resume();
   this.child.once('spawn',()=>{if(this.canceling){this.child.kill();return;}const input={entry,workerData};if(utility)this.child.postMessage(input);else this.child.send(input,error=>{if(error)this.emit('error',error);});});
-  this.child.once('error',error=>this.emit('error',error));
+  this.child.once('error',error=>this.emit('error',utility?Error('The local model utility process failed. Preserve the image and retry.'):error));
   this.child.once('message',message=>{
    if(!message||message.completed!==true||!Number.isInteger(message.code)){this.emit('error',Error('The model worker returned an invalid completion. Cancel it and retry.'));this.terminate().catch(error=>this.emit('error',error));return;}
    this.completed=message;if(message.error)this.emit('error',Error(message.error));if(message.result!==undefined)this.emit('message',message.result);

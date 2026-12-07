@@ -21,7 +21,7 @@ test('Native smart filters change pixels, retain filter parameters and reopen un
  const disabled=await renderer.render({id:'disabled-filter',graph:{source,operations:[{label:'Unknown requested filter',enabled:false}]}});assert.deepEqual(pixel(disabled),[64,128,96,255]);
 }));
 test('Unsupported native brush settings and malformed inputs fail visibly',()=>{
- for(const value of [stroke('brush',{brush:{Texture:true}}),stroke('brush',{settings:{tip:'textured'}}),stroke('brush',{points:[{x:NaN,y:0}]}),stroke('clone'),stroke('brush',{size:Infinity})])assert.throws(()=>nativeStroke(value),/Use|Choose|qualif|source|tip/);
+ for(const value of [stroke('brush',{brush:{Texture:'true'}}),stroke('brush',{settings:{tip:'textured'}}),stroke('brush',{points:[{x:NaN,y:0}]}),stroke('clone'),stroke('brush',{size:Infinity})])assert.throws(()=>nativeStroke(value),/Use|Choose|qualif|source|tip/);
 });
 test('Connected retouch and tonal tools execute real native strokes',{timeout:60000},()=>fixture(async({renderer,source})=>{
  for(const tool of ['clone','heal','spotHeal','remove','dodge','burn','sponge','blur','sharpen','smudge','mixerBrush','colorReplacement']){

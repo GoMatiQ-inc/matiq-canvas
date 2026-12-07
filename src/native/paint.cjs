@@ -1,3 +1,4 @@
+const {brushPresetNames,nativeBrushPreset,brushPresetOverrides}=require('../photo-brush-presets.mjs');
 const {patternTile}=require('./pattern-tile.cjs');
 const {componentIndex,componentPaintTools}=require('../photo-channels.mjs');
 const {blendModes}=require('../photo-tools.mjs');
@@ -16,8 +17,11 @@ function nativeStroke(stroke,options={}){
 }
 function pixelStroke(stroke,{depth=32,colors=nativeColor}={}){
  if(stroke.target!==undefined&&stroke.target!=='pixels')throw Error('Restore this pixel stroke on its pixel target; put mask strokes in their layer mask history.');
- const s=stroke.settings||{},b=stroke.brush||{},tool=stroke.variant||stroke.tool||'brush';
+ const s=stroke.settings||{},savedBrush=stroke.brush||{},preset=savedBrush.preset||'Soft round',nativePreset=nativeBrushPreset(preset),b=nativePreset?brushPresetOverrides({...savedBrush,preset}):savedBrush,tool=stroke.variant||stroke.tool||'brush';
  const n=(key,fallback,min,max)=>number(s[key],fallback,min,max,key),pct=(key,fallback=0)=>n(key,fallback,0,100)/100;
+ for(const key of ['Texture','Dual brush'])if(savedBrush[key]!==undefined&&typeof savedBrush[key]!=='boolean')throw Error('Choose an explicit Brush studio '+key+' setting.');
+ if((savedBrush.Texture||savedBrush['Dual brush'])&&!['brush','pencil','erase','mixerBrush','colorReplacement','historyBrush','patternStamp'].includes(tool))throw Error('Choose a brush-driven tool for Texture or Dual brush; this native command does not consume Brush studio settings.');
+ if(nativePreset&&!['brush','pencil','erase','mixerBrush','colorReplacement'].includes(tool))throw Error(preset+' uses its retained native preset with Brush, Pencil, Eraser, Mixer Brush or Color Replacement. Choose a basic brush for this tool.');
  if(!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.length>10000)throw Error('Keep each native stroke between one and ten thousand points.');
  if(stroke.sampleSource&&(!['clone','heal','spotHeal','remove','patch','contentAwareMove'].includes(tool)||typeof stroke.sampleSource.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(stroke.sampleSource.id)))throw Error('Choose a retained native retouch source.');
  if(['patch','contentAwareMove'].includes(tool)){
@@ -36,14 +40,47 @@ function pixelStroke(stroke,{depth=32,colors=nativeColor}={}){
  const points=stroke.points.map(p=>[number(p.x,undefined,-100000,100000,'stroke X'),number(p.y,undefined,-100000,100000,'stroke Y'),s.pressure?number(p.pressure,1,0,1,'pen pressure'):1,number(p.tiltX,0,-90,90,'pen tilt'),number(p.tiltY,0,-90,90,'pen tilt'),number(p.rotation,0,0,360,'pen rotation'),number(p.timeMs,0,0,1e12,'stroke time')]);
  const size=number(stroke.size,s.size??24,.5,2000,'brush size'),opacity=number(stroke.opacity,s.opacity??100,0,100,'stroke opacity')/100,color=colors(stroke.color||'#243d2d',depth);
  const jitter=key=>number(b[key],0,0,100,key)/100,dynamic=(key,control='off')=>({jitter:jitter(key),control,curve});
- if(b.Texture||b['Dual brush']||!['Soft round','Hard round','Pencil'].includes(b.preset||'Soft round'))throw Error('This textured/dual brush preset needs native tip qualification. Choose Soft round, Hard round or Pencil; the requested preset remains retained.');
+ if(!brushPresetNames.includes(preset))throw Error('Choose an exact listed brush preset. The retained Watercolor/Texture name needs a precise choice before Apply.');
  const tip=s.tip||'round';if(!['round','square'].includes(tip))throw Error('Import and qualify the textured brush tip before native Apply.');
+ if(nativePreset&&tip!=='round')throw Error('The selected preset retains its native bristle tip or texture. Choose a basic preset before replacing its tip with a square.');
  const brush={size,opacity,hardness:pct('hardness',80),flow:pct('flow',100),spacing:n('spacing',20,1,1000)/100,spacingEnabled:true,pressureSize:!!s.pressure,pressureOpacity:false,tip:tip==='square'?{sampled:{width:2,height:2,data:[1,1,1,1]}}:'round',shapeDynamics:{enabled:!!b['Shape dynamics']||!!s.pressure||!!b.tilt||!!b.rotation,size:dynamic('Size jitter',s.pressure?'penPressure':'off'),angle:dynamic('Angle jitter',b.rotation?'rotation':'off'),roundness:dynamic('Roundness jitter',b.tilt?'penTilt':'off'),brushProjection:!!b.tilt,tiltScale:b.tilt?1:0},scattering:{enabled:!!b.Scattering,scatter:dynamic('Scatter distance'),bothAxes:true,count:number(b.count,1,1,16,'scatter count')},colorDynamics:{enabled:!!b['Color dynamics'],hueJitter:jitter('Hue jitter'),saturationJitter:jitter('Saturation jitter')},transfer:{enabled:!!b.Transfer,opacity:dynamic('Opacity jitter'),flow:dynamic('Flow jitter')},wetEdges:!!b['Wet edges'],buildUp:!!b['Build-up'],smoothing:{enabled:!!b.Smoothing||!!s.smoothing,amount:pct('smoothing')},seed:0};
- const params={points,size,opacity,flow:brush.flow,hardness:brush.hardness,spacing:brush.spacing,smoothing:pct('smoothing'),color,target:'pixels',seed:0,brush};
+ // These are the pinned engine's procedural Paper texture and round secondary-tip defaults.
+ if(nativePreset&&(Object.hasOwn(b,'Texture')||Object.hasOwn(b,'Texture depth')))brush.texture={...(Object.hasOwn(b,'Texture')?{enabled:b.Texture}:{}),...(Object.hasOwn(b,'Texture depth')?{depth:number(b['Texture depth'],undefined,0,100,'Texture depth')/100}:{})};
+ else if(b.Texture)brush.texture={enabled:true,pattern:{procedural:{style:'paper',size:128,seed:1}},invert:false,scale:1,brightness:0,contrast:0,eachTip:false,mode:'multiply',depth:number(b['Texture depth'],0,0,100,'Texture depth')/100};
+ else if(b.Texture===false)brush.texture={enabled:false};
+ if(b['Dual brush'])brush.dualBrush={enabled:true,mode:'multiply',tip:'round',size:20,hardness:1,roundness:1,angle:0,spacing:.25,scatter:0,bothAxes:false,count:1,flip:false};
+ else if(b['Dual brush']===false)brush.dualBrush={enabled:false};
+ if(nativePreset){
+  delete brush.tip;
+  for(const key of ['hardness','flow','spacing'])if(!Object.hasOwn(s,key))delete brush[key];
+  const recorded=keys=>keys.some(key=>Object.hasOwn(b,key));
+  for(const [section,key,jitterKey]of [['shapeDynamics','size','Size jitter'],['shapeDynamics','angle','Angle jitter'],['shapeDynamics','roundness','Roundness jitter'],['scattering','scatter','Scatter distance'],['transfer','opacity','Opacity jitter'],['transfer','flow','Flow jitter']]){
+   const value=brush[section]?.[key];if(!value)continue;
+   if(!Object.hasOwn(b,jitterKey))delete value.jitter;
+   if(!Object.hasOwn(b,'pressure'))delete value.curve;
+   if(!(section==='shapeDynamics'&&(key==='size'&&s.pressure||key==='angle'&&b.rotation||key==='roundness'&&b.tilt)))delete value.control;
+   if(!Object.keys(value).length)delete brush[section][key];
+  }
+  for(const [section,flag]of [['shapeDynamics','Shape dynamics'],['scattering','Scattering'],['colorDynamics','Color dynamics'],['transfer','Transfer']])if(!Object.hasOwn(b,flag)&&!(section==='shapeDynamics'&&(s.pressure||b.tilt||b.rotation)))delete brush[section].enabled;
+  if(!Object.hasOwn(b,'tilt')){delete brush.shapeDynamics.brushProjection;delete brush.shapeDynamics.tiltScale;}
+  delete brush.scattering.bothAxes;if(!Object.hasOwn(b,'count'))delete brush.scattering.count;
+  if(!Object.hasOwn(b,'Hue jitter'))delete brush.colorDynamics.hueJitter;if(!Object.hasOwn(b,'Saturation jitter'))delete brush.colorDynamics.saturationJitter;
+  if(!recorded(['Shape dynamics','Size jitter','Angle jitter','Roundness jitter','tilt','rotation','pressure'])&&!Object.hasOwn(s,'pressure'))delete brush.shapeDynamics;
+  if(!recorded(['Scattering','Scatter distance','count','pressure']))delete brush.scattering;
+  if(!recorded(['Color dynamics','Hue jitter','Saturation jitter']))delete brush.colorDynamics;
+  if(!recorded(['Transfer','Opacity jitter','Flow jitter','pressure']))delete brush.transfer;
+  if(!Object.hasOwn(b,'Wet edges'))delete brush.wetEdges;
+  if(!Object.hasOwn(b,'Build-up'))delete brush.buildUp;
+  if(!Object.hasOwn(b,'Smoothing'))delete brush.smoothing.enabled;
+  if(!Object.hasOwn(s,'smoothing'))delete brush.smoothing.amount;
+  if(!Object.keys(brush.smoothing).length)delete brush.smoothing;
+  if(!Object.hasOwn(s,'pressure')){delete brush.pressureSize;delete brush.pressureOpacity;}
+ }
+ const params={points,size,opacity,flow:brush.flow,hardness:brush.hardness,spacing:brush.spacing,smoothing:pct('smoothing'),color,target:'pixels',seed:0,brush,...(nativePreset&&!Object.hasOwn(s,'smoothing')?{smoothing:undefined}:{}),...(nativePreset?{preset:nativePreset}:{})};
  if(['brush','pencil','erase'].includes(tool))return {command:tool==='pencil'?'paint.pencil':'paint.stroke',params:{...params,erase:tool==='erase'}};
- if(tool==='mixerBrush')return {command:'paint.mixerBrush',params:{points,size,brush,color,wet:n('wet',50,0,100),load:n('load',50,0,100),mix:n('mix',50,0,100),flow:n('flow',100,0,100),cleanAfterStroke:s.clean??true,seed:0}};
+ if(tool==='mixerBrush')return {command:'paint.mixerBrush',params:{points,size,brush,color,...(nativePreset?{preset:nativePreset}:{}),wet:n('wet',50,0,100),load:n('load',50,0,100),mix:n('mix',50,0,100),flow:n('flow',100,0,100),cleanAfterStroke:s.clean??true,seed:0}};
  if(tool==='colorReplacement'&&s.sampleAll)throw Error('Color replacement currently targets only the selected native pixel layer. Turn off Sample all layers.');
- if(tool==='colorReplacement')return {command:'paint.colorReplacement',params:{points,size,brush,color,tolerance:Math.max(1,n('tolerance',32,0,255)/255*100),limits:s.contiguous===false?'discontiguous':'contiguous',seed:0}};
+ if(tool==='colorReplacement')return {command:'paint.colorReplacement',params:{points,size,brush,color,...(nativePreset?{preset:nativePreset}:{}),tolerance:Math.max(1,n('tolerance',32,0,255)/255*100),limits:s.contiguous===false?'discontiguous':'contiguous',seed:0}};
  if(['historyBrush','artHistoryBrush'].includes(tool)){
   const ref=stroke.historySource;if(!ref||!['original','snapshot'].includes(ref.kind)||ref.kind==='snapshot'&&(typeof ref.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(ref.id)))throw Error('Choose a retained original or snapshot history source before painting.');
   const layer=ref.layer??(ref.kind==='original'?'base':null);if(typeof layer!=='string'||!/^(base|native:[0-9]+|pixel:[-a-zA-Z0-9_]{1,100})$/.test(layer))throw Error('Choose a pixel layer retained by this history source.');
