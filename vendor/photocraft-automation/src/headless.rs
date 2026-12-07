@@ -499,6 +499,16 @@ impl Headless {
         }
     }
 
+    /// Stream rendered bytes through the same persistent authority and cleanup owner.
+    pub fn write_render_stream(&self, path: &Path, write: &mut photocraft_format::atomic::StreamWriter<'_>) -> Result<(), AutomationError> {
+        let requested = path.to_str().ok_or_else(|| AutomationError::BadRequest("automation paths must be valid UTF-8".into()))?;
+        match &self.filesystem {
+            Filesystem::Denied => Err(AutomationError::BadRequest("automation filesystem access is not granted: write authority is absent".into())),
+            Filesystem::TrustedLocal => photocraft_format::atomic_write_stream(path, write).map_err(|error| AutomationError::Io(error.to_string())),
+            Filesystem::Workspace(workspace) => workspace.write_stream(requested, write),
+        }
+    }
+
     pub fn inspect(&self, index: Option<usize>) -> Result<Value, AutomationError> {
         let i = self.doc_index(index)?;
         let state=&self.session.documents()[i];

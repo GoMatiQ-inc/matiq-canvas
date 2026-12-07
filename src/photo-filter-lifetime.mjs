@@ -61,13 +61,33 @@ export function filterCreation(value){
  return value;
 }
 export function filterDepthSource(value){
- shape(value,['id','origin','operation'],'Retain one explicit timed Lens source revision.');
+ shape(value,['id','origin','operation','sourceEvent'],'Retain one explicit timed Lens source revision.');
  filterOperation(value.operation);
  if(!id(value.id)||value.id!==value.operation.id||typeof value.origin!=='string'||!/^e[1-9][0-9]*$/.test(value.origin)||value.operation.label!=='Lens blur')fail('Bind the changed Lens depth to its existing filter creation and scalar source.');
+ if(value.sourceEvent!==undefined&&(!/^e[1-9][0-9]*$/.test(value.sourceEvent)||typeof value.sourceEvent!=='string'||!value.operation.nativeDepthSource))fail('Reuse one earlier explicit immutable Lens capture event.');
  const settings=value.operation.settings||{};if(value.operation.nativeDepthSource===undefined){if(!['none','transparency'].includes(settings.depth))fail('Retain an immutable scalar artifact for saved-channel or target-mask Lens depth.');return value;}
  const ref=lensDepthReference(value.operation.nativeDepthSource);
- if(settings.depth!==ref.source.kind||settings.depth==='channel'&&settings.depthChannel!==ref.source.id||settings.depth==='layerMask'&&ref.source.id!==(value.operation.target.kind==='base'?'base':value.operation.target.kind+':'+value.operation.target.id))fail('Retain the exact declared channel or target mask identity of the Lens scalar source.');
+ if(settings.depth!==ref.source.kind||settings.depth==='channel'&&settings.depthChannel!==ref.source.id||settings.depth==='layerMask'&&value.sourceEvent===undefined&&ref.source.id!==(value.operation.target.kind==='base'?'base':value.operation.target.kind+':'+value.operation.target.id))fail('Retain the exact declared channel or target mask identity of the Lens scalar source.');
  return value;
+}
+export function lensNeedsFirstDepthCapture(graph,operation){
+ if(operation?.label!=='Lens blur'||operation.enabled!==false||!['channel','layerMask'].includes(operation.settings?.depth))return false;
+ const events=graph.replay?.events||[],value=event=>graph.replay.payloads[event.payload];
+ return events.some(event=>event.kind==='filterCreate'&&value(event).operation.id===operation.id&&value(event).operation.enabled===false)&&!events.some(event=>event.kind==='filterDepthSource'&&value(event).id===operation.id&&value(event).operation.enabled!==false);
+}
+const depthIdentity=value=>{if(!value)return null;const ref=lensDepthReference(value);return JSON.stringify([ref.version,ref.id,ref.role,ref.sourceHash,ref.checkpointHash,ref.contextHash,ref.width,ref.height,ref.source.kind,ref.source.id,...ref.sourceOrigin]);};
+export function retainedLensSourceEvent(replay,value,{before=replay.events.length,entries=new Map(replay.events.map((event,index)=>[event.id,{event,index,value:replay.payloads[event.payload]}]))}={}){
+ if(value.sourceEvent===undefined)return null;
+ const capture=entries.get(value.sourceEvent);if(!capture||capture.index>=before||capture.event.kind!=='filterDepthSource'||capture.value.sourceEvent!==undefined||depthIdentity(capture.value.operation.nativeDepthSource)!==depthIdentity(value.operation.nativeDepthSource))fail('Reuse only the exact earlier immutable Lens capture, never a future, chained or substituted source.');
+ let owner=value.id,origin=value.origin,limit=before;
+ while(owner!==capture.value.id){
+  const creation=entries.get(origin),copy=creation?.value.preparation?.retainedCopy,source=copy&&entries.get(copy.origin),copied=copy&&entries.get(copy.event);
+  if(!creation||creation.index>=limit||creation.event.kind!=='filterCreate'||creation.value.operation.id!==owner||!copy||!source||source.event.kind!=='filterCreate'||source.value.operation.id!==copy.source||!copied||copied.index>=creation.index||source.index>=copied.index||copied.event.kind!=='native'||!copied.value.action.nativeCopySource||depthIdentity(creation.value.operation.nativeDepthSource)!==depthIdentity(value.operation.nativeDepthSource)||subtreeCopyMapping(copied.value.action).get(filterSourceKey(source.value))!==creation.value.operation.target.id)fail('Retain the exact independent filter-copy lineage before reusing its inherited Lens source.');
+  owner=copy.source;origin=copy.origin;limit=creation.index;
+ }
+ if(capture.value.origin!==origin)fail('Keep the reused Lens capture bound to its matching original filter.');
+ sameLensDepthOwner(capture.value.operation,{...value.operation,id:owner,target:capture.value.operation.target});
+ return capture;
 }
 export function sameLensDepthOwner(previous,operation){
  const immutable=value=>{const next={...value};for(const key of ['settings','opacity','enabled','nativeDepthSource'])delete next[key];return next;};
@@ -92,7 +112,7 @@ export function applyFilterRevision(operation,patch){
 }
 // Raw immutable preparations stay at their event; parameter overlays never move a wrapper.
 export function compileFilterLifetimes(replay){
- const origins=new Map(),live=new Set(),effective=new Map(),current=new Map(),copies=new Map(),creations=new Map(),depthOrigins=new Map();
+ const origins=new Map(),live=new Set(),effective=new Map(),current=new Map(),copies=new Map(),creations=new Map(),depthOrigins=new Map(),entries=new Map(replay.events.map((event,index)=>[event.id,{event,index,value:replay.payloads[event.payload]}]));
  const used=new Set((replay.initial.operations||[]).map(operation=>operation.id));
  for(const event of replay.events){
   const value=replay.payloads[event.payload];
@@ -110,7 +130,7 @@ export function compileFilterLifetimes(replay){
   }else if(event.kind==='filterDepthSource'){
    filterDepthSource(value);const previous=current.get(value.id);
    if(!live.has(value.id)||origins.get(value.id)!==value.origin||previous?.label!=='Lens blur'||JSON.stringify(previous.target)!==JSON.stringify(value.operation.target))fail('Retain the matching live Lens filter and target before changing its timed depth source.');
-   sameLensDepthOwner(previous,value.operation);current.set(value.id,structuredClone(value.operation));effective.set(event.id,structuredClone(value));depthOrigins.set(value.id,event.id);
+   sameLensDepthOwner(previous,value.operation);retainedLensSourceEvent(replay,value,{before:entries.get(event.id).index,entries});if(value.sourceEvent!==undefined&&depthIdentity(previous.nativeDepthSource)!==depthIdentity(value.operation.nativeDepthSource))fail('Reuse the live Lens source explicitly chosen before this enable event.');current.set(value.id,structuredClone(value.operation));effective.set(event.id,structuredClone(value));depthOrigins.set(value.id,event.id);
   }else if(event.kind==='filterRevision'||event.kind==='filterDelete'){
    filterRevision(value,event.kind==='filterRevision');
    if(!live.has(value.id)||origins.get(value.id)!==value.origin)fail('Revise or delete the matching live filter at its original creation event.');

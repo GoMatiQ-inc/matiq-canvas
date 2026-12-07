@@ -66,7 +66,7 @@ fn convert_patterns(patterns: &mut [photocraft_doc::Pattern], source: &Profile, 
  Ok(())
 }
 
-fn convert_owned_document(mut doc:Document,source:&Profile,destination:&Profile,depth:SampleType,intent:Intent,bpc:bool)->Result<Document,String>{
+fn convert_metadata_document(mut doc:Document,source:&Profile,destination:&Profile,depth:SampleType,intent:Intent,bpc:bool)->Result<Document,String>{
  let was_float=doc.depth==SampleType::F32;
  if !was_float{photocraft_engine::image_cmds::change_depth(&mut doc,SampleType::F32);}
  if was_float{doc.icc_profile=Some(linear(source).to_bytes());}
@@ -79,6 +79,63 @@ fn convert_owned_document(mut doc:Document,source:&Profile,destination:&Profile,
   photocraft_engine::image_cmds::change_depth(&mut doc,depth);
  }
  Ok(doc)
+}
+
+// Compose the existing surface operations while each distinct tile stays hot.
+fn convert_owned_document(mut doc:Document,source:&Profile,destination:&Profile,depth:SampleType,intent:Intent,bpc:bool)->Result<Document,String>{
+ let was_float=doc.depth==SampleType::F32;
+ let decode=photocraft_compose::adjust::Transfer::for_document(doc.mode,doc.depth);
+ let encode=photocraft_compose::adjust::Transfer::for_document(doc.mode,depth);
+ let mut originals=Vec::new();
+ color_surfaces(&mut doc.layers,&mut |surface|{
+  originals.push(surface.clone());
+  *surface=Surface::with_default(surface.format(),&surface.default_pixel());
+ });
+ let original_profile=source_profile(&doc)?;
+ let mut converted=convert_metadata_document(doc,source,destination,depth,intent,bpc)?;
+ let from=if was_float{
+  photocraft_engine::color_cmds::profile_from_bytes(&linear(source).to_bytes()).map_err(|e|e.to_string())?
+ }else{original_profile};
+ let to=if depth==SampleType::F32{linear(destination)}else{destination.clone()};
+ let transform=Transform::new(&from,&to,intent,bpc).map_err(|e|e.to_string())?;
+ let mut originals=originals.into_iter();let mut failure=None;
+ color_surfaces(&mut converted.layers,&mut |surface|{
+  if failure.is_some(){return;}
+  let Some(original)=originals.next() else{failure=Some("Restore the same color-surface traversal before publishing conversion.".to_string());return;};
+  let target=surface.format();let mut output=Surface::with_default(target,&surface.default_pixel());
+  let mut distinct=Vec::new();let mut positions=Vec::new();let mut slots=std::collections::HashMap::new();
+  for (coordinate,tile) in original.tiles(){
+   let index=*slots.entry(Arc::as_ptr(tile)).or_insert_with(||{let index=distinct.len();distinct.push(tile.clone());index});
+   positions.push((*coordinate,index));
+  }
+  let mut results=Vec::with_capacity(distinct.len());let generation=photocraft_raster::spill::read_error_generation();
+  for batch in distinct.chunks(32){
+   if photocraft_raster::spill::paused(){failure=Some("Restore the bounded scratch volume before continuing color conversion.".to_string());return;}
+   let mut current=Surface::with_default(original.format(),&original.default_pixel());
+   current.put_tiles(batch.iter().enumerate().map(|(i,tile)|(photocraft_geom::TileCoord::new(i as i32,0),tile.clone())));
+   if !was_float{
+    current=current.convert(current.format().with_sample(SampleType::F32));
+    current.map_color(|v|decode.decode(v));
+    current.map_color(photocraft_color::convert::linear_to_srgb);
+   }
+   current=photocraft_engine::color_cmds::convert_surface(&current,ColorMode::Rgb,photocraft_doc::PixelFormat::new(ColorMode::Rgb,SampleType::F32,current.format().alpha),&transform);
+   if depth!=SampleType::F32{
+    current.map_color(photocraft_color::convert::srgb_to_linear);
+    current.map_color(|v|encode.encode(v).clamp(0.0,1.0));
+    current=current.convert(target);
+   }
+   if let Err(error)=original.scratch_health().and_then(|_|photocraft_raster::spill::check_since(generation)){failure=Some(error);return;}
+   for i in 0..batch.len(){
+    let Some(tile)=current.tile(photocraft_geom::TileCoord::new(i as i32,0)) else{failure=Some("Retain every staged color tile before publishing conversion.".to_string());return;};
+    results.push(tile.clone());
+   }
+  }
+  output.put_tiles(positions.into_iter().map(|(coordinate,index)|(coordinate,results[index].clone())));
+  *surface=output;
+ });
+ if let Some(error)=failure{return Err(error);}
+ if originals.next().is_some(){return Err("Retain every original color surface while staging conversion.".into());}
+ converted.scratch_health()?;Ok(converted)
 }
 
 pub fn convert(engine:&mut Headless,params:&Value)->Result<Value,String>{
@@ -319,6 +376,32 @@ mod owned_conversion_tests{
       assert!(actual==expected,"Keep exact native pixels/profile/alpha/depth for {source_depth:?} to {depth:?}");
       assert!(doc==original,"Never mutate the source while staging");
      }
+    }
+   }
+  }
+ }
+ #[test]
+ fn fused_sparse_defaults_shared_tiles_masks_channels_and_selection_match_native_staging(){
+  for source_depth in [SampleType::U8,SampleType::U16,SampleType::F32]{
+   let mut doc=Document::new("Sparse scalar and color state",Size::new(7,5),ColorMode::Rgb,source_depth);
+   doc.icc_profile=Some(Builtin::DisplayP3.profile().to_bytes());
+   let mut surface=Surface::with_default(PixelFormat::new(ColorMode::Rgb,source_depth,true),&[0.17,0.42,0.83,0.375]);
+   surface.fill_rect(Rect::new(0,0,256,256),&[0.31,0.18,0.72,0.625]);
+   let tile=surface.tile(photocraft_geom::TileCoord::new(0,0)).unwrap().clone();
+   surface.put_tiles([(photocraft_geom::TileCoord::new(-2,1),tile.clone()),(photocraft_geom::TileCoord::new(3,-1),tile)]);
+   let mut layer=Layer::new("Shared original pixels",LayerContent::Raster(surface));
+   let mut mask=photocraft_doc::LayerMask::reveal_all();mask.surface.fill_rect(Rect::new(-3,2,9,11),&[0.37]);mask.density=0.73;mask.feather=1.25;layer.mask=Some(mask);doc.layers.push(layer);
+   let mut scalar=Surface::with_default(PixelFormat::GRAY8,&[0.62]);scalar.fill_rect(Rect::new(1,0,4,2),&[0.23]);
+   doc.channels.push(photocraft_doc::AlphaChannel::new("Original alpha",scalar.clone()));doc.quick_mask=Some(photocraft_doc::AlphaChannel::new("Original quick mask",scalar.clone()));doc.selection=Some(scalar);
+   let original=doc.clone();
+   for destination in [Builtin::Srgb,Builtin::ProPhotoCompat]{
+    for depth in [SampleType::U8,SampleType::U16,SampleType::F32]{
+     let expected=legacy(doc.clone(),Builtin::DisplayP3.profile(),destination,depth.bits(),Intent::RelativeColorimetric,true).unwrap();
+     let actual=convert_owned_document(doc.clone(),Builtin::DisplayP3.profile(),destination.profile(),depth,Intent::RelativeColorimetric,true).unwrap();
+     assert!(actual==expected,"Keep sparse default pixels, sharing, scalar masks/channels/selection and metadata for {source_depth:?} to {depth:?}");
+     assert!(doc==original);
+     let LayerContent::Raster(surface)=&actual.layers[0].content else{panic!("Preserve original raster content")};
+     assert!(Arc::ptr_eq(surface.tile(photocraft_geom::TileCoord::new(0,0)).unwrap(),surface.tile(photocraft_geom::TileCoord::new(-2,1)).unwrap()));
     }
    }
   }

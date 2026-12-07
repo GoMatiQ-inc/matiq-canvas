@@ -1,11 +1,11 @@
 //! Full-size display PNG output; only bounded bands cross the compositor/encoder boundary.
-use photocraft_automation::{AuthorizedWorkspace, Headless};
+use photocraft_automation::Headless;
 use photocraft_codecs::{ChannelLayout, EncodeOptions, Image, PngRows};
 use photocraft_color::ColorMode;
 use serde_json::{Value, json};
 use std::{io, path::Path, time::{Duration, Instant}};
 
-pub fn save(engine: &Headless, root: &Path, params: &Value) -> Result<Value, String> {
+pub fn save(engine: &Headless, _root: &Path, params: &Value) -> Result<Value, String> {
     if !params.is_object() || params.as_object().unwrap().keys().any(|key| key != "path") {
         return Err("Choose only the owned temporary PNG output path.".into());
     }
@@ -20,9 +20,8 @@ pub fn save(engine: &Headless, root: &Path, params: &Value) -> Result<Value, Str
     if doc.mode != ColorMode::Rgb { return Err("Convert the image to an RGB working space before PNG export.".into()); }
     crate::lens_depth::validate(engine)?;
     let display = crate::preview::DisplayRgb::new(doc)?;
-    let workspace = AuthorizedWorkspace::new(Some(root), Some(root)).map_err(|e| e.to_string())?;
     let deadline = Instant::now() + Duration::from_secs(110);
-    workspace.write_stream(path, &mut |writer| {
+    engine.write_render_stream(Path::new(path), &mut |writer| {
         let run = || -> Result<(), String> {
             let first = Image::from_u8(width, 1, ChannelLayout::Rgba, vec![0; width as usize * 4])
                 .map_err(|e| e.to_string())?.with_icc(Some(photocraft_cms::Builtin::Srgb.profile().to_bytes().to_vec()));
@@ -43,4 +42,36 @@ pub fn save(engine: &Headless, root: &Path, params: &Value) -> Result<Value, Str
         run().map_err(io::Error::other)
     }).map_err(|e| e.to_string())?;
     Ok(json!({"width":width,"height":height,"profile":"sRGB","depth":8,"warnings":[]}))
+}
+
+#[cfg(all(test,unix))]
+mod persistent_output_tests{
+ use super::*;
+ use photocraft_automation::AuthorizedWorkspace;
+ use std::{fs,os::unix::fs::PermissionsExt,panic::{catch_unwind,AssertUnwindSafe},sync::Arc};
+ #[test]
+ fn rendered_stream_keeps_actual_failed_temp_cleanup_in_the_open_engine(){
+  let root=std::env::temp_dir().join(format!("canvas-render-stream-owner-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+  fs::create_dir(&root).unwrap();
+  let outcome=catch_unwind(AssertUnwindSafe(||{
+   let mut engine=Headless::with_workspace(AuthorizedWorkspace::new(Some(&root),Some(&root)).unwrap());
+   engine.session.add_document(photocraft_doc::Document::new("Preserve main",photocraft_doc::Size::new(7,5),ColorMode::Rgb,photocraft_color::SampleType::U8),None);
+   let original=engine.session.active().unwrap().doc.clone();
+   let error=engine.write_render_stream(&root.join("preview.png"),&mut|writer|{
+    use std::io::Write;
+    writer.write_all(b"Partial owned output")?;
+    fs::set_permissions(&root,fs::Permissions::from_mode(0o500))?;
+    Err(io::Error::other("Synthetic encoder failure after opening its exact output"))
+   }).unwrap_err();
+   assert!(engine.workspace_cleanup_pending(),"Run this actual unlink-fault proof as an unprivileged user; retain cleanup in the persistent workspace: {error}");
+   assert!(engine.retry_workspace_cleanup().is_err());
+   assert!(!root.join("preview.png").exists());assert_eq!(fs::read_dir(&root).unwrap().count(),1);
+   fs::set_permissions(&root,fs::Permissions::from_mode(0o700)).unwrap();
+   engine.retry_workspace_cleanup().unwrap();assert!(!engine.workspace_cleanup_pending());assert!(fs::read_dir(&root).unwrap().next().is_none());
+   assert!(Arc::ptr_eq(&original,&engine.session.active().unwrap().doc));
+   assert!(engine.write_render_stream(&root.parent().unwrap().join("outside-render.png"),&mut|writer|writer.write_all(b"deny")).is_err());
+  }));
+  fs::set_permissions(&root,fs::Permissions::from_mode(0o700)).unwrap();fs::remove_dir_all(&root).unwrap();assert!(!root.exists());
+  if let Err(error)=outcome{std::panic::resume_unwind(error);}
+ }
 }

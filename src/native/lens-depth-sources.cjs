@@ -30,12 +30,13 @@ async function captureLensDepth({engine,jobs,params,save}){
   const captured=await save(info);return {...captured,info};
  });
 }
-async function applyLensDepthSource({engine,jobs,root,reference,record,layer,index=0,params,origin=[0,0]}){
+async function applyLensDepthSource({engine,jobs,root,reference,record,layer,index=0,params,origin=[0,0],create=false}){
  const ref=lensDepthReference(reference);lensDepthRecord(ref,record);await checkpointHash(root,record.checkpoint,ref.checkpointHash);
  return ownedLensDocument(engine,jobs,()=>engine.request('doc.open',{path:record.checkpoint}),async({index:sourceDocument,before})=>{
   validateLensInfo(await engine.request('canvas.lensDepthInfo'),record);
   await engine.request('engine.execute',{command:'document.activate',params:{document:before.active}});
-  return engine.request('canvas.updateLensDepth',{sourceDocument,sourceOrigin:ref.sourceOrigin,origin,layer,index,params});
+  if(create)await engine.request('engine.execute',{command:'layer.select',params:{layer}});
+  return engine.request(create?'canvas.createLensDepth':'canvas.updateLensDepth',{sourceDocument,sourceOrigin:ref.sourceOrigin,origin,layer,...(!create?{index}:{}),params});
  });
 }
 async function lensDepthContext({root,store,graph,sourceHash,operation,target,source,sourceOrigin,eventCount}){

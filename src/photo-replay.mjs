@@ -3,7 +3,7 @@ import {channelEvents,channelTarget,reduceChannelReplay,channelHistory} from './
 import {nativeAdjustment} from './photo-adjustments.mjs';
 import {adjustmentEvents,adjustmentRevision,applyAdjustmentRevision} from './photo-adjustment-lifetime.mjs';
 import {validateCoverageSource} from './photo-coverage-source.mjs';
-import {filterEvents,filterOperation,filterCreation,filterRevision,filterDepthSource,sameLensDepthOwner,applyFilterRevision,compileFilterLifetimes} from './photo-filter-lifetime.mjs';
+import {filterEvents,filterOperation,filterCreation,filterRevision,filterDepthSource,retainedLensSourceEvent,sameLensDepthOwner,applyFilterRevision,compileFilterLifetimes} from './photo-filter-lifetime.mjs';
 import {styleKinds} from './photo-style-fields.mjs';
 import {validatePhotoPlacement,photoPlacementStack} from './photo-placement.mjs';
 import {photoTextLayout} from './photo-text.mjs';
@@ -105,9 +105,9 @@ export function reducePhotoReplay(state,event,value,{inPlace=false,sourceOrigins
    }
    next.operations=[...(next.operations||[]),clone(value.operation)];
   }else if(event.kind==='filterDepthSource'){
-   filterDepthSource(value);if(value.operation.settings.depth==='channel'&&!(next.channels||[]).some(channel=>channel.id===value.operation.settings.depthChannel&&!channel.deleted&&!channel.spot))fail('Capture a live saved alpha channel at the timed Lens depth source event; retain the artifact through later deletion.');const index=(next.operations||[]).findIndex(operation=>operation.id===value.id),previous=next.operations?.[index];
+   filterDepthSource(value);if(value.sourceEvent===undefined&&value.operation.settings.depth==='channel'&&!(next.channels||[]).some(channel=>channel.id===value.operation.settings.depthChannel&&!channel.deleted&&!channel.spot))fail('Capture a live saved alpha channel at the timed Lens depth source event; retain the artifact through later deletion.');const index=(next.operations||[]).findIndex(operation=>operation.id===value.id),previous=next.operations?.[index];
    if(index<0||previous.label!=='Lens blur'||!same(previous.target,value.operation.target))fail('Restore the same live Lens filter before changing its timed depth source.');
-   sameLensDepthOwner(previous,value.operation);next.operations=[...next.operations];next.operations[index]=clone(value.operation);
+   sameLensDepthOwner(previous,value.operation);if(value.sourceEvent!==undefined&&!same(previous.nativeDepthSource,value.operation.nativeDepthSource))fail('Reuse only the currently retained Lens scalar source.');next.operations=[...next.operations];next.operations[index]=clone(value.operation);
   }else{
    filterRevision(value,event.kind==='filterRevision');const index=(next.operations||[]).findIndex(operation=>operation.id===value.id);
    if(index<0)fail('Restore the live chronological filter before revising or deleting it.');filterOperation(next.operations[index]);next.operations=[...next.operations];
@@ -299,7 +299,7 @@ export function appendPhotoReplay(image,kind,target,value){
   filterCreation(value);if((image.replay.initial.operations||[]).some(operation=>operation.id===value.operation.id)||image.replay.events.some(event=>['filterCreate','styleCreate'].includes(event.kind)&&image.replay.payloads[event.payload].operation.id===value.operation.id))fail('Never reuse an earlier operation identity for a filter source.');
  }
  if(kind==='filterDepthSource'){
-  filterDepthSource(value);if(value.operation.nativeDepthSource&&value.operation.nativeDepthSource.sourceHash!==image.replay.sourceHash)fail('Bind the timed Lens scalar artifact to this exact original source.');const created=image.replay.events.find(event=>event.kind==='filterCreate'&&image.replay.payloads[event.payload].operation.id===value.id);
+  filterDepthSource(value);retainedLensSourceEvent(image.replay,value);if(value.operation.nativeDepthSource&&value.operation.nativeDepthSource.sourceHash!==image.replay.sourceHash)fail('Bind the timed Lens scalar artifact to this exact original source.');const created=image.replay.events.find(event=>event.kind==='filterCreate'&&image.replay.payloads[event.payload].operation.id===value.id);
   if(value.origin!==created?.id)fail('Retain the matching Lens creation before appending a timed depth source.');
  }
  if(kind==='filterRevision'||kind==='filterDelete'){

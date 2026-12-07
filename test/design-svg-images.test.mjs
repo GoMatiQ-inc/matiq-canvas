@@ -51,3 +51,10 @@ test('Pattern fields bind exact source paint and page coordinates before shared 
  for(const patch of [{source:'paint-b'},{role:'image'},{space:undefined},{matrix:[1,0,0,1,0,0]},{repeat:'repeat'},{sourceScale:[2,1]},{normalizedRange:{min:[-.01,0,0,0],max:[1,1,1,1]}},{sourceColor:{profile:'sRGB'}}]){const unchanged={};assert.throws(()=>nativeSvgPatternField(fill,{...f,...patch},unchanged,{width:4,height:4}));assert.deepEqual(unchanged,{});}
  for(const patch of [{graph:{source,operations:[]}},{graph:{nativeSource:{id:'unknown'}}},{matrix:[0,0,0,0,0,0]},{repeat:'unknown'}])assert.throws(()=>nativeSvgPatternSource({...fill,...patch}));
 });
+
+test('Pattern windows retain canonical native pixels and an independently exact negative page origin',()=>{
+ const fill={kind:'pattern',graph:{source},matrix:[1,0,0,1,-2.25,1.5],repeat:'repeat',vectorTile:'negative-field'},window={x:-2,y:-3,width:4,height:4},f={...field(),source:fill.vectorTile,role:'pattern',space:'page',matrix:[...fill.matrix],repeat:fill.repeat,pageFrame:window},before=structuredClone(f);
+ assert(nativeSvgPatternField(fill,f,{},window).markup.includes('matrix(1 0 0 1 0 -1)'));assert.deepEqual(f,before);
+ for(const patch of [{x:-2},{y:-3},{pageFrame:undefined},{pageFrame:{...window,x:-1}},{pageFrame:{...window,width:5}},{pageFrame:{...window,extra:true}}])assert.throws(()=>nativeSvgPatternField(fill,{...f,...patch},{},window));
+ assert.throws(()=>nativeSvgPatternField(fill,f,{}, {...window,x:.5}));assert.throws(()=>nativeSvgPatternField(fill,f,{}, {...window,y:-1000001}));
+});

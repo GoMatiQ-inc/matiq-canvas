@@ -57,7 +57,7 @@ test('Display PNG warning and write failures restore the original session and re
  await engine.request('doc.new',{width:16,height:16,background:'transparent'});const project=await checkpoint(context,'failure');await engine.request('doc.close');await engine.request('doc.new',{width:8,height:8,name:'Keep original'});
  const session=await engine.request('session.list'),info=await engine.request('doc.inspect');
  for(const failure of ['warning','write']){
-  files.engine={request:async(method,params)=>{if(method==='canvas.saveDisplayPng'&&failure==='write')throw Error('Synthetic owned PNG disk failure.');const value=await engine.request(method,params);return method==='canvas.saveDisplayPng'?{...value,warnings:['Synthetic native output warning.']}:value;}};
+  files.engine={get child(){return engine.child;},get cleanupPending(){return engine.cleanupPending;},request:async(method,params)=>{if(method==='canvas.saveDisplayPng'&&failure==='write')throw Error('Synthetic owned PNG disk failure.');const value=await engine.request(method,params);return method==='canvas.saveDisplayPng'?{...value,warnings:['Synthetic native output warning.']}:value;}};
   await assert.rejects(files.export(project,'png'),failure==='write'?/disk failure/:/requires review.*output warning/);assert.deepEqual(await engine.request('session.list'),session);assert.deepEqual(await engine.request('doc.inspect'),info);await exportsEmpty(root);
  }
 }));

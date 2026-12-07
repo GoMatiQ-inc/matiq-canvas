@@ -115,6 +115,10 @@ export function nativeSvgPatternField(fill,field,budget,pageFrame){
  const refused=()=>{throw Error("Restore this export job's exact normalized pattern color field and original paint identity before SVG export.");};
  nativeSvgPatternSource(fill);
  if(!field||field.source!==fill.vectorTile||field.role!=='pattern'||field.space!=='page'||JSON.stringify(field.matrix)!==JSON.stringify(fill.matrix)||field.repeat!==fill.repeat||field.sourceColor!==undefined||!pageFrame||field.width!==pageFrame.width||field.height!==pageFrame.height||!Array.isArray(field.sourceScale)||field.sourceScale.length!==2||field.sourceScale.some(v=>v!==1))refused();
+ const x=pageFrame.x??0,y=pageFrame.y??0;
+ if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y)||Math.abs(x)>1000000||Math.abs(y)>1000000||Math.abs(x+field.width)>1000000||Math.abs(y+field.height)>1000000)refused();
+ if(field.pageFrame===undefined){if(x!==0||y!==0)refused();}
+ else if(!field.pageFrame||Object.keys(field.pageFrame).some(k=>!['x','y','width','height'].includes(k))||field.pageFrame.x!==x||field.pageFrame.y!==y||field.pageFrame.width!==field.width||field.pageFrame.height!==field.height)refused();
  const {source,frame}=normalizedSvgField(field,refused);
- return svgImage({kind:'image',objectId:'pattern-'+fill.vectorTile,opacity:1,graph:{source},matrix:[1,0,0,1,field.width/2,field.height/2]},budget,true,frame);
+ return svgImage({kind:'image',objectId:'pattern-'+fill.vectorTile,opacity:1,graph:{source},matrix:[1,0,0,1,x+field.width/2,y+field.height/2]},budget,true,frame);
 }

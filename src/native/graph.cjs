@@ -338,8 +338,8 @@ class GraphRenderer{
    await checkpointHash(this.root,record.checkpoint,ref.checkpointHash);lensRecords.set(ref.id,record);
   }
   for(const [index,{event,value}]of (program?.originalEvents||[]).entries())if(event.kind==='filterDepthSource'&&value.operation.nativeDepthSource){
-   const ref=value.operation.nativeDepthSource,creation=program.originalEvents.find(row=>row.event.kind==='filterCreate'&&row.value.operation.id===value.id);
-   if(!creation||ref.contextHash!==await lensDepthContext({root:this.root,store:this.store,graph:requestedGraph,sourceHash,operation:value.id,target:filterSourceKey(creation.value),source:ref.source,sourceOrigin:ref.sourceOrigin,eventCount:index}))throw Error('Restore the exact chronological prefix and declared scalar source of this Lens depth event.');
+   const ref=value.operation.nativeDepthSource,captureIndex=value.sourceEvent===undefined?index:program.originalEvents.findIndex(row=>row.event.id===value.sourceEvent),capture=program.originalEvents[captureIndex],creation=program.originalEvents.find(row=>row.event.kind==='filterCreate'&&row.value.operation.id===capture?.value.id);
+   if(!creation||ref.contextHash!==await lensDepthContext({root:this.root,store:this.store,graph:requestedGraph,sourceHash,operation:capture.value.id,target:filterSourceKey(creation.value),source:ref.source,sourceOrigin:ref.sourceOrigin,eventCount:captureIndex}))throw Error('Restore the exact chronological prefix and declared scalar source of this Lens depth event.');
   }
   if((resources.operations||[]).some(operation=>operation.nativeDepthSource&&!program?.originalEvents.some(({event,value})=>event.kind==='filterDepthSource'&&JSON.stringify(value.operation.nativeDepthSource)===JSON.stringify(operation.nativeDepthSource))))throw Error('Keep immutable Lens depth artifacts at their explicit source-capture events.');
   const copiedFilterRecords=new Map(),copiedFilterSelections=new Map();
@@ -825,7 +825,7 @@ class GraphRenderer{
     if(errors.length){if(this.jobs?.active)this.jobs.active.nativeCleanupFailed=true;const error=new AggregateError([failure,...errors].filter(Boolean),'Lens contents cleanup needs recovery. Preserve its exact native scope and source.');error.retryCleanup=async()=>{for(const frame of frames)await release(frame);};throw error;}if(failure)throw failure;return result;
    };
    let smartLayer,smartLayerMasked=false;
-   const lensDepths=new Map(),lensMasks=new Map();let depthBytes=0;
+   const lensDepths=new Map(),lensMasks=new Map(),appliedDepthRefs=new Set();let depthBytes=0;
    const captureScalar=async params=>{const source=await captureEphemeralLensDepth({engine:this.engine,jobs:this.jobs,root:this.root,params});ownedLensDepths.push(source);return source;};
    const admitScalar=source=>{depthBytes+=Math.ceil(source.width*source.height*4/3)*4;if(depthBytes>24*1024*1024)throw Error('Keep embedded Lens Blur depth data below 24 MiB per photo; reduce the depth image or retained depth filters.');};
 
@@ -885,8 +885,15 @@ class GraphRenderer{
      else if(event.kind==='filterDepthSource'){
       const operation=value.operation,ref=operation.nativeDepthSource,filter=nativeFilter(operation,{depth,colors:workingColor});
       await withLensTarget(operation.id,true,ref?.source.kind==='channel',async({layer,origin})=>{
-       if(ref){depthBytes+=Math.ceil(ref.width*ref.height*4/3)*4;if(depthBytes>24*1024*1024)throw Error('Keep chronological Lens depth below 24 MiB per photo.');await applyLensDepthSource({engine:this.engine,jobs:this.jobs,root:this.root,reference:ref,record:lensRecords.get(ref.id),layer,params:filter.params,origin:ref.source.kind==='channel'?origin:[0,0]});}else await this.engine.request('canvas.updateLensDepth',{layer,index:0,params:filter.params});
-       await execute('layer.smartFilter.blendingOptions',{layer,index:0,opacity:filter.opacity});await execute('layer.smartFilter.setVisible',{layer,index:0,visible:operation.enabled!==false});
+       const row=nativeLayers((await this.engine.request('doc.inspect')).layers).find(row=>row.id===layer),filters=row.smartFilters||[],create=filters.length===0;
+       if(create&&operation.enabled===false)return;
+       if(create){
+        if(!ref)throw Error('Capture external scalar depth before first enabling an empty Lens wrapper.');
+        if(operation.settings?.useSelection&&!coverageBinding(operation.selection))throw Error('Save a selection before first enabling a selection-masked Lens.');
+        await execute('layer.select',{layer});if(!await selection(operation.settings?.useSelection?coverageBinding(operation.selection):null,layer,origin)){await clearSelection();return;}
+       }else if(filters.length!==1||filters[0].command!=='filter.blur.lensBlur')throw Error('Keep the declared Lens wrapper empty or bound to its one original Lens filter.');
+       if(ref){const depthKey=operation.id+':'+ref.id;if(!appliedDepthRefs.has(depthKey)){depthBytes+=Math.ceil(ref.width*ref.height*4/3)*4;if(depthBytes>24*1024*1024)throw Error('Keep chronological Lens depth below 24 MiB per photo.');appliedDepthRefs.add(depthKey);}await applyLensDepthSource({engine:this.engine,jobs:this.jobs,root:this.root,reference:ref,record:lensRecords.get(ref.id),layer,params:filter.params,origin:ref.source.kind==='channel'?origin:[0,0],create});}else await this.engine.request('canvas.updateLensDepth',{layer,index:0,params:filter.params});
+       await execute('layer.smartFilter.blendingOptions',{layer,index:0,opacity:filter.opacity});await execute('layer.smartFilter.setVisible',{layer,index:0,visible:operation.enabled!==false});if(create)await clearSelection();
       });
      }
      else if(event.kind==='filterCreate'){
