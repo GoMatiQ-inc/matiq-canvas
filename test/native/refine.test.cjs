@@ -123,7 +123,7 @@ test('Color decontamination promotes selection and mask outputs to retained edit
 
 
 test('Refined children convert and copy as independent smart objects without losing native parent, masks or portable source',{timeout:60000},()=>fixture(async({root,engine,store,files,renderer,refine})=>{
- const {refinementGraph}=require('../../src/photo-refinement.mjs'),{convertPixelSmart,pixelSmartAction}=require('../../src/photo-pixel-smart.mjs'),{duplicatePixelSmart}=require('../../src/photo-duplicate.mjs'),{NativeProjectArchive}=require('../../src/native/project-archive.cjs');
+ const {recordPhotoReplay}=require('../../src/photo-replay.mjs'),{refinementGraph}=require('../../src/photo-refinement.mjs'),{convertPixelSmart,pixelSmartAction}=require('../../src/photo-pixel-smart.mjs'),{duplicatePixelSmart}=require('../../src/photo-duplicate.mjs'),{NativeProjectArchive}=require('../../src/native/project-archive.cjs');
  const run=(command,params={})=>engine.request('engine.execute',{command,params});
  await engine.request('doc.new',{width:32,height:24,depth:32,mode:'rgb',background:'transparent'});
  const pixel=await run('layer.new.layer',{name:'Retained source'});await run('paint.stroke',{points:[[16,12]],size:20,hardness:1,color:'#ff0000'});
@@ -135,18 +135,18 @@ test('Refined children convert and copy as independent smart objects without los
  const record=await store.read('imports',imported.nativeSource.id),originalBytes=await fs.readFile(record.original),input={source:'data:image/png;base64,'+imported.preview.base64,nativeWidth:32,nativeHeight:24,nativeSource:imported.nativeSource,importedLayers:imported.layers,nativeTarget:pixel.layer};
  const result=await refine.prepare({id:'smart-refined',graph:input,target:{kind:'native',id:pixel.layer},selection:selection(),settings:{output:'new layer with mask',radius:2}});
  const candidate=refinementGraph(input,{kind:'native',id:pixel.layer},result,'refined-smart'),before=await renderer.render({id:'refined-before-smart',graph:candidate});
- convertPixelSmart(candidate,'refined-smart');const converted=await renderer.render({id:'refined-smart',graph:candidate});assert.equal(converted.base64,before.base64);
+ let previous=structuredClone(candidate);convertPixelSmart(candidate,'refined-smart');recordPhotoReplay(previous,candidate);const converted=await renderer.render({id:'refined-smart',graph:candidate});assert.equal(converted.base64,before.base64);
  const read=async rendered=>{const saved=await store.read('graphs',rendered.nativeProject.id),opened=await engine.request('doc.open',{path:saved.checkpoint});try{return {saved,doc:await engine.request('doc.inspect'),states:await engine.request('canvas.layerStates')};}finally{await engine.request('doc.close',{index:opened.index});}};
  const first=await read(converted),group=first.doc.layers.find(l=>l.name==='Retained masked parent'),child=group.children.find(l=>l.id===first.saved.layerIds['pixel:refined-smart']);
  assert.equal(child.kind,'Smart Object');assert(group.hasMask);assert.equal(group.opacity,Math.fround(.6));
  const contents=await files.openContents(converted.nativeProject,{kind:'pixel',id:'refined-smart'});assert(contents.layers.some(l=>l.kind==='Pixel'));assert(contents.layers.some(l=>l.hasMask));
- const copy=duplicatePixelSmart(candidate,'refined-smart','refined-independent');copy.name='Independent refined smart';
+ previous=structuredClone(candidate);const copy=duplicatePixelSmart(candidate,'refined-smart','refined-independent');copy.name='Independent refined smart';recordPhotoReplay(previous,candidate);
  const duplicated=await renderer.render({id:'refined-independent',graph:candidate}),state=await read(duplicated),children=state.doc.layers.find(l=>l.name==='Retained masked parent').children;
  assert.deepEqual(children.slice(0,2).map(l=>l.name),['Independent refined smart',candidate.pixelLayers[0].name]);
  const ids=['refined-smart','refined-independent'].map(id=>state.saved.layerIds['pixel:'+id]);assert.notEqual(...ids.map(id=>state.states.find(s=>s.id===id).smartContentsId));
  const replacement=path.join(root,'replacement.png');await fs.writeFile(replacement,Buffer.from(encode({width:2,height:2,channels:4,data:Uint8Array.from({length:16},(_,i)=>[20,80,220,255][i%4])})));
  const local=await files.import(replacement);if(local.warnings.length)await files.accept(local.nativeSource.id);
- pixelSmartAction(candidate,{kind:'pixel',id:copy.id},{kind:'replaceContents',nativeSource:local.nativeSource});
+ previous=structuredClone(candidate);pixelSmartAction(candidate,{kind:'pixel',id:copy.id},{kind:'replaceContents',nativeSource:local.nativeSource});recordPhotoReplay(previous,candidate);
  const changed=await renderer.render({id:'refined-replaced',graph:candidate}),untouched=await files.openContents(changed.nativeProject,{kind:'pixel',id:'refined-smart'});
  assert.equal(untouched.preview.base64,contents.preview.base64);assert.notEqual(changed.base64,duplicated.base64);assert.deepEqual(await fs.readFile(record.original),originalBytes);
  const archive=new NativeProjectArchive({engine,root,store}),document={pages:[{objects:[{canvasPhoto:{graph:candidate}}]}]},bundle=await archive.export(document);

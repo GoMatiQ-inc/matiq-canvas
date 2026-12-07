@@ -1,3 +1,4 @@
+const {projectNativeRefs}=require('../project-native-refs.mjs');
 const filesystem = require('node:fs/promises');
 const path = require('node:path');
 const {isDeepStrictEqual} = require('node:util');
@@ -28,6 +29,23 @@ function createStore(root, {fs = filesystem} = {}) {
     }
   }
   async function readFile(target) { return (await readEntry(target)).value; }
+  async function assertCoverageUnreferenced(id){
+    let bytes=0,count=0;const deadline=Date.now()+30000;
+    for(const kind of ['designs','state','photos','graphs']){
+      const folder=directory(kind);let names;
+      try{names=await fs.readdir(folder);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+      for(const name of names.filter(name=>/^[a-zA-Z0-9_-]{1,100}\.json(?:\.[a-f0-9-]+\.tmp)?$/.test(name))){
+        const target=path.join(folder,name),stat=await fs.lstat(target);bytes+=stat.size;
+        if(!stat.isFile()||stat.size>80*1024*1024||bytes>512*1024*1024||++count>10000||Date.now()>deadline)throw Error('Preserve retained coverage until its saved reference roots can be inspected within the bounded recovery budget.');
+        const value=(await readEntry(target)).value,seen=new Set();
+        const inspect=node=>{
+          if(!node||typeof node!=='object'||seen.has(node))return;seen.add(node);
+          if(node.coverageSource!==undefined){const refs=projectNativeRefs({canvasPhoto:{graph:{coverageSource:node.coverageSource}}});if(refs.some(item=>item.ref.id===id)){const error=Error('Saved Canvas work still references this coverage. Preserve its checkpoint and reconcile the committed document before finishing this selection.');error.code='CANVAS_COVERAGE_IN_USE';throw error;}}
+          for(const child of Object.values(node))if(child&&typeof child==='object')inspect(child);
+        };inspect(value);
+      }
+    }
+  }
   return {
     async read(kind, id) { const target = file(kind, id); await tail; return readFile(target); },
     write(kind, id, value) {
@@ -37,11 +55,12 @@ function createStore(root, {fs = filesystem} = {}) {
       return enqueue(() => writeAtomicFile(target,bytes,{fs}));
     },
     reconcilePublication(kind, id, candidate, previous, cleanup) {
-      if(!['graphs','imports'].includes(kind)||candidate!==null&&(!candidate||typeof candidate!=='object'||Array.isArray(candidate))||previous!==null&&(!previous||typeof previous!=='object'||Array.isArray(previous))||typeof cleanup!=='function')throw Error('Reconcile only an exact owned Graph or import publication with its previous record and file cleanup.');
+      if(!(['graphs','imports','history'].includes(kind)||kind==='state'&&candidate?.kind==='coverage-preparation'&&previous===null)||candidate!==null&&(!candidate||typeof candidate!=='object'||Array.isArray(candidate))||previous!==null&&(!previous||typeof previous!=='object'||Array.isArray(previous))||typeof cleanup!=='function')throw Error('Reconcile only an exact owned Graph, import or history publication with its previous record and file cleanup.');
       const target=file(kind,id),expected=candidate===null?null:JSON.parse(JSON.stringify(candidate)),prior=previous===null?null:JSON.parse(JSON.stringify(previous)),priorBytes=prior===null?null:JSON.stringify(prior);
       if(expected!==null&&prior!==null&&isDeepStrictEqual(expected,prior))throw Error('Retain distinct candidate and previous publication snapshots before deleting owned output.');
       return enqueue(async()=>{
         const current=await readEntry(target),already=prior===null?!current.exists:current.exists&&isDeepStrictEqual(current.value,prior);
+        if(kind==='history'&&(expected===null||expected.kind==='coverage')&&prior===null)await assertCoverageUnreferenced(id);
         if(!already&&(expected===null||!current.exists||!isDeepStrictEqual(current.value,expected))){const error=Error('The saved record changed during publication recovery. Preserve both checkpoints; this operation cannot replace another writer’s record.');error.code='CANVAS_PUBLICATION_CONFLICT';throw error;}
         if(!already){if(prior===null){await fs.rm(target);await syncDirectory(path.dirname(target),fs);}else await writeAtomicFile(target,priorBytes,{fs});}
         else try{await syncDirectory(path.dirname(target),fs);}catch(error){if(error.code!=='ENOENT')throw error;try{await fs.stat(path.dirname(target));}catch(missing){if(missing.code==='ENOENT'){await cleanup();return {restored:false};}throw missing;}throw error;}
@@ -49,6 +68,11 @@ function createStore(root, {fs = filesystem} = {}) {
         // The callback must use filesystem operations only, never this store’s queue.
         await cleanup();return {restored:!already};
       });
+    },
+    async coveragePreparations(){
+      const folder=directory('state');await tail;let names;try{names=await fs.readdir(folder);}catch(error){if(error.code==='ENOENT')return [];throw error;}
+      names=names.filter(name=>/^coverage-pending-[a-f0-9-]+\.json$/.test(name));if(names.length>512)throw Error('Preserve the pending coverage inventory and recover its bounded ownership receipts before another selection.');
+      const result=[];for(const name of names){const target=path.join(folder,name),stat=await fs.lstat(target);if(!stat.isFile()||stat.size>65536)throw Error('Restore a regular, bounded coverage ownership receipt before continuing.');result.push({token:name.slice('coverage-pending-'.length,-5),value:(await readEntry(target)).value});}return result;
     },
     async list(kind) {
       const folder = directory(kind); await tail;

@@ -1,3 +1,4 @@
+import {pointWarp,warpFrame} from './photo-path-warp.mjs';
 import {pointPuppet} from './photo-path-mesh.mjs';
 // Homography layout and rectangle mapping follow pinned photocraft-algo::transform
 // (MIT/Apache-2.0; upstream attribution is retained in vendor/photocraft-engine).
@@ -31,12 +32,58 @@ export function projectiveFromQuad(value){
 }
 
 export function pointPathPose(pose,p,inverse=false){
- const matrix=pose.projective||affineProjective(pose.matrix);let point=p;
- if(inverse){for(const frame of [...(pose.meshFrames||[])].reverse())point=pointPuppet(frame,point,true);return pointProjective(inverseProjective(matrix),point);}
- point=pointProjective(matrix,point);for(const frame of pose.meshFrames||[])point=pointPuppet(frame,point);return point;
+ const matrix=pose.projective||pose.matrix&&affineProjective(pose.matrix),steps=pose.geoActions?[{matrix:affineProjective(pose.baseMatrix)},...pose.geoActions.map(index=>({index,...(Array.isArray(pose.actions[index])?{matrix:affineProjective(pose.actions[index])}:pose.actions[index])}))]:[{matrix}];let point=p;
+ const map=(step,reverse)=>step.warpFrame?pointWarp(pose.warpFrames.get(step.index),point,reverse):pointProjective(reverse?inverseProjective(step.matrix):step.matrix,point);
+ if(inverse){for(const frame of [...(pose.meshFrames||[])].reverse())point=pointPuppet(frame,point,true);if(pose.smartWarp)point=pointProjective(pose.smartWarp.conversion.placement,pointSmartWarp(pose.smartFrame,point,true));for(const step of [...steps].reverse())point=map(step,true);return point;}
+ for(const step of steps)point=map(step,false);if(pose.smartWarp)point=pointSmartWarp(pose.smartFrame,pointProjective(inverseProjective(pose.smartWarp.conversion.placement),point));for(const frame of pose.meshFrames||[])point=pointPuppet(frame,point);return point;
 }
-export function puppetPlacementMatches(original,current){
- if(!original||!current||JSON.stringify(original.warp)!==JSON.stringify(current.warp))return false;
+export function puppetPlacementMatches(original,current,smartSource=false){
+ if(!original||!current)return false;
  const matrix=p=>Array.isArray(p.perspective)?p.perspective:Array.isArray(p.transform)&&p.transform.length===6?affineProjective(p.transform):null;
- try{const a=matrix(original),b=matrix(current);if(!a||!b)return false;const relative=composeProjective(inverseProjective(a),b),scale=relative[8];if(!Number.isFinite(scale)||Math.abs(scale)<1e-12)return false;const m=relative.map(v=>v/scale);return [0,4,8].every(i=>Math.abs(m[i]-1)<1e-8)&&[1,3,6,7].every(i=>Math.abs(m[i])<1e-8)&&[2,5].every(i=>Number.isFinite(m[i])&&Math.abs(m[i])<=100000);}catch{return false;}
+ try{const a=matrix(original),b=matrix(current);if(!a||!b)return false;const relative=composeProjective(inverseProjective(a),b),scale=relative[8];if(!Number.isFinite(scale)||Math.abs(scale)<1e-12)return false;const m=relative.map(v=>v/scale);return [0,4,8].every(i=>Math.abs(m[i]-1)<1e-8)&&[1,3,6,7].every(i=>Math.abs(m[i])<1e-8)&&[2,5].every(i=>Number.isFinite(m[i])&&Math.abs(m[i])<=100000)&&(JSON.stringify(original.warp)===JSON.stringify(current.warp)||smartSource&&nearGeometry(translatedWarp(original.warp,m[2],m[5]),current.warp));}catch{return false;}
+}
+
+export function smartWarpFrame(state,support=state?.sourceBounds){
+ if(state?.version!==1||!Array.isArray(state.sourceBounds)||state.sourceBounds.length!==4||state.sourceBounds.some(v=>!Number.isFinite(v)||Math.abs(v)>100000)||state.sourceBounds[2]-state.sourceBounds[0]<1e-6||state.sourceBounds[3]-state.sourceBounds[1]<1e-6||!Array.isArray(state.placement)||state.placement.length!==9||state.placement.some(v=>!Number.isFinite(v)||Math.abs(v)>100000)||state.warp!==null&&(!state.warp||typeof state.warp!=='object'))throw Error('Restore the exact native Smart Warp source support and placement before editing its anchors.');
+ const placement=[...state.placement],inverse=inverseProjective(placement);return {placement,inverse,field:state.warp===null?null:warpFrame(state,support)};
+}
+export function pointSmartWarp(frame,p,inverse=false){
+ const source=inverse?pointProjective(frame.inverse,p):p,mapped=frame.field?pointWarp(frame.field,source,inverse):source;
+ return inverse?mapped:pointProjective(frame.placement,mapped);
+}
+
+function nearGeometry(a,b){
+ if(typeof a==='number'||typeof b==='number')return Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<1e-7;
+ if(a===null||b===null||typeof a!=='object'||typeof b!=='object')return a===b;
+ const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(key=>Object.hasOwn(b,key)&&nearGeometry(a[key],b[key]));
+}
+function sourceTranslation(original,current){
+ const relative=composeProjective(inverseProjective(original),current),scale=relative[8],m=relative.map(v=>v/scale);
+ if(!Number.isFinite(scale)||Math.abs(scale)<1e-12||![0,4,8].every(i=>Math.abs(m[i]-1)<1e-8)||![1,3,6,7].every(i=>Math.abs(m[i])<1e-8)||![2,5].every(i=>Number.isFinite(m[i])&&Math.abs(m[i])<=100000))throw Error('Keep a frozen Smart Warp on its original source placement; explicitly reapply changed placement settings.');
+ return [m[2],m[5]];
+}
+function translatedWarp(warp,dx,dy){
+ if(warp===null||warp===undefined)return warp;const shifted=structuredClone(warp);if(shifted.style==='cylinder')throw Error('Keep linked cylinder source editing guarded until its native source-coordinate values are qualified.');
+ shifted.bounds=shifted.bounds.map((v,i)=>v-(i%2?dy:dx));if(shifted.mesh)shifted.mesh.points=shifted.mesh.points.map(p=>[p[0]-dx,p[1]-dy]);return shifted;
+}
+export function canonicalSmartWarp(document,state,conversion,settings,binding){
+ smartWarpFrame(state);const original=structuredClone(document.warp),field=state.warp;
+ if(field?.style==='custom'){
+  const inverse=inverseProjective(state.placement),[x0,y0,x1,y1]=original.bounds,corners=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]].map(p=>pointProjective(inverse,{x:p[0],y:p[1]})),hull=[Math.min(...corners.map(p=>p.x)),Math.min(...corners.map(p=>p.y)),Math.max(...corners.map(p=>p.x)),Math.max(...corners.map(p=>p.y))];
+  if(!nearGeometry(hull,field.bounds))throw Error('Keep frozen custom Smart Warp on its complete original document frame; selected subframes need explicit source-domain reconstruction.');
+  original.mesh={us:[...field.mesh.us],vs:[...field.mesh.vs],points:field.mesh.points.map(p=>{const q=pointProjective(state.placement,{x:p[0],y:p[1]});return [q.x,q.y];})};
+ }
+ const record={version:1,warp:original,state:structuredClone(state),conversion:structuredClone(conversion),settings:structuredClone(settings),binding:structuredClone(binding)};delete record.state.nativePath;
+ if(JSON.stringify(record).length>2*1024*1024)throw Error('Keep a frozen native Smart Warp source frame within two MiB.');
+ return record;
+}
+export function frozenSmartWarpParams(action){
+ const frame=action.smartWarpFrame;
+ if(frame?.version!==1||action.matrix!==undefined||action.projective!==undefined||action.puppetFrame!==undefined||action.warpFrame!==undefined||action.settings?.transform!=='warp'||JSON.stringify(frame.settings)!==JSON.stringify(action.settings)||JSON.stringify(frame).length>2*1024*1024)throw Error('Restore this native Smart Warp source frame and original settings, or explicitly reapply the transform.');
+ smartWarpFrame(frame.state);return {warp:structuredClone(frame.warp),rect:[...frame.warp.bounds],interpolation:action.interpolation||action.settings.interpolation||'nearest'};
+}
+export function smartWarpSourceMatches(frame,state,conversion){
+ const [dx,dy]=sourceTranslation(frame.conversion.placement,conversion.placement),[px,py]=sourceTranslation(frame.state.placement,state.placement);
+ if(Math.abs(dx-px)>1e-7||Math.abs(dy-py)>1e-7||!nearGeometry(translatedWarp(frame.state.warp,dx,dy),state.warp))throw Error('Restore the canonical native Smart Warp field and source-origin binding before editing its anchors.');
+ return frame.state.sourceBounds.map((v,i)=>v-(i%2?dy:dx));
 }

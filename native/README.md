@@ -1113,6 +1113,64 @@ behavior remains an explicit implementation gap; no Photoshop-equivalence claim
 is made for these settings.
 
 
+## Nonlinear bevel gloss
+
+The CPU and GPU apply the gloss curve to the lighting value and subtract the
+original light-altitude threshold. Subtracting the curve's value at that
+threshold incorrectly cancelled highlights and shadows on flat faces.
+Linear gloss is unchanged. The focused native regression checks reference
+flat-face pixels, exact editable PSD reopening and actual GPU parity:
+
+```sh
+CANVAS_NATIVE_ENGINE=/absolute/path/to/canvas-engine node --test test/native/bevel-gloss.test.cjs
+```
+
+Pinned Photoshop Ramp Peak and Double Ring files independently reproduce the
+old error and show the correction. Double Ring edge differences, bevel contour
+Range and contour anti-aliasing remain separate fidelity gaps; these checks do
+not establish full Photoshop or desktop release qualification.
+
+
+## Immutable selection coverage
+
+Native selections can retain an immutable Gray8 channel checkpoint with an
+original-source hash, checkpoint hash and original canvas dimensions. Paint,
+masks, saved channels, filters, refinement and optional-model inputs read the
+original coverage. A separate display cache holds at most eight bounded PNG
+thumbnails and 32 MiB, revokes evicted Blob URLs and cancels obsolete reads.
+Thumbnails never identify processing pixels or enter saved graphs.
+
+Ordinary selection, smart-selection and bucket results use this reference path.
+Transient model/refinement/region PNG output is converted once through the same
+native full-canvas intersection route before publication. Legacy embedded PNG
+coverage remains readable. The retained scalar plane must have zero default
+padding, so expanded or negatively placed Smart contents cannot select pixels
+outside the original canvas.
+
+Preparation writes a durable ownership receipt before the checkpoint. The UI
+finishes ownership after its document commit; uncertain saves retain recovery
+owners and live undo/redo references. Save and authoritative reload reconcile
+those owners. Cold cleanup requires the recorded native process to be absent,
+and cleanup refuses persisted references or uncertain records. Source admission
+is bounded to 512 coverage records and 128 MiB per original; it does not delete
+history automatically. Existing source and canvas limits remain unchanged.
+
+Focused checks include exact eight-bit mask values at all working depths,
+crop/negative-padding semantics, native/session preservation, publication and
+file-close faults, cold recovery, portable source association and actual model
+consumers. Run the scoped checks with the built worker:
+
+```sh
+node --test test/photo-coverage-source.test.cjs test/photo-coverage-preview.test.cjs test/photo-coverage-publication.test.cjs
+CANVAS_NATIVE_ENGINE=/absolute/path/to/canvas-engine node --test test/native/coverage.test.cjs
+```
+
+Actual renderer journeys cover draw/combine/feather, undo/reload/cancellation,
+smart selections, region edits and Select and Mask. These checks do not admit
+larger original files or replace final standalone/Solutions and release
+qualification.
+
+
 ## Custom pattern painting
 
 Pattern Stamp and pattern-filled Paint bucket can now choose a local PNG tile.

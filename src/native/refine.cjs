@@ -1,3 +1,4 @@
+const {coverageBinding}=require('../photo-coverage-binding.mjs');
 const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID}=require('node:crypto');
 const {decode}=require('fast-png');
 const {number}=require('./paint.cjs'),{nativeLayers}=require('./files.cjs'),{writeAtomicFile}=require('./atomic-file.cjs');
@@ -12,16 +13,20 @@ class Refinement{
  async finish(token,keep){const cleanup=this.pending.get(token);if(!cleanup)throw Error('Finish an active Select and Mask result.');if(!keep)await cleanup();this.pending.delete(token);return {finished:true};}
  async prepare({id,graph,selection,target,settings}){
   const params=refinementSettings(settings);if(!target||!['base','native','pixel','vector','adjustment'].includes(target.kind))throw Error('Choose a retained image layer before refining its edges.');
-  if(!selection||typeof selection.source!=='string'||!/^data:image\/png;base64,/.test(selection.source)||selection.source.length>24*1024*1024)throw Error('Retain an image selection below 18 MiB before opening Select and Mask.');
+  const binding=coverageBinding(selection);if(typeof binding!=='object'&&(!selection||typeof selection.source!=='string'||!/^data:image\/png;base64,/.test(selection.source)||selection.source.length>24*1024*1024))throw Error('Retain an image selection below 18 MiB before opening Select and Mask.');
   if(this.pending.size>=8)throw Error('Finish the pending Select and Mask results before preparing another.');
   const previous=await this.engine.request('session.list'),owned=[],intermediate=[],token=randomUUID(),stage=path.join(this.root,'refinement-jobs',token),execute=(command,params={})=>this.engine.request('engine.execute',{command,params});let retained,primaryError;
   const removeRecord=async(kind,record)=>{await this.store.remove(kind,record.id);if(kind==='imports')await fs.rm(path.dirname(record.checkpoint),{recursive:true,force:true});else await fs.rm(record.checkpoint,{force:true});};
   try{try{
    const raw=await this.renderer.capture({id:id+':raw',graph,name:'Refinement raw target'}),rawRecord=await this.store.read('history',raw.id);intermediate.push(rawRecord);
-   const width=raw.width,height=raw.height,bytes=Buffer.from(selection.source.split(',')[1],'base64');
+   const width=raw.width,height=raw.height,coverageContext={sourceHash:rawRecord.sourceHash,width,height};
+   if(typeof binding==='object'){await this.files.coverage.record(binding,coverageContext);if(selection.width!==width||selection.height!==height)throw Error('Restore this selection at the original image dimensions.');}
+   else{
+    const bytes=Buffer.from(selection.source.split(',')[1],'base64');
    if(bytes.length<33||bytes.subarray(0,8).toString('hex')!=='89504e470d0a1a0a'||bytes.readUInt32BE(16)!==width||bytes.readUInt32BE(20)!==height||bytes[24]!==8||bytes[25]!==6)throw Error('Restore this RGBA selection at the original image dimensions before refining.');
    const mask=decode(bytes);
    if(mask.width!==width||mask.height!==height||mask.channels!==4||mask.depth!==8||selection.width!==width||selection.height!==height)throw Error('Restore this selection at the original image dimensions.');
+   }
    const crop=graph.crop?Object.fromEntries(['x','y','w','h'].map(key=>[key,Math.round(graph.crop[key])])):null;if(crop&&(crop.x+crop.w>width||crop.y+crop.h>height))throw Error('Keep refinement inside the retained original image canvas.');
    let sceneRecord;if(params.sampleAllLayers){const scene=await this.renderer.captureScene({id:id+':scene',graph});sceneRecord=await this.store.read('history',scene.id);intermediate.push(sceneRecord);}
    await this.files.ensureGraphFonts(graph);const opened=await this.engine.request('doc.open',{path:rawRecord.checkpoint});owned.push(opened.index);const destination=opened.index,key=target.kind==='base'?'base':target.kind+':'+target.id,layer=rawRecord.layers[key];
@@ -42,12 +47,16 @@ class Refinement{
     for(const flag of flags){await execute('layer.setProps',{layer:flag.id,locked:false});await execute('layer.setProps',{layer:flag.id,visible:false});}
     await execute('layer.setProps',{layer,visible:true,opacity:0});
    }
+   let loaded;
+   if(typeof binding==='object'){if(crop)await execute('image.crop',{x:crop.x,y:crop.y,width:crop.w,height:crop.h,deleteCroppedPixels:false});loaded=await this.files.coverage.load(binding,coverageContext,{crop:crop||undefined});await execute('layer.select',{layer});}
+   else{
    const maskFile=path.join(stage,'selection.png');await writeAtomicFile(maskFile,Buffer.from(selection.source.split(',')[1],'base64'));
    await execute('layer.select',{layer:(await this.engine.request('doc.inspect')).layers[0].id});
    const placed=await this.engine.request('doc.place',{path:maskFile});if(placed.scale!==100||placed.bounds.some((n,i)=>n!==[0,0,width,height][i]))throw Error('Load an unscaled refinement selection at its original dimensions.');
    await execute('layer.setProps',{layer:placed.layer,visible:false});
    if(crop)await execute('image.crop',{x:crop.x,y:crop.y,width:crop.w,height:crop.h,deleteCroppedPixels:false});
-   const loaded=await execute('select.loadSelection',{channel:'transparency',layer:placed.layer});await execute('layer.delete',{layer:placed.layer});await execute('layer.select',{layer});
+   loaded=await execute('select.loadSelection',{channel:'transparency',layer:placed.layer});await execute('layer.delete',{layer:placed.layer});await execute('layer.select',{layer});
+   }
    const temporaryMask=!loaded.selected&&!chosen.hasMask;if(temporaryMask)await execute('layer.layerMask.revealAll',{layer});
    // An explicitly empty selection must not fall back to the layer's existing mask.
    const result=await execute('select.refineEdge',{...params,...(!loaded.selected?{edits:[{tool:'clear'}]}:{})});

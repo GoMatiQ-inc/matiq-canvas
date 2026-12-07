@@ -1,3 +1,4 @@
+const {coverageBinding}=require('../photo-coverage-binding.mjs');
 const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID}=require('node:crypto'),{decode}=require('fast-png'),{writeAtomicFile}=require('./atomic-file.cjs'),{outputResample}=require('../photo-resample.mjs'),manifest=require('../../models/lama-fp32.json');
 class Inpaint{
  constructor({engine,root,store,renderer,files,models}){Object.assign(this,{engine,root,store,renderer,files,models});this.active=null;this.pending=new Map();}
@@ -18,6 +19,7 @@ class Inpaint{
  async prepare({id,graph,selection,modelRevision}){
   if(this.recovering)await this.cleanup();if(this.active||this.pending.size>=8)throw Error('Apply or cancel the current local removal previews before starting another.');
   if(modelRevision!==manifest.revision)throw Error('Explicitly choose the installed pinned LaMa model before local removal.');
+  const binding=coverageBinding(selection);if(typeof binding==='object'){const source=await this.files.coverage.png(binding,{sourceHash:binding.sourceHash,width:graph.nativeWidth,height:graph.nativeHeight});selection={source,width:binding.width,height:binding.height};}
   if(!selection||selection.width!==graph.nativeWidth||selection.height!==graph.nativeHeight||typeof selection.source!=='string'||!selection.source.startsWith('data:image/png;base64,')||selection.source.length>24*1024*1024)throw Error('Retain a matching bounded image selection before local removal.');
   const bytes=Buffer.from(selection.source.split(',')[1],'base64');if(bytes.length<33||bytes.readUInt32BE(16)!==selection.width||bytes.readUInt32BE(20)!==selection.height||bytes[24]!==8||bytes[25]!==6)throw Error('Restore the original-size RGBA removal selection.');
   if(!Number.isInteger(selection.width)||!Number.isInteger(selection.height)||selection.width<1||selection.height<1||selection.width>4096||selection.height>4096||selection.width*selection.height>16_000_000)throw Error('Keep the selected image inside the current 4096-side/16-megapixel budget.');
@@ -26,7 +28,7 @@ class Inpaint{
   const check=()=>{if(op.canceled)throw Error('Local removal canceled. Your original remains retained.');};let failure;
   try{
    await this.models.verify(this.models.directory()).catch(error=>{throw Error('Explicitly import the pinned optional LaMa package in Local models first: '+error.message);});check();op.previous=await this.engine.request('session.list');check();
-   const source=await this.renderer.captureScene({id,graph});op.history=await this.store.read('history',source.id);check();
+   const source=await this.renderer.captureScene({id,graph});op.history=await this.store.read('history',source.id);check();if(typeof binding==='object'&&op.history.sourceHash!==binding.sourceHash)throw Error('Restore removal coverage bound to this exact retained original.');
    await this.files.ensureGraphFonts(graph);const opened=await this.engine.request('doc.open',{path:op.history.checkpoint});op.owned.push(opened.index);check();await fs.mkdir(op.directory,{recursive:true,mode:0o700});
    const input=path.join(op.directory,'input.f32'),maskFile=path.join(op.directory,'mask.u8'),output=path.join(op.directory,'output.f32');await writeAtomicFile(maskFile,coverage);const captured=await this.engine.request('canvas.inpaintInput',{path:input});check();if(captured.width!==mask.width||captured.height!==mask.height)throw Error('Restore original image coordinates before removal.');
    const result=await this.models.inpaint({workspace:this.root,input,mask:maskFile,output,width:captured.width,height:captured.height});check();if(result.model!==manifest.id||result.revision!==manifest.revision)throw Error('Keep the exact pinned removal-model revision with its result.');op.committing=true;

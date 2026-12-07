@@ -1,3 +1,5 @@
+import {frozenSmartWarpParams} from './photo-path-pose.mjs';
+import {frozenWarpParams} from './photo-path-warp.mjs';
 import {frozenPuppetParams} from './photo-path-mesh.mjs';
 import {projectiveFrame} from './photo-path-pose.mjs';
 // Shared renderer/native validation for editable transforms.
@@ -8,6 +10,8 @@ export function transformParams(action={},frame){
  const finite=(value,fallback,min,max,label)=>{const n=value??fallback;if(typeof n!=='number'||!Number.isFinite(n)||n<min||n>max)throw Error('Set transform '+label+' between '+min+' and '+max+'.');return n;};
  const settings=action.settings,interpolation=action.interpolation||settings?.interpolation||(action.matrix?'bicubic':'nearest');
  if(!['nearest','bilinear','bicubic'].includes(interpolation))throw Error('Choose nearest, bilinear or bicubic transform interpolation.');
+ if(action.smartWarpFrame!==undefined)return {command:'edit.transform.warp',...frozenSmartWarpParams(action)};
+ if(action.warpFrame!==undefined)return {command:'edit.transform.warp',...frozenWarpParams(action)};
  if(action.puppetFrame!==undefined)return {command:'edit.puppetWarp',...frozenPuppetParams(action)};
  if(action.projective!==undefined){if(action.matrix!==undefined||!['perspective','distort'].includes(action.settings?.transform))throw Error('Keep a retained perspective frame on its original perspective or distort operation.');return {command:'edit.transform',...projectiveFrame(action.projective),interpolation};}
  if(action.matrix!==undefined){const m=action.matrix;if(!Array.isArray(m)||m.length!==6||m.some((v,i)=>typeof v!=='number'||!Number.isFinite(v)||Math.abs(v)>(i<4?100:100000))||Math.abs(m[0]*m[3]-m[1]*m[2])<1e-8)throw Error('Use an invertible finite transform matrix.');return {matrix:[...m],interpolation};}

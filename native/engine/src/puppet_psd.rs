@@ -67,6 +67,68 @@ pub fn mesh(engine:&Headless,params:&Value)->Result<Value,String>{
     Ok(json!({"version":1,"params":retained,"placement":smart.placement_json()}))
 }
 
+/// Capture the pinned control surface without changing a document or solving sampled substitutes.
+pub fn warp(params:&Value)->Result<Value,String>{
+    let frame=params["frame"].as_array().filter(|v|v.len()==4).ok_or("Retain the exact source rectangle before capturing Warp controls.")?;
+    let mut bounds=[0.;4];for (i,v) in frame.iter().enumerate(){bounds[i]=v.as_f64().filter(|v|v.is_finite()&&v.abs()<=100000.).ok_or("Keep Warp source coordinates finite and bounded.")?;}
+    if bounds[2]-bounds[0]<1e-6||bounds[3]-bounds[1]<1e-6{return Err("Keep the retained Warp source rectangle nonempty and finite.".into());}
+    if serde_json::to_vec(&params["params"]).map_err(|e|e.to_string())?.len()>1024*1024{return Err("Keep exact Warp controls within one MiB.".into());}
+    let w=photocraft_engine::warp_cmds::warp_from_params("edit.transform.warp",&params["params"],bounds).map_err(|e|e.to_string())?;
+    if w.bounds.iter().any(|v|!v.is_finite()||v.abs()>100000.)||w.bounds[2]<=w.bounds[0]||w.bounds[3]<=w.bounds[1]{return Err("Restore the finite native Warp source rectangle.".into());}
+    let mesh=w.to_mesh(1,1);
+    if !mesh.is_valid()||mesh.us.len()>17||mesh.vs.len()>17||mesh.points.len()>4096||mesh.points.iter().flatten().any(|v|!v.is_finite()||v.abs()>100000.)||mesh.us.windows(2).chain(mesh.vs.windows(2)).any(|v|v[1]-v[0]<1e-6){return Err("Reduce Warp control density while retaining complete finite native Bezier patches.".into());}
+    let mut value=serde_json::to_value(&w).map_err(|e|e.to_string())?;
+    value["mesh"]=serde_json::to_value(mesh).map_err(|e|e.to_string())?;
+    Ok(json!({"version":1,"warp":value,"shapeIdentity":w.is_identity()}))
+}
+
+
+/// Inspect the actual retained source-space Warp; never substitute document-space Shape controls.
+pub fn warp_state(engine:&Headless,params:&Value)->Result<Value,String>{
+    if !params.is_object()||params.as_object().unwrap().keys().any(|k|k!="layer"&&k!="path"){return Err("Choose one native Smart Object layer before reading its Warp source frame.".into());}
+    let doc=&engine.session.active().ok_or("Open the retained Smart source before reading Warp geometry.")?.doc;
+    if u64::from(doc.size.width)*u64::from(doc.size.height)>16_777_216{return Err("Keep linked Smart Warp inspection within a sixteen-megapixel document.".into());}
+    let id=params["layer"].as_u64().map(photocraft_doc::LayerId).ok_or("Choose the exact retained Smart Object layer.")?;
+    let LayerContent::Smart(sm)=&doc.layer(id).ok_or("Restore the retained Smart Object layer.")?.content else{return Err("Read a native Smart Object Warp source, keeping ordinary Shape paths on their native controls.".into())};
+    if sm.vector_preview.is_some()||sm.stack_mode.is_some()||sm.smart_filters.len()>64{return Err("Keep linked Smart Warp on its original source without a display-preview substitute or stack mode, within sixty-four filters.".into());}
+    let bytes=match &sm.source{
+        SmartSource::Embedded{bytes,..}=>bytes.as_slice(),
+        SmartSource::Linked{path}=>photocraft_io::linked::embedded_payload(&doc.metadata,path).map(|(_,bytes)|bytes).ok_or("Embed and retain the actual Smart source before inspecting Warp; an ambient linked file is not a source frame.")?,
+    };
+    if bytes.len()>32*1024*1024{return Err("Keep the retained Smart Warp source within thirty-two MiB.".into());}
+    let options=photocraft_format::LoadOptions{max_manifest_bytes:4<<20,max_blob_bytes:32<<20,max_total_bytes:32<<20,preserve_ids:true,max_canvas_side:100000,max_canvas_pixels:16_777_216};
+    let (source,_)=photocraft_format::load_from_bytes_measured(bytes,&options).map_err(|_|"Keep linked Warp on its bounded original native conversion source before reading geometry.".to_string())?;
+    let layers=source.walk();
+    if layers.len()>128||layers.iter().any(|(_,_,l)|!matches!(&l.content,LayerContent::Raster(_)|LayerContent::Shape(_)|LayerContent::Group(_))){return Err("Keep linked Smart Warp on native Shape/Raster contents without nested Smart, text, external or adjustment sources.".into());}
+    drop(layers);drop(source);
+
+    let bounds=smart_cmds::source_box(doc,sm).ok_or("Restore a bounded, decodable original Smart source before reading its Warp support.")?;
+    if bounds.iter().any(|v|!v.is_finite()||v.abs()>100000.)||bounds[2]-bounds[0]<1e-6||bounds[3]-bounds[1]<1e-6||(bounds[2]-bounds[0])*(bounds[3]-bounds[1])>16_777_216.{return Err("Keep the original Smart Warp source support finite and within sixteen megapixels.".into());}
+    let placement=smart_cmds::placement(sm);
+    if placement.0.iter().any(|v|!v.is_finite()||v.abs()>100000.)||placement.inverse().is_none(){return Err("Restore the finite invertible native Smart source placement.".into());}
+    let field=if let Some(w)=&sm.warp{
+        if w.values.len()>16||w.mesh.as_ref().is_some_and(|m|m.points.len()>4096||m.us.len()>17||m.vs.len()>17){return Err("Keep the actual Smart Warp within bounded native Bezier controls.".into());}
+        warp(&json!({"frame":w.bounds,"params":{"warp":w}}))?["warp"].clone()
+    }else{Value::Null};
+    let mut result=json!({"version":1,"sourceBounds":bounds,"placement":placement.0,"warp":field,"filterCount":sm.smart_filters.len()});
+    if serde_json::to_vec(&result).map_err(|e|e.to_string())?.len()>1024*1024{return Err("Keep the native Smart Warp source frame within one MiB.".into());}
+    if let Some(value)=params.get("path"){
+        if serde_json::to_vec(value).map_err(|e|e.to_string())?.len()>1024*1024{return Err("Keep the retained Smart source path within one MiB.".into());}
+        let path=photocraft_engine::vector_cmds::parse_path(value)?;
+        let count:usize=path.subpaths.iter().map(|s|s.knots.len()).sum();
+        if count<2||count>1024||path.subpaths.len()>128||path.subpaths.iter().flat_map(|s|&s.knots).any(|k|[k.anchor,k.in_ctrl,k.out_ctrl].iter().any(|p|!p.x.is_finite()||!p.y.is_finite()||p.x.abs()>100000.||p.y.abs()>100000.)){return Err("Keep the original Smart source path within 1024 finite bounded knots and 128 subpaths.".into());}
+        let mapped=photocraft_engine::vector_cmds::map_path_by(&path,|p|{
+            let (x,y)=sm.warp.as_ref().map_or((p.x,p.y),|w|w.map(p.x,p.y));
+            let (x,y)=placement.apply(x,y);photocraft_geom::Point::new(x,y)
+        },0.1);
+        if mapped.subpaths.iter().flat_map(|s|&s.knots).any(|k|[k.anchor,k.in_ctrl,k.out_ctrl].iter().any(|p|!p.x.is_finite()||!p.y.is_finite()||p.x.abs()>100000.||p.y.abs()>100000.)){return Err("Keep the mapped Smart Warp path away from the perspective horizon and inside native coordinates.".into());}
+        let path=photocraft_engine::vector_cmds::path_json(&mapped);
+        if serde_json::to_vec(&path).map_err(|e|e.to_string())?.len()>4*1024*1024{return Err("Keep the native mapped Smart path within four MiB.".into());}
+        result["nativePath"]=path;
+    }
+    Ok(result)
+}
+
 const PERSPECTIVE_TEMPLATE:&str="__perspectiveWarpPsd";
 const PERSPECTIVE_SETTINGS:&str="canvasPerspectiveSettings";
 fn perspective_clean(params:&Value)->Result<Value,EngineError>{
@@ -315,6 +377,19 @@ mod tests {
     }
 
     #[test]
+    fn captured_warp_controls_match_pinned_native_mapping_without_doc_state() {
+        for style in ["arc","wave","flag","bulge","shellLower","rise","twist","cylinder","custom"]{
+            let params=if style=="cylinder"{json!({"style":style,"values":[0,100,200,0,0.25,0.25,0.5]})}else if style=="custom"{json!({"style":style,"mesh":{"us":[0,1],"vs":[0,1],"points":(0..16).map(|i|[(i%4) as f64*200./3.,(i/4) as f64*100./3.]).collect::<Vec<_>>()}})}else{json!({"style":style,"bend":20.,"hDistort":5.,"vDistort":-3.})};
+            let bounds=[0.,0.,200.,100.];let native=photocraft_engine::warp_cmds::warp_from_params("edit.transform.warp",&params,bounds).unwrap();
+            let captured=warp(&json!({"frame":bounds,"params":params})).unwrap();let mesh:photocraft_geom::warp::BezierMesh=serde_json::from_value(captured["warp"]["mesh"].clone()).unwrap();
+            for y in 0..=10{for x in 0..=10{let (u,v)=(x as f64/10.,y as f64/10.);let point=mesh.eval(u,v);let exact=native.map(u*200.,v*100.);assert!((point[0]-exact.0).hypot(point[1]-exact.1)<1e-9,"{style} keeps exact pinned controls");}}
+        }
+        assert_eq!(warp(&json!({"frame":[0,0,51200,1024],"params":{"style":"none"}})).unwrap()["warp"]["mesh"]["points"].as_array().unwrap().len(),16,"Pure controls do not allocate source pixels or inherit raster area limits.");
+        assert!(warp(&json!({"frame":[0,0,1,0],"params":{"style":"arc"}})).is_err());
+        assert!(warp(&json!({"frame":[0,0,100,100],"params":{"style":"custom","mesh":{"us":[0,1],"vs":[0,1],"points":[]}}})).is_err());
+    }
+
+    #[test]
     fn frozen_mesh_admission_refuses_native_fallback_and_malformed_geometry() {
         let pins=json!([{"src":[8,8],"dst":[8,8]}]);
         let base=json!({"pins":pins,"mesh":{"pins":pins,"verts":[[0,0],[64,0],[0,48]],"deformed":[[0,0],[64,0],[0,48]],"tris":[[0,1,2]]}});
@@ -384,4 +459,24 @@ mod tests {
         let prior=engine.session.active().unwrap().doc.clone();assert!(restore(&mut engine).unwrap_err().contains("Update Canvas"));assert!(Arc::ptr_eq(&prior,&engine.session.active().unwrap().doc));
     }
 
+
+    #[test]
+    fn smart_warp_state_is_readonly_and_refuses_ambient_or_nonfinite_placement(){
+        let (mut engine,id)=fixture();let prior=engine.session.active().unwrap().doc.clone();
+        let state=warp_state(&engine,&json!({"layer":id.0})).unwrap();assert_eq!(state["warp"],Value::Null);assert_eq!(state["filterCount"],1);assert!(Arc::ptr_eq(&prior,&engine.session.active().unwrap().doc));
+        assert!(warp_state(&engine,&json!({"layer":id.0,"file":"unowned"})).unwrap_err().contains("one native"));
+        engine.session.edit("Synthetic nonfinite placement",|doc,_|{let LayerContent::Smart(sm)=&mut doc.layer_mut(id).unwrap().content else{unreachable!()};sm.transform.m[0]=f64::NAN;Ok(())}).unwrap();
+        let prior=engine.session.active().unwrap().doc.clone();assert!(warp_state(&engine,&json!({"layer":id.0})).unwrap_err().contains("finite invertible"));assert!(Arc::ptr_eq(&prior,&engine.session.active().unwrap().doc));
+        let LayerContent::Smart(sm)=&engine.session.active().unwrap().doc.layer(id).unwrap().content else{unreachable!()};let SmartSource::Embedded{bytes,..}=&sm.source else{unreachable!()};
+        let path=std::env::temp_dir().join(format!("canvas-warp-source-private-{}-{}.pcraft",std::process::id(),id.0));std::fs::write(&path,bytes.as_slice()).unwrap();
+        engine.session.edit("Synthetic ambient source",|doc,_|{let LayerContent::Smart(sm)=&mut doc.layer_mut(id).unwrap().content else{unreachable!()};sm.transform.m=[1.,0.,0.,1.,0.,0.];sm.source=SmartSource::Linked{path:path.to_string_lossy().into_owned()};Ok(())}).unwrap();
+        let prior=engine.session.active().unwrap().doc.clone();let refused=warp_state(&engine,&json!({"layer":id.0}));std::fs::remove_file(path).unwrap();assert!(refused.unwrap_err().contains("ambient"));assert!(Arc::ptr_eq(&prior,&engine.session.active().unwrap().doc));
+    }
+
+    #[test]
+    fn smart_warp_state_refuses_nested_smart_sources_before_source_frame_rendering(){
+        let (mut engine,id)=fixture();let bytes=photocraft_format::save_to_bytes(&engine.session.active().unwrap().doc,&Default::default()).unwrap();
+        engine.session.edit("Synthetic nested Smart contents",|doc,_|{let LayerContent::Smart(sm)=&mut doc.layer_mut(id).unwrap().content else{unreachable!()};sm.source=SmartSource::Embedded{file_name:"Nested.pcraft".into(),bytes:Arc::new(bytes.clone())};Ok(())}).unwrap();
+        let prior=engine.session.active().unwrap().doc.clone();assert!(warp_state(&engine,&json!({"layer":id.0})).unwrap_err().contains("nested Smart"));assert!(Arc::ptr_eq(&prior,&engine.session.active().unwrap().doc));
+    }
 }

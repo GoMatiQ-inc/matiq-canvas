@@ -67,6 +67,8 @@ export function toolFields(id){
  return fields;
 }
 export const adjustmentKinds=['Exposure','Brightness','Contrast','Levels','Curves','Saturation','Hue / saturation','White balance','Black & white','Color balance','Vibrance','Channel mixer','Gradient map','Photo filter','Selective color','Color lookup','Invert','Posterize','Threshold','Shadows / highlights','Gaussian blur','Sharpen','Local contrast','RAW develop'];
+const adjustmentWorkflows={'RAW develop':'RAW develop','White balance':'White balance','Shadows / highlights':'Shadows / highlights','Gaussian blur':'Gaussian blur','Sharpen':'Unsharp mask','Local contrast':'Local contrast'};
+export function adjustmentWorkflow(kind){return Object.hasOwn(adjustmentWorkflows,kind)?adjustmentWorkflows[kind]:null;}
 export const filterFamilies={
  Tone:['White balance','Local contrast','Shadows / highlights'],
  Blur:['Gaussian blur','Motion blur','Radial blur','Surface blur','Lens blur','Average'],

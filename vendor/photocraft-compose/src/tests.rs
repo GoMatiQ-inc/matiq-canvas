@@ -2015,55 +2015,37 @@ fn satin_and_bevel_stay_inside_shape() {
     assert!(top[1] > bot[1], "{top:?} {bot:?}");
 }
 
-/// #7360: a gloss contour that starts high (Rolling Slope - Descending, as the reporter's PSD
-/// uses) left a bevelled shape's flat face at the full Overlay highlight, (255, 40, 42) on a
-/// (151, 22, 23) fill, where Photoshop leaves the face at the fill colour. The contour maps the
-/// shading, so the flat face stays neutral and only the slopes are shaded.
+/// Issue #7360 reports thin glyph pixels, not an independently measured flat face.
+/// Pinned Photoshop flat-face controls show that nonlinear gloss maps the light;
+/// it does not redefine the altitude threshold by subtracting the contour from itself.
 #[test]
-fn a_gloss_contour_leaves_the_flat_face_of_a_bevel_unlit() {
-    let fill = [151.0 / 255.0, 22.0 / 255.0, 23.0 / 255.0, 1.0];
-    let rolling = photocraft_doc::Contour::Custom {
-        name: "Rolling Slope - Descending".into(),
-        points: [(0.0078, 1.0), (0.2078, 0.3922), (0.3804, 0.4196), (0.7020, 0.6), (0.9882, 0.0)]
-            .iter()
-            .map(|&(input, output)| CurvePoint { input, output })
-            .collect(),
-        corners: vec![],
+fn bevel_gloss_contours_preserve_measured_absolute_flat_light() {
+    let fill = [90.0 / 255.0, 120.0 / 255.0, 170.0 / 255.0, 1.0];
+    let curve = |name:&str,points:&[(f32,f32)]| photocraft_doc::Contour::Custom {
+        name:name.into(),points:points.iter().map(|&(input,output)|CurvePoint{input,output}).collect(),corners:vec![false;points.len()],
     };
-    let render = |gloss_contour: photocraft_doc::Contour| {
-        let mut d = doc_white(40, 40);
-        let mut l = solid_layer("sq", Rect::new(10, 10, 30, 30), fill);
+    let cases = [
+        (photocraft_doc::Contour::Linear,[90.,120.,170.]),
+        (curve("Measured ramp peak",&[(0.,0.),(128./255.,1.),(1.,0.)]),[214.,221.,234.]),
+        (curve("Measured double ring",&[(0.,0.),(64./255.,1.),(128./255.,40./255.),(192./255.,1.),(1.,0.)]),[44.,58.,83.]),
+    ];
+    for (gloss_contour,expected) in cases {
+        let mut d = doc_white(64,64);
+        let mut l = solid_layer("sq",Rect::new(8,8,56,56),fill);
         l.effects.items = vec![Effect::BevelEmboss(photocraft_doc::Bevel {
-            enabled: true,
-            style: photocraft_doc::BevelStyle::InnerBevel,
-            technique: photocraft_doc::BevelTechnique::ChiselHard,
-            depth: 1.47,
-            up: false,
-            size: 3.0,
-            soften: 0.0,
-            angle: 90.0,
-            altitude: 30.0,
-            use_global_light: false,
-            gloss_contour,
-            gloss_anti_alias: false,
-            highlight: FxCommon::new(photocraft_color::BlendMode::Overlay, 1.0),
-            highlight_color: Color::WHITE,
-            shadow: FxCommon::new(photocraft_color::BlendMode::Overlay, 0.16),
-            shadow_color: Color::BLACK,
-            contour: None,
-            texture: None,
+            enabled:true,style:photocraft_doc::BevelStyle::InnerBevel,technique:photocraft_doc::BevelTechnique::Smooth,
+            depth:1.,up:true,size:6.,soften:0.,angle:120.,altitude:30.,use_global_light:false,
+            gloss_contour,gloss_anti_alias:false,highlight:FxCommon::new(photocraft_color::BlendMode::Screen,0.75),
+            highlight_color:Color::WHITE,shadow:FxCommon::new(photocraft_color::BlendMode::Multiply,0.75),
+            shadow_color:Color::BLACK,contour:None,texture:None,
         })];
         d.layers.push(l);
-        d
-    };
-    let d = render(rolling);
-    for (x, y) in [(20, 20), (16, 22), (24, 16)] {
-        let p = px(&d, x, y);
-        assert!(close4(p, fill), "flat face ({x},{y}) keeps the fill: {:?}", p.map(|v| (v * 255.0).round()));
+        for (x,y) in [(32,32),(24,36),(40,24)] {
+            let actual=px(&d,x,y);
+            for c in 0..3 {assert!((actual[c]-expected[c]/255.).abs()<=E,"measured flat-face ({x},{y}) channel {c}: {:?}",actual.map(|v|(v*255.).round()));}
+            assert!((actual[3]-1.).abs()<=E);
+        }
     }
-    let linear = render(photocraft_doc::Contour::Linear);
-    assert!(close4(px(&linear, 20, 20), fill), "Linear leaves the flat face too");
-    assert!(!close4(px(&d, 20, 11), fill), "the slopes are still shaded");
 }
 
 #[test]

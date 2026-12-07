@@ -1,9 +1,11 @@
+const {validateCoverageSource}=require('../photo-coverage-source.mjs');
+const {validateCoverageRecord,inspectCoverageSource}=require('./coverage.cjs');
 const {sourceFrame,previewGeometry}=require('./preview-geometry.cjs');
 const {validateSubtreeFilters,inspectSubtreeFilters}=require('./subtree-filters.cjs');
 const {subtreeMetadata,subtreeReference}=require('../photo-subtree-copy.mjs');
 const {pdfImportMetadata}=require('../photo-pdf-import.mjs');
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
-const {projectNativeRefs,remapProjectNative}=require('../project-native-refs.mjs');
+const {projectNativeRefs,coverageGraphBindings,remapProjectNative}=require('../project-native-refs.mjs');
 const {writeAtomicFile,copyAtomicFile}=require('./atomic-file.cjs');
 const {nativeLayers}=require('./files.cjs');
 const {NativeFonts,bundledFamilies}=require('./fonts.cjs');
@@ -13,18 +15,33 @@ const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}
 const HASH=/^[a-f0-9]{64}$/,LIMIT=128*1024*1024;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const fields=['schema','kind','id','name','createdAt','width','height','depth','sourceHash','layers','layerStates','warnings','acceptedWarnings','scope','targetKey','crop','rawDecode','pdfImport','checkpointHash','contextHash','copyMetadata','previewGeometry'];
+async function coverageAssociations(document,readImport){
+ const identities=new Map();
+ for(const {ref,graph}of coverageGraphBindings(document)){
+  let expected=identities.get(graph);if(!expected){
+   if(graph.nativeSource!==undefined){const source=graph.nativeSource,record=source&&await readImport(source.id);if(!record||!HASH.test(record.sourceHash)||record.sourceHash!==source.sourceHash)throw Error('Restore the original import bound to this coverage graph before backing up or opening it.');
+    if(record.rawDecode&&(Object.keys(record.rawDecode).sort().join(',')!=='demosaic,stage'||!['sensor','preview'].includes(record.rawDecode.stage)||!['ahd','mhc','bilinear'].includes(record.rawDecode.demosaic)))throw Error('Restore the original RAW decoder identity for this coverage graph.');
+    expected={sourceHash:record.rawDecode?.stage==='preview'?hash(record.sourceHash+'\0raw-preview'):record.rawDecode&&record.rawDecode.demosaic!=='ahd'?hash(record.sourceHash+'\0demosaic:'+record.rawDecode.demosaic):record.sourceHash,width:record.width,height:record.height};
+   }else{if(typeof graph.source!=='string'||!/^data:image\/(png|jpeg|webp|bmp);base64,/.test(graph.source)||graph.source.length>56*1024*1024)throw Error('Restore the embedded original bound to this coverage graph.');const bytes=Buffer.from(graph.source.slice(graph.source.indexOf(',')+1),'base64');expected={sourceHash:hash(bytes)};if(bytes.length>=24&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))){expected.width=bytes.readUInt32BE(16);expected.height=bytes.readUInt32BE(20);}}
+   identities.set(graph,expected);
+  }
+  if(ref.sourceHash!==expected.sourceHash||expected.width!==undefined&&(ref.width!==expected.width||ref.height!==expected.height))throw Error('Restore coverage for its enclosing graph original source and canvas before backing up or publishing the project.');
+ }
+}
 function references(document){const refs=projectNativeRefs(document),unique=new Map();for(const {kind,ref}of refs){if(typeof ref.id!=='string'||!UUID.test(ref.id))throw Error('Restore a valid retained Photo source identity before backing up this project.');const key=kind+':'+ref.id;unique.set(key,{kind,id:ref.id});}if(unique.size>512)throw Error('Keep at most 512 native sources in one project backup.');return [...unique.values()];}
 class NativeProjectArchive{
  constructor({engine,root,store,fontRoot}){this.engine=engine;this.root=root;this.store=store;this.pending=new Map();this.fonts=new NativeFonts({engine,root,resources:fontRoot});}
  async export(document){return this.exportEntries(document,async source=>{const bytes=await fs.readFile(source);return {sha256:hash(bytes),encoded:bytes.toString('base64')};});}
  async exportEntries(document,writeEntry){
   const records=[],entries={},sources=references(document),retained=new Map();let total=0;
-  for(const {kind,id}of sources){const stored=await this.store.read(kind,id);if(!stored)throw Error('The project is missing a retained '+kind+' source. Preserve its original device data before exporting.');if(stored.kind==='subtree'){subtreeMetadata(stored.copyMetadata);validateSubtreeFilters(stored);}else if(stored.filterStates!==undefined)throw Error('Keep copied filter descriptors on immutable subtree sources only.');retained.set(kind+':'+id,stored);}
+  for(const {kind,id}of sources){const stored=await this.store.read(kind,id);if(!stored)throw Error('The project is missing a retained '+kind+' source. Preserve its original device data before exporting.');if(stored.kind==='coverage')validateCoverageRecord(stored);if(stored.kind==='subtree'){subtreeMetadata(stored.copyMetadata);validateSubtreeFilters(stored);}else if(stored.filterStates!==undefined)throw Error('Keep copied filter descriptors on immutable subtree sources only.');if(stored.kind==='coverage')for(const item of projectNativeRefs(document))if(item.kind===kind&&item.ref.id===id){validateCoverageSource(item.ref);if(item.ref.sourceHash!==stored.sourceHash||item.ref.checkpointHash!==stored.checkpointHash||item.ref.width!==stored.width||item.ref.height!==stored.height)throw Error('Restore matching immutable coverage metadata before opening its native checkpoint.');}retained.set(kind+':'+id,stored);}
+  await coverageAssociations(document,id=>retained.get('imports:'+id));
   for(const {kind,id}of sources){
    const stored=retained.get(kind+':'+id);
    if(stored.previewGeometry!==undefined){if(kind!=='imports')throw Error('Retain display preview geometry only with its original import.');previewGeometry(stored.previewGeometry,stored.width,stored.height);}
    const record=Object.fromEntries(fields.filter(key=>stored[key]!==undefined).map(key=>[key,stored[key]])),files={};
    if(stored.kind==='subtree')await inspectSubtreeFilters(this.engine,stored);
+   if(stored.kind==='coverage')await inspectCoverageSource(this.engine,stored);
    for(const role of kind==='imports'?['original','checkpoint']:['checkpoint']){
     const source=stored[role],expected=kind==='imports'?path.join(this.root,'imports',id):path.join(this.root,'history');
     if(typeof source!=='string'||!path.resolve(source).startsWith(path.resolve(expected)+path.sep))throw Error('The retained Photo file is outside its owned storage. Preserve the project and recover its source.');
@@ -35,8 +52,9 @@ class NativeProjectArchive{
     files[role]={path:entry,sha256:result.sha256};if(result.encoded!==undefined)entries[entry]=result.encoded;
    }
    if(stored.kind==='subtree'){subtreeMetadata(stored.copyMetadata);validateSubtreeFilters(stored);if(!HASH.test(stored.contextHash)||files.checkpoint.sha256!==stored.checkpointHash)throw Error('Restore the content-bound subtree checkpoint before backing it up.');}
+   if(stored.kind==='coverage'&&files.checkpoint.sha256!==stored.checkpointHash)throw Error('Restore the immutable coverage checkpoint bytes before backing up this project.');
    if(kind==='imports'&&files.original.sha256!==stored.sourceHash)throw Error('The retained original no longer matches its saved hash. Preserve the original and recover its backup.');
-   for(const item of projectNativeRefs(document))if(item.kind===kind&&item.ref.id===id&&item.ref.checkpointHash!==undefined){subtreeReference(item.ref);if(record.kind!=='subtree'||item.ref.sourceHash!==record.sourceHash||item.ref.checkpointHash!==record.checkpointHash||item.ref.contextHash!==record.contextHash)throw Error('Restore matching immutable subtree references before exporting this project.');}
+   for(const item of projectNativeRefs(document))if(item.kind===kind&&item.ref.id===id&&item.ref.checkpointHash!==undefined){if(record.kind==='coverage'){validateCoverageSource(item.ref);if(item.ref.sourceHash!==record.sourceHash||item.ref.checkpointHash!==record.checkpointHash||item.ref.width!==record.width||item.ref.height!==record.height)throw Error('Restore matching immutable coverage references before exporting this project.');continue;}subtreeReference(item.ref);if(record.kind!=='subtree'||item.ref.sourceHash!==record.sourceHash||item.ref.checkpointHash!==record.checkpointHash||item.ref.contextHash!==record.contextHash)throw Error('Restore matching immutable subtree references before exporting this project.');}
    records.push({kind,id,record,files});
   }
   return {schema:1,records,entries};
@@ -51,7 +69,9 @@ class NativeProjectArchive{
  }
  async restoreEntries(document,bundle,source){
   const refs=references(document);if(!bundle||bundle.schema!==1||!Array.isArray(bundle.records)||bundle.records.length!==refs.length||!source||!Array.isArray(source.names)||typeof source.copy!=='function')throw Error('This project backup is missing its retained native Photo files.');
-  for(const item of bundle.records){const record=item?.record;if(record?.kind==='subtree'){subtreeMetadata(record.copyMetadata);validateSubtreeFilters(record);}else if(record?.filterStates!==undefined)throw Error('Retain filter parameters only in their native checkpoint.');}
+  for(const item of bundle.records){const record=item?.record;if(record?.kind==='coverage'){if(item.kind!=='history')throw Error('Keep immutable coverage in its dedicated history source scope.');validateCoverageRecord({...record,checkpoint:'archive.pcraft'});}if(record?.kind==='subtree'){subtreeMetadata(record.copyMetadata);validateSubtreeFilters(record);}else if(record?.filterStates!==undefined)throw Error('Retain filter parameters only in their native checkpoint.');}
+  for(const {kind,ref}of projectNativeRefs(document))if(ref.version===1&&ref.checkpointHash!==undefined){validateCoverageSource(ref);const record=bundle.records.find(item=>item.kind===kind&&item.id===ref.id)?.record;if(kind!=='history'||record?.kind!=='coverage'||record.sourceHash!==ref.sourceHash||record.checkpointHash!==ref.checkpointHash||record.width!==ref.width||record.height!==ref.height)throw Error('Restore the exact immutable coverage metadata declared by this project before opening native files.');}
+  await coverageAssociations(document,id=>bundle.records.find(item=>item.kind==='imports'&&item.id===id)?.record);
   if(this.pending.size>=8)throw Error('Finish the pending project imports before restoring another backup.');
   const token=randomUUID(),stage=path.join(this.root,'archive-staging',token),created=[],replacements=new Map(),wanted=new Set(refs.map(r=>r.kind+':'+r.id)),entries=new Set();let total=0,previous;
   const cleanup=async()=>{const results=await Promise.allSettled(created.map(async item=>{await this.store.remove(item.kind,item.id);if(item.kind==='imports')await fs.rm(item.directory,{recursive:true,force:true});else await fs.rm(item.checkpoint,{force:true});}));const errors=results.filter(r=>r.status==='rejected').map(r=>r.reason);if(errors.length)throw new AggregateError(errors,'Project restore cleanup failed. Preserve local data and retry cleanup before importing again.');await fs.rm(stage,{recursive:true,force:true});};
@@ -65,23 +85,25 @@ class NativeProjectArchive{
     if(kind==='imports'&&(!Array.isArray(record.warnings)||typeof record.acceptedWarnings!=='boolean'||!Array.isArray(record.layers)))throw Error('Restore the native import warning review and layer metadata.');
     if(record.pdfImport!==undefined){if(kind!=='imports')throw Error('Retain PDF page choices with their original import.');pdfImportMetadata(record.pdfImport);}
     if(record.rawDecode!==undefined&&(kind!=='imports'||!record.rawDecode||Object.keys(record.rawDecode).sort().join(',')!=='demosaic,stage'||!['ahd','mhc','bilinear'].includes(record.rawDecode.demosaic)||!['sensor','preview'].includes(record.rawDecode.stage)))throw Error('Restore a valid retained RAW decoder choice.');
-    if(kind==='history'&&(!['history','retouch','subtree'].includes(record.kind)||!record.layers||Object.values(record.layers).some(id=>!Number.isSafeInteger(id))))throw Error('Restore valid history layer identities.');
+    if(kind==='history'&&record.kind!=='coverage'&&(!['history','retouch','subtree'].includes(record.kind)||!record.layers||Object.values(record.layers).some(id=>!Number.isSafeInteger(id))))throw Error('Restore valid history layer identities.');
     if(kind==='history'&&record.kind==='retouch'&&(!['current layer','current and below','all layers'].includes(record.scope)||!Number.isSafeInteger(record.layers[record.targetKey])||record.crop!==null&&(!Array.isArray(record.crop)||record.crop.length!==4||!record.crop.every(Number.isFinite))))throw Error('Restore the retained retouch scope, target and crop.');
-    if(record.kind!=='subtree'&&['checkpointHash','contextHash','copyMetadata'].some(key=>record[key]!==undefined))throw Error('Keep immutable subtree metadata on declared subtree sources only.');
+    if(record.kind==='coverage')validateCoverageRecord({...record,checkpoint:'archive.pcraft'});
+    if(record.kind!=='subtree'&&(record.kind==='coverage'?['contextHash','copyMetadata']:['checkpointHash','contextHash','copyMetadata']).some(key=>record[key]!==undefined))throw Error('Keep immutable subtree metadata on declared subtree sources only.');
     if(record.kind==='subtree'){subtreeMetadata(record.copyMetadata);validateSubtreeFilters(record);if(!HASH.test(record.checkpointHash)||!HASH.test(record.contextHash)||Object.keys(record.layers).length!==record.copyMetadata.members.length||record.copyMetadata.members.some(row=>!Number.isSafeInteger(record.layers[row.key])))throw Error('Restore every content-bound copied subtree member.');}
     const saved={};if(!files||Object.keys(files).sort().join(',')!==(kind==='imports'?'checkpoint,original':'checkpoint'))throw Error('Restore every original and native checkpoint declared by this project.');
     for(const role of Object.keys(files)){
      const file=files[role],prefix='native/'+kind+'/'+id+'/'+role,extension=role==='checkpoint'?'.pcraft':path.extname(file?.path||'');
      if(!file||!HASH.test(file.sha256)||!/^\.[a-z0-9]{1,8}$/.test(extension)||file.path!==prefix+extension||entries.has(file.path))throw Error('This project backup has an invalid native file path or hash.');
      const target=path.join(stage,id,role+extension),verified=await source.copy(file,target,LIMIT-total);total+=verified.bytes;if(!Number.isSafeInteger(verified.bytes)||verified.bytes<0||total>LIMIT||verified.sha256!==file.sha256)throw Error('This project backup has incomplete or changed native source bytes.');
-     if(record.kind==='subtree'&&role==='checkpoint'&&file.sha256!==record.checkpointHash)throw Error('The archived copied subtree bytes no longer match their immutable source.');
+     if(['subtree','coverage'].includes(record.kind)&&role==='checkpoint'&&file.sha256!==record.checkpointHash)throw Error('The archived copied subtree bytes no longer match their immutable source.');
      if(role==='original'&&file.sha256!==record.sourceHash)throw Error('The archived original does not match its retained source hash.');
      saved[role]=target;entries.add(file.path);
     }
+    if(record.kind==='coverage')await inspectCoverageSource(this.engine,{...record,checkpoint:saved.checkpoint});
     let opened,restoredPaths;try{opened=await this.engine.request('doc.open',{path:saved.checkpoint});if(opened.warnings?.length)throw Error('Review native checkpoint warnings before restoring: '+opened.warnings.join('; '));if(kind==='imports'){const clipping=await restoreImportedClipping(this.engine,{original:saved.original});restoredPaths=(await readSavedPaths(this.engine,record.sourceHash)).map(({nativePath,...reference})=>reference);if(clipping?.restored){const repaired=await this.engine.request('doc.save',{path:saved.checkpoint,format:'pcraft'});if(repaired.warnings?.length)throw Error('Review repaired checkpoint warnings before restoring: '+repaired.warnings.join('; '));}}const info=await this.engine.request('doc.inspect');if(record.previewGeometry!==undefined)sourceFrame(info.width,info.height,info.sourceBounds);if(info.depth!==record.depth||opened.width!==record.width||opened.height!==record.height)throw Error('The native checkpoint does not match its archived dimensions or depth.');
      if(record.kind==='subtree')validateSubtreeFilters(record,nativeLayers(info.layers));
      // All-layer retouch samples the retained scene; its pre-filter target IDs are not read.
-     const ids=new Set(nativeLayers(info.layers).map(l=>l.id));if(kind==='history'&&!(record.kind==='retouch'&&record.scope==='all layers')&&Object.values(record.layers).some(id=>!ids.has(id))||kind==='imports'&&nativeLayers(record.layers).some(layer=>!ids.has(layer.id)))throw Error('The native checkpoint is missing a retained layer identity.');
+     const ids=new Set(nativeLayers(info.layers).map(l=>l.id));if(kind==='history'&&record.kind!=='coverage'&&!(record.kind==='retouch'&&record.scope==='all layers')&&Object.values(record.layers).some(id=>!ids.has(id))||kind==='imports'&&nativeLayers(record.layers).some(layer=>!ids.has(layer.id)))throw Error('The native checkpoint is missing a retained layer identity.');
     }finally{if(opened)await this.engine.request('doc.close',{index:opened.index});}
     const nextId=randomUUID(),directory=path.join(this.root,'imports',nextId),checkpoint=kind==='imports'?path.join(directory,'checkpoint.pcraft'):path.join(this.root,'history',nextId+'.pcraft'),next={...record,id:nextId,checkpoint,...(kind==='imports'?{paths:restoredPaths,clippingRestored:true}:{})};
     created.push({kind,id:nextId,directory,checkpoint});await copyAtomicFile(saved.checkpoint,checkpoint);
@@ -90,7 +112,7 @@ class NativeProjectArchive{
    }
    if(source.names.length!==entries.size||source.names.some(name=>!entries.has(name)))throw Error('This project backup contains undeclared native files.');
    for(const {kind,ref}of projectNativeRefs(document))if(kind==='imports'){const item=bundle.records.find(item=>item.kind===kind&&item.id===ref.id);if(ref.sourceHash!==item.record.sourceHash)throw Error('The design and its retained original have different source hashes.');}
-   for(const {kind,ref}of projectNativeRefs(document))if(ref.checkpointHash!==undefined){subtreeReference(ref);const item=bundle.records.find(item=>item.kind===kind&&item.id===ref.id);if(item?.record.kind!=='subtree'||item.record.checkpointHash!==ref.checkpointHash||item.record.contextHash!==ref.contextHash||item.record.sourceHash!==ref.sourceHash)throw Error('Restore the exact content-bound copied subtree declared by the design.');}
+   for(const {kind,ref}of projectNativeRefs(document))if(ref.checkpointHash!==undefined){const item=bundle.records.find(item=>item.kind===kind&&item.id===ref.id);if(item?.record.kind==='coverage'){validateCoverageSource(ref);if(ref.sourceHash!==item.record.sourceHash||ref.checkpointHash!==item.record.checkpointHash||ref.width!==item.record.width||ref.height!==item.record.height)throw Error('Restore the exact immutable coverage source declared by the design.');continue;}subtreeReference(ref);if(item?.record.kind!=='subtree'||item.record.checkpointHash!==ref.checkpointHash||item.record.contextHash!==ref.contextHash||item.record.sourceHash!==ref.sourceHash)throw Error('Restore the exact content-bound copied subtree declared by the design.');}
    const restored=remapProjectNative(document,replacements);await fs.rm(stage,{recursive:true,force:true});this.pending.set(token,cleanup);return {document:restored,token};
   }catch(error){try{await cleanup();}catch(cleanupError){cleanup.failed=true;this.pending.set(token,cleanup);const failure=new AggregateError([error,cleanupError],'The project restore failed and retained files require cleanup. Retry archive finish for token '+token+'.');failure.nativeRestoreToken=token;throw failure;}throw error;}
   finally{try{if(previous?.active!==null&&previous?.active!==undefined)await this.engine.request('engine.execute',{command:'document.activate',params:{document:previous.active}});}catch(error){if(this.pending.has(token)){cleanup.failed=true;error.nativeRestoreToken=token;}throw error;}}

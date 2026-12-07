@@ -71,6 +71,7 @@ mod vector_mask;
 
 pub(crate) use params::{layer_id, nums, op_from, pt};
 pub use params::{parse_path, parse_stroke, path_json};
+pub use vector::map::map_path as map_path_by;
 pub use paths::STROKE_PATH_TOOLS;
 use paths::{
     clipping_path_clear, clipping_path_set, path_delete, path_fill, path_rename, path_set, path_stroke, path_to_selection, path_to_selection_with_mode,

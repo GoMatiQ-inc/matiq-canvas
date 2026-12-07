@@ -26,7 +26,7 @@ export function createNativePhotoFilter(image,operation,source){
  candidate.operations||=[];candidate.operations.push(retained);
  if(before.nativeLayerChanges===undefined&&!candidate.nativeLayerChanges?.length)delete candidate.nativeLayerChanges;
  if(!same(replayProjection(work),replayProjection(candidate)))throw Error('Restore the exact filter source conversion projection before saving its chronological event.');
- compilePhotoReplay(work,{styles:true,filters:true});work.nativeTarget=group.id;
+ compilePhotoReplay(work,{styles:true,filters:true,channels:true});work.nativeTarget=group.id;
  for(const key of Object.keys(image))delete image[key];Object.assign(image,work);return retained;
 }
 
@@ -37,20 +37,20 @@ export function createGeneratedPhotoFilter(image,operation,target,sourceHash){
  const parent=photoPlacementParent(work,target.kind+':'+target.id);if(parent!==null&&parent!==undefined&&!parent.startsWith('native:'))throw Error('Restore a retained native parent for the generated filter source.');
  const vector=target.kind==='vector',marker={kind:'filterWrapper',operationId:operation.id,...(!vector?{after:source.strokes?.length||0}:{}),afterMask:source.mask?.length||0},retained={...structuredClone(operation),target:structuredClone(target)};
  appendPhotoReplay(work,'filterCreate',null,{operation:retained,preparation:{generated:{target:structuredClone(target),parent:parent===null||parent===undefined?null:Number(parent.slice(7)),marker}}});
- compilePhotoReplay(work,{styles:true,filters:true});for(const key of Object.keys(image))delete image[key];Object.assign(image,work);return retained;
+ compilePhotoReplay(work,{styles:true,filters:true,channels:true});for(const key of Object.keys(image))delete image[key];Object.assign(image,work);return retained;
 }
 
 export function createScenePhotoFilter(image,operation,{all=false,sourceHash}={}){
  const work=structuredClone(image);
  if(!all&&work.nativeSource)throw Error('Choose a retained native layer for an original-only filter.');
- if(all&&photoLayers(work).some(entry=>entry.kind==='adjustment'&&entry.layer.enabled===false))throw Error('Enable or move every generated adjustment before grouping the complete editable filter source.');
+ if(all&&photoLayers(work).some(entry=>entry.kind==='adjustment'&&entry.layer.enabled===false&&entry.layer.nativeIdentity!==1))throw Error('Enable or move every generated adjustment before grouping the complete editable filter source.');
  beginPhotoReplay(work,work.nativeSource?.sourceHash||work.replay?.sourceHash||sourceHash||work.nativeProject?.sourceHash,{styles:true});
  const allocated=(work.nativeEdits||[]).flatMap(action=>['group','groupSources'].includes(action.kind)?[action.id]:action.kind==='duplicate'?[...(action.members||[]),...(action.generatedMembers||[])].map(member=>member.id):[]),id=Math.min(0,...allocated)-1,trackedBase=(work.nativeEdits||[]).some(action=>action.kind==='groupSources'&&action.members.some(member=>member.kind==='base'));
  const members=all?photoPlacementStack(work).filter(row=>row.depth===0).map(row=>({kind:row.kind,id:row.kind==='native'?Number(row.key.slice(7)):row.key.slice(row.kind.length+1)})):[{kind:'base'}];
  if(all&&!work.nativeSource&&!trackedBase)members.push({kind:'base'});
  const group={kind:'groupSources',id,name:all?'Editable complete filter source':'Editable original filter source',members,all,...(!all?{sourceVisible:work.baseVisible!==false}:{})},consumed=all?photoLayers(work).map(entry=>({kind:entry.kind,id:entry.layer.id})):[],imageProps={maskPresent:false,maskEnabled:true,maskLinked:true,...(all&&!work.nativeSource?{baseVisible:true}:{})},retained={...structuredClone(operation),target:work.nativeSource?{kind:'native',id}:{kind:'base'}};
  appendPhotoReplay(work,'filterCreate',null,{operation:retained,preparation:{group,convert:{action:{kind:'convertSmart',layer:id,masks:[]},consumed,changes:[],imageProps}}});
- compilePhotoReplay(work,{styles:true,filters:true});if(work.nativeSource)work.nativeTarget=id;for(const key of Object.keys(image))delete image[key];Object.assign(image,work);return retained;
+ compilePhotoReplay(work,{styles:true,filters:true,channels:true});if(work.nativeSource)work.nativeTarget=id;for(const key of Object.keys(image))delete image[key];Object.assign(image,work);return retained;
 }
 
 // Copy-time filter descriptors are separate source origins; later edits never rewrite their source.
@@ -68,5 +68,5 @@ export function copyFilteredPhotoSubtree(image,id,capture){
  const event=work.replay.events.findLast(event=>event.kind==='native'&&work.replay.payloads[event.payload].action.nativeCopySource?.id===capture.reference.id);
  if(!event)throw Error('Retain the exact native copy event before adopting copied filter operations.');
  for(const {operation,source,origin,member}of sources)appendPhotoReplay(work,'filterCreate',null,{operation,preparation:{retainedCopy:{event:event.id,source:source.id,origin,member,index:0}}});
- validateNativeStyleTargets(compilePhotoReplay(work,{styles:true,filters:true}),image.importedLayers||[]);for(const key of Object.keys(image))delete image[key];Object.assign(image,work);return action;
+ validateNativeStyleTargets(compilePhotoReplay(work,{styles:true,filters:true,channels:true}),image.importedLayers||[]);for(const key of Object.keys(image))delete image[key];Object.assign(image,work);return action;
 }

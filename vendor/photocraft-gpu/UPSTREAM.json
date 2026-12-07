@@ -7,7 +7,8 @@
     "Resolve workspace metadata/dependencies to the same pinned revision for a standalone library",
     "Preserve U16/F32 color and mask source precision in F32 textures; require RGBA32F accumulation for high-depth bounded readback; add exact-byte and HDR upload regressions",
     "Reject excessive layer nesting iteratively before recursive GPU planning; preserve a visible CPU fallback instead of stack exhaustion",
-    "Mirror the CPU signed float text-coverage extension under the existing F_HDR flag, preserving integer and nonnegative shader paths."
+    "Mirror the CPU signed float text-coverage extension under the existing F_HDR flag, preserving integer and nonnegative shader paths.",
+    "Keep the original light-altitude threshold after nonlinear bevel gloss transfer; preserve CPU/GPU parity and editable PSD pixels against pinned Photoshop controls."
   ],
   "qualification": "Scoped library/native/RPC/renderer regressions are documented in native/README.md. Device/OS/performance, full design viewport/mipmap/cache and final release qualification remain separate."
 }

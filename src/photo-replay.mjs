@@ -1,10 +1,14 @@
+import {channelEvents,channelTarget,reduceChannelReplay,channelHistory} from './photo-channel-lifetime.mjs';
+import {nativeAdjustment} from './photo-adjustments.mjs';
+import {adjustmentEvents,adjustmentRevision,applyAdjustmentRevision} from './photo-adjustment-lifetime.mjs';
+import {validateCoverageSource} from './photo-coverage-source.mjs';
 import {filterEvents,filterOperation,filterCreation,filterRevision,applyFilterRevision,compileFilterLifetimes} from './photo-filter-lifetime.mjs';
 import {styleKinds} from './photo-style-fields.mjs';
 import {validatePhotoPlacement,photoPlacementStack} from './photo-placement.mjs';
 import {photoTextLayout} from './photo-text.mjs';
 import {photoLayerBlend} from './photo-layer-blends.mjs';
 // A logical legacy prefix plus immutable typed deltas; no raster/checkpoint rebasing.
-const FIELDS=['pixelLayers','vectorLayers','adjustments','layerOrder','nativeEdits','nativeBaselineChanges','nativeLayerChanges','strokes','mask','maskPresent','maskEnabled','maskLinked','operations','baseVisible','paths','nativePathsManaged','channels','spotChannels','maskCoverage'];
+const FIELDS=['pixelLayers','vectorLayers','adjustments','layerOrder','nativeEdits','nativeBaselineChanges','nativeLayerChanges','strokes','mask','maskPresent','maskEnabled','maskLinked','operations','baseVisible','paths','nativePathsManaged','channels','spotChannels','maskCoverage','coverageSource'];
 const FIELD={pixel:'pixelLayers',vector:'vectorLayers',adjustment:'adjustments'};
 const SOURCE_FIELDS=['x','y','w','h','rotation','text','font','size','textLayout','align','direction','lineHeight','tracking','vertical','color','fill','stroke','strokeWidth','shape','radius','sides','inset','points','closed','curved','typeMask'];
 const LIMIT=32*1024*1024,EVENTS=16384;
@@ -51,6 +55,17 @@ function styleChecks(replay){
  }};
 }
 
+function adjustmentChecks(replay){return {*[Symbol.iterator](){
+ const layers=new Map((replay.initial.adjustments||[]).map(layer=>[layer.id,structuredClone(layer)]));
+ for(const layer of layers.values())if(layer.nativeIdentity===1)yield layer;
+ for(const event of replay.events){const value=replay.payloads[event.payload];
+  if(['create','adjustmentCreate'].includes(event.kind)&&event.target.kind==='adjustment'){const layer=structuredClone(value.layer);layers.set(layer.id,layer);if(layer.enabled!==false||layer.nativeIdentity===1)yield layer;}
+  else if(event.kind==='adjustmentActivate'){const layer=layers.get(event.target.id);layer.nativeIdentity=1;yield layer;}
+  else if(event.kind==='adjustmentRevision'){const layer=applyAdjustmentRevision({...layers.get(event.target.id)},value.patch);layers.set(layer.id,layer);yield layer;}
+  else if(event.kind==='delete'&&event.target.kind==='adjustment')layers.delete(event.target.id);
+ }
+}};}
+
 export function beginPhotoReplay(image,sourceHash,{styles=false}={}){
  if(image.replay)return image.replay;
  if(typeof sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(sourceHash))fail('Render the retained source before starting chronological editing.');
@@ -62,14 +77,15 @@ export function beginPhotoReplay(image,sourceHash,{styles=false}={}){
 function admit(replay){if(replay.events.length>EVENTS||Object.keys(replay.payloads).length>EVENTS||new TextEncoder().encode(JSON.stringify(replay)).length>LIMIT)fail('Keep chronological replay within 16384 events and 32 MiB of retained parameters.');}
 function payload(replay,value){const bytes=JSON.stringify(canonical(value));for(const [id,item]of Object.entries(replay.payloads))if(JSON.stringify(canonical(item))===bytes)return id;const id='p'+(Object.keys(replay.payloads).length+1);replay.payloads[id]=clone(value);return id;}
 function removeTarget(state,target,copy=true){const {field,index}=fieldTarget(state,target,copy);state[field].splice(index,1);if(state.layerOrder)state.layerOrder=state.layerOrder.filter(key=>key!==keyTarget(target));}
-export function reducePhotoReplay(state,event,value,{inPlace=false,sourceOriginsApplied=false,filterPreparation=false}={}){
+export function reducePhotoReplay(state,event,value,{inPlace=false,sourceOriginsApplied=false,filterPreparation=false,adjustmentCreation=false}={}){
  shape(event,['id','kind','target','payload'],'Restore supported replay event fields.');
  if(typeof event.id!=='string'||!/^e[1-9][0-9]*$/.test(event.id))fail('Restore a stable chronological event identity.');
  const next=inPlace?state:{...state};
+ if(channelEvents.has(event.kind))return reduceChannelReplay(next,event,value,{inPlace});
  if(filterEvents.has(event.kind)){
   if(event.target!==undefined)fail('Keep filter targets inside their explicit source lifetime.');
   if(event.kind==='filterCreate'){
-   filterCreation(value);if((next.operations||[]).some(operation=>operation.id===value.operation.id))fail('Create each chronological filter operation once.');
+   filterCreation(value);if(value.operation.label==='Lens blur'&&value.operation.settings?.depth==='channel'&&!(next.channels||[]).some(channel=>channel.id===value.operation.settings.depthChannel&&!channel.deleted&&!channel.spot))fail('Choose a live saved alpha channel at the original Lens filter creation event; later channel sources cannot be sampled early.');if((next.operations||[]).some(operation=>operation.id===value.operation.id))fail('Create each chronological filter operation once.');
    const generated=value.preparation.generated;
    if(generated){
     const source=fieldTarget(next,generated.target,!inPlace).layer,vector=generated.target.kind==='vector',list=vector?'transforms':'moves',marker=generated.marker;
@@ -96,8 +112,19 @@ export function reducePhotoReplay(state,event,value,{inPlace=false,sourceOrigins
   if(event.target!==undefined)fail('Keep style operation identities inside their typed lifetime descriptor.');
   if(event.kind==='styleCreate'){shape(value,['operation'],'Create one retained layer-style descriptor.');styleOperation(value.operation);if(['pixel','vector'].includes(value.operation.target?.kind))fieldTarget(next,value.operation.target,false);if((next.operations||[]).some(operation=>operation.id===value.operation.id))fail('Create each layer-style identity once.');next.operations=[...(next.operations||[]),clone(value.operation)];}
   else{styleValue(value,event.kind==='styleRevision');const index=(next.operations||[]).findIndex(operation=>operation.id===value.id&&operation.label==='Layer styles');if(index<0)fail('Restore the live layer-style source before revising or deleting it.');next.operations=[...next.operations];if(event.kind==='styleDelete')next.operations.splice(index,1);else if(!sourceOriginsApplied)next.operations[index]=applyStylePatch({...next.operations[index]},value.patch);}
+ }else if(adjustmentEvents.has(event.kind)){
+  keyTarget(event.target);if(event.target.kind!=='adjustment')fail('Choose a generated adjustment for its typed source lifetime.');
+  if(event.kind==='adjustmentCreate'){
+   shape(value,['layer'],'Create one immutable adjustment source descriptor.');if(value.layer?.nativeIdentity!==1)fail('Create a stable native adjustment identity.');nativeAdjustment(value.layer);
+   const anchor=value.layer.nativePlacement?.above,source=anchor?.kind==='adjustment'?(next.adjustments||[]).find(layer=>layer.id===anchor.id):null;
+   if(source?.nativePlacement&&source.nativePlacement.parent!==null&&((source.mask?.length||0)||(source.vectorMasks?.length||0)))fail('Capture the placed adjustment mask from its retained native source before duplicating it; inherited mask movement is not connected yet.');
+   return reducePhotoReplay(next,{...event,kind:'create'},value,{inPlace,sourceOriginsApplied,adjustmentCreation:true});
+  }
+  const target=fieldTarget(next,event.target,!inPlace);
+  if(event.kind==='adjustmentActivate'){if(value!==null||target.layer.nativeIdentity===1)fail('Activate each existing adjustment native identity once.');nativeAdjustment(target.layer);target.layer.nativeIdentity=1;}
+  else{adjustmentRevision(value);if(target.layer.nativeIdentity!==1)fail('Activate the adjustment before revising its original source.');if(!sourceOriginsApplied)applyAdjustmentRevision(target.layer,value.patch);nativeAdjustment(target.layer);}
  }else if(event.kind==='create'){
-  keyTarget(event.target);shape(value,['layer'],'Restore one immutable layer creation descriptor.');
+  keyTarget(event.target);shape(value,['layer'],'Restore one immutable layer creation descriptor.');if(event.target.kind==='adjustment'&&value.layer?.nativeIdentity!==undefined&&!adjustmentCreation)fail('Create native adjustment identities through their typed creation event.');
   if(value.layer?.moves?.some(action=>action.kind==='filterWrapper')||value.layer?.transforms?.some(action=>action.kind==='filterWrapper'))fail('Copy filtered sources only through independent retained filter origins; never clone raw wrapper markers.');
   if(!value.layer||value.layer.id!==event.target.id||(next[FIELD[event.target.kind]]||[]).some(layer=>layer.id===event.target.id))fail('Create each replay layer once with its matching identity.');
   if(inPlace)(next[FIELD[event.target.kind]]||=[]).push(clone(value.layer));else next[FIELD[event.target.kind]]=[...(next[FIELD[event.target.kind]]||[]),clone(value.layer)];if(next.layerOrder)next.layerOrder=[...next.layerOrder,keyTarget(event.target)];
@@ -107,7 +134,7 @@ export function reducePhotoReplay(state,event,value,{inPlace=false,sourceOrigins
  }else if(event.kind==='delete'){if(value!==null)fail('Delete a replay layer without unrelated parameters.');removeTarget(next,event.target,!inPlace);
  }else if(event.kind==='paint'||event.kind==='mask'||event.kind==='transform'||event.kind==='vectorMask'){
   const target=fieldTarget(next,event.target,!inPlace),vector=event.target.kind==='vector',transforms=vector?'transforms':'moves';
-  if(!['pixel','vector'].includes(event.target.kind)||vector&&event.kind==='paint')fail('Chronological paint requires pixels; masks and transforms require an editable pixel or vector target.');
+  if(!['pixel','vector'].includes(event.target.kind)&&!(event.target.kind==='adjustment'&&['mask','vectorMask'].includes(event.kind)&&target.layer.nativeIdentity===1)||vector&&event.kind==='paint')fail('Chronological paint requires pixels; masks and transforms require an editable pixel or vector target.');
   if(event.kind==='transform'){
    const smart=!!target.layer.nativeSmartSource||(target.layer[transforms]||[]).some(action=>['convertSmart','filterWrapper'].includes(action.kind));
    if(value.kind){if(!['convertSmart','resetSmart','replaceContents','embedSmart'].includes(value.kind))fail('Choose a supported chronological smart-object action.');if(value.kind==='convertSmart'?smart:!smart)fail(value.kind==='convertSmart'?'Convert each generated source once.':'Convert the generated source before its later smart-object action.');}
@@ -117,8 +144,8 @@ export function reducePhotoReplay(state,event,value,{inPlace=false,sourceOrigins
   if(event.kind==='transform'&&(!vector&&value.after!==(target.layer.strokes?.length||0)||(value.afterMask??0)!==(target.layer.mask?.length||0)))fail('Place a chronological transform after exactly its recorded paint and mask events.');if(event.kind==='vectorMask'&&value.after!==(target.layer[transforms]?.length||0))fail('Place chronological vector masks after their recorded transform event.');
   const list={paint:'strokes',mask:'mask',transform:transforms,vectorMask:'vectorMasks'}[event.kind];if(inPlace)(target.layer[list]||=[]).push(clone(value));else target.layer[list]=[...(target.layer[list]||[]),clone(value)];if(event.kind==='transform'&&value.kind==='convertSmart'){target.layer.maskPresent=vector&&value.appearanceVersion===1?value.maskPresent:false;target.layer.maskEnabled=vector&&value.appearanceVersion===1?target.layer.maskEnabled:true;}
  }else if(event.kind==='props'){
-  const target=fieldTarget(next,event.target,!inPlace);shape(value,['name','opacity','visible','locked','blend','maskPresent','maskEnabled','maskLinked'],'Change supported replay appearance fields.');
-  for(const [key,v]of Object.entries(value)){if(key==='opacity'&&(typeof v!=='number'||!Number.isFinite(v)||v<0||v>100))fail('Use chronological layer opacity between zero and one hundred.');if(['visible','locked','maskPresent','maskEnabled','maskLinked'].includes(key)&&typeof v!=='boolean')fail('Use explicit boolean chronological layer appearance values.');if(key==='name'&&(typeof v!=='string'||v.length>1024||v.includes('\0')))fail('Retain a layer name within 1024 characters without nulls.');}
+  const target=fieldTarget(next,event.target,!inPlace);shape(value,['name','opacity','visible','locked','blend','maskPresent','maskEnabled','maskLinked',...(event.target.kind==='adjustment'?['enabled']:[])],'Change supported replay appearance fields.');if(event.target.kind==='adjustment'&&target.layer.nativeIdentity!==1)fail('Activate the adjustment before changing chronological appearance.');
+  for(const [key,v]of Object.entries(value)){if(key==='opacity'&&(typeof v!=='number'||!Number.isFinite(v)||v<0||v>100))fail('Use chronological layer opacity between zero and one hundred.');if(['visible','enabled','locked','maskPresent','maskEnabled','maskLinked'].includes(key)&&typeof v!=='boolean')fail('Use explicit boolean chronological layer appearance values.');if(key==='name'&&(typeof v!=='string'||v.length>1024||v.includes('\0')))fail('Retain a layer name within 1024 characters without nulls.');}
   if(value.blend!==undefined)photoLayerBlend(value.blend);
   Object.assign(target.layer,clone(value));
  }else if(event.kind==='place'){
@@ -163,6 +190,7 @@ function validateSourceLayer(layer){
  if(layer.type==='path'&&(!Array.isArray(layer.points)||layer.points.length<2||layer.points.length>10000||layer.points.some(point=>![point.x,point.y].every(value=>typeof value==='number'&&Number.isFinite(value)&&Math.abs(value)<=100000))))fail('Restore a vector source path with 2–10000 finite points.');
 }
 function effectiveReplay(replay,{styles=false}={}){
+ const channelIdentities=new Set((replay.initial.channels||[]).map(channel=>channel.id));
  const initial=clone(replay.initial),origins=new Map(),live=new Set(),ever=new Set(),sourceChecks=[];
  const origin=(target,id,layer)=>{const key=keyTarget(target);if(ever.has(key))fail('Never reuse a generated identity from an earlier chronological source.');ever.add(key);live.add(key);origins.set(key,{id,layer});};
  for(const [kind,field]of Object.entries(FIELD))for(const layer of initial[field]||[])origin({kind,id:layer.id},'initial',layer);
@@ -172,15 +200,19 @@ function effectiveReplay(replay,{styles=false}={}){
  const events=replay.events.map((event,index)=>{
   if(event.id!=='e'+(index+1)||typeof event.payload!=='string'||!own(replay.payloads,event.payload))fail('Restore ordered replay events with existing immutable payloads.');
   const value=replay.payloads[event.payload],entry={event,value};
+  if(event.kind==='channelCreate'){const id=channelTarget(event.target);if(channelIdentities.has(id))fail('Never reuse a saved-channel identity from earlier chronological history.');channelIdentities.add(id);}
   if(event.kind==='styleCreate'){shape(value,['operation'],'Create one retained layer-style descriptor.');entry.value={operation:clone(value.operation)};styleOrigin(entry.value.operation,event.id);}
   else if(event.kind==='styleRevision'||event.kind==='styleDelete'){
    styleValue(value,event.kind==='styleRevision');const source=styleOrigins.get(value.id);if(!source||source.id!==value.origin||!styleLive.has(value.id))fail('Revise or delete the matching live style at its original retained event.');
    if(event.kind==='styleRevision')applyStylePatch(source.operation,value.patch);else{source.operation.enabled=false;styleLive.delete(value.id);}
   }
   else if(event.kind==='filterCreate')for(const target of value.preparation.convert?.consumed||[])live.delete(keyTarget(target));
-  else if(event.kind==='create'){entry.value={...value,layer:clone(value.layer)};origin(event.target,event.id,entry.value.layer);}
+  else if(event.kind==='create'||event.kind==='adjustmentCreate'){entry.value={...value,layer:clone(value.layer)};origin(event.target,event.id,entry.value.layer);}
   else if(event.kind==='delete')live.delete(keyTarget(event.target));
   else if(event.kind==='native')for(const target of value.consumed||[])live.delete(keyTarget(target));
+  else if(event.kind==='adjustmentRevision'){
+   adjustmentRevision(value);const key=keyTarget(event.target),source=origins.get(key);if(event.target.kind!=='adjustment'||!live.has(key)||!source||source.id!==value.origin)fail('Revise the matching live adjustment at its original creation event.');applyAdjustmentRevision(source.layer,value.patch);
+  }
   else if(event.kind==='sourceRevision'){
    sourcePatch(event,value);const key=keyTarget(event.target),source=origins.get(key);if(!live.has(key)||!source||source.id!==value.origin)fail('Revise the matching live vector at its retained original creation event.');
    if(source.layer.transforms?.some(action=>['convertSmart','filterWrapper'].includes(action.kind)))fail('Edit smart-object contents instead of revising its converted source.');
@@ -192,7 +224,7 @@ function effectiveReplay(replay,{styles=false}={}){
 }
 export function revisePhotoReplaySource(image,target,patch){
  keyTarget(target);if(target.kind!=='vector')fail('Choose a generated vector source before revising it.');
- const key=keyTarget(target),origin=image.replay?.events.find(event=>event.kind==='create'&&keyTarget(event.target)===key)?.id??'initial';
+ const key=keyTarget(target),origin=image.replay?.events.find(event=>['create','adjustmentCreate'].includes(event.kind)&&keyTarget(event.target)===key)?.id??'initial';
  return appendPhotoReplay(image,'sourceRevision',target,{origin,patch});
 }
 export function revisePhotoReplayStyle(image,id,patch){
@@ -218,18 +250,21 @@ function styleTransaction(work,target,{filters=false}={}){
  if(!same(work.operations,target.operations))fail('Declare style ordering through its connected native lifetime before rearranging operation rows.');
 }
 
-export function compilePhotoReplay(graph,{styles=false,filters=false}={}){
+export function compilePhotoReplay(graph,{styles=false,filters=false,channels=true}={}){
  if(graph.replay===undefined)return null;
  if(graph.vectorMasks!==undefined)fail('Root vector masks require their typed chronological source integration before replay.');
+ for(const value of [graph,graph.replay.initial])if(value.coverageSource!==undefined)validateCoverageSource(value.coverageSource);
  const replay=graph.replay;shape(replay,['version','sourceHash','initialTarget','initial','payloads','events'],'Restore a supported chronological source.');
  if(replay.initialTarget!==null&&!Number.isSafeInteger(replay.initialTarget))fail('Restore the retained legacy source target.');
  if(replay.version!==1||typeof replay.sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(replay.sourceHash)||!Array.isArray(replay.events))fail('Restore chronological replay version one and its source identity.');
  shape(replay.initial,FIELDS,'Restore only rendering fields in the logical legacy prefix.');if(!replay.payloads||typeof replay.payloads!=='object'||Array.isArray(replay.payloads))fail('Restore immutable replay parameter payloads.');admit(replay);
+ if(!channels&&replay.events.some(event=>channelEvents.has(event.kind)))fail('Connect the native chronological channel interpreter before rendering saved-channel lifetimes.');
  if(!filters&&replay.events.some(event=>filterEvents.has(event.kind)))fail('Connect the native chronological filter interpreter before rendering filter lifetimes.');
  if(!styles&&replay.events.some(event=>STYLE_EVENTS.has(event.kind)))fail('Connect the native chronological style interpreter before rendering style lifetimes.');
  const filterIds=new Set(filters?replay.events.filter(event=>event.kind==='filterCreate').map(event=>replay.payloads[event.payload]?.operation?.id):[]),untimed=state=>(state.operations||[]).filter(operation=>!(styles&&operation.label==='Layer styles')&&!filterIds.has(operation.id));
  if(activeOperations(replay.initial).some(operation=>!styles||operation.label!=='Layer styles')||!same(untimed(replay.initial),untimed(graph)))fail('Preserve chronological operation history before replaying structural edits.');
- const filterProgram=filters?compileFilterLifetimes(replay):null;
+ const filterProgram=filters?compileFilterLifetimes(replay):null,channelProgram=channels?channelHistory(replay):null;
+ for(const adjustment of adjustmentChecks(replay))nativeAdjustment(adjustment);
  const effective=effectiveReplay(replay,{styles});
  if(filterProgram)for(const entry of effective.events)if(entry.event.kind==='filterCreate')entry.value=filterProgram.effective.get(entry.event.id);
  let state=clone(effective.initial);checkProjection(state);
@@ -240,15 +275,17 @@ export function compilePhotoReplay(graph,{styles=false,filters=false}={}){
  // localTypeFaces is the content-addressed resource catalog, not a timed edit.
  const materialize=(projection,initial=false)=>{const next={...graph};delete next.replay;for(const key of FIELDS)delete next[key];Object.assign(next,projection);if(initial){if(replay.initialTarget===null)delete next.nativeTarget;else next.nativeTarget=replay.initialTarget;}return next;};
  // The stream owns one mutable projection; after is borrowed until its next iteration.
- return {styles,filters:filters&&replay.events.some(event=>filterEvents.has(event.kind)),filterChecks:filterProgram?.checks||[],initial:materialize(effective.initial,true),originalInitial:materialize(replay.initial,true),originalEvents:replay.events.map(event=>({event,value:replay.payloads[event.payload]})),events:effective.events,sourceChecks:effective.sourceChecks,styleChecks:styles?styleChecks(replay):[],steps:{*[Symbol.iterator](){const state=clone(effective.initial);for(const {event,value}of effective.events){reducePhotoReplay(state,event,value,{inPlace:true,sourceOriginsApplied:true});yield {event,value,after:materialize(state)};}}},sourceHash:replay.sourceHash};
+ return {styles,channelChecks:channelProgram?.checks||[],channelPaintChecks:channelProgram?.paint||[],channelTransformChecks:channelProgram?.transforms||[],channels:channels&&replay.events.some(event=>channelEvents.has(event.kind)),filters:filters&&replay.events.some(event=>filterEvents.has(event.kind)),filterChecks:filterProgram?.checks||[],initial:materialize(effective.initial,true),originalInitial:materialize(replay.initial,true),originalEvents:replay.events.map(event=>({event,value:replay.payloads[event.payload]})),events:effective.events,sourceChecks:effective.sourceChecks,adjustmentChecks:adjustmentChecks(replay),styleChecks:styles?styleChecks(replay):[],steps:{*[Symbol.iterator](){const state=clone(effective.initial);for(const {event,value}of effective.events){reducePhotoReplay(state,event,value,{inPlace:true,sourceOriginsApplied:true});yield {event,value,after:materialize(state)};}}},sourceHash:replay.sourceHash};
 }
 export function appendPhotoReplay(image,kind,target,value){
  if(!image.replay)fail('Start chronological replay before appending an event.');
- if(kind==='create'||kind==='sourceRevision'){
-  const key=keyTarget(target),initial=(image.replay.initial[FIELD[target.kind]]||[]).some(layer=>layer.id===target.id),created=image.replay.events.find(event=>event.kind==='create'&&keyTarget(event.target)===key);
-  if(kind==='create'&&(initial||created))fail('Never reuse a generated identity from an earlier chronological source.');
+ if(kind==='create'||kind==='adjustmentCreate'||kind==='sourceRevision'||kind==='adjustmentRevision'){
+  const key=keyTarget(target),initial=(image.replay.initial[FIELD[target.kind]]||[]).some(layer=>layer.id===target.id),created=image.replay.events.find(event=>['create','adjustmentCreate'].includes(event.kind)&&keyTarget(event.target)===key);
+  if(['create','adjustmentCreate'].includes(kind)&&(initial||created))fail('Never reuse a generated identity from an earlier chronological source.');
+  if(kind==='adjustmentRevision'){adjustmentRevision(value);if(value.origin!==(initial?'initial':created?.id))fail('Revise the matching original adjustment source event.');}
   if(kind==='sourceRevision'){sourcePatch({target},value);const origin=initial?'initial':created?.id;if(!origin||value.origin!==origin)fail('Revise the matching live vector at its retained original creation event.');}
  }
+ if(kind==='channelCreate'){const id=channelTarget(target);if((image.replay.initial.channels||[]).some(channel=>channel.id===id)||image.replay.events.some(event=>event.kind==='channelCreate'&&event.target.id===id))fail('Never reuse a saved-channel identity from earlier chronological history.');}
  if(kind==='filterCreate'){
   filterCreation(value);if((image.replay.initial.operations||[]).some(operation=>operation.id===value.operation.id)||image.replay.events.some(event=>['filterCreate','styleCreate'].includes(event.kind)&&image.replay.payloads[event.payload].operation.id===value.operation.id))fail('Never reuse an earlier operation identity for a filter source.');
  }
@@ -269,8 +306,32 @@ export function appendPhotoReplay(image,kind,target,value){
 }
 function prefix(before,after,label){if(!Array.isArray(after)||!Array.isArray(before)||after.length<before.length||before.some((row,index)=>!same(row,after[index])))fail('Keep prior '+label+' events immutable; editing their history is not connected to chronological replay yet.');return after.slice(before.length);}
 function difference(before,after,allowed,label){const patch={};for(const key of new Set([...Object.keys(before),...Object.keys(after)]))if(!same(before[key],after[key])){if(!allowed.includes(key)||!own(after,key))fail('Chronological '+label+' cannot change '+key+' without its matching typed event.');patch[key]=clone(after[key]);}return patch;}
+function channelTransaction(work,target){
+ const old=work.channels||[],next=target.channels||[],removed=old.filter(channel=>!next.some(row=>row.id===channel.id)),created=next.filter(channel=>!old.some(row=>row.id===channel.id)),changed=next.filter(channel=>old.some(row=>row.id===channel.id&&!same(row,channel)));
+ if(changed.length>1||removed.length&&created.length)fail('Record independent saved-channel mutations as separate declared transactions.');
+ for(const channel of removed)appendPhotoReplay(work,'channelDelete',{kind:'channel',id:channel.id},null);
+ for(const channel of next){const previous=old.find(row=>row.id===channel.id),targetRef={kind:'channel',id:channel.id};
+  if(!previous){appendPhotoReplay(work,'channelCreate',targetRef,{channel});continue;}if(same(previous,channel))continue;
+  if(previous.deleted)fail('Restore a deleted imported channel through undo before editing its lifetime.');
+  if(channel.deleted){const expected={...previous,deleted:true};if(!same(expected,channel))fail('Record channel deletion separately from its other edits.');appendPhotoReplay(work,'channelDelete',targetRef,null);continue;}
+  if(previous.nativeIndex!==channel.nativeIndex||previous.originalName!==channel.originalName||previous.id!==channel.id)fail('Preserve the original native channel identity while editing it.');
+  const replacement=!same(previous.selection,channel.selection);if(replacement){if((channel.strokes?.length||0)||(channel.transforms?.length||0))fail('Replace channel coverage separately before adding new paint or transforms.');appendPhotoReplay(work,'channelReplace',targetRef,{selection:channel.selection});}
+  const oldTransforms=previous.transforms||[],newTransforms=channel.transforms||[],oldPaint=previous.strokes||[],newPaint=channel.strokes||[];
+  if(!replacement&&same(oldPaint,newPaint)&&!same(oldTransforms,newTransforms)&&!oldTransforms.every((action,index)=>same(action,newTransforms[index]))){
+   const a={...previous},b={...channel};delete a.transforms;delete b.transforms;if(!same(a,b))fail('Revise saved-channel transforms separately from other channel edits.');
+   if(!newTransforms.length)appendPhotoReplay(work,'channelTransformsReset',targetRef,null);
+   else if(oldTransforms.length===newTransforms.length){const changed=oldTransforms.flatMap((action,index)=>same(action,newTransforms[index])?[]:[index]);if(changed.length!==1)fail('Revise one saved-channel transform per declared transaction.');appendPhotoReplay(work,'channelTransformEdit',targetRef,{index:changed[0],action:newTransforms[changed[0]]});}
+   else if(oldTransforms.length===newTransforms.length+1){const index=oldTransforms.findIndex((action,index)=>!same(action,newTransforms[index]));if(!same(oldTransforms.filter((_,at)=>at!==index),newTransforms))fail('Remove one saved-channel transform per declared transaction.');appendPhotoReplay(work,'channelTransformEdit',targetRef,{index,action:null});}
+   else fail('Revise one saved-channel transform per declared transaction.');continue;
+  }
+  const a={...previous},b={...channel};for(const key of ['selection','strokes','transforms']){delete a[key];delete b[key];}const props=difference(a,b,['name','spot'],'saved-channel properties'),base=work.channels.find(row=>row.id===channel.id),strokes=prefix(base.strokes||[],channel.strokes||[],'saved-channel paint'),transforms=prefix(base.transforms||[],channel.transforms||[],'saved-channel transform');
+  if(Object.keys(props).length&&(replacement||strokes.length||transforms.length))fail('Record channel ink/name changes separately from coverage edits.');if(Object.keys(props).length)appendPhotoReplay(work,'channelProps',targetRef,props);
+  let paintAt=base.strokes?.length||0;const paintTo=count=>{while(paintAt<count)appendPhotoReplay(work,'channelPaint',targetRef,{stroke:channel.strokes[paintAt++]});};for(const action of transforms){if(action.after<paintAt)fail('Keep saved-channel transform positions monotonic.');paintTo(action.after);appendPhotoReplay(work,'channelTransform',targetRef,{action});}paintTo(channel.strokes?.length||0);
+ }
+ if(!same(work.channels,target.channels))fail('Preserve the exact saved-channel transaction projection.');
+}
 // Capture a supported UI transaction against the current source; unsupported changes fail before save.
-export function recordPhotoReplay(before,image,{producer,sourceRevision,styleEvents=false,filterLifetimes=false}={}){
+export function recordPhotoReplay(before,image,{producer,sourceRevision,styleEvents=false,filterLifetimes=false,channelLifetimes=false}={}){
  if(producer==='restoreOriginal'){if(image.replay)compilePhotoReplay(image,{styles:styleEvents,filters:filterLifetimes});return;}
  if(before?.replay&&!image.replay)fail('Preserve the chronological source when editing this image; restore an earlier document through undo instead of discarding its history.');
  if(!image.replay)return;
@@ -280,6 +341,7 @@ export function recordPhotoReplay(before,image,{producer,sourceRevision,styleEve
  const replay=image.replay,state=clone(replay.initial);for(const event of replay.events)reducePhotoReplay(state,event,replay.payloads[event.payload],{inPlace:true});
  const base={...image,...state,replay:clone(replay)};for(const key of FIELDS)if(!own(state,key))delete base[key];
  const target=replayProjection(projected),work=clone(base);let old=replayProjection(work);const actions=prefix(old.nativeEdits||[],target.nativeEdits||[],'native');
+ if(!same(old.channels,target.channels)){if(!channelLifetimes)fail('Connect the saved-channel producer before recording its chronological mutations.');if(actions.length||sourceRevision||FIELDS.some(key=>key!=='channels'&&!same(old[key],target[key])))fail('Declare channel editing separately from native, layer and effect transactions.');channelTransaction(work,target);compilePhotoReplay({...image,channels:work.channels,replay:work.replay},{styles:styleEvents,filters:filterLifetimes,channels:true});image.channels=work.channels;image.replay=work.replay;delete image.nativeProject;return;}
  if((styleEvents||filterLifetimes)&&!same(old.operations,target.operations)){
   const deleted=Object.entries(FIELD).flatMap(([kind,field])=>(old[field]||[]).filter(layer=>!(target[field]||[]).some(next=>next.id===layer.id)).map(layer=>kind+':'+layer.id));
   const survivorsUnchanged=Object.entries(FIELD).every(([kind,field])=>(target[field]||[]).every(layer=>{const previous=(old[field]||[]).find(row=>row.id===layer.id);if(!previous)return false;const a={...previous},b={...layer};delete a.nativePlacement;delete b.nativePlacement;return same(a,b);}));
@@ -299,11 +361,22 @@ export function recordPhotoReplay(before,image,{producer,sourceRevision,styleEve
  }
  if(!same(old.operations,target.operations)||!same(old.nativeBaselineChanges,target.nativeBaselineChanges)&&!(old.nativeEdits===undefined&&same(target.nativeBaselineChanges,old.nativeLayerChanges||[])))fail('Preserve chronological operation and baseline history; this mutation needs its typed replay integration.');
  if(sourceRevision){
-  keyTarget(sourceRevision);if(sourceRevision.kind!=='vector'||actions.length)fail('Record vector source revisions separately from native actions.');
-  const previous=fieldTarget(work,sourceRevision,false).layer,next=target.vectorLayers?.find(layer=>layer.id===sourceRevision.id);if(!next)fail('Restore the vector source before changing its parameters.');
-  const patch={};for(const key of SOURCE_FIELDS)if(!same(previous[key],next[key])){if(!own(next,key))fail('Keep explicit vector source values when revising their origin.');patch[key]=clone(next[key]);}
-  if(Object.keys(patch).length)revisePhotoReplaySource(work,sourceRevision,patch);old=replayProjection(work);
+  keyTarget(sourceRevision);if(!['vector','adjustment'].includes(sourceRevision.kind)||actions.length)fail('Record generated source revisions separately from native actions.');
+  const previous=fieldTarget(work,sourceRevision,false).layer,next=target[FIELD[sourceRevision.kind]]?.find(layer=>layer.id===sourceRevision.id);if(!next)fail('Restore the generated source before changing its parameters.');
+  if(sourceRevision.kind==='vector'){
+   const patch={};for(const key of SOURCE_FIELDS)if(!same(previous[key],next[key])){if(!own(next,key))fail('Keep explicit vector source values when revising their origin.');patch[key]=clone(next[key]);}
+   if(Object.keys(patch).length)revisePhotoReplaySource(work,sourceRevision,patch);
+  }else{
+   if(previous.nativeIdentity!==1)appendPhotoReplay(work,'adjustmentActivate',sourceRevision,null);next.nativeIdentity=1;
+   const patch={};if(!same(previous.value,next.value)){if(!own(next,'value'))fail('Retain an explicit adjustment amount when revising its origin.');patch.value=next.value;}
+   const settings={},unsetSettings=[];for(const key of new Set([...Object.keys(previous.settings||{}),...Object.keys(next.settings||{})]))if(!same(previous.settings?.[key],next.settings?.[key])){if(own(next.settings||{},key))settings[key]=clone(next.settings[key]);else unsetSettings.push(key);}
+   if(Object.keys(settings).length)patch.settings=settings;if(unsetSettings.length)patch.unsetSettings=unsetSettings;
+   const created=work.replay.events.find(event=>['create','adjustmentCreate'].includes(event.kind)&&event.target?.kind==='adjustment'&&event.target.id===sourceRevision.id);
+   if(Object.keys(patch).length)appendPhotoReplay(work,'adjustmentRevision',sourceRevision,{origin:created?.id||'initial',patch});
+  }
+  old=replayProjection(work);
  }
+
  const changedGenerated=Object.entries(FIELD).some(([kind,field])=>(target[field]||[]).some(layer=>{const previous=(old[field]||[]).find(row=>row.id===layer.id);return !previous||!same(previous,layer);}));
  const created=Object.entries(FIELD).flatMap(([kind,field])=>(target[field]||[]).filter(layer=>!(old[field]||[]).some(row=>row.id===layer.id)).map(layer=>({kind,layer})));
  const refinement=producer==='refinement'&&created.length===1&&created[0].kind==='pixel'&&created[0].layer.nativeLayerSource&&actions.length===1&&actions[0].kind==='props'&&same(actions[0].patch,{visible:false})&&created[0].layer.nativePlacement?.above?.kind==='native'&&created[0].layer.nativePlacement.above.id===actions[0].layer&&Object.entries(FIELD).every(([kind,field])=>(old[field]||[]).every(layer=>same(layer,(target[field]||[]).find(row=>row.id===layer.id))));
@@ -324,9 +397,10 @@ export function recordPhotoReplay(before,image,{producer,sourceRevision,styleEve
  for(const target of removed)if(!consumed.some(row=>same(row,target)))appendPhotoReplay(work,'delete',target,null);
  for(const [kind,field]of Object.entries(FIELD))for(const next of target[field]||[]){
   const previous=(old[field]||[]).find(layer=>layer.id===next.id),targetRef={kind,id:next.id};
-  if(!previous){appendPhotoReplay(work,'create',targetRef,{layer:next});continue;}
-  const a={...previous},b={...next};for(const key of ['strokes','mask','moves','transforms','vectorMasks','nativePlacement']){delete a[key];delete b[key];}
-  const props=difference(a,b,['name','opacity','visible','locked','blend','maskPresent','maskEnabled','maskLinked'],kind+' properties');if(kind==='pixel'&&(next.moves||[]).slice(previous.moves?.length||0).some(move=>move.kind==='convertSmart')){if(props.maskPresent===false)delete props.maskPresent;if(props.maskEnabled===true)delete props.maskEnabled;}if(kind==='vector'&&(next.transforms||[]).slice(previous.transforms?.length||0).some(move=>move.kind==='convertSmart'&&move.appearanceVersion!==1)){if(props.maskPresent===false)delete props.maskPresent;if(props.maskEnabled===true)delete props.maskEnabled;}if(Object.keys(props).length)appendPhotoReplay(work,'props',targetRef,props);
+  if(!previous){if(kind==='adjustment')next.nativeIdentity=1;appendPhotoReplay(work,kind==='adjustment'?'adjustmentCreate':'create',targetRef,{layer:next});continue;}
+  if(kind==='adjustment'&&!same(previous,next)){if(previous.nativeIdentity===1&&next.nativeIdentity!==1)fail('Preserve the activated adjustment native identity.');if(previous.nativeIdentity!==1)appendPhotoReplay(work,'adjustmentActivate',targetRef,null);next.nativeIdentity=1;}
+  const a={...previous},b={...next};for(const key of ['strokes','mask','moves','transforms','vectorMasks','nativePlacement',...(kind==='adjustment'?['nativeIdentity']:[])]){delete a[key];delete b[key];}
+  const props=difference(a,b,['name','opacity','visible','locked','blend','maskPresent','maskEnabled','maskLinked',...(kind==='adjustment'?['enabled']:[])],kind+' properties');if(kind==='pixel'&&(next.moves||[]).slice(previous.moves?.length||0).some(move=>move.kind==='convertSmart')){if(props.maskPresent===false)delete props.maskPresent;if(props.maskEnabled===true)delete props.maskEnabled;}if(kind==='vector'&&(next.transforms||[]).slice(previous.transforms?.length||0).some(move=>move.kind==='convertSmart'&&move.appearanceVersion!==1)){if(props.maskPresent===false)delete props.maskPresent;if(props.maskEnabled===true)delete props.maskEnabled;}if(Object.keys(props).length)appendPhotoReplay(work,'props',targetRef,props);
   if(kind==='vector'){
    if(!same(previous.strokes,next.strokes)||!same(previous.moves,next.moves))fail('Keep vector source descriptors separate from pixel paint.');if(!same(previous.nativePlacement,next.nativePlacement))appendPhotoReplay(work,'place',targetRef,{placement:next.nativePlacement??null});
    const masks=prefix(previous.mask||[],next.mask||[],'vector mask paint'),moves=prefix(previous.transforms||[],next.transforms||[],'vector transform'),vectorMasks=prefix(previous.vectorMasks||[],next.vectorMasks||[],'vector mask');
@@ -335,7 +409,13 @@ export function recordPhotoReplay(before,image,{producer,sourceRevision,styleEve
    maskTo((previous.mask?.length||0)+masks.length);for(const mask of vectorMasks.filter(row=>row.after===moveAt))appendPhotoReplay(work,'vectorMask',targetRef,mask);
    if(vectorMasks.some(mask=>mask.after<(previous.transforms?.length||0)||mask.after>moveAt))fail('Preserve vector-mask event positions in chronological source.');continue;
   }
-  if(kind!=='pixel'){for(const key of ['strokes','mask','moves','transforms','vectorMasks','nativePlacement'])if(!same(previous[key],next[key]))fail('Record generated '+kind+' layout through typed chronological events.');continue;}
+  if(kind==='adjustment'){
+   for(const key of ['strokes','moves','transforms'])if(!same(previous[key],next[key]))fail('Keep adjustment pixels and transforms on their declared native source.');
+   if(!same(previous.nativePlacement,next.nativePlacement))appendPhotoReplay(work,'place',targetRef,{placement:next.nativePlacement??null});
+   for(const mask of prefix(previous.mask||[],next.mask||[],'adjustment mask'))appendPhotoReplay(work,'mask',targetRef,mask);
+   for(const mask of prefix(previous.vectorMasks||[],next.vectorMasks||[],'adjustment vector mask'))appendPhotoReplay(work,'vectorMask',targetRef,mask);continue;
+  }
+
   const strokes=prefix(previous.strokes||[],next.strokes||[],'paint'),masks=prefix(previous.mask||[],next.mask||[],'mask'),moves=prefix(previous.moves||[],next.moves||[],'transform'),vectorMasks=prefix(previous.vectorMasks||[],next.vectorMasks||[],'vector mask');
   let paintAt=previous.strokes?.length||0,maskAt=previous.mask?.length||0,moveAt=previous.moves?.length||0;
   const paintTo=n=>{while(paintAt<n)appendPhotoReplay(work,'paint',targetRef,next.strokes[paintAt++]);},maskTo=n=>{while(maskAt<n)appendPhotoReplay(work,'mask',targetRef,next.mask[maskAt++]);};
@@ -344,21 +424,22 @@ export function recordPhotoReplay(before,image,{producer,sourceRevision,styleEve
   if(vectorMasks.some(mask=>mask.after<(previous.moves?.length||0)||mask.after>moveAt))fail('Preserve vector-mask event positions in chronological source.');
   if(!same(previous.nativePlacement,next.nativePlacement))appendPhotoReplay(work,'place',targetRef,{placement:next.nativePlacement??null});
  }
+ if(!same(work.layerOrder,target.layerOrder)&&target.layerOrder!==undefined){for(const adjustment of work.adjustments||[])if(adjustment.nativeIdentity!==1){appendPhotoReplay(work,'adjustmentActivate',{kind:'adjustment',id:adjustment.id},null);target.adjustments.find(layer=>layer.id===adjustment.id).nativeIdentity=1;}}
  if(!same(work.layerOrder,target.layerOrder)&&target.layerOrder!==undefined)appendPhotoReplay(work,'order',null,target.layerOrder);
  // Native paint/mask append is represented by its native event; other root-array edits need their own event.
  if(!same(replayProjection(work),target))fail('This image mutation has unrecorded chronological fields. Preserve its prior source and use a connected edit.');
- compilePhotoReplay({...image,replay:work.replay},{styles:styleEvents,filters:filterLifetimes});image.replay=work.replay;
+ compilePhotoReplay({...image,...(work.adjustments?{adjustments:work.adjustments}:{}),replay:work.replay},{styles:styleEvents,filters:filterLifetimes});if(work.adjustments)image.adjustments=work.adjustments;image.replay=work.replay;
 }
 export function replayResourceGraph(graph,program){
  if(!program)return graph;
- const resources={...graph},fields=['nativeEdits','pixelLayers','vectorLayers','adjustments','operations','strokes','mask'];
+ const resources={...graph},fields=['nativeEdits','pixelLayers','vectorLayers','adjustments','operations','strokes','mask','channels'];
  const atoms=new Map(),fingerprint=value=>{if(typeof value==='string'&&value.length>1024){if(!atoms.has(value))atoms.set(value,atoms.size);return ['large-string',atoms.get(value)];}if(Array.isArray(value))return ['array',value.map(fingerprint)];if(value&&typeof value==='object')return ['object',Object.keys(value).sort().map(key=>[key,fingerprint(value[key])])];return [typeof value,value];};
  const seen=Object.fromEntries(fields.map(field=>[field,new Set()]));for(const field of fields)resources[field]=[];
  const add=(field,value)=>{const key=JSON.stringify(fingerprint(value));if(!seen[field].has(key)){seen[field].add(key);resources[field].push(value);}};
  for(const prefix of [program.originalInitial||program.initial,program.initial])for(const field of fields)for(const value of prefix[field]||[])add(field,value);
- for(const {event,value}of program.originalEvents||[]){if(event.kind==='create')add(FIELD[event.target.kind],value.layer);if(event.kind==='styleCreate')add('operations',value.operation);}
+ for(const {event,value}of program.originalEvents||[]){if(['create','adjustmentCreate'].includes(event.kind))add(FIELD[event.target.kind],value.layer);if(event.kind==='styleCreate')add('operations',value.operation);}
  for(const {event,value}of program.events){
-  if(event.kind==='create')add(FIELD[event.target.kind],value.layer);
+  if(['create','adjustmentCreate'].includes(event.kind))add(FIELD[event.target.kind],value.layer);
   if(event.kind==='styleCreate')add('operations',value.operation);
   if(event.kind==='paint')add('strokes',value);
   if(event.kind==='native'){add('nativeEdits',value.action);if(value.stroke)add(value.action.kind==='paint'?'strokes':'mask',value.stroke);}
@@ -366,8 +447,10 @@ export function replayResourceGraph(graph,program){
  for(const {event,value}of [...(program.originalEvents||[]),...(program.events||[])])if(event.kind==='filterCreate'){
   add('operations',value.operation);if(value.preparation.group){add('nativeEdits',value.preparation.group);add('nativeEdits',value.preparation.convert.action);}
  }
+ for(const {event,value}of program.originalEvents||[]){if(event.kind==='channelCreate')add('channels',value.channel);else if(event.kind==='channelReplace')add('channels',{id:event.target.id,selection:value.selection});else if(event.kind==='channelPaint')add('channels',{id:event.target.id,strokes:[value.stroke]});}
  for(const operation of program.filterChecks||[])add('operations',operation);
  for(const operation of program.styleChecks||[])add('operations',operation);
+ for(const adjustment of program.adjustmentChecks||[])add('adjustments',adjustment);
  for(const field of fields)for(const value of graph[field]||[])add(field,value);
  return resources;
 }

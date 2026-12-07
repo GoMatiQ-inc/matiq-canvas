@@ -1,3 +1,4 @@
+const {NativeCoverage}=require('./coverage.cjs');
 const {DISPLAY_SIDE,sourceFrame,previewGeometry}=require('./preview-geometry.cjs');
 const {NativeFonts}=require('./fonts.cjs');
 const {compilePhotoReplay,replayResourceGraph}=require('../photo-replay.mjs');
@@ -26,7 +27,8 @@ async function unlockedSmartContents(engine,layer){
  return target;
 }
 class NativeFiles{
- constructor({engine,root,store,fontRoot,jobs,cleanupJobs}){this.engine=engine;this.root=root;this.store=store;this.jobs=jobs;this.cleanupJobs=cleanupJobs;this.fonts=new NativeFonts({engine,root,resources:fontRoot});}
+ constructor({engine,root,store,fontRoot,jobs,cleanupJobs}){this.engine=engine;this.root=root;this.store=store;this.jobs=jobs;this.cleanupJobs=cleanupJobs;this.coverage=new NativeCoverage({engine,root,store,jobs});this.fonts=new NativeFonts({engine,root,resources:fontRoot});}
+ async captureCoverage(context){return this.coverage.capture(context);}
  async ensureGraphFonts(graph){await this.fonts.prepareGraph(replayResourceGraph(graph,compilePhotoReplay(graph,{styles:true,filters:true})));}
  async import(source,options={}){
   if(this.jobs&&!this.jobs.active)return this.jobs.within(()=>this.import(source,options));

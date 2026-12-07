@@ -11,7 +11,7 @@ export function deletePhotoLayer(image,kind,id){
  for(let owner=tree.find(layer=>layer.id===parent);owner;owner=tree.find(layer=>layer.id===owner.parent)){if(seen.has(owner.id))throw Error('Restore acyclic imported parents before deleting this Photo layer.');seen.add(owner.id);if(owner.locked)throw Error('Unlock '+owner.name+' before deleting its Photo layers.');}
  if(kind==='pixel')for(const layer of image.pixelLayers)if(layer.nativePlacement?.above.kind==='pixel'&&layer.nativePlacement.above.id===id){if(source.nativePlacement)layer.nativePlacement={...structuredClone(source.nativePlacement),parent};else delete layer.nativePlacement;}
  image[field]=image[field].filter(layer=>layer.id!==id);image.layerOrder=order.filter(key=>key!==kind+':'+id);
- if(image.operations)image.operations=image.operations.filter(operation=>operation.target?.kind!==kind||operation.target.id!==id);delete image.nativeProject;if(replayBefore)recordPhotoReplay(replayBefore,image,{producer:'generatedDelete',styleEvents:true});
+ if(image.operations)image.operations=image.operations.filter(operation=>operation.target?.kind!==kind||operation.target.id!==id);delete image.nativeProject;if(replayBefore)recordPhotoReplay(replayBefore,image,{producer:'generatedDelete',styleEvents:true,filterLifetimes:true});
 }
 
 export function deleteImportedLayer(image,id){
@@ -31,5 +31,5 @@ export function deleteImportedLayer(image,id){
  image.layerOrder=oldOrder.filter(key=>!containedKeys.has(key));
  for(const scope of scopes){const keys=new Set(photoLayers(image).filter(entry=>entry.layer.nativePlacement&&placementKey(anchor(entry))===scope).map(entry=>entry.key)),desired=before.filter(key=>keys.has(key)).reverse();let next=0;image.layerOrder=image.layerOrder.map(key=>keys.has(key)?desired[next++]:key);}
  if(image.operations)image.operations=image.operations.filter(op=>!(op.target?.kind==='native'&&removed.has(op.target.id)||containedKeys.has(op.target?.kind+':'+op.target?.id)));
- journal.push({kind:'delete',layer:id});image.nativeTarget=retainedImportedLayers(image)[0]?.id??null;delete image.nativeProject;if(replayBefore)recordPhotoReplay(replayBefore,image,{producer:'nativeDelete',styleEvents:true});
+ journal.push({kind:'delete',layer:id});image.nativeTarget=retainedImportedLayers(image)[0]?.id??null;delete image.nativeProject;if(replayBefore)recordPhotoReplay(replayBefore,image,{producer:'nativeDelete',styleEvents:true,filterLifetimes:true});
 }
