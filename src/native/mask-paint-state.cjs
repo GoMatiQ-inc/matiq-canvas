@@ -21,7 +21,7 @@ async function withMaskPaintState({engine,jobs,pending},operation,dispatch){
  const retry=()=>{const result=tail.then(cleanup,cleanup).catch(error=>{error.retryCleanup=retry;throw error;});tail=result.catch(()=>{});return result;};
  pending.add(retry);job?.rollback.set(retry,retry);let primary;
  try{
-  jobs?.check();owned();if(operation.brushState){brushPending=true;await execute('tools.setBrush',{reset:true,...operation.brushState});}
+  jobs?.check();owned();if(operation.brushState){brushPending=true;if(operation.brushPreset){await execute('tools.setBrush',{reset:true});owned();await execute('tools.setBrush',{preset:operation.brushPreset,brush:operation.brushState});}else await execute('tools.setBrush',{reset:true,...operation.brushState});}
   jobs?.check();owned();if(operation.maskForeground){colorsPending=true;await execute('tools.setColors',{foreground:operation.maskForeground});}
   jobs?.check();owned();return await dispatch();
  }catch(error){primary=error;throw error;}

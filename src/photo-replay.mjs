@@ -143,7 +143,7 @@ export function reducePhotoReplay(state,event,value,{inPlace=false,sourceOrigins
   if(inPlace)(next[FIELD[event.target.kind]]||=[]).push(clone(value.layer));else next[FIELD[event.target.kind]]=[...(next[FIELD[event.target.kind]]||[]),clone(value.layer)];if(next.layerOrder)next.layerOrder=[...next.layerOrder,keyTarget(event.target)];
  }else if(event.kind==='pathSourceRevision'){
   const target=fieldTarget(next,event.target,!inPlace);if(event.target.kind!=='vector')fail('Revise only an explicitly linked vector source.');const revision=pathRevisionParams(next,target.layer,value);
-  if(!sourceOriginsApplied){Object.assign(target.layer,revision.vector);target.layer.transforms=(target.layer.transforms||[]).map((action,index)=>{const frame=revision.frames.find(frame=>frame.index===index);return frame?{...action,matrix:clone(frame.matrix)}:action;});next.paths=(next.paths||[]).map(path=>path.id===value.path?{...path,...revision.saved}:path);}
+  if(!sourceOriginsApplied){Object.assign(target.layer,revision.vector);if(target.layer.transforms!==undefined)target.layer.transforms=target.layer.transforms.map((action,index)=>{const frame=revision.frames.find(frame=>frame.index===index);return frame?{...action,matrix:clone(frame.matrix)}:action;});next.paths=(next.paths||[]).map(path=>path.id===value.path?{...path,...revision.saved}:path);}
  }else if(event.kind==='sourceRevision'){
   const target=fieldTarget(next,event.target,!inPlace);sourcePatch(event,value);if(target.layer.transforms?.some(action=>['convertSmart','filterWrapper'].includes(action.kind)))fail('Edit smart-object contents instead of revising its converted source.');
   if(!sourceOriginsApplied)Object.assign(target.layer,clone(value.patch));validateSourceLayer(target.layer);
@@ -492,11 +492,13 @@ export function replayResourceGraph(graph,program){
   if(['create','adjustmentCreate','adjustmentMaskCopy'].includes(event.kind))add(FIELD[event.target.kind],value.layer);
   if(event.kind==='styleCreate')add('operations',value.operation);
   if(event.kind==='paint')add('strokes',value);
+  if(event.kind==='mask')add('mask',value);
   if(event.kind==='native'){add('nativeEdits',value.action);if(value.stroke)add(value.action.kind==='paint'?'strokes':'mask',value.stroke);}
  }
  for(const {event,value}of [...(program.originalEvents||[]),...(program.events||[])])if(event.kind==='filterCreate'){
   add('operations',value.operation);if(value.preparation.group){add('nativeEdits',value.preparation.group);add('nativeEdits',value.preparation.convert.action);}
  }
+ for(const {event,value}of program.originalEvents||[]){if(event.kind==='mask')add('mask',value);else if(event.kind==='native'&&value.action?.kind==='mask'&&value.stroke)add('mask',value.stroke);}
  for(const {event,value}of program.originalEvents||[]){if(event.kind==='channelCreate')add('channels',value.channel);else if(event.kind==='channelReplace')add('channels',{id:event.target.id,selection:value.selection});else if(event.kind==='channelPaint')add('channels',{id:event.target.id,strokes:[value.stroke]});}
  for(const operation of program.filterChecks||[])add('operations',operation);
  for(const operation of program.styleChecks||[])add('operations',operation);

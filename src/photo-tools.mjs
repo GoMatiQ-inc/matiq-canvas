@@ -1,6 +1,6 @@
 import {layerStyleFields} from './photo-style-fields.mjs';
 export const blendModes=['normal','multiply','screen','overlay','darken','lighten','color-dodge','color-burn','hard-light','soft-light','difference','exclusion','hue','saturation','color','luminosity'];
-export const maskPaintTools=Object.freeze(['brush','pencil','erase','blur','sharpen','smudge','dodge','burn']);
+export const maskPaintTools=Object.freeze(['brush','pencil','erase','blur','sharpen','smudge','dodge','burn','patternStamp']);
 import {warpStyles} from './photo-transform.mjs';
 // Tool families follow the inspected PhotoCraft tool registry; Canvas owns the UI and simulation.
 export const toolGroups = [

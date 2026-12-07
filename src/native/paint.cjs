@@ -138,8 +138,9 @@ function nativeMaskStroke(stroke,{brushAssets}={}){
  if(stroke.target!==undefined&&stroke.target!=='mask')throw Error('Restore a mask stroke with its retained mask target.');
  const tool=stroke.variant||stroke.tool||'brush';if(stroke.target===undefined&&!['brush','pencil','erase'].includes(tool))throw Error('Restore an explicit mask target before replaying this tool. Omitted-target legacy masks retain only their original black Brush, Pencil or Eraser strokes.');
  if(stroke.target==='mask'){
- if(!maskPaintTools.includes(tool))throw Error('Use Brush, Pencil, Eraser, Blur, Sharpen, Smudge, Dodge or Burn on this layer mask. Sponge changes colour saturation, not grayscale mask coverage; source-dependent mask tools remain retained.');
+ if(!maskPaintTools.includes(tool))throw Error('Use Brush, Pencil, Eraser, Blur, Sharpen, Smudge, Dodge, Burn or Pattern Stamp on this layer mask. Sponge changes colour saturation, not grayscale mask coverage; source-dependent mask tools remain retained.');
   const operation=nativeStroke({...stroke,target:undefined},{depth:8,brushAssets});
+  if(tool==='patternStamp'&&['behind','hue','saturation'].includes(operation.params.mode))throw Error('Choose a scalar mask Pattern Stamp blend mode: Behind, Hue and Saturation do not change grayscale coverage.');
   if(!['brush','pencil','erase'].includes(tool)){operation.brushState||=nativeStroke({...stroke,target:undefined,tool:'brush',variant:'brush'},{depth:8,brushAssets}).params.brush;if(tool==='smudge'&&stroke.settings?.fingerPainting)operation.maskForeground=nativeColor(stroke.color||'#243d2d',8);}
   operation.params.target='mask';return operation;
  }
