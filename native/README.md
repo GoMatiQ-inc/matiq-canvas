@@ -2113,3 +2113,17 @@ Only `x`, `y`, `size` and `sampleLayer` are accepted. Sampling preserves
 the active document and its source data; display conversion never replaces
 the working sample. Run `test/native/color-sample.test.cjs` with the actual
 worker to check layer choices, averaging, crop and profile/depth behavior.
+
+### Display proof and capability-owned checkpoint directories
+
+An explicit `canvas.render` `proof:true` applies the pinned coated-CMYK CMS
+preset to the display result, with relative intent/BPC and no paper simulation.
+The response identifies the target. Normal rendering remains unproofed; proof
+requests cannot use the matte/JPEG/AVIF output options. Photo passes this flag
+only for display previews, and keeps proof and Apply frames separate.
+
+Ordinary headless opening now uses the existing capability-owned directory
+checkpoint loader when its source is a directory. It retains native IDs and
+requires an explicit Save As. Checked file-descriptor imports continue to
+require a regular file. Directory/path/symlink/blob limits and current Canvas
+source-byte/dimension admission remain unchanged.

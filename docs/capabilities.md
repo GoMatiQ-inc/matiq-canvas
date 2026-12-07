@@ -1055,3 +1055,44 @@ Focused native checks cover all four RGB working profiles at 8, 16 and float
 depths, averaging, current/composite layer choices, crop, opacity, original data,
 session focus and absence of graph publication. These checks do not establish
 physical display/proofing or final installed-shell qualification.
+
+### Display-only coated CMYK proof
+
+The existing Photo soft-proof option now uses the pinned CMS coated-CMYK
+profile preset, relative colorimetric intent, black point compensation and no
+paper simulation. The toolbar identifies the proof view. This uses the bundled
+preset; independent press, paper and monitor qualification remains open.
+
+Proofing changes explicit display previews. Working-space pixels, alpha,
+native checkpoints and exported/Applied image data remain unproofed. Apply
+preserves a valid proof display separately from the encoded working image;
+re-entering Photo resumes the requested view. Native checks cover four working
+profiles at three depths and actual CPU/GPU display parity. The renderer
+journey verifies controls, undo/redo, saved reopening, the independently read
+Design asset pixels, completed Design rendering and Photo re-entry.
+
+Custom proof targets, paper/monitor qualification and the remaining color
+acceptance requirements are still open.
+
+### Bounded archive staging and native checkpoint sources
+
+File-backed restore now transfers verified files between its owned extraction,
+archive stage and final native destinations without duplicating their payload
+blocks at each step. Transfers bind file identity, size and content; destination
+durability precedes removal of the source name. Cross-filesystem transfer fails
+visibly. Only owned staging files qualify; original user files and existing
+native records retain their paths and ownership.
+
+Uncertain descriptor closure, native-document ownership or directory durability
+retains retryable cleanup before any stage tree is removed. Legacy JSON restore
+uses the same owned-stage lifetime rules. Native and actual chooser/portable
+journeys verify original bytes, pixels, session focus, rollback, finish and saved
+reopening.
+
+The native capability layer also connects the pinned format's bounded directory
+checkpoint source to ordinary headless opening, with explicit Save As and its
+existing path/blob/manifest limits. Checked regular-file import remains a
+separate path. This connects an existing upstream helper; it does not change
+the current UI import, archive, source-byte or image-dimension limits. Regular
+ZIP checkpoints still require the remaining file-backed source work before
+larger-source admission.

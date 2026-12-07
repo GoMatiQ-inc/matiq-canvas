@@ -6,6 +6,7 @@
   "upstream_hashes": "UPSTREAM.sha256",
   "changes": [
     "Standalone manifest retains exact pinned dependencies.",
-    "Checked capability-open reuses the exact authorized file handle for preflight and streamed PSD decoding; ordinary open semantics and file identity remain bound."
+    "Checked capability-open reuses the exact authorized file handle for preflight and streamed PSD decoding; ordinary open semantics and file identity remain bound.",
+    "Ordinary Headless open connects the existing pinned capability directory ByteSource; directory checkpoints keep native IDs and require explicit Save As, while checked regular-file preflight remains file-only. This is new integration of an upstream-unwired public helper, not a restored upstream Headless behavior."
   ]
 }

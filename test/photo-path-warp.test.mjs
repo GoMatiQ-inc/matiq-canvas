@@ -26,3 +26,9 @@ test('Outward bounded De Casteljau certifies a partial native polynomial without
  const input=record(),xs=[0,200/3,400/3,-200/3];input.warp.mesh.points.forEach((p,i)=>p[0]=xs[i%4]);assert.throws(()=>warpFrame(input),/folds|certif|degenerate/);
  const frame=warpFrame(input,[0,0,80,100]);for(let x=0;x<=80;x+=10){const p={x,y:45},u=x/200,world=pointWarp(frame,p);assert(Math.abs(world.x-200*(u-4*u**3/3))<1e-10);assert(Math.hypot(pointWarp(frame,world,true).x-x,pointWarp(frame,world,true).y-45)<1e-6);}assert.throws(()=>pointWarp(frame,{x:81,y:45}),/inside/);
 });
+
+test('Unclamped one-patch preset source support can extend beyond its original box without changing coefficients',()=>{
+ const input=record();input.warp.style='none';const before=structuredClone(input),frame=warpFrame(input,[-50,-25,250,125]);
+ for(const point of [{x:-50,y:-25},{x:250,y:125},{x:0,y:0},{x:225,y:105}]){const world=pointWarp(frame,point),local=pointWarp(frame,world,true);assert(Math.hypot(world.x-point.x,world.y-point.y)<1e-10);assert(Math.hypot(local.x-point.x,local.y-point.y)<1e-7);}
+ assert.deepEqual(input,before);assert.throws(()=>warpFrame(record(),[-1,0,200,100]),/custom or cylinder clamp/);
+});

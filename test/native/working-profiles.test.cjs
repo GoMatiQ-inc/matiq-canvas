@@ -20,7 +20,7 @@ test('Bundled pattern stamps preserve their colors in every RGB working profile'
  }
 }));
 test('Unsupported working spaces and soft proof fail before native processing',()=>{
- for(const settings of [{model:'CMYK',profile:'sRGB',depth:'8-bit'},{model:'RGB',profile:'custom ICC',depth:'8-bit'},{model:'RGB',profile:'Display P3',depth:'32-bit float',proof:true}])assert.throws(()=>validateGraph({source,operations:[{label:'Image color and depth',settings}]}),/RGB|profile|proof/);
+ for(const settings of [{model:'CMYK',profile:'sRGB',depth:'8-bit'},{model:'RGB',profile:'custom ICC',depth:'8-bit'},{model:'RGB',profile:'Display P3',depth:'32-bit float',proof:'yes'}])assert.throws(()=>validateGraph({source,operations:[{label:'Image color and depth',settings}]}),/RGB|profile|proof/);
 });
 
 test('History sources preserve color across RGB working profiles and depths',{timeout:45000},()=>fixture(async({renderer,store})=>{

@@ -1,5 +1,5 @@
 const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto'),{Inflate}=require('fflate');
-const {copyAtomicFile}=require('./atomic-file.cjs');
+const {transferArchiveStage}=require('./project-stage-transfer.cjs');
 const {projectNativeRefs,remapProjectNative}=require('../project-native-refs.mjs');
 const COMPRESSED=512*1024*1024,EXPANDED=1024*1024*1024,MANIFEST=10*1024*1024,ASSET=40*1024*1024;
 const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let bit=0;bit<8;bit++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
@@ -88,7 +88,7 @@ class NativeProjectImport{
   const sidecar=entry.manifest.sidecar;
   if(!sidecar){if(projectNativeRefs(document).length)throw Error('This backup omits the retained native Photo originals; re-export it from its source device.');entry.restored=true;return {document:remapProjectNative(document,new Map())};}
   entry.restoring=true;let result;try{result=await this.archive.restoreEntries(document,sidecar,{names:[...entry.rows.keys()].filter(name=>name.startsWith('native/')),copy:async(file,target,remaining)=>{
-   const row=entry.rows.get(file.path);if(!row||row.bytes>remaining||row.sha256!==file.sha256)throw Error('Restore verified native files within the existing 128 MiB source limit.');await this.verify(entry,row);await copyAtomicFile(row.file,target);return {bytes:row.bytes,sha256:row.sha256};
+   const row=entry.rows.get(file.path);if(!row||row.bytes>remaining||row.sha256!==file.sha256)throw Error('Restore verified native files within the existing 128 MiB source limit.');return transferArchiveStage(row.file,target,{stageRoot:entry.root,maxBytes:remaining,expectedBytes:row.bytes,expectedHash:row.sha256});
   }});}catch(error){entry.restoring=false;entry.rollbackOnly=true;if(error.nativeRestoreToken)entry.nativeToken=error.nativeRestoreToken;try{await this.finish(token,false);}catch(cleanupError){throw new AggregateError([error,cleanupError],'Project import retained files need cleanup. Retry importing to finish the owned rollback.');}throw error;}entry.restoring=false;entry.nativeToken=result.token;entry.restored=true;return {document:result.document};
  }
  async finish(token,keep){

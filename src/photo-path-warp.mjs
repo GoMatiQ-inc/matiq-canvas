@@ -18,6 +18,12 @@ function restrictPatch(points,u0,u1,v0,v1){
  const trim=(p,a,b)=>{if(a[0]!==0||a[1]!==0)p=split(p,a)[1];return b[0]!==1||b[1]!==1?split(p,div(sub(b,a),sub(interval(1),a)))[0]:p;},rows=[];for(let y=0;y<4;y++)rows.push(...trim(points.slice(y*4,y*4+4),u0,u1));
  const result=Array(16);for(let x=0;x<4;x++){const column=trim([rows[x],rows[4+x],rows[8+x],rows[12+x]],v0,v1);for(let y=0;y<4;y++)result[y*4+x]=column[y];}return result;
 }
+// Polar-form reparameterization also covers the unclamped native preset outside its box.
+function extendedPatch(points,u0,u1,v0,v1){
+ const blend=(a,b,t)=>a.map((v,i)=>add(v,mul(t,sub(b[i],v)))),at=(p,t)=>{let q=p;while(q.length>1)q=q.slice(1).map((v,i)=>blend(q[i],v,t));return q[0];};
+ const curve=(p,a,b)=>{const first=at(p,a),last=at(p,b),span=sub(b,a),derivative=p.slice(1).map((v,i)=>v.map((n,k)=>sub(n,p[i][k]))),left=at(derivative,a),right=at(derivative,b);return [first,first.map((v,i)=>add(v,mul(span,left[i]))),last.map((v,i)=>sub(v,mul(span,right[i]))),last];};
+ const rows=[];for(let y=0;y<4;y++)rows.push(...curve(points.slice(y*4,y*4+4),u0,u1));const result=Array(16);for(let x=0;x<4;x++){const column=curve([rows[x],rows[4+x],rows[8+x],rows[12+x]],v0,v1);for(let y=0;y<4;y++)result[y*4+x]=column[y];}return result;
+}
 function certify(points,du,dv,strong){
  let a=[Infinity,-Infinity],b=[Infinity,-Infinity],c=[Infinity,-Infinity],d=[Infinity,-Infinity];
  const collect=(range,value)=>{range[0]=Math.min(range[0],value[0]);range[1]=Math.max(range[1],value[1]);};
@@ -32,7 +38,9 @@ export function warpFrame(record,support){
  const w=record?.warp,m=w?.mesh,bounds=w?.bounds,knots=k=>Array.isArray(k)&&k.length>=2&&k.length<=17&&k[0]===0&&k.at(-1)===1&&k.every((v,i)=>Number.isFinite(v)&&(!i||v-k[i-1]>=1e-6));
  if(record?.version!==1||!Array.isArray(bounds)||bounds.length!==4||bounds.some(v=>!Number.isFinite(v)||Math.abs(v)>100000)||bounds[2]-bounds[0]<1e-6||bounds[3]-bounds[1]<1e-6||!m||!knots(m.us)||!knots(m.vs)||!Array.isArray(m.points)||m.points.length!==(3*(m.us.length-1)+1)*(3*(m.vs.length-1)+1)||m.points.length>4096||m.points.some(p=>!Array.isArray(p)||p.length!==2||p.some(v=>!Number.isFinite(v)||Math.abs(v)>100000)))throw Error('Restore complete bounded native Bezier Warp controls before editing anchors.');
  const nx=3*(m.us.length-1)+1,strong=m.us.length>2||m.vs.length>2,queue=[],frame={bounds:[...bounds],us:[...m.us],vs:[...m.vs],points:m.points.map(p=>[...p]),nx,remaining:16000000};
- if(support!==undefined&&(!Array.isArray(support)||support.length!==4||support.some((v,i)=>!Number.isFinite(v)||Math.abs(v)>100000||i<2&&v<bounds[i]-1e-10||i>=2&&v>bounds[i]+1e-10)||support[2]-support[0]<1e-6||support[3]-support[1]<1e-6))throw Error('Keep the native Smart source support inside its retained Warp domain.');
+ if(support!==undefined&&(!Array.isArray(support)||support.length!==4||support.some(v=>!Number.isFinite(v)||Math.abs(v)>100000)||support[2]-support[0]<1e-6||support[3]-support[1]<1e-6))throw Error('Retain the complete finite native Smart source support.');
+ const outside=support&&(support[0]<bounds[0]-1e-10||support[1]<bounds[1]-1e-10||support[2]>bounds[2]+1e-10||support[3]>bounds[3]+1e-10),preset=m.us.length===2&&m.vs.length===2&&['none','arc','arcLower','arcUpper','arch','bulge','shellLower','shellUpper','flag','wave','fish','rise','fisheye','inflate','squeeze','twist'].includes(w.style);
+ if(outside&&!preset)throw Error('Keep the native Smart source support inside its retained custom or cylinder clamp domain.');
  const box=support||bounds;frame.domain=[(box[0]-bounds[0])/(bounds[2]-bounds[0]),(box[1]-bounds[1])/(bounds[3]-bounds[1]),(box[2]-bounds[0])/(bounds[2]-bounds[0]),(box[3]-bounds[1])/(bounds[3]-bounds[1])];
  if(record.shapeIdentity===true){frame.identity=true;prepared.add(frame);return frame;}
  // A fixed nonsingular output basis broadens the proof without changing the field.
@@ -41,7 +49,10 @@ export function warpFrame(record,support){
  const gauge=[dy[1]/det,-dy[0]/det,-dx[1]/det,dx[0]/det],gaugeDet=sub(mul(interval(gauge[0]),interval(gauge[3])),mul(interval(gauge[1]),interval(gauge[2])));
  if(gaugeDet[0]<=0&&gaugeDet[1]>=0)throw Error('Restore a numerically invertible Warp coordinate basis.');
  const control=p=>[add(mul(interval(gauge[0]),interval(p[0])),mul(interval(gauge[1]),interval(p[1]))),add(mul(interval(gauge[2]),interval(p[0])),mul(interval(gauge[3]),interval(p[1])))];
- for(let j=0;j<m.vs.length-1;j++)for(let i=0;i<m.us.length-1;i++){
+ if(outside){
+  const ratio=(value,axis)=>div(sub(interval(value),interval(bounds[axis])),sub(interval(bounds[axis+2]),interval(bounds[axis]))),points=m.points.map(control);
+  queue.push({points:extendedPatch(points,ratio(box[0],0),ratio(box[2],0),ratio(box[1],1),ratio(box[3],1)),du:div(sub(interval(box[2]),interval(box[0])),sub(interval(bounds[2]),interval(bounds[0]))),dv:div(sub(interval(box[3]),interval(box[1])),sub(interval(bounds[3]),interval(bounds[1]))),depth:0});
+ }else for(let j=0;j<m.vs.length-1;j++)for(let i=0;i<m.us.length-1;i++){
   const u0=Math.max(m.us[i],frame.domain[0]),u1=Math.min(m.us[i+1],frame.domain[2]),v0=Math.max(m.vs[j],frame.domain[1]),v1=Math.min(m.vs[j+1],frame.domain[3]);if(u1<=u0||v1<=v0)continue;
   const points=Array.from({length:16},(_,k)=>control(m.points[(3*j+Math.floor(k/4))*nx+3*i+k%4])),ratio=(value,lo,hi)=>value===lo?interval(0):value===hi?interval(1):div(sub(interval(value),interval(lo)),sub(interval(hi),interval(lo)));
   queue.push({points:restrictPatch(points,ratio(u0,m.us[i],m.us[i+1]),ratio(u1,m.us[i],m.us[i+1]),ratio(v0,m.vs[j],m.vs[j+1]),ratio(v1,m.vs[j],m.vs[j+1])),du:sub(interval(u1),interval(u0)),dv:sub(interval(v1),interval(v0)),depth:0});

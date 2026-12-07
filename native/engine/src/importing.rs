@@ -98,6 +98,44 @@ mod tests {
         drop(engine);fs::remove_dir_all(&root).unwrap();assert!(!root.exists());if let Err(error)=result{std::panic::resume_unwind(error);}
     }
     #[test]
+    fn capability_directory_checkpoint_opens_through_bounded_pinned_source_without_implicit_save(){
+        use std::{fs,panic::{catch_unwind,AssertUnwindSafe}};
+        use photocraft_automation::AuthorizedWorkspace;
+        use photocraft_doc::{Document,Layer,LayerContent,Size,ColorMode,SampleType};
+        let root=std::env::temp_dir().join(format!("canvas-directory-checkpoint-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let inside=root.join("inside");let outside=root.join("outside");fs::create_dir_all(&inside).unwrap();fs::create_dir_all(&outside).unwrap();
+        let bundle=inside.join("retained.pcraft");
+        let mut original=Document::new("Retained tiled checkpoint",Size::new(32,24),ColorMode::Rgb,SampleType::U8);
+        let mut layer=Layer::raster("Exact retained pixels",original.pixel_format());
+        if let LayerContent::Raster(surface)=&mut layer.content{surface.fill_rect(photocraft_geom::Rect::new(3,2,17,13),&[0.25,0.5,0.75,1.0]);}
+        original.layers.push(layer);
+        photocraft_format::PcraftWriter::new().save_dir(&original,&bundle,&Default::default()).unwrap();
+        let manifest=fs::read(bundle.join("manifest.json")).unwrap();
+        photocraft_format::PcraftWriter::new().save_dir(&original,&outside.join("external.pcraft"),&Default::default()).unwrap();
+        let mut engine=Headless::with_workspace(AuthorizedWorkspace::new(Some(&inside),Some(&inside)).unwrap());
+        let main=Document::new("Preserve current user document",Size::new(7,5),ColorMode::Rgb,SampleType::F32);engine.session.add_document(main.clone(),None);
+        let result=catch_unwind(AssertUnwindSafe(||{
+            let opened=engine.open(&bundle).expect("Connect the pinned capability directory ByteSource to ordinary Headless open");
+            assert_eq!(opened["index"],1);assert_eq!(opened["width"],32);assert_eq!(opened["height"],24);
+            let loaded=&engine.session.documents()[1];assert!(loaded.path.is_none(),"A directory must require explicit Save As instead of replacing the source");
+            assert_eq!(loaded.doc.id,original.id);assert_eq!(loaded.doc.layers[0].id,original.layers[0].id);
+            assert!(loaded.doc.as_ref()==&original,"Keep native ids, pixels, frame and metadata through the pinned loader");
+            assert!(engine.save(Some(1),None,None,&Default::default()).is_err());assert_eq!(fs::read(bundle.join("manifest.json")).unwrap(),manifest);
+            engine.close(Some(1)).unwrap();assert!(engine.session.documents()[0].doc.as_ref()==&main);
+            let count=engine.session.documents().len();
+            assert!(engine.open(&outside.join("external.pcraft")).is_err());assert!(engine.open(&inside.join("../outside/external.pcraft")).is_err());
+            let mut callback=false;assert!(engine.open_with_options_checked(&bundle,&Default::default(),|_,_|{callback=true;Ok(())}).is_err());assert!(!callback,"Borrowed regular-file preflight must not be bypassed by directory support");
+            #[cfg(unix)]{
+                std::os::unix::fs::symlink(outside.join("external.pcraft"),inside.join("escape.pcraft")).unwrap();assert!(engine.open(&inside.join("escape.pcraft")).is_err());
+                let malformed=inside.join("malformed.pcraft");fs::create_dir(&malformed).unwrap();std::os::unix::fs::symlink(outside.join("external.pcraft/manifest.json"),malformed.join("manifest.json")).unwrap();assert!(engine.open(&malformed).is_err());
+            }
+            assert_eq!(engine.session.documents().len(),count);assert!(engine.session.documents()[0].doc.as_ref()==&main);
+            #[cfg(target_os="linux")]
+            for entry in fs::read_dir("/proc/self/fd").unwrap(){if let Ok(target)=fs::read_link(entry.unwrap().path()){assert!(!target.starts_with(&bundle),"Close every temporary directory/blob handle after loading");}}
+        }));
+        drop(engine);fs::remove_dir_all(&root).unwrap();assert!(!root.exists());if let Err(error)=result{std::panic::resume_unwind(error);}
+    }
+    #[test]
     fn pdf_choices_are_explicit_and_bounded() {
         assert_eq!(pdf_options(&json!({})).unwrap(),(300.,(1,1)));
         assert_eq!(pdf_options(&json!({"pdf":{"dpi":72.5,"pages":[2,4]}})).unwrap(),(72.5,(2,4)));

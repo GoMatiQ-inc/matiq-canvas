@@ -6,7 +6,7 @@ const {subtreeMetadata,subtreeReference}=require('../photo-subtree-copy.mjs');
 const {pdfImportMetadata}=require('../photo-pdf-import.mjs');
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
 const {projectNativeRefs,coverageGraphBindings,remapProjectNative}=require('../project-native-refs.mjs');
-const {writeAtomicFile,copyAtomicFile}=require('./atomic-file.cjs');
+const {transferArchiveStage}=require('./project-stage-transfer.cjs');
 const {nativeLayers}=require('./files.cjs');
 const {NativeFonts,bundledFamilies}=require('./fonts.cjs');
 const {photoFontAssets}=require('../photo-fonts.mjs');
@@ -14,6 +14,7 @@ const {readSavedPaths,restoreImportedClipping}=require('./saved-paths.cjs');
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const HASH=/^[a-f0-9]{64}$/,LIMIT=128*1024*1024;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+const documentIdentity=rows=>rows.map(({index,name,path,width,height})=>({index,name,path,width,height}));
 const fields=['schema','kind','id','name','createdAt','width','height','depth','sourceHash','layers','layerStates','warnings','acceptedWarnings','scope','targetKey','crop','rawDecode','pdfImport','checkpointHash','contextHash','copyMetadata','previewGeometry'];
 async function coverageAssociations(document,readImport){
  const identities=new Map();
@@ -64,7 +65,11 @@ class NativeProjectArchive{
   return this.restoreEntries(document,bundle,{names:Object.keys(bundle.entries),async copy(file,target,remaining){
    const encoded=bundle.entries[file.path];if(typeof encoded!=='string'||encoded.length>Math.ceil(LIMIT/3)*4)throw Error('This project backup is missing a bounded native source file.');
    const bytes=Buffer.from(encoded,'base64');if(bytes.length>remaining||bytes.toString('base64')!==encoded)throw Error('This project backup has incomplete or changed native source bytes.');
-   await writeAtomicFile(target,bytes);return {bytes:bytes.length,sha256:hash(bytes)};
+   await fs.mkdir(path.dirname(target),{recursive:true,mode:0o700});const handle=await fs.open(target,'wx',0o600);let failure;
+   const close=async()=>{if(handle.fd!==-1)await handle.close();};
+   try{await handle.writeFile(bytes);await handle.sync();}catch(error){failure=error;}
+   try{await close();}catch(error){const problem=new AggregateError([failure,error].filter(Boolean),'Legacy archive output cleanup needs recovery before removing its staged file.');problem.retryCleanup=close;throw problem;}
+   if(failure)throw failure;return {bytes:bytes.length,sha256:hash(bytes)};
   }});
  }
  async restoreEntries(document,bundle,source){
@@ -73,8 +78,8 @@ class NativeProjectArchive{
   for(const {kind,ref}of projectNativeRefs(document))if(ref.version===1&&ref.checkpointHash!==undefined){validateCoverageSource(ref);const record=bundle.records.find(item=>item.kind===kind&&item.id===ref.id)?.record;if(kind!=='history'||record?.kind!=='coverage'||record.sourceHash!==ref.sourceHash||record.checkpointHash!==ref.checkpointHash||record.width!==ref.width||record.height!==ref.height)throw Error('Restore the exact immutable coverage metadata declared by this project before opening native files.');}
   await coverageAssociations(document,id=>bundle.records.find(item=>item.kind==='imports'&&item.id===id)?.record);
   if(this.pending.size>=8)throw Error('Finish the pending project imports before restoring another backup.');
-  const token=randomUUID(),stage=path.join(this.root,'archive-staging',token),created=[],replacements=new Map(),wanted=new Set(refs.map(r=>r.kind+':'+r.id)),entries=new Set();let total=0,previous;
-  const cleanup=async()=>{const results=await Promise.allSettled(created.map(async item=>{await this.store.remove(item.kind,item.id);if(item.kind==='imports')await fs.rm(item.directory,{recursive:true,force:true});else await fs.rm(item.checkpoint,{force:true});}));const errors=results.filter(r=>r.status==='rejected').map(r=>r.reason);if(errors.length)throw new AggregateError(errors,'Project restore cleanup failed. Preserve local data and retry cleanup before importing again.');await fs.rm(stage,{recursive:true,force:true});};
+  const token=randomUUID(),stage=path.join(this.root,'archive-staging',token),created=[],replacements=new Map(),wanted=new Set(refs.map(r=>r.kind+':'+r.id)),entries=new Set(),cleanupRetries=new Set();let total=0,previous;
+  const cleanup=async()=>{for(const retry of [...cleanupRetries]){await retry();cleanupRetries.delete(retry);}const results=await Promise.allSettled(created.map(async item=>{await this.store.remove(item.kind,item.id);if(item.kind==='imports')await fs.rm(item.directory,{recursive:true,force:true});else await fs.rm(item.checkpoint,{force:true});}));const errors=results.filter(r=>r.status==='rejected').map(r=>r.reason);if(errors.length)throw new AggregateError(errors,'Project restore cleanup failed. Preserve local data and retry cleanup before importing again.');await fs.rm(stage,{recursive:true,force:true});};
   try{
    if(refs.length)for(const family of bundledFamilies)await this.fonts.ensure(family);for(const face of photoFontAssets(document))await this.fonts.ensureAsset(face);
    previous=await this.engine.request('session.list');
@@ -100,21 +105,28 @@ class NativeProjectArchive{
      saved[role]=target;entries.add(file.path);
     }
     if(record.kind==='coverage')await inspectCoverageSource(this.engine,{...record,checkpoint:saved.checkpoint});
-    let opened,restoredPaths;try{opened=await this.engine.request('doc.open',{path:saved.checkpoint});if(opened.warnings?.length)throw Error('Review native checkpoint warnings before restoring: '+opened.warnings.join('; '));if(kind==='imports'){const clipping=await restoreImportedClipping(this.engine,{original:saved.original});restoredPaths=(await readSavedPaths(this.engine,record.sourceHash)).map(({nativePath,...reference})=>reference);if(clipping?.restored){const repaired=await this.engine.request('doc.save',{path:saved.checkpoint,format:'pcraft'});if(repaired.warnings?.length)throw Error('Review repaired checkpoint warnings before restoring: '+repaired.warnings.join('; '));}}const info=await this.engine.request('doc.inspect');if(record.previewGeometry!==undefined)sourceFrame(info.width,info.height,info.sourceBounds);if(info.depth!==record.depth||opened.width!==record.width||opened.height!==record.height)throw Error('The native checkpoint does not match its archived dimensions or depth.');
+    const beforeOpen=await this.engine.request('session.list');let opened,restoredPaths,ownedDocument,nativeReleased=false,nativeError;
+    const closeNative=async()=>{
+     if(nativeReleased)return;const current=await this.engine.request('session.list');
+     if(JSON.stringify(documentIdentity(current.documents))===JSON.stringify(documentIdentity(beforeOpen.documents))){nativeReleased=true;return;}
+     if(!opened||!ownedDocument||opened.index!==beforeOpen.documents.length||current.documents.length!==opened.index+1||JSON.stringify(documentIdentity(current.documents.slice(0,opened.index)))!==JSON.stringify(documentIdentity(beforeOpen.documents))||JSON.stringify(documentIdentity([current.documents[opened.index]]))!==ownedDocument)throw Error('Preserve the native archive staging: its temporary document owner is not confirmed.');
+     await this.engine.request('doc.close',{index:opened.index});const closed=await this.engine.request('session.list');if(JSON.stringify(documentIdentity(closed.documents))!==JSON.stringify(documentIdentity(beforeOpen.documents)))throw Error('Confirm the native archive document closed before releasing its staged files.');nativeReleased=true;
+    };
+    try{opened=await this.engine.request('doc.open',{path:saved.checkpoint});const appended=await this.engine.request('session.list');if(!Number.isSafeInteger(opened.index)||opened.index!==beforeOpen.documents.length||appended.documents.length!==opened.index+1||JSON.stringify(documentIdentity(appended.documents.slice(0,opened.index)))!==JSON.stringify(documentIdentity(beforeOpen.documents)))throw Error('Append only the owned native archive validation document.');ownedDocument=JSON.stringify(documentIdentity([appended.documents[opened.index]]));if(opened.warnings?.length)throw Error('Review native checkpoint warnings before restoring: '+opened.warnings.join('; '));if(kind==='imports'){const clipping=await restoreImportedClipping(this.engine,{original:saved.original});restoredPaths=(await readSavedPaths(this.engine,record.sourceHash)).map(({nativePath,...reference})=>reference);if(clipping?.restored){const repaired=await this.engine.request('doc.save',{path:saved.checkpoint,format:'pcraft'});if(repaired.warnings?.length)throw Error('Review repaired checkpoint warnings before restoring: '+repaired.warnings.join('; '));}}const info=await this.engine.request('doc.inspect');if(record.previewGeometry!==undefined)sourceFrame(info.width,info.height,info.sourceBounds);if(info.depth!==record.depth||opened.width!==record.width||opened.height!==record.height)throw Error('The native checkpoint does not match its archived dimensions or depth.');
      if(record.kind==='subtree')validateSubtreeFilters(record,nativeLayers(info.layers));
      // All-layer retouch samples the retained scene; its pre-filter target IDs are not read.
      const ids=new Set(nativeLayers(info.layers).map(l=>l.id));if(kind==='history'&&record.kind!=='coverage'&&!(record.kind==='retouch'&&record.scope==='all layers')&&Object.values(record.layers).some(id=>!ids.has(id))||kind==='imports'&&nativeLayers(record.layers).some(layer=>!ids.has(layer.id)))throw Error('The native checkpoint is missing a retained layer identity.');
-    }finally{if(opened)await this.engine.request('doc.close',{index:opened.index});}
+    }catch(error){nativeError=error;throw error;}finally{try{await closeNative();}catch(error){cleanupRetries.add(closeNative);const failure=new AggregateError([nativeError,error].filter(Boolean),'Native archive document cleanup needs recovery before transferring or removing its staging.');failure.retryCleanup=closeNative;throw failure;}}
     const nextId=randomUUID(),directory=path.join(this.root,'imports',nextId),checkpoint=kind==='imports'?path.join(directory,'checkpoint.pcraft'):path.join(this.root,'history',nextId+'.pcraft'),next={...record,id:nextId,checkpoint,...(kind==='imports'?{paths:restoredPaths,clippingRestored:true}:{})};
-    created.push({kind,id:nextId,directory,checkpoint});await copyAtomicFile(saved.checkpoint,checkpoint);
-    if(saved.original){next.original=path.join(directory,'original'+path.extname(saved.original));await copyAtomicFile(saved.original,next.original);}
+    created.push({kind,id:nextId,directory,checkpoint});await transferArchiveStage(saved.checkpoint,checkpoint,{stageRoot:stage,maxBytes:LIMIT,...(['coverage','subtree'].includes(record.kind)?{expectedHash:record.checkpointHash}:{})});
+    if(saved.original){next.original=path.join(directory,'original'+path.extname(saved.original));await transferArchiveStage(saved.original,next.original,{stageRoot:stage,maxBytes:LIMIT,expectedHash:record.sourceHash});}
     await this.store.write(kind,nextId,next);replacements.set(key,nextId);
    }
    if(source.names.length!==entries.size||source.names.some(name=>!entries.has(name)))throw Error('This project backup contains undeclared native files.');
    for(const {kind,ref}of projectNativeRefs(document))if(kind==='imports'){const item=bundle.records.find(item=>item.kind===kind&&item.id===ref.id);if(ref.sourceHash!==item.record.sourceHash)throw Error('The design and its retained original have different source hashes.');}
    for(const {kind,ref}of projectNativeRefs(document))if(ref.checkpointHash!==undefined){const item=bundle.records.find(item=>item.kind===kind&&item.id===ref.id);if(item?.record.kind==='coverage'){validateCoverageSource(ref);if(ref.sourceHash!==item.record.sourceHash||ref.checkpointHash!==item.record.checkpointHash||ref.width!==item.record.width||ref.height!==item.record.height)throw Error('Restore the exact immutable coverage source declared by the design.');continue;}subtreeReference(ref);if(item?.record.kind!=='subtree'||item.record.checkpointHash!==ref.checkpointHash||item.record.contextHash!==ref.contextHash||item.record.sourceHash!==ref.sourceHash)throw Error('Restore the exact content-bound copied subtree declared by the design.');}
    const restored=remapProjectNative(document,replacements);await fs.rm(stage,{recursive:true,force:true});this.pending.set(token,cleanup);return {document:restored,token};
-  }catch(error){try{await cleanup();}catch(cleanupError){cleanup.failed=true;this.pending.set(token,cleanup);const failure=new AggregateError([error,cleanupError],'The project restore failed and retained files require cleanup. Retry archive finish for token '+token+'.');failure.nativeRestoreToken=token;throw failure;}throw error;}
+  }catch(error){if(typeof error.retryCleanup==='function')cleanupRetries.add(error.retryCleanup);try{await cleanup();}catch(cleanupError){cleanup.failed=true;this.pending.set(token,cleanup);const failure=new AggregateError([error,cleanupError],'The project restore failed and retained files require cleanup. Retry archive finish for token '+token+'.');failure.nativeRestoreToken=token;throw failure;}throw error;}
   finally{try{if(previous?.active!==null&&previous?.active!==undefined)await this.engine.request('engine.execute',{command:'document.activate',params:{document:previous.active}});}catch(error){if(this.pending.has(token)){cleanup.failed=true;error.nativeRestoreToken=token;}throw error;}}
  }
  async finish(token,keep){const cleanup=this.pending.get(token);if(!cleanup)throw Error('Finish an active project restore receipt.');if(keep&&cleanup.failed)throw Error('Roll back the failed native project restore before starting another import.');if(!keep)await cleanup();this.pending.delete(token);return {finished:true};}

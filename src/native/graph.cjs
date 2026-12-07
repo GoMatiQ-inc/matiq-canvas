@@ -48,7 +48,7 @@ const {layerReference,copyRetainedLayer,copyRetainedSubtree}=require('./retained
 const {transformParams,composeAffine,relativeAffine}=require('../photo-transform.mjs');
 const {photoLayers}=require('../photo-layer-order.mjs');
 const workingProfiles=new Map([['sRGB','srgb'],['Display P3','display-p3'],['Adobe RGB','adobe-rgb-compat'],['ProPhoto RGB','prophoto-compat']]);
-function workingDepth(graph){const settings=(graph.operations||[]).filter(o=>o.enabled!==false&&o.label==='Image color and depth').at(-1)?.settings;if(!settings)return 32;if(settings.model!=='RGB'||!workingProfiles.has(settings.profile)||settings.proof)throw Error('Choose a bundled RGB working profile without soft proof; retain other requested color settings.');const depth={'8-bit':8,'16-bit':16,'32-bit float':32}[settings.depth];if(!depth)throw Error('Choose an explicit native image bit depth.');return depth;}
+function workingDepth(graph){const settings=(graph.operations||[]).filter(o=>o.enabled!==false&&o.label==='Image color and depth').at(-1)?.settings;if(!settings)return 32;if(settings.model!=='RGB'||!workingProfiles.has(settings.profile))throw Error('Choose a bundled RGB working profile; retain other requested color settings.');if(settings.proof!==undefined&&typeof settings.proof!=='boolean')throw Error('Choose an explicit soft-proof display state.');const depth={'8-bit':8,'16-bit':16,'32-bit float':32}[settings.depth];if(!depth)throw Error('Choose an explicit native image bit depth.');return depth;}
 function validateGraph(graph,{inspectPattern,filterMarkers=false,channelSelections=new Map()}={}){
  if(!graph||typeof graph!=='object')throw Error('Choose an embedded image or a retained native Photo source before processing.');
  if(graph.nativeSource!==undefined)sourceReference(graph.nativeSource);
@@ -321,6 +321,7 @@ class GraphRenderer{
    if(!member?.smartFilterHash)throw Error('Restore one captured native filter at its independent copied wrapper.');
    const operation=row.value.operation;
    if(!!operation.settings?.useSelection!==!!raw.operation.settings?.useSelection)throw Error('Keep the captured copied-filter selection mask until its explicit mask revision is connected.');
+   if(operation.label==='Lens blur'&&['channel','layerMask'].includes(operation.settings?.depth)&&operation.enabled!==false&&raw.operation.enabled===false)throw Error('Keep the copied Lens disabled until its original depth has a retained snapshot. Capture an enabled Lens before making its independently editable copy.');
    if(operation.label==='Lens blur'&&JSON.stringify([operation.settings?.depth,operation.settings?.depthChannel])!==JSON.stringify([raw.operation.settings?.depth,raw.operation.settings?.depthChannel]))throw Error('Keep the immutable copied Lens depth source; depth retargeting needs its own retained snapshot.');
    if(operation.label==='Displace'&&JSON.stringify(operation.settings)!==JSON.stringify(raw.operation.settings))throw Error('Keep captured copied displacement settings until independent map rebinding is qualified.');
   }
@@ -774,6 +775,7 @@ class GraphRenderer{
     if(prepared){
      const layer=resolveLayer(layerIds.get(operation.target.kind==='base'?'base':operation.target.kind+':'+operation.target.id)),row=nativeLayers((await this.engine.request('doc.inspect')).layers).find(row=>row.id===layer);
      if(row?.kind!=='Smart Object')throw Error('Restore the explicit Smart filter wrapper before applying its original operation.');
+     await execute('layer.select',{layer});
      if(await selection(operation.settings?.useSelection?coverageBinding(operation.selection):null,layer)){await execute(filter.command,filter.params);await execute('layer.smartFilter.blendingOptions',{layer,opacity:filter.opacity});}await clearSelection();return;
     }
     if(operation.target){
@@ -1013,7 +1015,7 @@ class GraphRenderer{
    const resize=outputResample(graph);if(resize)await this.resample(this.engine,resize);
    // Isolate the complete image before attenuation; per-child opacity changes overlaps.
    if((graph.opacity??100)!==100){await clearSelection();await execute('select.allLayers');await execute('layer.groupLayers',{name:'Photo opacity',mode:'normal',opacity:graph.opacity});}
-   if(ephemeral){if(selectionStroke&&!regionSelection?.base64)throw Error('Select a nonempty region before applying this drag.');const display=await this.engine.request('canvas.render',{maxSide:DISPLAY_SIDE});previewGeometry(display.previewGeometry,...display.previewGeometry.canvasSize,display);return {...display,sourceHash,layerBounds,layerFillKinds,layerMasks,vectorMasks,workPathTransforms,transformInputs,importedChannelInventory,importedSpotInventory,spotChannels,...(channelPreview?{channelPreview}:{}),...(regionSelection?{regionSelection}:{})};}
+   if(ephemeral){if(selectionStroke&&!regionSelection?.base64)throw Error('Select a nonempty region before applying this drag.');const display=await this.engine.request('canvas.render',{maxSide:DISPLAY_SIDE,proof:color.proof===true});previewGeometry(display.previewGeometry,...display.previewGeometry.canvasSize,display);return {...display,sourceHash,layerBounds,layerFillKinds,layerMasks,vectorMasks,workPathTransforms,transformInputs,importedChannelInventory,importedSpotInventory,spotChannels,...(channelPreview?{channelPreview}:{}),...(regionSelection?{regionSelection}:{})};}
    const revision=randomUUID(),checkpoint=path.join(this.root,'projects',key,revision+'.pcraft');candidateCheckpoint=checkpoint;publicationPrevious=await this.store.read('graphs',key);this.jobs?.track('checkpoint:'+revision,()=>this.store.reconcilePublication('graphs',key,null,publicationPrevious,()=>fs.rm(checkpoint,{force:true})));await fs.mkdir(path.dirname(checkpoint),{recursive:true,mode:0o700});
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'});if(saved.warnings?.length)throw Error('The native checkpoint reported warnings: '+saved.warnings.join('; '));
    const preview=await this.engine.request('canvas.render',{maxSide:DISPLAY_SIDE});previewGeometry(preview.previewGeometry,...preview.previewGeometry.canvasSize,preview);

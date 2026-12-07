@@ -185,7 +185,12 @@ impl Headless {
             Filesystem::Denied => return Err(AutomationError::BadRequest("automation filesystem access is not granted: read authority is absent".into())),
             Filesystem::TrustedLocal => (files::open_with_options(path, opts)?, Some(requested.to_string())),
             Filesystem::Workspace(workspace) => {
-                workspace.open_with_options_checked(requested, opts, |_, _| Ok(()))?
+                if let Some(document) = workspace.open_pcraft(requested)? {
+                    let warnings = photocraft_io::open_warnings(&document);
+                    (files::Opened { document, warnings, source_read_only: false }, None)
+                } else {
+                    workspace.open_with_options_checked(requested, opts, |_, _| Ok(()))?
+                }
             }
         };
         self.finish_open(requested, o, save_path)

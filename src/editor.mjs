@@ -508,7 +508,7 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
  }
  function renderTools(){depth?.renderTools();}
 
- function renderContext(){const root=$('#selection-tools');root.replaceChildren();const nodes=selected(),n=nodes[0];if(!n||state.scopeImage){root.append(el('span',state.scopeImage?'Select pixels, paint a mask, or edit the inner layers.':'Select an object to edit its appearance.'));return;}
+ function renderContext(){const root=$('#selection-tools');root.replaceChildren();const nodes=selected(),n=nodes[0];if(!n||state.scopeImage){root.append(el('span',state.scopeImage?'Select pixels, paint a mask, or edit the inner layers.':'Select an object to edit its appearance.'));if(state.scopeImage&&compositeView(state.channel)&&activeImage()?.operations?.filter(o=>o.enabled!==false&&o.label==='Image color and depth').at(-1)?.settings?.proof===true){const badge=el('strong','Soft proof · Coated CMYK');badge.dataset.softProof='true';root.append(badge);}return;}
   const change=(label,key,value)=>{if(nodes.some(n=>isLocked(page(),n)))throw Error('Unlock the selected objects before editing their appearance.');return edit(label,()=>{for(const n of nodes)n[key]=value;});};
   root.append(el('strong',nodes.length>1?nodes.length+' objects':n.type));
   if(n.type==='text'){root.append(input('Quick font',n.font,v=>change('Change font','font',v),'select',fonts.map(f=>[f,f])),input('Quick size',n.size,v=>change('Change text size','size',Math.max(6,v)),'number'),input('Quick text color',n.color,v=>change('Change text color','color',v),'color'));
@@ -743,10 +743,11 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
   const retainCurrent=()=>{if(!current())throw Error('The Photo document or image changed while rendering. Current edits remain unchanged; retry Apply on the current image.');};
   if(!context.simulated){
    if(!request)throw Error('Reopen Photo to restore its native processing connection.');
+   const proof=node.operations?.filter(o=>o.enabled!==false&&o.label==='Image color and depth').at(-1)?.settings?.proof===true,display=proof&&state.nativePreview?.id===node.id&&state.nativePreview.graph===captured&&state.nativePreview.proof?.enabled?state.nativePreview:null;
    const result=await request({action:'render-graph',id:state.doc.id+':'+node.id,graph:clone(node),channelView:alphaChannelForView(state.channel)});
    const bytes=Uint8Array.from(atob(result.base64),character=>character.charCodeAt(0));
    retainCurrent();node.nativeProject=result.nativeProject;
-   state.nativePreview={...result,id:node.id,source:'data:'+result.mime+';base64,'+result.base64,graph:JSON.stringify(node)};state.previewError=null;
+   state.nativePreview=proof?(display&&display.sourceHash===(result.sourceHash||result.nativeProject?.sourceHash)?{...display,graph:JSON.stringify(node)}:null):{...result,id:node.id,source:'data:'+result.mime+';base64,'+result.base64,graph:JSON.stringify(node)};state.previewError=null;
    return {blob:new Blob([bytes],{type:result.mime}),width:result.width,height:result.height};
   }
   const w=Math.round(node.crop?.w||node.nativeWidth||500),h=Math.round(node.crop?.h||node.nativeHeight||650);

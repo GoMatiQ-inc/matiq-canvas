@@ -1,0 +1,17 @@
+const assert=require('node:assert/strict'),{expect}=require('playwright/test'),{decode}=require('fast-png');
+async function softProofJourney(page){
+ const ready=()=>page.waitForFunction(()=>{const p=window.canvasDesktop.photo;return !p.state.previewing&&p.state.nativePreview?.graph===JSON.stringify(p.editor.activeImage());});
+ await ready();const initial=await page.evaluate(()=>({graph:JSON.stringify(window.canvasDesktop.photo.editor.activeImage()),frame:window.canvasDesktop.photo.state.nativePreview.source})),dialog=page.locator('#dialog-content');
+ await page.locator('.photo-depth-menu').getByRole('button',{name:'Image',exact:true}).click();await page.getByRole('button',{name:'Image color and depth',exact:true}).click();await dialog.getByRole('checkbox',{name:'Soft proof (coated CMYK)',exact:true}).check();await dialog.getByRole('button',{name:'Add editable operation',exact:true}).click();await expect(page.locator('#action-dialog')).not.toBeVisible();await ready();
+ await expect(page.locator('[data-soft-proof]')).toHaveText('Soft proof · Coated CMYK');const proof=await page.evaluate(()=>({state:window.canvasDesktop.photo.state.nativePreview.proof,frame:window.canvasDesktop.photo.state.nativePreview.source}));assert.equal(proof.state.enabled,true);assert.notEqual(proof.frame,initial.frame);
+ await page.locator('#undo').click();await ready();assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.state.nativePreview.source),initial.frame);await expect(page.locator('[data-soft-proof]')).toHaveCount(0);
+ await page.locator('#redo').click();await ready();assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.state.nativePreview.source),proof.frame);
+ await page.evaluate(()=>window.canvasDesktop.photo.save());await page.reload();await page.getByRole('button',{name:'Photo',exact:true}).click();await ready();await expect(page.locator('[data-soft-proof]')).toBeVisible();assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.state.nativePreview.source),proof.frame);
+ await require('./replay.cjs').applyReplayPreview(page);
+ await page.waitForFunction(()=>{const e=window.canvasDesign.engine(),s=window.canvasDesign.nativePreview(),d=e.getDocument(),p=d.pages.find(p=>p.id===e.state.activePageId);return s.phase==='ready'&&s.key===JSON.stringify([d.width,d.height,e.activeView().serialize(p)]);},undefined,{timeout:30000});
+ const applied=await page.evaluate(async()=>{const e=window.canvasDesign.engine(),node=e.getDocument().pages[0].objects[0];e.arrange.selectLayer(node.id);const image=e.activeView().canvas.getActiveObject().getElement(),canvas=document.createElement('canvas');canvas.width=image.naturalWidth||image.width;canvas.height=image.naturalHeight||image.height;const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);return Array.from(ctx.getImageData(0,0,canvas.width,canvas.height).data);});
+ assert.deepEqual(Uint8Array.from(applied),decode(Buffer.from(initial.frame.split(',')[1],'base64')).data,'The actual Design asset retains the working image without burning the display proof.');
+ await page.locator('#root').getByRole('button',{name:'Edit in Photo',exact:true}).click();await ready();await expect(page.locator('[data-soft-proof]')).toBeVisible();assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.state.nativePreview.proof?.enabled),true,'Reenter Photo with the requested proof display.');assert.equal(await page.evaluate(()=>window.canvasDesktop.photo.state.nativePreview.source),proof.frame);
+
+}
+module.exports={softProofJourney};

@@ -17,6 +17,12 @@ impl DisplayRgb {
         };
         Ok(Self { transform, linear_srgb: is_srgb && doc.depth == SampleType::F32 })
     }
+    fn soft_proof(doc:&photocraft_doc::Document)->Result<Self,String>{
+        let source=crate::color_profiles::source_profile(doc)?;
+        let source=if doc.depth==SampleType::F32{crate::color_profiles::linear(&source)}else{(*source).clone()};
+        let transform=Transform::proof(&source,Builtin::CoatedCmyk.profile(),Builtin::Srgb.profile(),Intent::RelativeColorimetric,true,false).map_err(|e|e.to_string())?;
+        Ok(Self{transform:Some(transform),linear_srgb:false})
+    }
     pub(crate) fn apply(&self, buffer: &mut photocraft_compose::Buffer) {
         if self.linear_srgb {
             for pixel in &mut buffer.px { for value in &mut pixel[..3] { *value = photocraft_color::convert::linear_to_srgb(value.max(0.0)); } }
@@ -58,7 +64,9 @@ pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Rend
     let doc=matte_doc.as_ref().unwrap_or(doc);
 
     if doc.mode != ColorMode::Rgb { return Err("Convert the image to an RGB working space before previewing.".into()); }
-    let display = DisplayRgb::new(doc)?;
+    let proof=match params.get("proof"){None|Some(Value::Null)=>false,Some(Value::Bool(value))=>*value,_=>return Err("Choose an explicit native soft-proof display state.".into())};
+    if proof&&(matte||jpeg.is_some()||avif.is_some()){return Err("Soft proof is a display preview. Export the retained working-space image through the ordinary encoder.".into());}
+    let display = if proof{DisplayRgb::soft_proof(doc)?}else{DisplayRgb::new(doc)?};
     let srgb = Builtin::Srgb.profile().to_bytes();
     let mode = match params.get("mode") { Some(value) => value.as_str().ok_or("Choose Auto or CPU only in Canvas Rendering settings.")?, None => "cpu" };
     let (mut buffer, rendering) = renderer.composite(doc, side as u32, mode)?;
@@ -80,7 +88,9 @@ pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Rend
     };
     let bounds=doc.bounds();
     let geometry=json!({"version":1,"canvasSize":[doc.size.width,doc.size.height],"sourceBounds":[bounds.x0,bounds.y0,bounds.x1,bounds.y1],"previewSize":[image.width,image.height],"scale":[f64::from(image.width)/f64::from(bounds.width()),f64::from(image.height)/f64::from(bounds.height())]});
-    Ok(json!({"mime":mime,"width":image.width,"height":image.height,"previewGeometry":geometry,"profile":"sRGB","progressive":jpeg.map(|(_,progressive,_)|progressive),"rendering":rendering,"base64":base64::engine::general_purpose::STANDARD.encode(bytes)}))
+    let mut result=json!({"mime":mime,"width":image.width,"height":image.height,"previewGeometry":geometry,"profile":"sRGB","progressive":jpeg.map(|(_,progressive,_)|progressive),"rendering":rendering,"base64":base64::engine::general_purpose::STANDARD.encode(bytes)});
+    if proof{result["proof"]=json!({"enabled":true,"target":"coated-cmyk","profile":Builtin::CoatedCmyk.profile().description,"intent":"relative","bpc":true,"simulatePaper":false});}
+    Ok(result)
 }
 
 fn fit_raster(quality:u8,max_bytes:Option<usize>,format:&str,encode:impl Fn(u8)->Result<Vec<u8>,String>)->Result<Vec<u8>,String>{

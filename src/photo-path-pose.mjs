@@ -70,7 +70,10 @@ export function canonicalSmartWarp(document,state,conversion,settings,binding){
  smartWarpFrame(state);const original=structuredClone(document.warp),field=state.warp;
  if(field?.style==='custom'){
   const inverse=inverseProjective(state.placement),[x0,y0,x1,y1]=original.bounds,corners=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]].map(p=>pointProjective(inverse,{x:p[0],y:p[1]})),hull=[Math.min(...corners.map(p=>p.x)),Math.min(...corners.map(p=>p.y)),Math.max(...corners.map(p=>p.x)),Math.max(...corners.map(p=>p.y))];
-  if(!nearGeometry(hull,field.bounds))throw Error('Keep frozen custom Smart Warp on its complete original document frame; selected subframes need explicit source-domain reconstruction.');
+  if(!nearGeometry(hull,field.bounds)){
+   if([1,3,6,7].some(i=>state.placement[i]!==0))throw Error('Keep frozen custom Smart Warp on its complete original document frame; selected subframes need explicit source-domain reconstruction.');
+   const [left,top,right,bottom]=field.bounds,placed=[[left,top],[right,top],[right,bottom],[left,bottom]].map(p=>pointProjective(state.placement,{x:p[0],y:p[1]}));original.bounds=[Math.min(...placed.map(p=>p.x)),Math.min(...placed.map(p=>p.y)),Math.max(...placed.map(p=>p.x)),Math.max(...placed.map(p=>p.y))];
+  }
   original.mesh={us:[...field.mesh.us],vs:[...field.mesh.vs],points:field.mesh.points.map(p=>{const q=pointProjective(state.placement,{x:p[0],y:p[1]});return [q.x,q.y];})};
  }
  const record={version:1,warp:original,state:structuredClone(state),conversion:structuredClone(conversion),settings:structuredClone(settings),binding:structuredClone(binding)};delete record.state.nativePath;
