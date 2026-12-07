@@ -74,6 +74,9 @@ pub struct CharStyle {
     /// Optional run paint. None retains the original solid colour; alpha remains run opacity.
     #[serde(deserialize_with = "deserialize_run_gradient")]
     pub gradient: Option<crate::Fill>,
+    /// Pattern run paint resolves against the owning document pattern library.
+    #[serde(deserialize_with = "deserialize_run_pattern")]
+    pub pattern: Option<crate::Fill>,
     /// Letter spacing in 1/1000 em.
     pub tracking: f32,
     /// Baseline-to-baseline distance in points; `None` = auto (paragraph `auto_leading` × size).
@@ -126,6 +129,7 @@ impl Default for CharStyle {
             size_pt: 12.0,
             color: Color::BLACK,
             gradient: None,
+            pattern: None,
             tracking: 0.0,
             leading_pt: None,
             baseline_shift_pt: 0.0,
@@ -386,5 +390,22 @@ pub fn validate_run_gradient(fill: &crate::Fill) -> Result<(), String> {
 fn deserialize_run_gradient<'de,D:serde::Deserializer<'de>>(deserializer:D) -> Result<Option<crate::Fill>,D::Error> {
     let value=Option::<crate::Fill>::deserialize(deserializer)?;
     if let Some(fill)=&value {validate_run_gradient(fill).map_err(serde::de::Error::custom)?;}
+    Ok(value)
+}
+
+
+/// Bound pattern placement before commands or native manifests retain it.
+pub fn validate_run_pattern(fill: &crate::Fill) -> Result<(), String> {
+    let crate::Fill::Pattern { id, name, scale, angle, link: _, phase } = fill else {
+        return Err("Choose pattern run paint; use gradient or color for other paint.".into());
+    };
+    if id.len()>1024 || name.len()>1024 || id.is_empty()&&name.is_empty() || !scale.is_finite() || !(0.01..=10.0).contains(scale) || !angle.is_finite() || !(-180.0..=180.0).contains(angle) || ![phase.0,phase.1].iter().all(|v|v.is_finite()&&v.abs()<=100000.0) {
+        return Err("Retain a pattern identity, scale within 0.01..10, angle within -180..180 and finite phase within 100000 pixels.".into());
+    }
+    Ok(())
+}
+fn deserialize_run_pattern<'de,D:serde::Deserializer<'de>>(deserializer:D) -> Result<Option<crate::Fill>,D::Error> {
+    let value=Option::<crate::Fill>::deserialize(deserializer)?;
+    if let Some(fill)=&value {validate_run_pattern(fill).map_err(serde::de::Error::custom)?;}
     Ok(value)
 }

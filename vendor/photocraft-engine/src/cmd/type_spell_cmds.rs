@@ -132,10 +132,10 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, format!("the text at {start}..{end} is {:?}, not {w:?}", &t[a..b])));
     }
     s.edit("Check Spelling", |doc, _| {
-        let (dpi, format) = (doc.resolution_dpi, doc.pixel_format());
+        let (dpi, format, patterns) = (doc.resolution_dpi, doc.pixel_format(),doc.patterns.clone());
         if let Some(LayerContent::Text(t)) = doc.layer_mut(id).map(|l| &mut l.content) {
             replace_text(t, a, b, &to);
-            refresh_at(dpi, format, t);
+            refresh_at(dpi, format, t,&patterns)?;
         }
         Ok(())
     })?;
@@ -159,13 +159,13 @@ fn change_all(s: &mut Session, p: &Value) -> Result<Value> {
     let count: usize = plan.iter().map(|(_, h)| h.len()).sum();
     if count > 0 {
         s.edit("Check Spelling", |doc, _| {
-            let (dpi, format) = (doc.resolution_dpi, doc.pixel_format());
+            let (dpi, format, patterns) = (doc.resolution_dpi, doc.pixel_format(),doc.patterns.clone());
             for (id, hits) in &plan {
                 if let Some(LayerContent::Text(t)) = doc.layer_mut(*id).map(|l| &mut l.content) {
                     for (a, b) in hits.iter().rev() {
                         replace_text(t, *a, *b, &to);
                     }
-                    refresh_at(dpi, format, t);
+                    refresh_at(dpi, format, t,&patterns)?;
                 }
             }
             Ok(())
@@ -257,10 +257,10 @@ fn insert_text(s: &mut Session, p: &Value) -> Result<Value> {
     let (ba, bb) = (byte_at(t, a), byte_at(t, b));
     let label = p.get("label").and_then(Value::as_str).unwrap_or("Insert Glyph").to_string();
     s.edit(&label, |doc, _| {
-        let (dpi, format) = (doc.resolution_dpi, doc.pixel_format());
+        let (dpi, format, patterns) = (doc.resolution_dpi, doc.pixel_format(),doc.patterns.clone());
         if let Some(LayerContent::Text(t)) = doc.layer_mut(id).map(|l| &mut l.content) {
             replace_text(t, ba, bb, &new);
-            refresh_at(dpi, format, t);
+            refresh_at(dpi, format, t,&patterns)?;
         }
         Ok(())
     })?;

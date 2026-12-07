@@ -106,7 +106,7 @@ fn refreshing_type_layers_takes_no_history_step() {
     let rev = s.active().unwrap().revision;
     let layers = [(doc_id, id), (doc_id, LayerId(u64::MAX)), (photocraft_doc::DocId(u64::MAX), id)];
     let layers: Vec<_> = layers.iter().map(|&(doc, layer)| crate::TypeLayerRef { doc, layer, first_snapshot: false }).collect();
-    assert!(s.refresh_type_layers(&layers).is_empty());
+    assert!(s.refresh_type_layers(&layers).unwrap().is_empty());
     assert!(text_layer(&s, id.0).cache.is_some());
     let st = s.active().unwrap();
     assert!(st.revision > rev);
@@ -136,7 +136,7 @@ fn refreshing_type_layers_refreshes_the_first_snapshot() {
     s.add_document(stale.clone(), None);
     let doc_id = s.active().unwrap().doc.id;
     assert!(!snap_cache(&s));
-    assert!(s.refresh_type_layers(&[open(doc_id, id)]).is_empty());
+    assert!(s.refresh_type_layers(&[open(doc_id, id)]).unwrap().is_empty());
     assert!(text_layer(&s, id.0).cache.is_some());
     assert!(snap_cache(&s), "the first snapshot is refreshed with the document");
     let st = s.active().unwrap();
@@ -146,7 +146,7 @@ fn refreshing_type_layers_refreshes_the_first_snapshot() {
     let doc_id = s.active().unwrap().doc.id;
     s.execute("layer.new.layer", json!({})).unwrap();
     let layers = s.active().unwrap().doc.layers.len();
-    assert!(s.refresh_type_layers(&[open(doc_id, id), first(doc_id, id), first(doc_id, LayerId(9999))]).is_empty());
+    assert!(s.refresh_type_layers(&[open(doc_id, id), first(doc_id, id), first(doc_id, LayerId(9999))]).unwrap().is_empty());
     assert!(snap_cache(&s));
     assert!(text_layer(&s, id.0).cache.is_some());
     let st = s.active().unwrap();
@@ -158,14 +158,14 @@ fn refreshing_type_layers_refreshes_the_first_snapshot() {
     s.add_document(stale.clone(), None);
     let doc_id = s.active().unwrap().doc.id;
     s.execute("layer.new.layer", json!({})).unwrap();
-    assert!(s.refresh_type_layers(&[open(doc_id, id)]).is_empty());
+    assert!(s.refresh_type_layers(&[open(doc_id, id)]).unwrap().is_empty());
     assert!(text_layer(&s, id.0).cache.is_some());
     assert!(!snap_cache(&s), "the snapshot was not picked");
     s.add_document(stale.clone(), None);
     let doc_id = s.active().unwrap().doc.id;
     s.execute("layer.new.layer", json!({})).unwrap();
     let rev = s.active().unwrap().revision;
-    assert!(s.refresh_type_layers(&[first(doc_id, id)]).is_empty());
+    assert!(s.refresh_type_layers(&[first(doc_id, id)]).unwrap().is_empty());
     assert!(snap_cache(&s));
     assert!(text_layer(&s, id.0).cache.is_none(), "the open layer was not picked");
     assert_eq!(s.active().unwrap().revision, rev, "and the open document did not change");
@@ -174,7 +174,7 @@ fn refreshing_type_layers_refreshes_the_first_snapshot() {
     let doc_id = s.active().unwrap().doc.id;
     s.execute("layer.delete", json!({"layer": id.0})).unwrap();
     assert!(s.active().unwrap().doc.layer(id).is_none());
-    assert!(s.refresh_type_layers(&[first(doc_id, id)]).is_empty());
+    assert!(s.refresh_type_layers(&[first(doc_id, id)]).unwrap().is_empty());
     assert!(snap_cache(&s), "a layer deleted since it opened is refreshed in the snapshot");
 }
 
@@ -197,7 +197,7 @@ fn a_layer_picked_in_the_first_snapshot_refreshes_the_open_document_it_is_again(
     let st = s.active().unwrap();
     assert!(Arc::ptr_eq(&st.snapshots[0].doc, &st.doc), "Undo is back at the snapshot itself");
     let rev = st.revision;
-    assert!(s.refresh_type_layers(&picked).is_empty());
+    assert!(s.refresh_type_layers(&picked).unwrap().is_empty());
     assert!(text_layer(&s, id.0).cache.is_some(), "the open document has the real font");
     let st = s.active().unwrap();
     assert!(Arc::ptr_eq(&st.snapshots[0].doc, &st.doc), "and still shares it with the snapshot");

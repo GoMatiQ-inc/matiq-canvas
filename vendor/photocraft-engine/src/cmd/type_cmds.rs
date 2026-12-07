@@ -110,12 +110,19 @@ pub(super) fn check_gradient(p: &Value) -> std::result::Result<(), String> {
     let fill: photocraft_doc::Fill = serde_json::from_value(value.clone()).map_err(|_| "Choose a valid retained text gradient.".to_string())?;
     photocraft_doc::text::validate_run_gradient(&fill)
 }
+fn check_pattern(p:&Value)->std::result::Result<(),String>{
+    if p.get("gradient").is_some_and(|v|!v.is_null())&&p.get("pattern").is_some_and(|v|!v.is_null()){return Err("Choose one gradient or pattern paint per text run.".into());}
+    let Some(value)=p.get("pattern").filter(|v|!v.is_null())else{return Ok(())};
+    let fill:photocraft_doc::Fill=serde_json::from_value(value.clone()).map_err(|_|"Choose valid retained text pattern paint.")?;
+    photocraft_doc::text::validate_run_pattern(&fill)
+}
 
 /// Validates text metrics (size, tracking, leading, baseline shift, scales) that can otherwise
 /// exceed the rasterizer's supported range or overflow `f32`, which a .pcraft manifest cannot hold,
 /// and the superscript/subscript `baseline`, so a typo is an error rather than a reset to Normal.
 pub fn check_size_tracking(p: &Value) -> std::result::Result<(), String> {
     check_gradient(p)?;
+    check_pattern(p)?;
     if let Some(v) = p.get("size") {
         match v.as_f64() {
             Some(size) if size.is_finite() && (TYPE_SIZE_MIN_PT..=TYPE_SIZE_MAX_PT).contains(&size) => {}
@@ -334,10 +341,17 @@ fn apply_char_values(s: &mut CharStyle, p: &Value) -> bool {
     if let Some(c) = p.get("color").and_then(color) {
         s.color = c;
         s.gradient = None;
+        s.pattern = None;
         hit(true);
     }
     if let Some(value) = p.get("gradient") {
         s.gradient = if value.is_null() { None } else { serde_json::from_value(value.clone()).ok() };
+        if s.gradient.is_some(){s.pattern=None;}
+        hit(true);
+    }
+    if let Some(value)=p.get("pattern"){
+        s.pattern=if value.is_null(){None}else{serde_json::from_value(value.clone()).ok()};
+        if s.pattern.is_some(){s.gradient=None;}
         hit(true);
     }
     if let Some(v) = f32p(p, "tracking") {
@@ -654,18 +668,18 @@ pub fn replace_text(t: &mut TextLayer, a: usize, b: usize, new: &str) {
 }
 
 /// Re-renders the layer's pixels and regenerates its PSD `TySh` data.
-pub fn refresh(doc: &Document, t: &mut TextLayer) {
-    refresh_at(doc.resolution_dpi, doc.pixel_format(), t);
+pub fn refresh(doc: &Document, t: &mut TextLayer)->Result<()> {
+    refresh_at(doc.resolution_dpi, doc.pixel_format(), t,&doc.patterns)
 }
 
-/// [`refresh`] given only the two things it reads from the document: its resolution and its
-/// pixel format. A caller holding the layer mutably reads them first instead of cloning the whole
+/// [`refresh`] given only the three things it reads from the document: its resolution, pixel format and retained patterns. A caller holding the layer mutably reads them first instead of cloning the whole
 /// document to pass it, once per keystroke and pointer move while typing (#7092).
-pub fn refresh_at(dpi: f32, format: PixelFormat, t: &mut TextLayer) {
+pub fn refresh_at(dpi: f32, format: PixelFormat, t: &mut TextLayer,patterns:&[photocraft_doc::Pattern])->Result<()> {
     let mut eng = photocraft_text::shared().lock().unwrap_or_else(|e| e.into_inner());
-    let (layout, r) = eng.render(t, dpi, format);
+    let (layout, r) = eng.render_with_patterns(t, dpi, format,patterns).map_err(EngineError::Other)?;
     t.cache = Some(r.surface);
     t.psd_raw = Some(Arc::new(photocraft_text::psd::build_tysh(t, dpi, layout.bounds())));
+    Ok(())
 }
 
 /// Makes `t` paragraph text in the box `[x, y, width, height]`: the box sits at the text-space
@@ -703,7 +717,7 @@ fn with_text_layer<R>(s: &mut Session, p: &Value, label: &str, f: impl FnOnce(&m
     let typed = typed_name(s, id);
     let mut named = None;
     let (r, damage) = s.edit(label, |doc, _| {
-        let (dpi, format) = (doc.resolution_dpi, doc.pixel_format());
+        let (dpi, format, patterns) = (doc.resolution_dpi, doc.pixel_format(),doc.patterns.clone());
         let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
         let auto_named = is_auto_named(l, typed.as_deref());
         let LayerContent::Text(t) = &mut l.content else {
@@ -714,7 +728,7 @@ fn with_text_layer<R>(s: &mut Session, p: &Value, label: &str, f: impl FnOnce(&m
         let old_text = auto_named.then(|| t.text.clone());
         let mut rename = None;
         let r = f(t, dpi, &mut rename)?;
-        refresh_at(dpi, format, t);
+        refresh_at(dpi, format, t,&patterns)?;
         // Only this layer's pixels changed: the canvas recomposites their old and new area
         // instead of the whole document (#124). Unknown old pixels mean a full refresh.
         let damage = before.zip(t.cache.as_ref().map(|c| c.tile_bounds())).map(|(a, b)| a.union(&b));
@@ -785,14 +799,14 @@ pub(crate) fn with_text_targets(
         check_text_unlocked(doc, *id)?;
     }
     let damage = s.edit(label, |doc, _| {
-        let (dpi, format) = (doc.resolution_dpi, doc.pixel_format());
+        let (dpi, format, patterns) = (doc.resolution_dpi, doc.pixel_format(),doc.patterns.clone());
         let mut damage = Some(photocraft_geom::Rect::EMPTY);
         for id in &ids {
             let Some(LayerContent::Text(t)) = doc.layer_mut(*id).map(|l| &mut l.content) else { return Err(EngineError::NoLayer(*id)) };
             let before = t.cache.as_ref().map(|c| c.tile_bounds());
             let range = if p.get("layers").is_none() || p.get("layer").is_some() { range_param(&t.text, p) } else { (0, t.text.len()) };
             f(t, range)?;
-            refresh_at(dpi, format, t);
+            refresh_at(dpi, format, t,&patterns)?;
             // An unknown old/new cache retains Session.edit's full-refresh fallback.
             damage = damage.zip(before).zip(t.cache.as_ref().map(|c| c.tile_bounds())).map(|((all, a), b)| all.union(&a).union(&b));
         }
@@ -1037,7 +1051,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 // The reference application names new vertical text after its tool (#12058).
                 let label = if t.orientation == Orientation::Vertical { "New Vertical Type Layer" } else { NEW_TYPE_LAYER_LABEL };
                 let id = s.edit(label, |doc, active| {
-                    refresh(doc, &mut t);
+                    refresh(doc, &mut t)?;
                     let id = crate::layer_place::insert_new(doc, *active, Layer::new(name, LayerContent::Text(t)), crate::layer_place::Place::AutoEditable);
                     *active = Some(id);
                     Ok(id)
@@ -1228,13 +1242,13 @@ pub fn specs() -> Vec<CommandSpec> {
             run: |s, p| {
                 let id = layer_id(s, p)?;
                 s.edit("Rasterize Type", |doc, _| {
-                    let (dpi, format) = (doc.resolution_dpi, doc.pixel_format());
+                    let (dpi, format, patterns) = (doc.resolution_dpi, doc.pixel_format(),doc.patterns.clone());
                     let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
                     let LayerContent::Text(t) = &mut l.content else {
                         return Err(EngineError::Other(format!("layer {} is not a type layer", id.0)));
                     };
                     if t.cache.is_none() {
-                        refresh_at(dpi, format, t);
+                        refresh_at(dpi, format, t,&patterns)?;
                     }
                     let surface = t.cache.take().unwrap_or_else(|| photocraft_raster::Surface::new(format));
                     let surface = if surface.format() == format { surface } else { surface.convert(format) };

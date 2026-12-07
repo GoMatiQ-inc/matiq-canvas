@@ -94,6 +94,7 @@ fn perturbed_char() -> CharStyle {
         size_pt: -1.0,
         color: photocraft_doc::Color::rgba(0.123, 0.456, 0.789, 0.5),
         gradient: Some(photocraft_doc::Fill::Solid(photocraft_doc::Color::BLACK)),
+        pattern: Some(photocraft_doc::Fill::Solid(photocraft_doc::Color::BLACK)),
         tracking: -12345.0,
         leading_pt: Some(-1.0),
         baseline_shift_pt: -1.0,
@@ -154,7 +155,7 @@ fn parse_attrs(cmd: &str, v: &Value) -> Result<(StyleAttrs, StyleAttrs)> {
     let Some(obj) = v.as_object() else {
         return if v.is_null() { Ok((Map::new(), Map::new())) } else { Err(bad(cmd, "`attrs` must be an object")) };
     };
-    super::type_cmds::check_gradient(v).map_err(|message|bad(cmd,message))?;
+    super::type_cmds::check_size_tracking(v).map_err(|message|bad(cmd,message))?;
     let char_keys: HashSet<String> = ts::char_attrs(&CharStyle::default()).keys().cloned().collect();
     let para_keys: HashSet<String> = ts::para_attrs(&ParagraphStyle::default()).keys().cloned().collect();
     let (mut c, mut pa, mut friendly) = (Map::new(), Map::new(), Map::new());
@@ -288,14 +289,14 @@ fn restyle(t: &mut TextLayer, old: &TextStyles, new: &TextStyles, range: Option<
 /// Replaces the document's styles with `new` and re-resolves every type layer (as one history
 /// step), applying `op` to `target` (layer + optional byte range).
 fn commit(s: &mut Session, label: &str, new: TextStyles, target: &[Target], op: Op) -> Result<usize> {
-    s.edit(label, |doc, _| Ok(apply_styles(doc, &new, target, op)))
+    s.edit(label, |doc, _| apply_styles(doc, &new, target, op))
 }
 
 // Shared by history-backed commands and isolated preview documents.
-fn apply_styles(doc: &mut Document, new: &TextStyles, target: &[Target], op: Op) -> usize {
+fn apply_styles(doc: &mut Document, new: &TextStyles, target: &[Target], op: Op) -> Result<usize> {
     let old = doc.text_styles.clone();
     doc.text_styles = new.clone();
-    let (dpi, format) = (doc.resolution_dpi, doc.pixel_format());
+    let (dpi, format, patterns) = (doc.resolution_dpi, doc.pixel_format(),doc.patterns.clone());
     let ids: Vec<LayerId> = doc.walk().into_iter().filter(|(_, _, l)| matches!(l.content, LayerContent::Text(_))).map(|(_, _, l)| l.id).collect();
     let mut changed = 0;
     for id in ids {
@@ -306,11 +307,11 @@ fn apply_styles(doc: &mut Document, new: &TextStyles, target: &[Target], op: Op)
             None => restyle(t, &old, new, Some((0, 0)), Op::default()),
         };
         if did {
-            refresh_at(dpi, format, t);
+            refresh_at(dpi, format, t,&patterns)?;
             changed += 1;
         }
     }
-    changed
+    Ok(changed)
 }
 
 /// A type layer and an optional byte range in it.
@@ -523,7 +524,7 @@ fn delete(s: &mut Session, p: &Value, paragraph: bool) -> Result<Value> {
         } else {
             doc.text_styles.character.retain(|d| d.id != id);
         }
-        let (dpi, format) = (doc.resolution_dpi, doc.pixel_format());
+        let (dpi, format, patterns) = (doc.resolution_dpi, doc.pixel_format(),doc.patterns.clone());
         let ids: Vec<LayerId> = doc.walk().into_iter().map(|(_, _, l)| l.id).collect();
         for lid in ids {
             let Some(LayerContent::Text(t)) = doc.layer_mut(lid).map(|l| &mut l.content) else { continue };
@@ -544,7 +545,7 @@ fn delete(s: &mut Session, p: &Value, paragraph: bool) -> Result<Value> {
                 }
             }
             if hit {
-                refresh_at(dpi, format, t);
+                refresh_at(dpi, format, t,&patterns)?;
                 n += 1;
             }
         }
@@ -617,7 +618,7 @@ fn prepare_options(mut st: TextStyles, p: &Value, paragraph: bool) -> Result<(Te
 pub fn preview_options(doc: &Document, p: &Value, paragraph: bool) -> Result<Document> {
     let (new, _) = prepare_options(doc.text_styles.clone(), p, paragraph)?;
     let mut shown = doc.clone();
-    apply_styles(&mut shown, &new, &[], Op::default());
+    apply_styles(&mut shown, &new, &[], Op::default())?;
     Ok(shown)
 }
 

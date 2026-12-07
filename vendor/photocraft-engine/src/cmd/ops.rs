@@ -156,15 +156,15 @@ fn mask_destination(s: &Session, p: &Value) -> Result<LayerId> {
 
 /// Move a layer's pixels, linked mask and type by whole pixels (vectors move via
 /// `vector_cmds::translate_vectors`).
-pub(crate) fn translate_layer(doc: &Document, l: &mut Layer, dx: i32, dy: i32) {
-    translate_layer_wrapped(doc, l, dx, dy, None);
+pub(crate) fn translate_layer(doc: &Document, l: &mut Layer, dx: i32, dy: i32) -> Result<()> {
+    translate_layer_wrapped(doc, l, dx, dy, None)
 }
 
 /// [`translate_layer`], and when `wrap` is the canvas, raster pixels and linked masks that leave
 /// it come back on the opposite edge (View › Pattern Preview). Type, shapes and smart objects
 /// still move in a straight line: their geometry is not a tile of samples, and a linked mask on
 /// those layers follows that raw delta.
-pub(crate) fn translate_layer_wrapped(doc: &Document, l: &mut Layer, dx: i32, dy: i32, wrap: Option<photocraft_geom::Rect>) {
+pub(crate) fn translate_layer_wrapped(doc: &Document, l: &mut Layer, dx: i32, dy: i32, wrap: Option<photocraft_geom::Rect>) -> Result<()> {
     use crate::layer_multi_cmds::shift_surface as translate_surface;
     use crate::layer_multi_cmds::wrap_surface;
     let move_px = |s: &photocraft_raster::Surface, wrap: Option<photocraft_geom::Rect>| match wrap {
@@ -185,6 +185,10 @@ pub(crate) fn translate_layer_wrapped(doc: &Document, l: &mut Layer, dx: i32, dy
         LayerContent::Raster(s) => *s = move_px(s, wrap),
         LayerContent::Text(t) => {
             t.transform = photocraft_geom::Affine::translate(dx as f64, dy as f64).mul(&t.transform);
+            // Canvas-fixed run patterns must be sampled again at the new glyph positions.
+            if t.runs.iter().any(|r|matches!(r.style.pattern,Some(photocraft_doc::Fill::Pattern{link:false,..}))) {
+                return crate::type_cmds::refresh(doc,t);
+            }
             // A whole-pixel move shifts the rendered text and its PSD position as they are.
             // Re-rendering would replace Photoshop's rendering of imported type, and drop the
             // text when its font is missing (artboard export, moving type with the Move tool).
@@ -195,7 +199,7 @@ pub(crate) fn translate_layer_wrapped(doc: &Document, l: &mut Layer, dx: i32, dy
                     t.psd_raw = Some(std::sync::Arc::new(r));
                 }
                 (Some(c), None) => *c = translate_surface(c, dx, dy),
-                _ => crate::type_cmds::refresh(doc, t),
+                _ => crate::type_cmds::refresh(doc, t)?,
             }
         }
         LayerContent::Group(g) => {
@@ -204,12 +208,13 @@ pub(crate) fn translate_layer_wrapped(doc: &Document, l: &mut Layer, dx: i32, dy
                 a.rect = a.rect.translate(dx, dy);
             }
             for c in &mut g.children {
-                translate_layer_wrapped(doc, c, dx, dy, wrap);
+                translate_layer_wrapped(doc, c, dx, dy, wrap)?;
             }
         }
         LayerContent::Smart(sm) => crate::smart_cmds::shift_smart(sm, dx, dy),
         _ => {}
     }
+    Ok(())
 }
 
 /// A copy of layer `id` as Layer › Duplicate Layer makes it, not yet in the document: a fresh id,

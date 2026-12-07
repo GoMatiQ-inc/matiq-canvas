@@ -224,7 +224,7 @@ pub(super) fn paste(s: &mut Session, p: &Value, mode: Mode) -> Result<Value> {
         vec![Layer::new("Pasted SVG", LayerContent::Raster((*image.surface).clone()))]
     };
     crate::layer_copy_cmds::adapt_copies(s, &mut copies, &destination)?;
-    crate::layer_copy_cmds::translate_copies(&mut copies, &destination, dx, dy);
+    crate::layer_copy_cmds::translate_copies(&mut copies, &destination, dx, dy)?;
     let layer = copies.layers.pop().ok_or_else(|| bad("the SVG contains no paste output"))?;
     let id = s.edit("Paste", |doc, active| {
         let id = crate::layer_place::insert_new(doc, *active, layer, crate::layer_place::Place::AutoEditable);

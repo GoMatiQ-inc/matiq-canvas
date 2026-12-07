@@ -198,14 +198,14 @@ pub(crate) fn visible_color_passes(layout: &TextLayout, warp: Option<&Warp>) -> 
             continue;
         }
         if glyph_is_placed(layout, g, warp)
-            && let Some(pass) = slot(&mut colors, &mut index, st.color, is_bold(layout, g), st.gradient.as_ref().map(|_| g.style as usize))
+            && let Some(pass) = slot(&mut colors, &mut index, st.color, is_bold(layout, g), (st.gradient.is_some()||st.pattern.is_some()).then_some(g.style as usize))
         {
             pass.glyphs.push(i);
         }
     }
     for (i, d) in layout.decorations.iter().enumerate() {
         let Some(st) = layout.styles.get(d.style as usize) else { continue };
-        if let Some(pass) = slot(&mut colors, &mut index, st.color, false, st.gradient.as_ref().map(|_| d.style as usize)) {
+        if let Some(pass) = slot(&mut colors, &mut index, st.color, false, (st.gradient.is_some()||st.pattern.is_some()).then_some(d.style as usize)) {
             pass.decorations.push(i);
         }
     }
@@ -443,6 +443,7 @@ fn paint_color_glyphs(
     (w, h): (usize, usize),
     mut limits: Limits,
     frame: Rect,
+    patterns: Option<&crate::run_paint::PreparedRunPatterns>,
 ) -> Option<()> {
     let n = format.mode.color_channels();
     let stride = n + 1;
@@ -490,7 +491,7 @@ fn paint_color_glyphs(
         }
         // Compositing the window into the text is one more pass over it.
         limits.work = painter.work_left().checked_sub((ww as u64).checked_mul(wh as u64)?)?;
-        let paint = st.gradient.as_ref().and_then(|fill| crate::run_paint::RunPaint::new(fill, frame, format));
+        let paint = crate::run_paint::RunPaint::new(st, frame, format, patterns);
         for (i, s) in painter.finish()?.iter().enumerate() {
             let gradient = paint.as_ref().map(|p| p.sample(frame.x0 + (wx0 + i % ww) as i32, frame.y0 + (wy0 + i / ww) as i32));
             let a = s[3] * opacity * gradient.as_ref().map_or(1., |c| c[4]);
@@ -695,6 +696,21 @@ fn rasterize_many_caret_passes(
     layout: &TextLayout, transform: &Affine, format: PixelFormat, antialias: AntiAlias,
     warps: &[Option<&Warp>], per_colour: bool, band: Option<[f64;2]>,
 ) -> Rendered {
+    rasterize_many_caret_painted(layout,transform,format,antialias,warps,per_colour,band,None)
+}
+/// Render document-owned pattern paint through the same shared glyph coverage.
+pub fn rasterize_warped_with_patterns(layout:&TextLayout,transform:&Affine,format:PixelFormat,antialias:AntiAlias,warp:Option<&Warp>,patterns:&[photocraft_doc::Pattern])->Result<Rendered,String>{
+    let prepared=crate::run_paint::PreparedRunPatterns::new(patterns,&layout.styles,format)?;
+    let rendered=rasterize_many_caret_painted(layout,transform,format,antialias,&[warp],true,None,Some(&prepared));
+    if rendered.rect.is_empty()&&!ink_rect_warped_many(layout,transform,&[warp]).is_empty(){return Err("Reduce text raster dimensions or retained pattern memory before rendering this layer.".into());}
+    Ok(rendered)
+}
+#[allow(clippy::too_many_arguments)]
+fn rasterize_many_caret_painted(
+    layout:&TextLayout,transform:&Affine,format:PixelFormat,antialias:AntiAlias,
+    warps:&[Option<&Warp>],per_colour:bool,band:Option<[f64;2]>,patterns:Option<&crate::run_paint::PreparedRunPatterns>,
+)->Rendered{
+    let max_bytes=MAX_RASTER_BYTES.saturating_sub(patterns.map_or(0,|p|p.bytes));
     let format = PixelFormat { alpha: true, ..format };
     if warps.is_empty() || warps.len() > 64 { return nothing(format); }
     let rect = ink_rect_warped_many(layout, transform, warps);
@@ -715,7 +731,7 @@ fn rasterize_many_caret_passes(
     let Some(acc_bytes) = (w as u64).checked_mul(h as u64).and_then(|n| n.checked_mul((stride * size_of::<f32>()) as u64)) else {
         return nothing(format);
     };
-    if !fits_raster_budget(w, h, stride, format.sample, any_bold, MAX_RASTER_BYTES - crate::raster::GLYPH_GEOMETRY_BYTES) || !fits_tile_budget(rect, format, acc_bytes, MAX_RASTER_BYTES - crate::raster::GLYPH_GEOMETRY_BYTES) {
+    if !fits_raster_budget(w, h, stride, format.sample, any_bold, max_bytes.saturating_sub(crate::raster::GLYPH_GEOMETRY_BYTES)) || !fits_tile_budget(rect, format, acc_bytes, max_bytes.saturating_sub(crate::raster::GLYPH_GEOMETRY_BYTES)) {
         return nothing(format);
     }
     // Premultiplied accumulation.
@@ -758,16 +774,16 @@ fn rasterize_many_caret_passes(
         };
         let comps = color_in(&format, c);
         let a = c.alpha.clamp(0.0, 1.0);
-        let paint = pass.paint_style.and_then(|index| layout.styles[index].gradient.as_ref()).and_then(|fill| crate::run_paint::RunPaint::new(fill, rect, &format));
+        let paint = pass.paint_style.and_then(|index| crate::run_paint::RunPaint::new(&layout.styles[index], rect, &format, patterns));
         composite(&mut acc, w, sub, &cov, stride, &comps, a, antialias, paint.as_ref(), rect);
     }
     // Colour glyphs get what the plain passes left of both budgets: the bytes beside the
     // accumulator and the output surface ([`fits_raster_budget`]), and the pixel work.
     let deep = (w as u64).saturating_mul(h as u64).saturating_mul(stride as u64).saturating_mul(size_of::<f32>() as u64 + format.sample.bytes() as u64);
-    let limits = Limits { bytes: MAX_RASTER_BYTES.saturating_sub(deep), work: MAX_PASS_PIXELS.saturating_sub(pass_pixels) };
+    let limits = Limits { bytes: max_bytes.saturating_sub(deep), work: MAX_PASS_PIXELS.saturating_sub(pass_pixels) };
     for warp in warps {
         let part = Limits { bytes: limits.bytes, work: limits.work / warps.len() as u64 };
-        if paint_color_glyphs(layout, &xf, *warp, &format, antialias, &mut acc, (w, h), part, rect).is_none() { return nothing(format); }
+        if paint_color_glyphs(layout, &xf, *warp, &format, antialias, &mut acc, (w, h), part, rect, patterns).is_none() { return nothing(format); }
     }
     // Unpremultiply.
     unpremultiply(&mut acc, n, stride, format.sample);

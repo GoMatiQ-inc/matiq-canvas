@@ -15,6 +15,7 @@
     "Render editable shape pattern fill/stroke through bounded native coverage and the pinned compositor sampler; preserve pattern identity/placement and reject unavailable pattern assets.",
     "Retain the document pattern library and original fill frame when rasterizing Fill content; pattern rasterization must not render an empty asset.",
     "Validate, edit and retain optional run gradients and include stops in native profile conversion; solid color replacement explicitly clears gradient paint.",
-    "Provide explicit extended RGB float color conversion for Canvas linear-profile workflows, retain the default bounded policy, and include named-style gradient stops in color conversion."
+    "Provide explicit extended RGB float color conversion for Canvas linear-profile workflows, retain the default bounded policy, and include named-style gradient stops in color conversion.",
+    "Supply document patterns on every text-cache refresh and propagate failures through transforms, artboards, comps, clipboard and named styles; keep Type Mask coverage independent of paint alpha."
   ]
 }

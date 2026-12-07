@@ -349,22 +349,23 @@ pub(crate) fn map_missing_font_type<E>(layers: &mut [Layer], map: &mut dyn FnMut
     Ok(())
 }
 
-pub(crate) fn refresh(doc: &mut Document, what: Refresh) {
-    fn rec(snapshot: &Document, layers: &mut [Layer], what: Refresh) {
+pub(crate) fn refresh(doc: &mut Document, what: Refresh) -> crate::Result<()> {
+    fn rec(snapshot: &Document, layers: &mut [Layer], what: Refresh) -> crate::Result<()> {
         for l in layers {
             match &mut l.content {
-                LayerContent::Group(g) => rec(snapshot, &mut g.children, what),
+                LayerContent::Group(g) => rec(snapshot, &mut g.children, what)?,
                 LayerContent::Shape(sh) => crate::vector_cmds::refresh_shape(snapshot, sh),
-                LayerContent::Text(t) if what == Refresh::All && !keeps_own_pixels(t) => crate::type_cmds::refresh(snapshot, t),
+                LayerContent::Text(t) if what == Refresh::All && !keeps_own_pixels(t) => crate::type_cmds::refresh(snapshot, t)?,
                 LayerContent::Smart(_) if what == Refresh::All => {
                     let _ = crate::smart_cmds::refresh_layer(snapshot, l);
                 }
                 _ => {}
             }
         }
+        Ok(())
     }
     let snapshot = doc.clone();
-    rec(&snapshot, &mut doc.layers, what);
+    rec(&snapshot, &mut doc.layers, what)
 }
 
 /// Image › Image Rotation by a right angle or a flip.

@@ -180,9 +180,9 @@ pub(crate) fn place_copy(doc: &mut Document, id: LayerId) -> Result<(i32, i32)> 
     doc.size = Size::new(x1.clamp(1, 300_000) as u32, doc.size.height);
     let snapshot = doc.clone();
     let copy = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
-    crate::commands::translate_layer(&snapshot, copy, dx, 0);
+    crate::commands::translate_layer(&snapshot, copy, dx, 0)?;
     crate::vector_cmds::translate_vectors(&snapshot, copy, f64::from(dx), 0.0);
-    Ok(fit_canvas(doc))
+    fit_canvas(doc)
 }
 
 /// Record a Duplicate's `inPlace` only when a copy (the selection after it) is an artboard: for
@@ -202,13 +202,12 @@ pub(crate) fn recorded_duplicate(s: &Session, mut p: Value) -> Value {
 /// Grow the canvas so every artboard fits. Photoshop's artboard documents grow in every
 /// direction: a board left of or above the origin shifts the whole document (boards, their
 /// contents, guides, paths…) right/down by its overhang, then the canvas grows to show it. An
-/// axis whose boards span more than the largest canvas, or a shift that would push pixels past
-/// the 32-bit range, stays unshifted: the board stays partly off-canvas, as one past the size
-/// limit does. Returns the shift, for [`follow_shift`]: `translate_doc` moves the document's own
+/// axis whose boards span more than the largest canvas stays unshifted. A shift that cannot
+/// preserve all layer geometry or retained text resources fails without publishing the edit. Returns the shift, for [`follow_shift`]: `translate_doc` moves the document's own
 /// geometry, but the session's Color Sampler points and painting symmetry stay behind unless the
 /// caller passes it on.
 #[must_use = "pass the shift to `follow_shift`, or the Color Samplers and symmetry stay behind (#9302)"]
-pub(crate) fn fit_canvas(doc: &mut Document) -> (i32, i32) {
+pub(crate) fn fit_canvas(doc: &mut Document) -> Result<(i32, i32)> {
     let max = i64::from(crate::document_preset_cmds::MAX_DIMENSION);
     let boards: Vec<Rect> = doc.artboards().iter().map(|b| b.2.rect).collect();
     // The canvas and every board, per axis (`lo` ≤ 0 is the canvas origin or a board past it).
@@ -218,19 +217,19 @@ pub(crate) fn fit_canvas(doc: &mut Document) -> (i32, i32) {
     let (x0, x1) = span(&|r| (r.x0, r.x1), doc.size.width);
     let (y0, y1) = span(&|r| (r.y0, r.y1), doc.size.height);
     let shift = |lo: i64, hi: i64| if hi - lo <= max { i32::try_from(-lo).unwrap_or(0) } else { 0 };
-    let (mut sx, mut sy) = (shift(x0, x1), shift(y0, y1));
+    let (sx, sy) = (shift(x0, x1), shift(y0, y1));
     // `translate_doc` checks before it moves anything, so a refusal leaves the document as is.
-    if (sx, sy) != (0, 0) && crate::image_cmds::translate_doc(doc, "artboard", sx, sy).is_err() {
-        (sx, sy) = (0, 0);
+    if (sx, sy) != (0, 0) {
+        crate::image_cmds::translate_doc(doc, "artboard", sx, sy)?;
     }
     let size = Size::new((x1 + i64::from(sx)).clamp(1, max) as u32, (y1 + i64::from(sy)).clamp(1, max) as u32);
     if size != doc.size {
         doc.size = size;
         // Shape pixels are cut at the canvas: a board moved past the old edge rendered its
         // shapes against it, leaving them missing or clipped (#2389).
-        crate::canvas_geom::refresh(doc, crate::canvas_geom::Refresh::Shapes);
+        crate::canvas_geom::refresh(doc, crate::canvas_geom::Refresh::Shapes)?;
     }
-    (sx, sy)
+    Ok((sx, sy))
 }
 
 /// Keep the Color Sampler points and the painting symmetry on their pixels after an edit shifted
@@ -321,7 +320,7 @@ fn new_artboard(s: &mut Session, p: &Value) -> Result<Value> {
         if take {
             move_background_into(doc, id);
         }
-        let shift = fit_canvas(doc);
+        let shift = fit_canvas(doc)?;
         *active = Some(id);
         Ok((id, shift))
     })?;
@@ -370,7 +369,7 @@ fn artboard_from_group(s: &mut Session, p: &Value) -> Result<Value> {
         let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
         let rect = crate::layer_multi_cmds::layer_bounds(l).unwrap_or(canvas);
         set_artboard(l, Artboard { rect, background, preset });
-        let shift = fit_canvas(doc);
+        let shift = fit_canvas(doc)?;
         *active = Some(id);
         Ok((rect, shift))
     })?;
@@ -423,7 +422,7 @@ fn artboard_from_layers(s: &mut Session, p: &Value) -> Result<Value> {
         set_artboard(&mut g, Artboard { rect, background, preset: String::new() });
         let gid = doc.insert_above(None, g);
         crate::layer_multi_cmds::check_group_depth(doc, "Artboard from Layers")?;
-        let shift = fit_canvas(doc);
+        let shift = fit_canvas(doc)?;
         *active = Some(gid);
         Ok((gid, rect, shift))
     })?;
@@ -470,7 +469,7 @@ fn set_props(s: &mut Session, p: &Value) -> Result<Value> {
         if move_contents && (dx, dy) != (0, 0) {
             let snapshot = doc.clone();
             let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
-            crate::commands::translate_layer(&snapshot, l, dx, dy);
+            crate::commands::translate_layer(&snapshot, l, dx, dy)?;
             crate::vector_cmds::translate_vectors(&snapshot, l, f64::from(dx), f64::from(dy));
         }
         let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
@@ -488,7 +487,7 @@ fn set_props(s: &mut Session, p: &Value) -> Result<Value> {
             None if rect.width() != old.rect.width() || rect.height() != old.rect.height() => a.preset.clear(),
             None => {}
         }
-        Ok(fit_canvas(doc))
+        fit_canvas(doc)
     })?;
     follow_shift(s, shift);
     Ok(json!({"layer": id.0, "rect": [rect.x0, rect.y0, rect.width(), rect.height()]}))
@@ -571,7 +570,7 @@ fn add_beside(s: &mut Session, p: &Value) -> Result<Value> {
         if (sx, sy) != (0, 0) {
             crate::image_cmds::translate_doc(doc, cmd, sx, sy)?;
             doc.size = Size::new(grown(doc.size.width, sx), grown(doc.size.height, sy));
-            crate::canvas_geom::refresh(doc, crate::canvas_geom::Refresh::Shapes);
+            crate::canvas_geom::refresh(doc, crate::canvas_geom::Refresh::Shapes)?;
         }
         let (Some(x0), Some(y0), Some(x1), Some(y1)) = (rect.x0.checked_add(sx), rect.y0.checked_add(sy), rect.x1.checked_add(sx), rect.y1.checked_add(sy))
         else {
@@ -588,7 +587,7 @@ fn add_beside(s: &mut Session, p: &Value) -> Result<Value> {
             doc.size = Size::new(fit(doc.size.width, rect.x1), fit(doc.size.height, rect.y1));
             let snapshot = doc.clone();
             let l = doc.layer_mut(nid).ok_or(EngineError::NoLayer(nid))?;
-            crate::commands::translate_layer(&snapshot, l, dx, dy);
+            crate::commands::translate_layer(&snapshot, l, dx, dy)?;
             crate::vector_cmds::translate_vectors(&snapshot, l, f64::from(dx), f64::from(dy));
             nid
         } else {
@@ -596,7 +595,7 @@ fn add_beside(s: &mut Session, p: &Value) -> Result<Value> {
             set_artboard(&mut g, Artboard { rect, background: src.background, preset: src.preset.clone() });
             doc.insert_above(Some(id), g)
         };
-        let fitted = fit_canvas(doc);
+        let fitted = fit_canvas(doc)?;
         *active = Some(nid);
         Ok((nid, rect, fitted))
     })?;
@@ -636,7 +635,7 @@ pub fn artboard_document(doc: &Document, id: LayerId) -> Result<Option<Document>
     };
     let mut group = l.clone();
     group.visible = true;
-    crate::commands::translate_layer(doc, &mut group, dx, dy);
+    crate::commands::translate_layer(doc, &mut group, dx, dy)?;
     crate::vector_cmds::translate_vectors(doc, &mut group, f64::from(dx), f64::from(dy));
     let mut one = doc.clone();
     one.name = l.name.clone();

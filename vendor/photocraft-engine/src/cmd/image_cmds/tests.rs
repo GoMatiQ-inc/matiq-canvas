@@ -292,7 +292,7 @@ fn image_size_with_a_new_resolution_scales_type_with_the_pixels_only() {
         let d = doc(&s);
         let LayerContent::Text(t) = &d.layers.last().unwrap().content else { panic!("type layer") };
         let mut t = t.clone();
-        crate::type_cmds::refresh(d, &mut t);
+        crate::type_cmds::refresh(d, &mut t).unwrap();
         let after = t.cache.unwrap().content_bounds().height();
         assert!(after.abs_diff(h0 * k) <= 2, "{params}: re-rendered {h0} -> {after}");
     }

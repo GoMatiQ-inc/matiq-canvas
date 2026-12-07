@@ -218,7 +218,7 @@ fn a_resolution_change_keeps_area_type_wrapping_where_it_was() {
         };
         let size = |s: &Session| {
             let mut t = text(s, id).clone();
-            crate::type_cmds::refresh(&s.active().unwrap().doc, &mut t);
+            crate::type_cmds::refresh(&s.active().unwrap().doc, &mut t).unwrap();
             let b = t.cache.unwrap().content_bounds();
             (b.width(), b.height())
         };

@@ -137,6 +137,14 @@ impl TextEngine {
         (l, r)
     }
 
+    /// Render retained pattern runs with their owning document resources.
+    pub fn render_with_patterns(&mut self,layer:&TextLayer,dpi:f32,format:PixelFormat,patterns:&[photocraft_doc::Pattern])->Result<(TextLayout,Rendered),String>{
+        let layout=self.layout(layer,dpi);
+        let warp=render::layout_deform(&layout,layer);
+        let rendered=render::rasterize_warped_with_patterns(&layout,&layer.transform,format,layer.antialias,warp.as_ref(),patterns)?;
+        Ok((layout,rendered))
+    }
+
     /// Re-renders `layer.cache` from its model. Returns the document-space rectangle drawn.
     pub fn render_layer(&mut self, layer: &mut TextLayer, dpi: f32, format: PixelFormat) -> photocraft_geom::Rect {
         let (_, r) = self.render(layer, dpi, format);

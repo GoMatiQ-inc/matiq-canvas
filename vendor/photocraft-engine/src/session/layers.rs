@@ -57,7 +57,7 @@ impl Session {
     /// unchanged, so this is no history step and leaves a clean document clean. Unknown documents
     /// and layers are skipped. A document a background job is computing from must not move under
     /// it: its layers are returned, to try again later.
-    pub fn refresh_type_layers(&mut self, layers: &[TypeLayerRef]) -> Vec<TypeLayerRef> {
+    pub fn refresh_type_layers(&mut self, layers: &[TypeLayerRef]) -> Result<Vec<TypeLayerRef>> {
         let mut busy = Vec::new();
         let mut docs: Vec<photocraft_doc::DocId> = Vec::new();
         for l in layers {
@@ -79,7 +79,7 @@ impl Session {
             let first_is_doc = st.snapshots.iter().any(|s| s.id == 0 && Arc::ptr_eq(&s.doc, &st.doc));
             if !first_is_doc
                 && let Some(first) = st.snapshots.iter_mut().find(|s| s.id == 0)
-                && let Some(doc) = refresh_text_layers(&first.doc, &ids(true))
+                && let Some(doc) = refresh_text_layers(&first.doc, &ids(true))?
             {
                 first.doc = Arc::new(doc);
             }
@@ -93,7 +93,7 @@ impl Session {
                     }
                 }
             }
-            let Some(doc) = refresh_text_layers(&st.doc, &open) else { continue };
+            let Some(doc) = refresh_text_layers(&st.doc, &open)? else { continue };
             let doc = Arc::new(doc);
             if first_is_doc && let Some(first) = st.snapshots.iter_mut().find(|s| s.id == 0) {
                 first.doc = doc.clone();
@@ -107,20 +107,20 @@ impl Session {
             // Only the refreshed layers' caches changed: their changed tiles.
             st.last_damage = layer_multi_cmds::step_damage(&before, &st.doc);
         }
-        busy
+        Ok(busy)
     }
 }
 
 /// `doc` with its type layers among `ids` re-rendered (`Session::refresh_type_layers`), or `None`
 /// when none of them is a type layer of `doc`.
-fn refresh_text_layers(doc: &Arc<photocraft_doc::Document>, ids: &[LayerId]) -> Option<photocraft_doc::Document> {
+fn refresh_text_layers(doc: &Arc<photocraft_doc::Document>, ids: &[LayerId]) -> Result<Option<photocraft_doc::Document>> {
     let mut out = (**doc).clone();
     let mut changed = false;
     for id in ids {
         if let Some(photocraft_doc::Layer { content: photocraft_doc::LayerContent::Text(t), .. }) = out.layer_mut(*id) {
-            type_cmds::refresh(doc, t);
+            type_cmds::refresh(doc, t)?;
             changed = true;
         }
     }
-    changed.then_some(out)
+    Ok(changed.then_some(out))
 }

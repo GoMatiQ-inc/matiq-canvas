@@ -115,3 +115,26 @@ test('Partial retained gradient edits preserve native HDR stops, fallback colors
  editImportedType(graph,copy,{format:{range:[5,11],style:{gradientEdit:{offsetY:-.15},opacity:36}}});const faded=await a.renderer.render({id:'retained-gradient-opacity',graph}),fadedStyle=at((await inspect(a,faded,copy)).runs,5);assert.deepEqual(fadedStyle.color.c,at(info.runs,5).color.c);assert(Math.abs(fadedStyle.color.alpha-.36)<1e-6);assert.deepEqual(fadedStyle.gradient.Gradient.stops,at(info.runs,5).gradient.Gradient.stops);
  assert.deepEqual(await fs.readFile(file),sourceBytes);assert.deepEqual(await fs.readFile(psdPath),psd.bytes);
 }));
+
+test('Embedded text pattern paints survive copied targets, portable archives, PSD reopening and solid removal',{timeout:60000},()=>fixture(async({open})=>{
+ const a=await open('pattern-type'),b=await open('pattern-portable'),{layer,graph,file}=await source(a,{paint:true}),originalFile=await fs.readFile(file),before=await a.renderer.render({id:'pattern-before',graph});
+ const png=require('fast-png').encode({width:2,height:2,channels:4,data:Uint8Array.from([255,0,30,255,0,170,255,170,70,255,30,255,0,0,0,0])}),pattern={pattern:'Embedded text checker',id:'',source:'data:image/png;base64,'+Buffer.from(png).toString('base64'),scale:135,angle:27,link:false,phase:[3,-2]};
+ const copy=duplicateImportedLayer(graph,layer).members[0].id;
+ editImportedType(graph,copy,{format:{range:[0,10],style:{pattern,underline:true}}});
+ const result=await a.renderer.render({id:'pattern-type',graph}),painted=await inspect(a,result,copy),untouched=await inspect(a,result,layer);
+ assert.notEqual(result.base64,before.base64);assert.equal(untouched.runs[0].style.pattern,null);const retained=painted.runs[0].style.pattern.Pattern;
+ assert.equal(retained.name,pattern.pattern);assert.equal(retained.angle,27);assert.equal(retained.link,false);assert.deepEqual(retained.phase,pattern.phase);assert(retained.id.startsWith('CanvasCustom-'));assert.equal(painted.runs[0].style.gradient,null);
+ editImportedType(graph,copy,{format:{range:[0,10],style:{opacity:36,tracking:15}}});
+ const faded=await a.renderer.render({id:'pattern-opacity',graph}),fadedInfo=await inspect(a,faded,copy);
+ assert.deepEqual(fadedInfo.runs[0].style.pattern,painted.runs[0].style.pattern);assert(Math.abs(fadedInfo.runs[0].style.color.alpha-.36)<1e-6);
+ const document={pages:[{objects:[{canvasPhoto:{graph}}]}]},bundle=await a.archive.export(document),restored=await b.archive.restore(document,bundle),portableGraph=restored.document.pages[0].objects[0].canvasPhoto.graph;
+ assert.equal((await b.renderer.render({id:'portable-pattern-text',graph:portableGraph})).base64,faded.base64);await b.archive.finish(restored.token,true);
+ const exported=await a.files.export(faded.nativeProject,'psd'),psd=path.join(b.folder,'pattern-text.psd');await fs.writeFile(psd,exported.bytes);
+ const imported=await b.files.import(psd);if(imported.warnings.length)await b.files.accept(imported.nativeSource.id);
+ const target=imported.layers.find(l=>l.kind==='Type'&&l.name.includes('copy'))?.id??imported.layers.filter(l=>l.kind==='Type')[0].id;
+ const reopenedGraph={source:'data:image/png;base64,'+imported.preview.base64,nativeSource:imported.nativeSource,importedLayers:imported.layers,nativeTarget:target},reopened=await b.renderer.render({id:'pattern-psd',graph:reopenedGraph}),info=await inspect(b,reopened,target);
+ assert.deepEqual(info.runs[0].style.pattern,fadedInfo.runs[0].style.pattern);
+ editImportedType(reopenedGraph,target,{format:{range:[0,2],style:{gradient:null,pattern:null}}});const cleared=await b.renderer.render({id:'pattern-clear',graph:reopenedGraph}),clearInfo=await inspect(b,cleared,target);
+ assert.equal(clearInfo.runs[0].style.pattern,null);assert.deepEqual(clearInfo.runs[1].style.pattern,info.runs[0].style.pattern);
+ assert.deepEqual(await fs.readFile(file),originalFile);assert.deepEqual(await fs.readFile(psd),exported.bytes);
+}));

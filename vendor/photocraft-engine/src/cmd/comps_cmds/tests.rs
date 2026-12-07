@@ -295,7 +295,7 @@ fn unreachable_comp_positions_leave_the_layer_in_place() {
             ],
         };
         s.edit("far", |d, _| {
-            apply_comp(d, &comp, false);
+            apply_comp(d, &comp, false)?;
             Ok(())
         })
         .unwrap();

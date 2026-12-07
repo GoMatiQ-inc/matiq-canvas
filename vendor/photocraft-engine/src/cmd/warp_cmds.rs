@@ -435,7 +435,7 @@ fn warp_type_layer(s: &mut Session, cmd: &str, id: LayerId, w: &Warp) -> Result<
     }
     s.edit("Warp", |doc, _| {
         let group = crate::transform_cmds::group_locks(doc, id);
-        let (dpi, format) = (doc.resolution_dpi, doc.pixel_format());
+        let (dpi, format, patterns) = (doc.resolution_dpi, doc.pixel_format(),doc.patterns.clone());
         let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
         let locks = l.locks.union(group);
         if locks.position || locks.all {
@@ -443,7 +443,7 @@ fn warp_type_layer(s: &mut Session, cmd: &str, id: LayerId, w: &Warp) -> Result<
         }
         let LayerContent::Text(t) = &mut l.content else { return Err(EngineError::Other("not a type layer".into())) };
         t.warp = tw.clone();
-        crate::type_cmds::refresh_at(dpi, format, t);
+        crate::type_cmds::refresh_at(dpi, format, t,&patterns)?;
         Ok(())
     })?;
     Ok(json!({"layer": id.0, "changed": true, "warp": tw}))
@@ -492,7 +492,7 @@ fn warp_doc(doc: &mut Document, id: LayerId, w: &Warp, rect: Rect, interp: Inter
     warp_layer(if is_group { None } else { sel.as_ref() }, group, l, w, rect, interp, frames.as_ref(), ctl)?;
     let snapshot = doc.clone();
     if let Some(l) = doc.layer_mut(id) {
-        crate::transform_cmds::refresh_text(&snapshot, l);
+        crate::transform_cmds::refresh_text(&snapshot, l)?;
     }
     if let Some(sel) = &doc.selection {
         doc.selection = Some(warp_mesh_gray_with(sel, &|x, y| w.map(x, y), Fold::IN_PLACE, Interp::Bilinear)).filter(|s| !s.content_bounds().is_empty());

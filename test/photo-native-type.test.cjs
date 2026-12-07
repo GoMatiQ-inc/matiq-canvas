@@ -41,3 +41,13 @@ test('Retained gradient edits validate partial parameters without replacement pa
  for(const replacement of [{color:'#ffffff'},{gradient:null}])assert.throws(()=>nativeTypeFormat({style:{gradientEdit:edit,...replacement}}));
  const image={importedLayers:[{id:1,name:'Type',kind:'Type'}],nativeProject:{id:'saved'}},before=structuredClone(image);assert.throws(()=>editImportedType(image,1,{format:{style:{gradientEdit:{angle:Infinity}}}}));assert.deepEqual(image,before);
 });
+
+test('Retained text patterns validate embedded assets, placement, exclusive paint and explicit solid removal',()=>{
+ const {nativeTypeFormat}=require('../src/photo-native-type.mjs'),pattern={pattern:'Tile',id:'',source:'data:image/png;base64,YQ==',scale:75,angle:-22,link:true,phase:[12,-6]};
+ assert.deepEqual(nativeTypeFormat({range:[1,4],style:{pattern}}),{range:[1,4],style:{pattern}});
+ assert.deepEqual(nativeTypeFormat({style:{gradient:null,pattern:null}}),{style:{gradient:null,pattern:null}});
+ for(const change of [{scale:0},{angle:181},{phase:[100001,0]},{link:'true'},{source:'/tmp/tile.png'},{id:'conflict'}])assert.throws(()=>nativeTypeFormat({style:{pattern:{...pattern,...change}}}));
+ for(const paint of [{color:'#ffffff'},{gradient:null},{gradientEdit:{angle:2}}])assert.throws(()=>nativeTypeFormat({style:{pattern,...paint}}));
+ const image={importedLayers:[{id:1,name:'Type',kind:'Type'}],nativeProject:{id:'saved'}},before=structuredClone(image);assert.throws(()=>editImportedType(image,1,{format:{style:{pattern:{...pattern,phase:[NaN,0]}}}}));assert.deepEqual(image,before);
+ editImportedType(image,1,{format:{style:{pattern}}});assert.deepEqual(image.nativeEdits[0].patch.format.style.pattern,pattern);assert.equal(image.nativeProject,undefined);
+});

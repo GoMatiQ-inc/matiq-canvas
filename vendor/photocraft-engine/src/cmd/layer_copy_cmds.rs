@@ -194,7 +194,7 @@ pub(crate) fn land_text_styles(doc: &mut Document, styles: TextStyles) {
 }
 
 /// Moves every layer of `copies` by whole pixels (content, masks, vectors and smart placement).
-pub(crate) fn translate_copies(copies: &mut Document, destination: &Document, dx: i32, dy: i32) {
+pub(crate) fn translate_copies(copies: &mut Document, destination: &Document, dx: i32, dy: i32) -> Result<()> {
     if dx != 0 || dy != 0 {
         let mut snapshot = copies.clone();
         // Vector caches are clipped and quantized for the destination, not the clipboard's source.
@@ -203,10 +203,11 @@ pub(crate) fn translate_copies(copies: &mut Document, destination: &Document, dx
         snapshot.depth = destination.depth;
         snapshot.icc_profile = destination.icc_profile.clone();
         for l in &mut copies.layers {
-            crate::commands::translate_layer(&snapshot, l, dx, dy);
+            crate::commands::translate_layer(&snapshot, l, dx, dy)?;
             crate::vector_cmds::translate_vectors(&snapshot, l, f64::from(dx), f64::from(dy));
         }
     }
+    Ok(())
 }
 
 /// `layer.copyToDocument`.
@@ -271,7 +272,7 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
             let mut layer = Layer::new(src_layer.name.clone(), LayerContent::Raster(parts.selected_pixels().clone()));
             layer.opacity = src_layer.opacity;
             if let Some(f) = floating.as_ref().filter(|f| f.layer == *id) {
-                crate::commands::translate_layer(&sdoc, &mut layer, f.offset.0, f.offset.1);
+                crate::commands::translate_layer(&sdoc, &mut layer, f.offset.0, f.offset.1)?;
             }
             layer
         } else {
@@ -310,7 +311,7 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
         point(p, "offset")?.map_or((0.0, 0.0), |o| (o[0], o[1]))
     };
     let (dx, dy) = (dx.round() as i32, dy.round() as i32);
-    translate_copies(&mut copies, &ddoc, dx, dy);
+    translate_copies(&mut copies, &ddoc, dx, dy)?;
     let patterns: Vec<_> = sdoc.patterns.iter().filter(|pat| !ddoc.patterns.iter().any(|d| d.id == pat.id)).cloned().collect();
     let styles = std::mem::take(&mut copies.text_styles);
     s.set_active(dest);

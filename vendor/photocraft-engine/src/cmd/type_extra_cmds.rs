@@ -78,7 +78,7 @@ pub(crate) fn with_text<R>(s: &mut Session, p: &Value, label: &str, f: impl FnOn
     check_text_unlocked(&s.active().ok_or(EngineError::NoDocument)?.doc, id)?;
     let typed = typed_name(s, id);
     s.edit(label, |doc, _| {
-        let (dpi, format) = (doc.resolution_dpi, doc.pixel_format());
+        let (dpi, format, patterns) = (doc.resolution_dpi, doc.pixel_format(),doc.patterns.clone());
         let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
         let auto_named = is_auto_named(l, typed.as_deref());
         let LayerContent::Text(t) = &mut l.content else {
@@ -87,7 +87,7 @@ pub(crate) fn with_text<R>(s: &mut Session, p: &Value, label: &str, f: impl FnOn
         // Only a text change renames: a style or layout edit keeps a copy's "Title copy" (#9023).
         let old_text = auto_named.then(|| t.text.clone());
         let r = f(t, dpi)?;
-        refresh_at(dpi, format, t);
+        refresh_at(dpi, format, t,&patterns)?;
         let name = old_text.is_some_and(|old| old != t.text).then(|| layer_name(&t.text));
         if let Some(n) = name {
             l.name = n;
@@ -795,11 +795,11 @@ fn paste_lorem(s: &mut Session, p: &Value) -> Result<Value> {
 fn update_all(s: &mut Session) -> Result<Value> {
     let mut n = 0;
     s.edit("Update All Text Layers", |doc, _| {
-        let (dpi, format) = (doc.resolution_dpi, doc.pixel_format());
+        let (dpi, format, patterns) = (doc.resolution_dpi, doc.pixel_format(),doc.patterns.clone());
         let ids: Vec<LayerId> = doc.walk().into_iter().filter(|(_, _, l)| matches!(l.content, LayerContent::Text(_))).map(|(_, _, l)| l.id).collect();
         for id in ids {
             if let Some(Layer { content: LayerContent::Text(t), .. }) = doc.layer_mut(id) {
-                refresh_at(dpi, format, t);
+                refresh_at(dpi, format, t,&patterns)?;
                 n += 1;
             }
         }
@@ -904,7 +904,7 @@ fn replace_fonts(s: &mut Session, map: &serde_json::Map<String, Value>, all: boo
     }
     let mut n = 0;
     s.edit("Replace Missing Fonts", |doc, _| {
-        let (dpi, format) = (doc.resolution_dpi, doc.pixel_format());
+        let (dpi, format, patterns) = (doc.resolution_dpi, doc.pixel_format(),doc.patterns.clone());
         for id in &ids {
             if let Some(Layer { content: LayerContent::Text(t), .. }) = doc.layer_mut(*id) {
                 let mut changed = false;
@@ -925,7 +925,7 @@ fn replace_fonts(s: &mut Session, map: &serde_json::Map<String, Value>, all: boo
                     at += r.len;
                 }
                 if changed {
-                    refresh_at(dpi, format, t);
+                    refresh_at(dpi, format, t,&patterns)?;
                     n += 1;
                 }
             }

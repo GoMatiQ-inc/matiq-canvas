@@ -104,7 +104,7 @@ pub(crate) fn move_layers_wrapped(doc: &mut Document, before: &Document, moves: 
         if locks.position || locks.all {
             return Err(EngineError::Other(format!("layer \"{}\" is position-locked", l.name)));
         }
-        crate::commands::translate_layer_wrapped(before, l, dx, dy, wrap);
+        crate::commands::translate_layer_wrapped(before, l, dx, dy, wrap)?;
         crate::vector_cmds::translate_vectors_wrapped(before, l, dx as f64, dy as f64, wrap);
     }
     Ok(())
@@ -189,7 +189,7 @@ pub fn translate(s: &mut Session, p: &Value) -> Result<Value> {
         }
         // A board moved past any canvas edge grows the canvas, as a new one does (#1531, #3070).
         if ids.iter().any(|id| doc.layer(*id).is_some_and(|l| l.artboard().is_some())) {
-            shift = crate::artboard_cmds::fit_canvas(doc);
+            shift = crate::artboard_cmds::fit_canvas(doc)?;
         }
         // The Move tool carries the selection along when it moves several layers whole, as
         // Photoshop does (#7538): one step, so Undo takes both back. Wrap it only when a

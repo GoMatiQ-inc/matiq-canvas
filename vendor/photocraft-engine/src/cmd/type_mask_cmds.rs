@@ -48,6 +48,8 @@ fn coverage(doc: &Document, t: &TextLayer) -> Result<(Vec<f32>, Rect)> {
     let mut t = t.clone();
     for r in &mut t.runs {
         r.style.color.alpha = 1.0;
+        r.style.gradient = None;
+        r.style.pattern = None;
     }
     let mut eng = photocraft_text::shared().lock().unwrap_or_else(|e| e.into_inner());
     let surface = eng.render(&t, doc.resolution_dpi, doc.pixel_format()).1.surface;
