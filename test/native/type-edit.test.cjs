@@ -138,3 +138,14 @@ test('Embedded text pattern paints survive copied targets, portable archives, PS
  assert.equal(clearInfo.runs[0].style.pattern,null);assert.deepEqual(clearInfo.runs[1].style.pattern,info.runs[0].style.pattern);
  assert.deepEqual(await fs.readFile(file),originalFile);assert.deepEqual(await fs.readFile(psd),exported.bytes);
 }));
+
+test('Retained pattern placement preserves exact tiles and fallback HDR paint across partial range edits and portable replay',{timeout:60000},()=>fixture(async({open})=>{
+ const a=await open('placement-source'),b=await open('placement-portable'),{layer,graph}=await source(a,{paint:true});
+ const png=require('fast-png').encode({width:2,height:2,channels:4,data:Uint8Array.from([255,0,30,255,0,170,255,170,70,255,30,255,0,0,0,0])}),pattern={pattern:'Precise placement tile',id:'',source:'data:image/png;base64,'+Buffer.from(png).toString('base64'),scale:137,angle:-17.3,link:true,phase:[.1234567,-.7654321]};
+ editImportedType(graph,layer,{format:{range:[0,4],style:{pattern}}});const original=await a.renderer.render({id:'pattern-parameters-before',graph}),info=await inspect(a,original,layer),before=info.runs[0].style;
+ const edit={angle:37.25,scale:173.5,offsetX:-13.75,link:false};editImportedType(graph,layer,{format:{range:[0,2],style:{patternEdit:edit,opacity:36}}});
+ const changed=await a.renderer.render({id:'pattern-parameters-after',graph}),after=await inspect(a,changed,layer),paint=after.runs[0].style.pattern.Pattern;
+ assert.equal(paint.id,before.pattern.Pattern.id);assert.equal(paint.name,before.pattern.Pattern.name);assert.equal(paint.angle,37.25);assert.equal(paint.scale,Math.fround(1.735));assert.equal(paint.link,false);assert.equal(paint.phase[0],-13.75);assert.equal(paint.phase[1],before.pattern.Pattern.phase[1]);assert.deepEqual(after.runs[0].style.color.c,before.color.c);assert(Math.abs(after.runs[0].style.color.alpha-.36)<1e-6);assert.deepEqual(after.runs[1].style,before);assert.notEqual(changed.base64,original.base64);
+ const invalid=structuredClone(graph);editImportedType(invalid,layer,{format:{range:[0,8],style:{patternEdit:{angle:2}}}});await assert.rejects(a.renderer.render({id:'pattern-mixed-refusal',graph:invalid}),/Select only retained pattern characters/);assert.equal((await a.renderer.render({id:'pattern-after-refusal',graph})).base64,changed.base64);
+ const document={pages:[{objects:[{canvasPhoto:{graph}}]}]},bundle=await a.archive.export(document),restored=await b.archive.restore(document,bundle);assert.equal((await b.renderer.render({id:'pattern-parameters-portable',graph:restored.document.pages[0].objects[0].canvasPhoto.graph})).base64,changed.base64);await b.archive.finish(restored.token,true);
+}));

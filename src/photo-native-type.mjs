@@ -27,6 +27,15 @@ function checkGradientEdit(value){
   else throw Error('Choose supported retained gradient parameters; replace the gradient to choose new color stops.');
  }
 }
+function checkPatternEdit(value){
+ if(!value||typeof value!=='object'||Array.isArray(value)||!Object.keys(value).length)throw Error('Choose at least one retained pattern parameter to change.');
+ const bounds={scale:[1,1000],angle:[-180,180],offsetX:[-100000,100000],offsetY:[-100000,100000]};
+ for(const [key,v]of Object.entries(value)){
+  if(key==='link'){if(typeof v!=='boolean')throw Error('Choose whether retained pattern paint links to its layer.');}
+  else if(bounds[key]){const [min,max]=bounds[key];if(typeof v!=='number'||!Number.isFinite(v)||v<min||v>max)throw Error('Set retained pattern '+key+' between '+min+' and '+max+'.');}
+  else throw Error('Edit retained pattern placement, or explicitly replace the tile to change its identity.');
+ }
+}
 export function nativeTypeFormat(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!['range','style'].includes(k)))throw Error('Choose a text formatting range and supported style fields.');
  const {range,style}=value;if(range!==undefined&&(!Array.isArray(range)||range.length!==2||range.some(v=>!Number.isSafeInteger(v)||v<0)||range[1]<=range[0]))throw Error('Select a nonempty Unicode character range to format.');
@@ -35,6 +44,7 @@ export function nativeTypeFormat(value){
  const choices={font:retainedTypeFonts,align:['left','center','right','justify','justifyCenter','justifyRight','justifyAll'],direction:['auto','ltr','rtl'],caps:['normal','small','all'],baseline:['normal','superscript','subscript'],kerning:['metrics','optical','off']};
  for(const [key,v] of Object.entries(style)){
   if(key==='leading'&&v==='auto')continue;
+  if(key==='patternEdit'){checkPatternEdit(v);if(['color','gradient','gradientEdit','pattern'].some(k=>Object.hasOwn(style,k)))throw Error('Choose either a retained pattern edit or replacement paint.');continue;}
   if(key==='pattern'){if(v!==null){const p=shapePattern(v);if(p.phase.some(n=>Math.abs(n)>100000))throw Error('Keep text pattern offsets within 100000 image pixels.');}if(['color','gradient','gradientEdit'].some(k=>Object.hasOwn(style,k)&&!(k==='gradient'&&v===null&&style.gradient===null)))throw Error('Choose one solid, gradient or pattern text paint change.');continue;}
   if(key==='gradientEdit'){checkGradientEdit(v);if(Object.hasOwn(style,'color')||Object.hasOwn(style,'gradient')||Object.hasOwn(style,'pattern'))throw Error('Choose either a retained gradient edit or replacement paint.');continue;}
   if(key==='gradient'){if(v!==null){const g=shapeGradient(v);if(g.stops.length>64||g.opacityStops.length>64||g.angle< -180||g.angle>180||g.offset.some(v=>Math.abs(v)>10)||!g.align)throw Error('Keep text gradients within 64 stops, angle -180 to 180 and aligned to the layer.');if(style.color!==undefined)throw Error('Choose either a solid text color or a gradient.');}continue;}

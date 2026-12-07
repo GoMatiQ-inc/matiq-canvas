@@ -51,3 +51,11 @@ test('Retained text patterns validate embedded assets, placement, exclusive pain
  const image={importedLayers:[{id:1,name:'Type',kind:'Type'}],nativeProject:{id:'saved'}},before=structuredClone(image);assert.throws(()=>editImportedType(image,1,{format:{style:{pattern:{...pattern,phase:[NaN,0]}}}}));assert.deepEqual(image,before);
  editImportedType(image,1,{format:{style:{pattern}}});assert.deepEqual(image.nativeEdits[0].patch.format.style.pattern,pattern);assert.equal(image.nativeProject,undefined);
 });
+
+test('Retained pattern placement edits preserve identity and reject mixed replacement fields before mutation',()=>{
+ const {nativeTypeFormat}=require('../src/photo-native-type.mjs'),patternEdit={angle:37.25,scale:173.5,offsetX:-13.75,offsetY:22.5,link:false};
+ assert.deepEqual(nativeTypeFormat({range:[0,4],style:{patternEdit,opacity:36}}),{range:[0,4],style:{patternEdit,opacity:36}});
+ for(const value of [{},null,[],{scale:0},{angle:181},{offsetY:100001},{link:'true'},{id:'replacement'},{source:'data:image/png;base64,YQ=='},{angle:NaN}])assert.throws(()=>nativeTypeFormat({style:{patternEdit:value}}));
+ for(const replacement of [{color:'#ffffff'},{gradient:null},{pattern:null},{gradientEdit:{angle:2}}])assert.throws(()=>nativeTypeFormat({style:{patternEdit,...replacement}}));
+ const image={importedLayers:[{id:1,name:'Words',kind:'Type'}],nativeProject:{id:'retained'}},before=structuredClone(image);assert.throws(()=>editImportedType(image,1,{format:{style:{patternEdit:{offsetX:Infinity}}}}));assert.deepEqual(image,before);
+});
