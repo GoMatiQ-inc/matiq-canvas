@@ -78,6 +78,13 @@ impl Renderer {
     }
 }
 
+fn reduced_span(start:i32,end:i32,origin:i32,source:u32,target:u32)->std::ops::Range<usize> {
+    let scale= i64::from(target);let divisor=i64::from(source);
+    let first=((i64::from(start)-i64::from(origin))*scale).div_euclid(divisor);
+    let last=-(-(i64::from(end)-i64::from(origin))*scale).div_euclid(divisor);
+    first.clamp(0,scale) as usize..last.clamp(0,scale) as usize
+}
+
 // Area-average in premultiplied float space, before display conversion. Bands bound staging;
 // only the requested preview is retained, even when the source document is much larger.
 fn reduce_band(output: &mut Buffer, bounds: Rect, band: Rect, pixels: &[[f32; 4]]) {
@@ -92,13 +99,13 @@ fn reduce_band(output: &mut Buffer, bounds: Rect, band: Rect, pixels: &[[f32; 4]
     }
     let scale_x = f64::from(bounds.width()) / f64::from(output.rect.width());
     let scale_y = f64::from(bounds.height()) / f64::from(output.rect.height());
-    for y in 0..output.rect.height() as usize {
+    for y in reduced_span(band.y0,band.y1,bounds.y0,bounds.height(),output.rect.height()) {
         let top = bounds.y0 as f64 + y as f64 * scale_y;
         let bottom = bounds.y0 as f64 + (y+1) as f64 * scale_y;
         let first_y = (top.floor() as i32).max(band.y0);
         let last_y = (bottom.ceil() as i32).min(band.y1);
         if first_y >= last_y { continue; }
-        for x in 0..width {
+        for x in reduced_span(band.x0,band.x1,bounds.x0,bounds.width(),output.rect.width()) {
             let left = bounds.x0 as f64 + x as f64 * scale_x;
             let right = bounds.x0 as f64 + (x+1) as f64 * scale_x;
             for sy in first_y..last_y {
@@ -147,6 +154,22 @@ mod tests {
             for index in 0..3 { pixel[index]/=pixel[3]; }
             for index in 0..4 { assert!((f64::from(pixel[index])-want[index]).abs()<1e-6,"{pixel:?} vs {want:?}"); }
         }
+    }
+    #[test]
+    fn partial_bands_preserve_fractional_coverage_at_negative_origins() {
+        let bounds=Rect::new(-7,-5,2,2);let mut output=Buffer::transparent(Rect::new(0,0,4,3));
+        for top in (-5..2).step_by(2) { for left in (-7..2).step_by(2) {
+            let band=Rect::new(left,top,(left+2).min(2),(top+2).min(2));
+            let pixels=(band.y0..band.y1).flat_map(|y|(band.x0..band.x1).map(move|x|if x>=-3&&y>=-2 {[2.0,-0.5,8.0,0.5]}else{[0.0;4]})).collect::<Vec<_>>();
+            reduce_band(&mut output,bounds,band,&pixels);
+        }}
+        for y in 0..3 {for x in 0..4 {
+            let left=-7.0+x as f64*9.0/4.0;let top=-5.0+y as f64*7.0/3.0;
+            let overlap=(left+9.0/4.0-left.max(-3.0)).max(0.0)*(top+7.0/3.0-top.max(-2.0)).max(0.0)/(9.0/4.0*7.0/3.0);
+            for (actual,full) in output.px[y*4+x].iter().zip([1.0,-0.25,4.0,0.5]) {assert!((f64::from(*actual)-full*overlap).abs()<1e-6,"Preserve fractional signed HDR/alpha coverage at {x},{y}");}
+        }}
+        assert_eq!(reduced_span(0,64,0,4000,2000),0..32);
+        assert_eq!(reduced_span(-100,-50,0,4000,2000),0..0);
     }
     #[test]
     fn full_size_bands_keep_float_bits() {

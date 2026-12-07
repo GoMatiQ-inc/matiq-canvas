@@ -1,3 +1,4 @@
+import {recordPhotoReplay} from './photo-replay.mjs';
 import {photoPlacementStack,placementKey} from './photo-placement.mjs';
 import {photoLayers,nativeJournal} from './photo-layer-order.mjs';
 import {retainedImportedLayers,retainedPixelParent,retainedPixelAnchor,importedSubtree} from './photo-imported-layers.mjs';
@@ -13,6 +14,7 @@ export function deletePhotoLayer(image,kind,id){
 }
 
 export function deleteImportedLayer(image,id){
+ const replayBefore=image.replay?structuredClone(image):null;
  const layers=retainedImportedLayers(image),source=layers.find(layer=>layer.id===id);if(!source)throw Error('Select a retained imported layer before deleting it.');
  const removed=new Set(importedSubtree(layers,id).map(layer=>layer.id)),contained=new Set((image.pixelLayers||[]).filter(layer=>removed.has(retainedPixelParent(image,layer))).map(layer=>layer.id)),seen=new Set();
  if(image.locked)throw Error('Unlock the Photo image before deleting its layers.');
@@ -27,5 +29,5 @@ export function deleteImportedLayer(image,id){
  image.layerOrder=oldOrder.filter(key=>!contained.has(key.startsWith('pixel:')?key.slice(6):null));
  for(const scope of scopes){const keys=new Set(image.pixelLayers.filter(layer=>layer.nativePlacement&&placementKey(retainedPixelAnchor(image,layer))===scope).map(layer=>'pixel:'+layer.id)),desired=before.filter(key=>keys.has(key)).reverse();let next=0;image.layerOrder=image.layerOrder.map(key=>keys.has(key)?desired[next++]:key);}
  if(image.operations)image.operations=image.operations.filter(op=>!(op.target?.kind==='native'&&removed.has(op.target.id)||op.target?.kind==='pixel'&&contained.has(op.target.id)));
- journal.push({kind:'delete',layer:id});image.nativeTarget=retainedImportedLayers(image)[0]?.id??null;delete image.nativeProject;
+ journal.push({kind:'delete',layer:id});image.nativeTarget=retainedImportedLayers(image)[0]?.id??null;delete image.nativeProject;if(replayBefore)recordPhotoReplay(replayBefore,image,{producer:'nativeDelete'});
 }

@@ -47,6 +47,7 @@ export function duplicateImportedLayer(image,id,{independent=false}={}){
  const layers=retainedImportedLayers(image),source=importedSubtree(layers,id),root=source.find(l=>l.id===id);
  if(!root)throw Error('Select a retained imported layer before duplicating it.');
  if(independent&&root.kind!=='Smart Object')throw Error('Choose a retained smart object before making independent contents.');
+ const memberIds=new Set(source.map(layer=>layer.id));if((image.pixelLayers||[]).some(layer=>memberIds.has(retainedPixelParent(image,layer))))throw Error('Convert this mixed group to a smart object before duplicating it; copied refinement identities are not connected yet.');
  const allocated=createdImportedIds(image);
  if(layers.length+source.length>4096||allocated.length+source.length>4096)throw Error('Keep the imported layer tree and copied identities within 4096 layers.');
  let next=Math.min(0,...allocated)-1;const members=source.map(layer=>({source:layer.id,id:next--})),mapping=new Map(members.map(m=>[m.source,m.id])),action={kind:'duplicate',layer:id,name:root.name+' copy',members,...(independent?{independentContents:true}:{})};
@@ -95,6 +96,7 @@ export function retainedPixelAnchor(image,pixel){
  return anchor??null;
 }
 export function retainedPixelParent(image,pixel){
+ if(image.replay&&pixel?.nativePlacement&&Object.hasOwn(pixel.nativePlacement,'parent'))return pixel.nativePlacement.parent;
  const anchor=retainedPixelAnchor(image,pixel);if(!anchor||anchor.kind==='pixel'||anchor.kind==='root')return null;
  const layer=retainedImportedLayers(image).find(l=>l.id===anchor.id);if(!layer)throw Error('Restore the refined layer source before resolving its parent.');return anchor.position==='into'?layer.id:layer.parent??null;
 }

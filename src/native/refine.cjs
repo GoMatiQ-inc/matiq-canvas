@@ -76,7 +76,7 @@ class Refinement{
    }
    const recordId=randomUUID(),checkpoint=path.join(this.root,'history',recordId+'.pcraft'),saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'});if(saved.warnings?.length)throw Error('Review refinement checkpoint warnings before applying: '+saved.warnings.join('; '));
    const record={schema:1,kind:'history',id:recordId,name:'Refined '+chosen.name,createdAt:new Date().toISOString(),width:resultInfo.width,height:resultInfo.height,depth:resultInfo.depth,sourceHash:rawRecord.sourceHash,checkpoint,layers:{result:resultLayer}};retained={kind:'history',record};await this.store.write('history',record.id,record);
-   const reference={id:record.id,layer:'result',blend:resultState?.blend},maskPreview=maskState?await coverage('mask',resultLayer):null;
+   const reference={id:record.id,layer:'result',sourceHash:record.sourceHash,blend:resultState?.blend},maskPreview=maskState?await coverage('mask',resultLayer):null;
    let preview;if(result.output!=='layerMask'){
     // Read raw pixels from an isolated copy; the retained checkpoint keeps the editable mask.
     await execute('document.activate',{document:destination});const copy=await execute('layer.duplicate',{layer:resultLayer,document:'new'});const index=copy.document??(await this.engine.request('session.list')).active;owned.push(index);const active=(await this.engine.request('doc.inspect')).activeLayer;

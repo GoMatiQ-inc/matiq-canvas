@@ -1,3 +1,4 @@
+const {readSourceFile}=require('./source-file.cjs');
 const {pdfImportOptions}=require('../photo-pdf-import.mjs');
 const {vectorSmartKey}=require('../photo-vector-smart.mjs');
 const {pixelSmartKey}=require('../photo-pixel-smart.mjs');
@@ -27,12 +28,12 @@ class NativeFiles{
   const pdfChoice=pdf===undefined?undefined:pdfImportOptions(pdf);
   if(typeof linked!=='boolean')throw Error('Choose whether to retain a local source link.');if(linked)source=await fs.realpath(source);
   if(!['ahd','mhc','bilinear'].includes(demosaic))throw Error('Choose AHD, MHC or bilinear RAW decoding.');
-  const stat=await fs.stat(source);if(!stat.isFile()||stat.size>128*1024*1024)throw Error('Choose a regular native image/project below 128 MiB for this workflow.');
-  const bytes=await fs.readFile(source);if(bytes.length>128*1024*1024)throw Error('Keep this local source below 128 MiB.');const sourceHash=createHash('sha256').update(bytes).digest('hex');if(expectedSourceHash&&sourceHash!==expectedSourceHash)throw Error(linked?'The local source changed while reading. Preserve its snapshot and retry after saving the source.':'The retained original has changed. Preserve its backup before decoding again.');if(pdfChoice&&!bytes.subarray(0,5).equals(Buffer.from('%PDF-'))&&path.extname(source).toLowerCase()!=='.pdf')throw Error('Choose a PDF source before setting page options.');const id=randomUUID(),directory=path.join(this.root,'imports',id),original=path.join(directory,'original'+path.extname(source).toLowerCase()),checkpoint=path.join(directory,'checkpoint.pcraft');await writeAtomicFile(original,bytes);
+  const id=randomUUID(),directory=path.join(this.root,'imports',id),original=path.join(directory,'original'+path.extname(source).toLowerCase()),checkpoint=path.join(directory,'checkpoint.pcraft');
+  const {sourceHash,prefix}=await readSourceFile(source,{target:original,expectedSourceHash});if(pdfChoice&&!prefix.subarray(0,5).equals(Buffer.from('%PDF-'))&&path.extname(source).toLowerCase()!=='.pdf')throw Error('Choose a PDF source before setting page options.');
   const previous=await this.engine.request('session.list');let opened,primaryError;
   try{
    opened=await this.engine.request('canvas.openImage',{path:original,demosaic,...(pdfChoice?{pdf:pdfChoice}:{})});appendedDocument(previous,opened);if(Math.max(opened.width,opened.height)>4096)throw Error('This linked native workflow currently supports originals up to 4096 pixels per side. Your imported original remains retained.');
-   if(photoshopPathContainer(bytes))await this.engine.request('canvas.clippingMetadata',{action:'restore-psd'});
+   if(photoshopPathContainer(prefix))await this.engine.request('canvas.clippingMetadata',{action:'restore-psd'});
    await this.engine.request('canvas.restorePuppetPsd');const info=await this.engine.request('doc.inspect'),layerStates=await this.engine.request('canvas.layerStates'),paths=await readSavedPaths(this.engine,sourceHash);
    const workingProfile=info.mode==='Rgb'?(await this.engine.request('canvas.rgbWorkingProfile')).profile:null;
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'}),warnings=[...(opened.warnings||[]),...(saved.warnings||[])];
@@ -52,10 +53,9 @@ class NativeFiles{
   if(!record||record.sourceHash!==reference.sourceHash)throw Error('Relink a local source to this smart object before refreshing it.');
   if(typeof record.localSource!=='string')throw Error('Relink the local source on this device. The portable project retains its embedded snapshot.');
   if(!refresh)return {linked:true,name:record.name,sourceHash:record.sourceHash};
-  let current;
-  try{const stat=await fs.stat(record.localSource);if(!stat.isFile()||stat.size>128*1024*1024)throw Error('Use a regular source below 128 MiB.');current=await fs.readFile(record.localSource);if(current.length>128*1024*1024)throw Error('Use a source below 128 MiB.');}
+  let sourceHash;
+  try{({sourceHash}=await readSourceFile(record.localSource));}
   catch(error){throw Error('The linked local source is unavailable. Preserve the current snapshot and relink a readable file below 128 MiB.',{cause:error});}
-  const sourceHash=createHash('sha256').update(current).digest('hex');
   if(sourceHash===record.sourceHash)return {unchanged:true,name:record.name};
   return this.import(record.localSource,{linked:true,expectedSourceHash:sourceHash,demosaic:record.rawDecode?.demosaic||'ahd',...(record.pdfImport?{pdf:{dpi:record.pdfImport.dpi,pages:record.pdfImport.pages}}:{})});
  }

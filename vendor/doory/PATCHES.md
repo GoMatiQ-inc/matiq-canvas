@@ -26,3 +26,11 @@ Canvas applies the existing kind hydration/dehydration hooks to clipping objects
 - Retain tool-owned text warp metadata through serialization and text style history; add preset/bend/distortion/orientation controls using the shared Canvas transform validation. Switching to path curvature clears preset deformation.
 
 - Connect preset text warp controls to the shared native paragraph bounds, retaining positioned lines, rich paints, undo/redo and saved metadata.
+
+- Export accepts an optional tool-owned world-space group appearance composer alongside existing clip wrappers. It receives ordered child SVG parts from the disposable export canvas, while only that cloned group's background, shadow, clip, opacity and blend are cleared for the owned compositor. Ordinary objects, sibling fonts and document serialization retain their original paths.
+
+- Optional native SVG page composition retains ordered original object SVG and actual solid page backdrop, with original child/group blend modes captured before changing disposable clone appearance. The tool-owned compositor admits proven normalized vector scenes and retains explicit limits for links, image/HDR sources and unowned effects. Existing font embedding, resource resolution, page clip and metadata remain on the existing export path.
+
+- Native vector page composition opts into strict local font embedding with bounded per-font streaming and cumulative serialized SVG/font bytes. Missing font resources fail visibly; ordinary exports retain upstream best-effort font behavior.
+
+- The owned vector page blend route requests geometricPrecision for its retained SVG text. This keeps the exact text/font/positions while matching the native compositor's unhinted outline geometry; ordinary uncomposed SVG text rendering is unchanged.

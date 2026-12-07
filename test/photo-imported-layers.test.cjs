@@ -67,3 +67,9 @@ test('Local-source link intent is explicit, portable and validated before mutati
 test('Portable native references include replacement sources inside generated pixel history',()=>{
  const {projectNativeRefs,remapProjectNative}=require('../src/project-native-refs.mjs'),ref={id:'pixel-replacement',sourceHash:'a'.repeat(64)},document={pages:[{objects:[{canvasPhoto:{graph:{pixelLayers:[{id:'paint',moves:[{kind:'replaceContents',nativeSource:ref}]}]}}}]}]},refs=projectNativeRefs(document);assert.equal(refs.length,1);assert.equal(refs[0].kind,'imports');const next=remapProjectNative(document,new Map([['imports:pixel-replacement','restored-source']]));assert.equal(next.pages[0].objects[0].canvasPhoto.graph.pixelLayers[0].moves[0].nativeSource.id,'restored-source');assert.equal(ref.id,'pixel-replacement');
 });
+
+test('Mixed imported-group duplication refuses only contained refinements before changing source or projection',()=>{
+ const image=seed();image.pixelLayers=[{id:'inside',nativePlacement:{above:{kind:'native',id:2},parent:1},strokes:[]}];const before=structuredClone(image);assert.throws(()=>duplicateImportedLayer(image,1),/copied refinement identities/);assert.deepEqual(image,before);
+ const sibling=structuredClone(image);assert(duplicateImportedLayer(sibling,2).members.length===1,'A refinement sibling is not inside its native pixel source.');
+ const unrelated=seed();unrelated.pixelLayers=[{id:'root',strokes:[]}];assert(duplicateImportedLayer(unrelated,1).members.length===3,'Unrelated root paint must not block a native group copy.');
+});

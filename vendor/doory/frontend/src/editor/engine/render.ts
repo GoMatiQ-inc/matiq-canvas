@@ -21,10 +21,11 @@ export interface RenderOptions {
 }
 
 export interface PageSvgOptions {
+  nativePageCompose?: (parts: readonly string[], blends: readonly string[]) => string
   /** Tool-owned document-space glyph markup for exact native text deformation. */
   nativeText?: ReadonlyMap<string, string>
   /** Prepared world-space clip wrappers applied around complete objects or groups. */
-  nativeGroupClips?: ReadonlyMap<string, { before: string; after: string }>
+  nativeGroupClips?: ReadonlyMap<string, { before: string; after: string; compose?: (parts: readonly string[], blends?: readonly string[]) => string }>
   /**
    * Print bleed in px. The SVG's `viewBox` becomes the page grown by the bleed on every side (`-b -b w+2b h+2b`):
    * the layout stays 1:1, objects hanging over the page edge continue into the bleed, and the page background is
@@ -153,6 +154,9 @@ export async function renderPageToSvg(page: DocPage, size: { width: number; heig
   const links: string[] = []
   let svg: string
   try {
+    const blends = new WeakMap<FabricObject, string>()
+    const remember = (objects: readonly FabricObject[]): void => { for (const object of objects) { blends.set(object, object.globalCompositeOperation); if (object instanceof Group) remember(object.getObjects()) } }
+    if (options.nativePageCompose || options.nativeGroupClips) remember(canvas.getObjects())
     if (options.nativeText || options.nativeGroupClips) {
       const visit = (objects: readonly FabricObject[]): void => {
         for (const object of objects) {
@@ -162,7 +166,17 @@ export async function renderPageToSvg(page: DocPage, size: { width: number; heig
             object.toSVG = () => `<g transform="matrix(${inverse.join(' ')})">${markup}</g>`
           }
           const clip = options.nativeGroupClips?.get(asDory(object).id)
-          if (clip) {
+          if (clip?.compose) {
+            if (!(object instanceof Group)) throw new Error('Restore the owned group before applying its native export appearance.')
+            const inverse = object.group ? util.invertTransform(object.group.calcTransformMatrix()) : [1, 0, 0, 1, 0, 0]
+            const world = object.calcTransformMatrix()
+            object.clipPath = undefined
+            object.backgroundColor = ''
+            object.shadow = null
+            object.opacity = 1
+            object.globalCompositeOperation = 'source-over'
+            object.toSVG = (reviver) => '<g transform="matrix(' + inverse.join(' ') + ')">' + clip.before + clip.compose!(object.getObjects().map(child => { child.globalCompositeOperation = 'source-over'; return '<g transform="matrix(' + world.join(' ') + ')">' + child.toSVG(reviver) + '</g>' }), object.getObjects().map(child => blends.get(child) || 'source-over')) + clip.after + '</g>'
+          } else if (clip) {
             const svg = object.toSVG.bind(object)
             const parent = object.group ? object.group.calcTransformMatrix() : [1, 0, 0, 1, 0, 0]
             const inverse = object.group ? util.invertTransform(object.group.calcTransformMatrix()) : [1, 0, 0, 1, 0, 0]
@@ -176,6 +190,17 @@ export async function renderPageToSvg(page: DocPage, size: { width: number; heig
     }
     if (options.links) markLinks(canvas.getObjects(), links)
     const frame = { width: size.width + 2 * bleed, height: size.height + 2 * bleed }
+    if (options.nativePageCompose) {
+      if (canvas.backgroundImage && (!(canvas.backgroundImage instanceof Rect) || typeof canvas.backgroundImage.fill !== 'string') || typeof canvas.backgroundColor !== 'string') throw new Error('Use a solid page backdrop for the connected native vector blend export.')
+      const parts: string[] = [], modes: string[] = []
+      if (canvas.backgroundColor) { parts.push('<rect x="' + (-bleed) + '" y="' + (-bleed) + '" width="' + frame.width + '" height="' + frame.height + '" fill="' + escapeAttr(canvas.backgroundColor) + '"/>'); modes.push('source-over') }
+      if (canvas.backgroundImage) { parts.push(canvas.backgroundImage.toSVG()); modes.push('source-over'); canvas.backgroundImage = undefined }
+      canvas.backgroundColor = ''
+      for (const object of canvas.getObjects()) if (!object.excludeFromExport) { object.globalCompositeOperation = 'source-over'; parts.push(object.toSVG().replace(/<text\b/g, '<text text-rendering="geometricPrecision"')); modes.push(blends.get(object) || 'source-over'); object.excludeFromExport = true }
+      const markup = options.nativePageCompose(parts, modes), owned = new Rect({ width: 0, height: 0, strokeWidth: 0, fill: null })
+      owned.toSVG = () => markup
+      canvas.add(owned)
+    }
     svg = canvas.toSVG({ width: `${frame.width}`, height: `${frame.height}`, viewBox: { x: -bleed, y: -bleed, ...frame }, suppressPreamble: options.bare === true })
   } finally {
     canvas.dispose()
