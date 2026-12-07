@@ -1,15 +1,17 @@
+import {filterSourceKey} from './photo-filter-lifetime.mjs';
+import {validateNativeStyleTargets} from './photo-style-targets.mjs';
 import {photoPlacementParent,photoPlacementStack} from './photo-placement.mjs';
-import {beginPhotoReplay,appendPhotoReplay,compilePhotoReplay,replayProjection} from './photo-replay.mjs';
-import {groupImportedLayer,retainedImportedLayers} from './photo-imported-layers.mjs';
+import {beginPhotoReplay,appendPhotoReplay,compilePhotoReplay,replayProjection,recordPhotoReplay} from './photo-replay.mjs';
+import {groupImportedLayer,retainedImportedLayers,duplicateImportedLayer} from './photo-imported-layers.mjs';
 import {convertImportedSmart} from './photo-smart-convert.mjs';
 import {photoLayers} from './photo-layer-order.mjs';
 const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value,same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 // The group and conversion are derived on a disposable candidate; admission publishes one event.
 export function createNativePhotoFilter(image,operation,source){
- const before=structuredClone(image),candidate=structuredClone(image);
- if(!candidate.nativeSource||!Number.isSafeInteger(source))throw Error('Select a retained native layer for chronological filtering; other filter targets keep their guarded legacy workflow.');
+ const before=structuredClone(image),candidate=structuredClone(image),sourceHash=image.nativeSource?.sourceHash||image.replay?.sourceHash;
+ if(!sourceHash||!Number.isSafeInteger(source))throw Error('Select a retained native layer for chronological filtering; other filter targets keep their guarded legacy workflow.');
  const row=retainedImportedLayers(candidate).find(row=>row.id===source);if(!row||row.kind==='Adjustment')throw Error('Select a drawable retained native filter source.');
- beginPhotoReplay(candidate,candidate.nativeSource.sourceHash,{styles:true});
+ beginPhotoReplay(candidate,sourceHash,{styles:true});
  const grouped=structuredClone(candidate),group=groupImportedLayer(grouped,source,'Editable '+operation.label.toLowerCase()+' source');
  appendPhotoReplay(candidate,'native',null,{action:group,consumed:[],changes:[],imageProps:{}});candidate.nativeTarget=group.id;
  convertImportedSmart(candidate,group.id,{chronological:true,filterSource:true});
@@ -19,7 +21,7 @@ export function createNativePhotoFilter(image,operation,source){
  for(const row of candidate.nativeLayerChanges||[]){const previous=(before.nativeLayerChanges||[]).find(item=>item.id===row.id)||{id:row.id},patch={};for(const [key,value]of Object.entries(row))if(key!=='id'&&!same(previous[key],value))patch[key]=structuredClone(value);if(Object.keys(patch).length)changes.push({id:row.id,patch});}
  const imageProps={};for(const key of ['maskPresent','maskEnabled','maskLinked','baseVisible'])if(!same(before[key],candidate[key]))imageProps[key]=candidate[key];
  const retained={...structuredClone(operation),target:{kind:'native',id:group.id}},work=structuredClone(before);
- beginPhotoReplay(work,candidate.nativeSource.sourceHash,{styles:true});
+ beginPhotoReplay(work,sourceHash,{styles:true});
  appendPhotoReplay(work,'filterCreate',null,{operation:retained,preparation:{group,convert:{action,consumed,changes,imageProps}}});
  candidate.operations||=[];candidate.operations.push(retained);
  if(before.nativeLayerChanges===undefined&&!candidate.nativeLayerChanges?.length)delete candidate.nativeLayerChanges;
@@ -49,4 +51,22 @@ export function createScenePhotoFilter(image,operation,{all=false,sourceHash}={}
  const group={kind:'groupSources',id,name:all?'Editable complete filter source':'Editable original filter source',members,all,...(!all?{sourceVisible:work.baseVisible!==false}:{})},consumed=all?photoLayers(work).map(entry=>({kind:entry.kind,id:entry.layer.id})):[],imageProps={maskPresent:false,maskEnabled:true,maskLinked:true,...(all&&!work.nativeSource?{baseVisible:true}:{})},retained={...structuredClone(operation),target:work.nativeSource?{kind:'native',id}:{kind:'base'}};
  appendPhotoReplay(work,'filterCreate',null,{operation:retained,preparation:{group,convert:{action:{kind:'convertSmart',layer:id,masks:[]},consumed,changes:[],imageProps}}});
  compilePhotoReplay(work,{styles:true,filters:true});if(work.nativeSource)work.nativeTarget=id;for(const key of Object.keys(image))delete image[key];Object.assign(image,work);return retained;
+}
+
+// Copy-time filter descriptors are separate source origins; later edits never rewrite their source.
+export function copyFilteredPhotoSubtree(image,id,capture){
+ const before=structuredClone(image),work=structuredClone(image),previousIds=new Set((before.operations||[]).map(operation=>operation.id)),action=duplicateImportedLayer(work,id,{capture}),copied=(work.operations||[]).filter(operation=>!previousIds.has(operation.id));
+ const creators=new Map(before.replay.events.filter(event=>event.kind==='filterCreate').map(event=>[before.replay.payloads[event.payload].operation.id,{id:event.id,value:before.replay.payloads[event.payload]}]));
+ const mapping=new Map([...action.members.map(member=>['native:'+member.source,member.id]),...(action.generatedMembers||[]).map(member=>[member.source,member.id])]);
+ if(copied.some(operation=>!creators.has((before.operations||[]).find(row=>row.label===operation.label&&row.target?.kind==='native'&&mapping.get('native:'+row.target.id)===operation.target.id)?.id)))throw Error('Retain typed filter lifetimes before copying native operation descriptors.');
+ const sources=(before.operations||[]).filter(operation=>creators.has(operation.id)&&mapping.has(filterSourceKey(creators.get(operation.id).value))).map((source,index)=>{
+  const creator=creators.get(source.id),member=filterSourceKey(creator.value),descriptor=capture.metadata.members.find(row=>row.key===member),target=mapping.get(member);
+  if(descriptor?.kind!=='Smart Object'||!descriptor.smartFilterHash)throw Error('Retain a typed independent filter source for every copied operation before copying this subtree.');
+  return {operation:{...structuredClone(source),id:'copy-filter-'+Math.abs(action.members[0]?.id||target)+'-'+index,target:{kind:'native',id:target}},source,origin:creator.id,member};
+ });
+ work.operations=structuredClone(before.operations||[]);recordPhotoReplay(before,work,{styleEvents:true,filterLifetimes:true});
+ const event=work.replay.events.findLast(event=>event.kind==='native'&&work.replay.payloads[event.payload].action.nativeCopySource?.id===capture.reference.id);
+ if(!event)throw Error('Retain the exact native copy event before adopting copied filter operations.');
+ for(const {operation,source,origin,member}of sources)appendPhotoReplay(work,'filterCreate',null,{operation,preparation:{retainedCopy:{event:event.id,source:source.id,origin,member,index:0}}});
+ validateNativeStyleTargets(compilePhotoReplay(work,{styles:true,filters:true}),image.importedLayers||[]);for(const key of Object.keys(image))delete image[key];Object.assign(image,work);return action;
 }

@@ -1,0 +1,64 @@
+[package]
+publish = false
+name = "photocraft-automation"
+description = "MCP server (rmcp) over the PhotoCraft engine, plus a bridge to a running GUI"
+version = "0.23.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.95"
+
+[features]
+default = []
+gpu = [
+    "dep:photocraft-gpu",
+    "dep:wgpu",
+    "dep:pollster",
+    "photocraft-gpu/native",
+]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+photocraft-psd = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-doc = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-raster = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-compose = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-codecs = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-io = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-format = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-engine = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1" }
+thiserror = { version = "2" }
+rmcp = { version = "3.5", default-features = false, features = ["server", "macros", "transport-io"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "sync", "net", "io-util", "time"] }
+base64 = "0.23"
+schemars = "1"
+getrandom = { version = "0.3" }
+# HMAC-SHA256 for the control channel's challenge authentication: the token never crosses the wire (NV-6).
+hmac = "0.12"
+sha2 = "0.10"
+cap-std = "4"
+clap = { version = "4", features = ["derive", "env"] }
+
+# Optional native GPU rendering backend
+photocraft-gpu = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d", optional = true }
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl"], optional = true }
+pollster = { version = "1", optional = true }
+
+[dev-dependencies]
+photocraft-color = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+photocraft-geom = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d" }
+# Synthetic camera raws (#7789).
+photocraft-raw = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d", features = ["testgen"] }
+# Tiny generated PSDs and the scoped estimate charge for the high-memory approval tests
+# (no multi-gigabyte fixture or global override).
+photocraft-io = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d", features = ["testgen"] }
+photocraft-psd = { git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d", features = ["testgen"] }
+rmcp = { version = "3.5", default-features = false, features = ["client", "server", "macros", "transport-io"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "sync", "net", "io-util", "time"] }
+
+# Reading back an extended attribute the write path should have preserved (#7095).
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }

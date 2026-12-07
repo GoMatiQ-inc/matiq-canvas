@@ -284,4 +284,4 @@ mod image_content_cache_collision_exports;
 mod image_fixtures;
 
 mod analytic_gradient;
-pub use analytic_gradient::{AnalyticGradient, analytic_gradient};
+pub use analytic_gradient::{AnalyticGradient, analytic_gradient, opaque_rgb_page_group};

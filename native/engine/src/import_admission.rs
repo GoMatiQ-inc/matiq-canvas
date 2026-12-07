@@ -21,6 +21,11 @@ fn jpeg(bytes:&[u8])->Result<(u32,u32),String>{
  }
  Err("Restore JPEG frame dimensions before decoding pixels.".into())
 }
+/// PSD/PSB dimensions are available before layer records or encoded channels are read.
+pub fn check_psd(bytes:&[u8])->Result<(),String>{
+ if bytes.len()<26||!bytes.starts_with(b"8BPS"){return Err("Restore a complete PSD/PSB header before native import.".into());}
+ geometry(u32::from_be_bytes(bytes[18..22].try_into().map_err(|_|"Restore PSD width.")?),u32::from_be_bytes(bytes[14..18].try_into().map_err(|_|"Restore PSD height.")?))
+}
 pub fn check(bytes:&[u8])->Result<(),String>{
  let Some(format)=photocraft_codecs::detect(bytes) else{return Ok(())};
  match format{

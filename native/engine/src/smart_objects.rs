@@ -132,11 +132,54 @@ fn memory_contents<'a>(doc:&'a Document,source:&'a SmartSource)->Result<&'a [u8]
   SmartSource::Linked{path}=>photocraft_io::linked::embedded_payload(&doc.metadata,path).map(|(_,bytes)|bytes).ok_or("Embed copied Smart contents before retaining this subtree.".into()),
  }
 }
+// Reconstructed native conversions assign fresh document/layer identities. Compare their
+// complete typed content, with bounded decoding, before accepting only those identity changes.
+fn matching_contents(left:&[u8],right:&[u8],budget:&mut u64,depth:usize)->Result<bool,String>{
+ if left==right{return Ok(true);}
+ if depth>=8||*budget==0{return Err("Keep reconstructed copied contents within eight levels and 32 MiB of decoded source data.".into());}
+ let load=|bytes:&[u8],remaining:&mut u64|->Result<Document,String>{
+  let options=photocraft_format::LoadOptions{max_manifest_bytes:4<<20,max_blob_bytes:32<<20,max_total_bytes:*remaining,preserve_ids:true,max_canvas_side:4096,max_canvas_pixels:4096*4096};
+  let(doc,used)=photocraft_format::load_from_bytes_measured(bytes,&options).map_err(|_|"Restore bounded native project contents before proving their copied identities.".to_string())?;
+  *remaining=remaining.checked_sub(used).ok_or("Keep copied content decoding within its retained byte budget.")?;Ok(doc)
+ };
+ let a=load(left,budget)?;let mut b=load(right,budget)?;
+ // Opaque metadata and cross-layer references require their own identity remapping.
+ let references=|d:&Document|!d.layer_comps.is_empty()||d.last_document_state.is_some()||d.last_applied_comp.is_some()||!d.variables.defs.is_empty()||!d.slices.is_empty()||d.metadata.import_conversion.is_some()||!d.metadata.psd_global_blocks.is_empty()||!d.metadata.psd_resources.is_empty();
+ if references(&a)||references(&b){return Err("Preserve exact source bytes for copied contents with cross-layer or opaque metadata.".into());}
+ let(mut forward,mut reverse)=(std::collections::BTreeMap::new(),std::collections::BTreeMap::new());
+ let(mut layer_a,mut layer_b)=(std::collections::BTreeSet::new(),std::collections::BTreeSet::new());
+ fn align(a:&[Layer],b:&mut[Layer],budget:&mut u64,depth:usize,forward:&mut std::collections::BTreeMap<SmartContentsId,SmartContentsId>,reverse:&mut std::collections::BTreeMap<SmartContentsId,SmartContentsId>,seen_a:&mut std::collections::BTreeSet<LayerId>,seen_b:&mut std::collections::BTreeSet<LayerId>,group_depth:usize)->Result<bool,String>{
+  if group_depth>64{return Err("Keep reconstructed copied contents within 64 nested groups.".into());}
+  if a.len()!=b.len()||a.len()>4096{return Ok(false);}
+  for(a,b)in a.iter().zip(b){
+   if seen_a.len()>=4096||!seen_a.insert(a.id)||!seen_b.insert(b.id){return Err("Restore unique bounded member identities before copying reconstructed contents.".into());}
+   if a.psd_blocks.iter().chain(&b.psd_blocks).any(|(key,_)|key!=b"MqTG"){return Err("Preserve exact native contents carrying opaque layer metadata.".into());}
+   b.id=a.id;
+   match(&a.content,&mut b.content){
+    (LayerContent::Group(x),LayerContent::Group(y))=>if !align(&x.children,&mut y.children,budget,depth,forward,reverse,seen_a,seen_b,group_depth+1)?{return Ok(false);},
+    (LayerContent::Smart(x),LayerContent::Smart(y))=>{
+     if forward.get(&x.contents_id).is_some_and(|id|*id!=y.contents_id)||reverse.get(&y.contents_id).is_some_and(|id|*id!=x.contents_id){return Err("Preserve every nested copied Smart contents sharing relationship.".into());}
+     forward.insert(x.contents_id,y.contents_id);reverse.insert(y.contents_id,x.contents_id);
+     match(&x.source,&y.source){
+      (SmartSource::Embedded{file_name:a,bytes:left},SmartSource::Embedded{file_name:b,bytes:right})=>{
+       if a!=b||!matching_contents(left,right,budget,depth+1)?{return Ok(false);}y.source=x.source.clone();
+      },
+      _=>if x.source!=y.source{return Ok(false);}
+     }
+     y.contents_id=x.contents_id;
+    },
+    _=>{}
+   }
+  }Ok(true)
+ }
+ if !align(&a.layers,&mut b.layers,budget,depth,&mut forward,&mut reverse,&mut layer_a,&mut layer_b,0)?{return Ok(false);}
+ b.id=a.id;Ok(a==b)
+}
 fn smart_pairs(snapshot:&Document,original:&Document,a:&[&Layer],b:&[&Layer])->Result<Vec<(LayerId,SmartContentsId)>,String>{
- let mut result=Vec::new();let(mut forward,mut reverse)=(std::collections::BTreeMap::new(),std::collections::BTreeMap::new());
+ let mut budget=32<<20;let mut result=Vec::new();let(mut forward,mut reverse)=(std::collections::BTreeMap::new(),std::collections::BTreeMap::new());
  for (a,b) in a.iter().zip(b){if let(LayerContent::Smart(x),LayerContent::Smart(y))=(&a.content,&b.content){
   let left=memory_contents(snapshot,&x.source)?;let right=memory_contents(original,&y.source)?;
-  if !std::ptr::eq(left,right)&&left!=right{return Err("Restore matching in-memory Smart contents before copying this subtree.".into());}
+  if !std::ptr::eq(left,right)&&!matching_contents(left,right,&mut budget,0)?{return Err("Restore matching in-memory Smart contents before copying this subtree.".into());}
   if forward.get(&x.contents_id).is_some_and(|id|*id!=y.contents_id)||reverse.get(&y.contents_id).is_some_and(|id|*id!=x.contents_id){return Err("Preserve the captured subtree's shared Smart contents identities.".into());}
   forward.insert(x.contents_id,y.contents_id);reverse.insert(y.contents_id,x.contents_id);result.push((a.id,y.contents_id));
  }}Ok(result)
@@ -247,6 +290,32 @@ mod subtree_copy_tests{
   let smart_ids:Vec<_>=reopened.walk().into_iter().filter_map(|(_,_,l)|if let LayerContent::Smart(s)=&l.content{Some(s.contents_id)}else{None}).collect();
   assert_eq!(smart_ids.len(),2);assert_eq!(smart_ids[0],smart_ids[1]);
   assert!(COPY_RECEIPT.with(|s|s.borrow().is_none()));
+ }
+ #[test]fn reconstructed_contents_normalize_only_bijective_identities_and_keep_every_source_field(){
+  let(engine,root)=seed();let doc=engine.session.active().unwrap().doc.clone();
+  let LayerContent::Smart(smart)=&doc.layer(root).unwrap().content else{panic!()};
+  let SmartSource::Embedded{bytes,..}=&smart.source else{panic!()};
+  let original=photocraft_format::load_from_bytes(bytes).unwrap();
+  let mut changed=original.clone();changed.id=photocraft_doc::DocId::fresh();changed.layers[0].id=LayerId::fresh();
+  let encode=|d:&Document|photocraft_format::save_to_bytes(d,&Default::default()).unwrap();
+  let a=encode(&original);let b=encode(&changed);assert_ne!(a,b);assert!(matching_contents(&a,&b,&mut(32<<20),0).unwrap());
+  changed.layers[0].opacity=0.35;assert!(!matching_contents(&a,&encode(&changed),&mut(32<<20),0).unwrap());
+  changed.layers[0].opacity=original.layers[0].opacity;changed.layers[0].mask=Some(photocraft_doc::LayerMask::hide_all());assert!(!matching_contents(&a,&encode(&changed),&mut(32<<20),0).unwrap());
+  changed.layers[0].mask=None;changed.layers[0].name.push_str(" changed");assert!(!matching_contents(&a,&encode(&changed),&mut(32<<20),0).unwrap());
+  assert!(matching_contents(&a,&b,&mut 0,0).is_err());
+  assert!(matching_contents(&a,&b,&mut(32<<20),8).is_err());
+  let mut refs=original.clone();refs.variables.defs.push(photocraft_doc::variables::VariableDef{name:"visible".into(),layer:refs.layers[0].id,kind:photocraft_doc::variables::VarKind::Visibility});
+  let mut other=refs.clone();other.id=photocraft_doc::DocId::fresh();assert!(matching_contents(&encode(&refs),&encode(&other),&mut(32<<20),0).unwrap_err().contains("cross-layer"));
+ }
+ #[test]fn reconstructed_nested_smart_sharing_is_bijective(){
+  let(engine,root)=seed();let mut a=(*engine.session.active().unwrap().doc).clone();
+  let mut second=a.layer(root).unwrap().clone();second.id=LayerId::fresh();a.layers.push(second);
+  let mut b=a.clone();b.id=photocraft_doc::DocId::fresh();let fresh=SmartContentsId::fresh();
+  for layer in &mut b.layers{layer.id=LayerId::fresh();let LayerContent::Smart(s)=&mut layer.content else{panic!()};s.contents_id=fresh;}
+  let encode=|d:&Document|photocraft_format::save_to_bytes(d,&Default::default()).unwrap();let left=encode(&a);
+  assert!(matching_contents(&left,&encode(&b),&mut(32<<20),0).unwrap());
+  let LayerContent::Smart(s)=&mut b.layers[1].content else{panic!()};s.contents_id=SmartContentsId::fresh();
+  assert!(matching_contents(&left,&encode(&b),&mut(32<<20),0).unwrap_err().contains("sharing"));
  }
  #[test]fn smart_root_capture_and_copy_keep_filter_appearance_and_shared_contents(){
   let(mut engine,root)=seed();

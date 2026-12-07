@@ -1,3 +1,4 @@
+import {subtreeCopyMapping} from './photo-subtree-copy.mjs';
 import {photoLayerBlend} from './photo-layer-blends.mjs';
 import {filterFamilies} from './photo-tools.mjs';
 const labels=new Set([...Object.values(filterFamilies).flat(),'RAW develop']);
@@ -21,7 +22,13 @@ export function filterOperation(operation){
 }
 export function filterCreation(value){
  shape(value,['operation','preparation'],'Restore the filter and its explicit source conversion as one event.');filterOperation(value.operation);
- const prep=value.preparation;shape(prep,['group','convert','generated'],'Retain the exact filter group and Smart conversion.');
+ const prep=value.preparation;shape(prep,['group','convert','generated','retainedCopy'],'Retain the exact filter group and Smart conversion.');
+ if(prep.retainedCopy!==undefined){
+  if(prep.group!==undefined||prep.convert!==undefined||prep.generated!==undefined||value.operation.target.kind!=='native')fail('Adopt one copied native Smart filter without recreating its source wrapper.');
+  const copy=prep.retainedCopy;shape(copy,['event','source','origin','member','index'],'Restore the exact copied native filter source lifetime.');
+  if(!/^e[1-9][0-9]*$/.test(copy.event)||!id(copy.source)||!/^e[1-9][0-9]*$/.test(copy.origin)||typeof copy.member!=='string'||copy.index!==0)fail('Retain one source operation, copied member and native filter index.');
+  return value;
+ }
  if(prep.generated!==undefined){
   if(prep.group!==undefined||prep.convert!==undefined)fail('Keep native and generated filter preparations distinct.');
   const generated=prep.generated;shape(generated,['target','parent','marker'],'Retain one generated filter source and its original parent.');
@@ -49,6 +56,7 @@ export function filterCreation(value){
  if(!Array.isArray(conversion.consumed)||conversion.consumed.length>256||!Array.isArray(conversion.changes)||conversion.changes.length>4096)fail('Retain bounded complete generated members and native appearance changes for the filter conversion.');
  return value;
 }
+export function filterSourceKey(value){const prep=value.preparation,target=prep.generated?.target||value.operation.target;return prep.retainedCopy||prep.generated?target.kind+':'+target.id:'native:'+prep.group.id;}
 export function filterRevision(value,revision=true){
  shape(value,revision?['id','origin','patch']:['id','origin'],'Restore one original chronological filter lifetime.');
  if(!id(value.id)||typeof value.origin!=='string'||!/^e[1-9][0-9]*$/.test(value.origin))fail('Retain the exact original filter creation event identity.');
@@ -67,18 +75,25 @@ export function applyFilterRevision(operation,patch){
 }
 // Raw immutable preparations stay at their event; parameter overlays never move a wrapper.
 export function compileFilterLifetimes(replay){
- const origins=new Map(),live=new Set(),effective=new Map();
+ const origins=new Map(),live=new Set(),effective=new Map(),current=new Map(),copies=new Map(),creations=new Map();
  const used=new Set((replay.initial.operations||[]).map(operation=>operation.id));
  for(const event of replay.events){
   const value=replay.payloads[event.payload];
+  if(event.kind==='native'&&value.action.kind==='duplicate'&&value.action.nativeCopySource)copies.set(event.id,{action:value.action,operations:new Map([...current].map(([key,operation])=>[key,structuredClone(operation)])),origins:new Map(origins),creations:new Map(creations)});
   if(event.kind==='filterCreate'){
-   filterCreation(value);const operation=value.operation;
+   filterCreation(value);const operation=value.operation,copy=value.preparation.retainedCopy;
+   if(copy){
+    const captured=copies.get(copy.event),source=captured?.operations.get(copy.source),action=captured?.action,mapping=action&&subtreeCopyMapping(action),member=action?.copyMetadata.members.find(row=>row.key===copy.member);
+    const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(key=>[key,canonical(v[key])])):v;
+    if(!source||captured.origins.get(copy.source)!==copy.origin||copy.member!==filterSourceKey(captured.creations.get(copy.source))||mapping.get(copy.member)!==operation.target.id||member?.kind!=='Smart Object'||!member.smartFilterHash||JSON.stringify(canonical({...operation,id:source.id,target:source.target}))!==JSON.stringify(canonical(source)))fail('Adopt the exact copied filter parameters and independent native member at its recorded copy position.');
+   }
+   current.set(operation.id,structuredClone(operation));creations.set(operation.id,value);
    if(used.has(operation.id))fail('Never reuse an earlier operation identity for a filter source.');
    used.add(operation.id);live.add(operation.id);origins.set(operation.id,event.id);effective.set(event.id,structuredClone(value));
   }else if(event.kind==='filterRevision'||event.kind==='filterDelete'){
    filterRevision(value,event.kind==='filterRevision');
    if(!live.has(value.id)||origins.get(value.id)!==value.origin)fail('Revise or delete the matching live filter at its original creation event.');
-   const source=effective.get(value.origin);if(event.kind==='filterRevision')source.operation=applyFilterRevision(source.operation,value.patch);else{source.operation.enabled=false;live.delete(value.id);}
+   const source=effective.get(value.origin);if(event.kind==='filterRevision')current.set(value.id,applyFilterRevision(current.get(value.id),value.patch));else current.delete(value.id);if(event.kind==='filterRevision')source.operation=applyFilterRevision(source.operation,value.patch);else{source.operation.enabled=false;live.delete(value.id);}
   }else if(event.kind==='styleCreate'){if(used.has(value.operation.id))fail('Never reuse an earlier operation identity.');used.add(value.operation.id);}
  }
  return {effective,checks:{*[Symbol.iterator](){

@@ -78,7 +78,9 @@ pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Rend
         let encoded=Image::from_u8(image.width,image.height,ChannelLayout::Rgba,image.pixels).map_err(|e|e.to_string())?.with_icc(Some(srgb.to_vec()));
         ("image/png",photocraft_codecs::encode(&encoded,Format::Png,&Default::default()).map_err(|e|e.to_string())?)
     };
-    Ok(json!({"mime":mime,"width":image.width,"height":image.height,"profile":"sRGB","progressive":jpeg.map(|(_,progressive,_)|progressive),"rendering":rendering,"base64":base64::engine::general_purpose::STANDARD.encode(bytes)}))
+    let bounds=doc.bounds();
+    let geometry=json!({"version":1,"canvasSize":[doc.size.width,doc.size.height],"sourceBounds":[bounds.x0,bounds.y0,bounds.x1,bounds.y1],"previewSize":[image.width,image.height],"scale":[f64::from(image.width)/f64::from(bounds.width()),f64::from(image.height)/f64::from(bounds.height())]});
+    Ok(json!({"mime":mime,"width":image.width,"height":image.height,"previewGeometry":geometry,"profile":"sRGB","progressive":jpeg.map(|(_,progressive,_)|progressive),"rendering":rendering,"base64":base64::engine::general_purpose::STANDARD.encode(bytes)}))
 }
 
 fn fit_raster(quality:u8,max_bytes:Option<usize>,format:&str,encode:impl Fn(u8)->Result<Vec<u8>,String>)->Result<Vec<u8>,String>{

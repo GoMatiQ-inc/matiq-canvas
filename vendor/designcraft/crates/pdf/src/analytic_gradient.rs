@@ -65,3 +65,39 @@ pub fn analytic_gradient(bytes: &[u8], gradient: &AnalyticGradient) -> Result<Ve
     if output.len() > 40 * 1024 * 1024 { return Err(invalid()); }
     Ok(output)
 }
+
+/// Preserve the actual RGB working space of an opaque analytic-region page at the PDF/X boundary.
+/// The caller has constructed this page exclusively from validated opaque RGB vector forms.
+/// Paint profiles and the print output intent stay untouched; unrelated or mixed-color pages refuse.
+pub fn opaque_rgb_page_group(bytes: &[u8]) -> Result<Vec<u8>> {
+    if bytes.len() > 40 * 1024 * 1024 { return Err(invalid()); }
+    let pdf=Pdf::new(bytes.to_vec()).map_err(|_|invalid())?;
+    let mut color_space=None;let mut profile_bytes:Option<Vec<u8>>=None;let mut groups=0;
+    for object in pdf.objects() {
+        let dict=match object{Object::Dict(d)=>d,Object::Stream(s)=>s.dict().clone(),_=>continue};
+        if dict.get::<Name<'_>>(b"Subtype").is_some_and(|n|n.as_ref()==b"Image"){return Err(invalid());}
+        let Some(group)=dict.get::<Dict<'_>>(b"Group") else{continue};
+        if !group.get::<Name<'_>>(b"S").is_some_and(|n|n.as_ref()==b"Transparency"){return Err(invalid());}
+        let cs=group.get::<Array<'_>>(b"CS").ok_or_else(invalid)?;
+        if cs.iter::<Object<'_>>().count()!=2||!cs.iter::<Name<'_>>().next().is_some_and(|n|n.as_ref()==b"ICCBased"){return Err(invalid());}
+        let Some(Object::Stream(icc))=cs.iter::<Object<'_>>().nth(1) else{return Err(invalid())};
+        if icc.dict().get::<i32>(b"N")!=Some(3){return Err(invalid());}
+        let data=icc.decoded_within(1024*1024).map_err(|_|invalid())?;
+        if data.len()<128||&data[36..40]!=b"acsp"||&data[16..20]!=b"RGB "||profile_bytes.as_ref().is_some_and(|p|p.as_slice()!=data.as_ref()){return Err(invalid());}
+        if color_space.is_none(){color_space=Some(format!("[{}]",std::str::from_utf8(cs.data()).map_err(|_|invalid())?));profile_bytes=Some(data.to_vec());}
+        groups+=1;if groups>1000{return Err(invalid());}
+    }
+    let cs=color_space.ok_or_else(invalid)?;
+    let group=format!("<</S /Transparency/CS {cs}/I true>>");
+    let mut changes=Vec::new();
+    for object in pdf.objects(){
+        let Object::Dict(dict)=object else{continue};
+        if !dict.get::<Name<'_>>(b"Type").is_some_and(|n|n.as_ref()==b"Page"){continue;}
+        if dict.contains_key(b"Group"){return Err(invalid());}
+        changes.push((dict.obj_id().ok_or_else(invalid)?,edited_with(&dict,&[(b"Group",group.as_bytes())],invalid)?));
+    }
+    if changes.len()!=1{return Err(invalid());}
+    let result=append_with(bytes,&changes,None,invalid,invalid)?;
+    if result.len()>40*1024*1024{return Err(invalid());}
+    Ok(result)
+}

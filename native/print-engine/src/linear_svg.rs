@@ -89,11 +89,8 @@ pub fn parse(svg:&str,width:f64,height:f64)->Result<AnalyticGradient,String>{
 
 
 pub struct OverlapPlan {
-    pub outside_svg: String,
-    pub inside_svg: String,
-    pub region: [f64; 4],
-    pub outside: AnalyticGradient,
-    pub inside: AnalyticGradient,
+    pub variants: Vec<(String, AnalyticGradient)>,
+    pub regions: Vec<(usize, [f64; 4])>,
 }
 fn styled(svg: &str, node: Node<'_, '_>, declarations: &str) -> Result<String,String> {
     if let Some(attribute) = node.attributes().find(|a|a.name()=="style") {
@@ -110,26 +107,58 @@ pub fn parse_overlap(svg:&str,width:f64,height:f64)->Result<OverlapPlan,String>{
     let xml=roxmltree::Document::parse(svg).map_err(|_|ERROR.to_string())?;
     if xml.descendants().count()>100_000{return Err(ERROR.into());}
     let painted=xml.descendants().filter(|n|n.is_element()&&matches!(n.tag_name().name(),"rect"|"path"|"circle"|"ellipse"|"polygon"|"polyline")).filter(|n|!n.ancestors().any(|a|a.is_element()&&matches!(a.tag_name().name(),"defs"|"clipPath"))).filter(|n|property(*n,"fill")!=Some("none")&&property(*n,"fill-opacity")!=Some("0")).collect::<Vec<_>>();
-    if painted.len()!=3{return Err(ERROR.into());}
-    let prior=painted[1];if prior.tag_name().name()!="rect"||number(prior.attribute("rx").unwrap_or("0"))?!=0.||number(prior.attribute("ry").unwrap_or("0"))?!=0.||property(prior,"mix-blend-mode").is_some_and(|v|v!="normal"){return Err(ERROR.into());}
-    let source=color(property(prior,"fill").ok_or(ERROR)?)?;let alpha=source[3]*scalar(prior,"opacity")?*scalar(prior,"fill-opacity")?;
+    if !(3..=5).contains(&painted.len()){return Err(ERROR.into());}
     let page_clips=painted[0].ancestors().filter(|n|n.is_element()).filter_map(|n|property(n,"clip-path")).collect::<Vec<_>>();
-    for n in prior.ancestors().filter(|n|n.is_element()){
-        if n!=prior&&(scalar(n,"opacity")?!=1.||scalar(n,"fill-opacity")?!=1.||property(n,"mix-blend-mode").is_some_and(|v|v!="normal"))||property(n,"clip-path").is_some_and(|c|!page_clips.contains(&c)){return Err(ERROR.into());}
+    let mut priors=Vec::new();
+    for &prior in &painted[1..painted.len()-1]{
+        if prior.tag_name().name()!="rect"||number(prior.attribute("rx").unwrap_or("0"))?!=0.||number(prior.attribute("ry").unwrap_or("0"))?!=0.||property(prior,"mix-blend-mode").is_some_and(|v|v!="normal"){return Err(ERROR.into());}
+        let source=color(property(prior,"fill").ok_or(ERROR)?)?;let alpha=source[3]*scalar(prior,"opacity")?*scalar(prior,"fill-opacity")?;
+        for n in prior.ancestors().filter(|n|n.is_element()){
+            if n!=prior&&(scalar(n,"opacity")?!=1.||scalar(n,"fill-opacity")?!=1.||property(n,"mix-blend-mode").is_some_and(|v|v!="normal"))||property(n,"clip-path").is_some_and(|c|!page_clips.contains(&c)){return Err(ERROR.into());}
+        }
+        let m=transform(prior)?;if m[1].abs()>1e-9||m[2].abs()>1e-9||m[0]<=0.||m[3]<=0.{return Err(ERROR.into());}
+        let x=number(prior.attribute("x").unwrap_or("0"))?;let y=number(prior.attribute("y").unwrap_or("0"))?;let w=number(prior.attribute("width").ok_or(ERROR)?)?;let h=number(prior.attribute("height").ok_or(ERROR)?)?;if w<=0.||h<=0.{return Err(ERROR.into());}
+        let bounds=[(m[0]*x+m[4]).max(0.),(m[3]*y+m[5]).max(0.),(m[0]*(x+w)+m[4]).min(width),(m[3]*(y+h)+m[5]).min(height)];
+        if bounds.iter().any(|v|!v.is_finite()||(v-v.round()).abs()>1e-9)||bounds[2]<=bounds[0]||bounds[3]<=bounds[1]{return Err(ERROR.into());}
+        priors.push((bounds,source,alpha));
     }
-    let m=transform(prior)?;if m[1].abs()>1e-9||m[2].abs()>1e-9||m[0]<=0.||m[3]<=0.{return Err(ERROR.into());}
-    let x=number(prior.attribute("x").unwrap_or("0"))?;let y=number(prior.attribute("y").unwrap_or("0"))?;let w=number(prior.attribute("width").ok_or(ERROR)?)?;let h=number(prior.attribute("height").ok_or(ERROR)?)?;if w<=0.||h<=0.{return Err(ERROR.into());}
-    let bounds=[(m[0]*x+m[4]).max(0.),(m[3]*y+m[5]).max(0.),(m[0]*(x+w)+m[4]).min(width),(m[3]*(y+h)+m[5]).min(height)];
-    if bounds.iter().any(|v|!v.is_finite()||(v-v.round()).abs()>1e-9)||bounds[2]<=bounds[0]||bounds[3]<=bounds[1]{return Err(ERROR.into());}
-    // Retain the original prior geometry as no-ink in both variants. Its appearance is the exact owned region clip.
-    let outside_svg=styled(svg,prior,"fill:none")?;let outside=parse(&outside_svg,width,height)?;
+    // Edit from the end so earlier original XML byte positions remain valid.
+    let mut outside_svg=svg.to_string();
+    for &prior in painted[1..painted.len()-1].iter().rev(){outside_svg=styled(&outside_svg,prior,"fill:none")?;}
+    let outside=parse(&outside_svg,width,height)?;
+    let mut xs=vec![0.,width];let mut ys=vec![0.,height];
+    for (b,_,_) in &priors{xs.extend([b[0],b[2]]);ys.extend([b[1],b[3]]);}
+    xs.sort_by(f64::total_cmp);xs.dedup();ys.sort_by(f64::total_cmp);ys.dedup();
+    let mut regions:Vec<(usize,[f64;4])>=Vec::new();
+    for y in ys.windows(2){
+        let mut row:Vec<(usize,[f64;4])>=Vec::new();
+        for x in xs.windows(2){
+            let mask=priors.iter().enumerate().fold(0,|mask,(i,(b,_,_))|if x[0]>=b[0]&&x[1]<=b[2]&&y[0]>=b[1]&&y[1]<=b[3]{mask|(1<<i)}else{mask});
+            if mask==0{continue;}
+            if let Some((_,b))=row.last_mut().filter(|(previous,b)|*previous==mask&&b[0]+b[2]==x[0]){b[2]+=x[1]-x[0];}
+            else{row.push((mask,[x[0],y[0],x[1]-x[0],y[1]-y[0]]));}
+        }
+        for (mask,b) in row{
+            if let Some((_,previous))=regions.iter_mut().find(|(m,p)|*m==mask&&p[0]==b[0]&&p[2]==b[2]&&p[1]+p[3]==b[1]){previous[3]+=b[3];}
+            else{regions.push((mask,b));}
+        }
+    }
+    if regions.is_empty()||regions.len()>64{return Err(ERROR.into());}
     let decode=|v:f64|if v<=0.04045{v/12.92}else{((v+0.055)/1.055).powf(2.4)};
     let encode=|v:f64|if v<=0.0031308{v*12.92}else{1.055*v.powf(1./2.4)-0.055};
-    let back=std::array::from_fn::<_,3,_>(|i|encode(decode(outside.backdrop[i])*(1.-alpha)+decode(source[i])*alpha));
     let derived=roxmltree::Document::parse(&outside_svg).map_err(|_|ERROR.to_string())?;
     let background=derived.descendants().find(|n|n.is_element()&&matches!(n.tag_name().name(),"rect"|"path"|"circle"|"ellipse"|"polygon"|"polyline")&&!n.ancestors().any(|a|a.is_element()&&matches!(a.tag_name().name(),"defs"|"clipPath"))&&property(*n,"fill")!=Some("none")&&property(*n,"fill-opacity")!=Some("0")).ok_or(ERROR)?;
-    let inside_svg=styled(&outside_svg,background,&format!("fill:rgb({:.12},{:.12},{:.12});fill-opacity:1;opacity:1",back[0]*255.,back[1]*255.,back[2]*255.))?;
-    let inside=parse(&inside_svg,width,height)?;
-    if outside_svg.len()+inside_svg.len()>32*1024*1024{return Err(ERROR.into());}
-    Ok(OverlapPlan{outside_svg,inside_svg,region:[bounds[0],bounds[1],bounds[2]-bounds[0],bounds[3]-bounds[1]],outside,inside})
+    let mut variants=Vec::new();let mut mapped=std::collections::BTreeMap::new();let mut bytes=outside_svg.len();
+    for mask in regions.iter().map(|(m,_)|*m).collect::<std::collections::BTreeSet<_>>(){
+        let mut back=outside.backdrop.map(decode);
+        for (i,(_,source,alpha)) in priors.iter().enumerate(){if mask&(1<<i)!=0{for c in 0..3{back[c]=back[c]*(1.-alpha)+decode(source[c])*alpha;}}}
+        let back=back.map(encode);
+        if bytes.checked_add(outside_svg.len()).and_then(|v|v.checked_add(256)).is_none_or(|v|v>32*1024*1024){return Err(ERROR.into());}
+        let source=styled(&outside_svg,background,&format!("fill:rgb({:.12},{:.12},{:.12});fill-opacity:1;opacity:1",back[0]*255.,back[1]*255.,back[2]*255.))?;
+        bytes=bytes.checked_add(source.len()).ok_or(ERROR)?;if bytes>32*1024*1024{return Err(ERROR.into());}
+        let gradient=parse(&source,width,height)?;mapped.insert(mask,variants.len()+1);variants.push((source,gradient));
+    }
+    for (mask,_) in &mut regions{*mask=*mapped.get(mask).ok_or(ERROR)?;}
+    variants.insert(0,(outside_svg,outside));
+    Ok(OverlapPlan{variants,regions})
 }

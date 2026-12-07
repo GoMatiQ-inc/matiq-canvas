@@ -63,4 +63,4 @@ async function replayJourney(page,{folder,diagnostics}){
  await page.locator('.photo-depth-menu').getByRole('button',{name:'Filter',exact:true}).click();await page.locator('#dialog-content').getByRole('button',{name:'Gaussian blur',exact:true}).click();await page.getByRole('combobox',{name:'Filter target',exact:true}).selectOption('all');await page.getByRole('spinbutton',{name:'Radius',exact:true}).fill('0.5');await page.getByRole('button',{name:'Add editable operation',exact:true}).click();await expect(page.locator('#action-dialog')).not.toBeVisible();await ready();assert(!(await graph()).pixelLayers.some(row=>row.id===sibling));const barePixels=await frame();await page.locator('#undo').click();await ready();assert((await graph()).pixelLayers.some(row=>row.id===sibling));await page.locator('#redo').click();assert.equal(await frame(),barePixels);await page.evaluate(async()=>{await window.canvasDesktop.photo.save();await window.canvasDesktop.photo.load();});assert.equal(await frame(),barePixels);
 
 }
-module.exports={replayJourney};
+module.exports={replayJourney,applyReplayPreview};

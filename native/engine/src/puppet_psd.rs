@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 const TEMPLATE: &str = "__puppetPsd";
 const SETTINGS: &str = "canvasPuppetSettings";
+const SOLVER: &str = "__canvasPuppetSolver";
 
 fn bad(message: impl Into<String>) -> EngineError { EngineError::Other(message.into()) }
 fn unhex(text: &str,label:&str) -> Result<Vec<u8>, EngineError> {
@@ -24,8 +25,48 @@ fn clean(params: &Value) -> Result<Value, EngineError> {
     let interpolation=params["interpolation"].as_str().unwrap_or("bicubic");
     if !["nearest","bilinear","bicubic"].contains(&interpolation) {return Err(bad("Choose a supported Puppet Warp interpolation."));}
     let mut value=serde_json::to_value(warp).map_err(|error| bad(error.to_string()))?;
-    value["interpolation"]=json!(interpolation);Ok(value)
+    value["interpolation"]=json!(interpolation);
+    if params.get("mesh").is_some(){
+        let (mesh,deformed)=validated_mesh(params)?;
+        value=json!({"pins":params["pins"],"mesh":params["mesh"],"interpolation":interpolation});
+        if let Some(settings)=params.get(SOLVER){value[SOLVER]=clean_solver(settings)?;}
+        if mesh.verts.len()!=deformed.len(){return Err(bad("Restore matching Puppet mesh vertices."));}
+    }
+    Ok(value)
 }
+fn clean_solver(params:&Value)->Result<Value,EngineError>{
+    let mut value=params.clone();if let Some(o)=value.as_object_mut(){o.remove("mesh");o.remove(SOLVER);o.remove(TEMPLATE);}
+    clean(&value)
+}
+fn validated_mesh(params:&Value)->Result<(photocraft_algo::puppet::PuppetMesh,Vec<[f64;2]>),EngineError>{
+    let (mesh,deformed)=photocraft_engine::distort_cmds::stored_puppet_mesh(params).ok_or_else(||bad("Restore the exact stored Puppet mesh and its unchanged pins without solver overrides."))?;
+    if mesh.verts.len()<3||mesh.verts.len()>8192||deformed.len()!=mesh.verts.len()||mesh.tris.is_empty()||mesh.tris.len()>16384||mesh.tris.iter().flatten().any(|&i|i>=mesh.verts.len())||mesh.verts.iter().chain(&deformed).flatten().any(|v|!v.is_finite()||v.abs()>100000.){return Err(bad("Keep editable Puppet geometry within 8192 finite vertices, 16384 valid triangles and bounded document coordinates."));}
+    // Keep the same drawing-work admission as pinned puppet::warp_with_mesh: rejected
+    // stored triangles must not silently turn an inverse pose into a fresh solver run.
+    let limits=deformed.iter().fold([f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY],|mut b,p|{b[0]=b[0].min(p[0]);b[1]=b[1].min(p[1]);b[2]=b[2].max(p[0]);b[3]=b[3].max(p[1]);b});
+    let area=(limits[2]-limits[0]+1.)*(limits[3]-limits[1]+1.);
+    let covered: f64=mesh.tris.iter().map(|t|{let p=t.map(|i|deformed[i]);let x=p.iter().map(|p|p[0]).fold(f64::NEG_INFINITY,f64::max)-p.iter().map(|p|p[0]).fold(f64::INFINITY,f64::min)+1.;let y=p.iter().map(|p|p[1]).fold(f64::NEG_INFINITY,f64::max)-p.iter().map(|p|p[1]).fold(f64::INFINITY,f64::min)+1.;x*y}).sum();
+    if area>photocraft_algo::puppet::MAX_WARP_PIXELS||covered>16.*area{return Err(bad("Reduce stored Puppet triangle coverage before retaining an inverse path mesh."));}
+    Ok((mesh,deformed))
+}
+pub fn mesh(engine:&Headless,params:&Value)->Result<Value,String>{
+    let active=engine.session.active().ok_or("Open a native document before resolving Puppet geometry.")?;
+    let doc=&active.doc;let layer=params["layer"].as_u64().ok_or("Choose the retained Puppet layer.")?;
+    if u64::from(doc.size.width)*u64::from(doc.size.height)>16_777_216{return Err("Keep inverse Puppet path editing within a sixteen-megapixel document.".into());}
+    let LayerContent::Smart(smart)=&doc.layer(photocraft_doc::LayerId(layer)).ok_or("Restore the retained Puppet layer.")?.content else{return Err("Resolve Puppet geometry on its retained Smart Object.".into())};
+    if smart.smart_filters.len()>64||smart.cache.as_ref().is_none_or(|s|{let b=s.content_bounds();b.is_empty()||u64::from(b.width())*u64::from(b.height())>16_777_216}){return Err("Keep the retained Puppet surface within sixteen megapixels and sixty-four native filters.".into());}
+    let index=params["index"].as_u64().filter(|i|*i<smart.smart_filters.len() as u64).ok_or("Choose the retained Puppet filter index.")? as usize;
+    let filter=&smart.smart_filters[index];
+    if !smart.filters_enabled||smart.filter_mask.is_some()||!filter.visible||filter.opacity!=1.||filter.blend!=photocraft_color::BlendMode::Normal||!matches!(filter.command.as_str(),"edit.puppetWarp"|"layer.smartObjects.puppetWarp"){return Err("Keep linked Puppet geometry on a fully enabled, unmasked native Puppet filter.".into());}
+    let canonical=item(doc,smart,index).map_err(|e|e.to_string())?;
+    let mut retained=json!({"pins":canonical["pins"],"mesh":canonical["mesh"],"interpolation":filter.params["interpolation"].as_str().unwrap_or("bicubic")});
+    retained["mesh"]["placement"]=smart.placement_json();
+    retained[SOLVER]=if let Some(value)=filter.params.get(SOLVER){clean_solver(value)}else{clean_solver(&filter.params)}.map_err(|e|e.to_string())?;
+    validated_mesh(&retained).map_err(|e|e.to_string())?;
+    if serde_json::to_vec(&retained).map_err(|e|e.to_string())?.len()>4*1024*1024{return Err("Reduce retained Puppet mesh metadata below four MiB.".into());}
+    Ok(json!({"version":1,"params":retained,"placement":smart.placement_json()}))
+}
+
 const PERSPECTIVE_TEMPLATE:&str="__perspectiveWarpPsd";
 const PERSPECTIVE_SETTINGS:&str="canvasPerspectiveSettings";
 fn perspective_clean(params:&Value)->Result<Value,EngineError>{
@@ -73,13 +114,16 @@ fn perspective_restore(params:&Value)->Result<Value,EngineError>{
 fn doubles(values: impl IntoIterator<Item=f64>) -> D {D::List(values.into_iter().map(D::Double).collect())}
 
 fn item(doc: &Document, smart: &SmartObject, index: usize) -> Result<Value, EngineError> {
-    let params=clean(&smart.smart_filters[index].params)?;
-    let warp=photocraft_engine::distort_cmds::puppet_params("edit.puppetWarp",&params)?;
+    let filter=&smart.smart_filters[index];
+    let placed=photocraft_engine::distort_cmds::placed_puppet_params(&filter.command,&filter.params,smart);
+    let params=clean(&placed)?;
+    let warp=photocraft_engine::distort_cmds::puppet_params("edit.puppetWarp",params.get(SOLVER).unwrap_or(&params))?;
     let source=smart_cmds::render_below_filter(doc,smart,index)?.ok_or_else(|| bad("Restore the embedded Smart Object source before exporting Puppet Warp."))?;
     let bounds=source.content_bounds();
     if bounds.is_empty() || u64::from(bounds.width())*u64::from(bounds.height())>16_777_216 {return Err(bad("Export a nonempty Puppet Warp surface within the current 16-megapixel budget."));}
-    let (solver,deformed,order)=photocraft_algo::puppet::deform(&source,bounds,&warp,photocraft_algo::puppet::ITERATIONS);
-    let mesh=solver.mesh;
+    let (mesh,deformed,order)=if params.get("mesh").is_some(){
+        let (mesh,deformed)=validated_mesh(&params)?;let order=(0..mesh.tris.len()).collect::<Vec<_>>();(mesh,deformed,order)
+    }else{let (solver,deformed,order)=photocraft_algo::puppet::deform(&source,bounds,&warp,photocraft_algo::puppet::ITERATIONS);(solver.mesh,deformed,order)};
     if deformed.iter().flatten().any(|v| !v.is_finite()) {return Err(bad("Keep Puppet Warp output finite before PSD export."));}
     let limits=deformed.iter().fold([f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY],|mut b,p| {b[0]=b[0].min(p[0]);b[1]=b[1].min(p[1]);b[2]=b[2].max(p[0]);b[3]=b[3].max(p[1]);b});
     let width=(limits[2]-limits[0]).ceil();let height=(limits[3]-limits[1]).ceil();
@@ -115,13 +159,16 @@ fn item(doc: &Document, smart: &SmartObject, index: usize) -> Result<Value, Engi
     if quad.len()!=8 {return Err(bad("Restore all four Smart Object placement corners."));}
     let mut filter=Descriptor::new("rigidTransform").with("rigidType",D::Boolean(true)).with("puppetShapeList",D::List(vec![D::Descriptor(shape)]));
     for i in 0..4 {filter=filter.with(&format!("PuX{i}"),quad[2*i].clone()).with(&format!("PuY{i}"),quad[2*i+1].clone());}
-    let metadata=serde_json::to_vec(&json!({"version":1,"params":params})).map_err(|error| bad(error.to_string()))?;
+    let metadata=if params.get("mesh").is_some(){json!({"version":2,"params":clean_solver(params.get(SOLVER).unwrap_or(&params))?,"frozen":true,"interpolation":params["interpolation"]})}else{json!({"version":1,"params":params})};
+    let metadata=serde_json::to_vec(&metadata).map_err(|error| bad(error.to_string()))?;
+    if metadata.len()>128*1024{return Err(bad("Keep retained Puppet solver settings within 128 KiB."));}
     let descriptor=Descriptor::new("filterFX").with("Nm  ",D::Text(UnicodeString::new_nul("Puppet Warp"))).with("enab",D::Boolean(true)).with("hasoptions",D::Boolean(true)).with("filterID",D::Integer(973)).with("Fltr",D::Descriptor(filter)).with(SETTINGS,D::RawData(metadata));
     // Reuse the upstream reader to construct the same canonical mesh parameters
     // its writer validates, rather than maintaining a second mesh JSON parser.
     let canonical=photocraft_io::smart_map::filter_from_item(&descriptor);
     if canonical.command!="layer.smartObjects.puppetWarp" {return Err(bad("The PSD writer could not retain the Puppet Warp mesh."));}
-    Ok(canonical.params)
+    let mut canonical=canonical.params;canonical["mesh"]["placement"]=smart.placement_json();
+    Ok(canonical)
 }
 
 
@@ -214,8 +261,11 @@ fn restore_document(doc:&mut Document,depth:u32,remaining:&mut u64) -> Result<us
             if !descriptor.class_id.is("filterFX") || !matches!(descriptor.get("Fltr"),Some(D::Descriptor(filter)) if filter.class_id.is("rigidTransform")) {return Err(bad("Restore a valid Puppet Warp descriptor before applying Canvas settings."));}
             if bytes.len()>128*1024 {return Err(bad("Keep retained Puppet Warp settings within 128 KiB."));}
             let metadata:Value=serde_json::from_slice(bytes).map_err(|error| bad(error.to_string()))?;
-            if metadata["version"]!=1 {return Err(bad("Update Canvas before opening these Puppet Warp settings."));}
-            updates.push((layer.id,index,"edit.puppetWarp",clean(&metadata["params"])?));
+            let restored=if metadata["version"]==1{clean(&metadata["params"])?}else if metadata["version"]==2&&metadata["frozen"]==true{
+                let mut value=json!({"pins":filter.params["pins"],"mesh":filter.params["mesh"],"interpolation":metadata["interpolation"]});
+                value[SOLVER]=clean_solver(&metadata["params"])?;clean(&value)?
+            }else{return Err(bad("Update Canvas before opening these Puppet Warp settings."));};
+            updates.push((layer.id,index,"edit.puppetWarp",restored));
         }
     }
     let count=updates.len()+rewrite_sources(doc,depth,remaining,restore_document)?+crate::type_paint::restore(doc)?;
@@ -262,6 +312,18 @@ mod tests {
             let LayerContent::Smart(smart)=&mut doc.layer_mut(id).unwrap().content else {panic!("Retain the Smart Object")};
             let mut descriptor=Descriptor::from_bytes(&unhex(smart.smart_filters[0].params[TEMPLATE].as_str().unwrap(),"Puppet Warp").unwrap()).unwrap();edit(&mut descriptor);smart.smart_filters[0].params[TEMPLATE]=json!(encoded(&descriptor));Ok(())
         }).unwrap();
+    }
+
+    #[test]
+    fn frozen_mesh_admission_refuses_native_fallback_and_malformed_geometry() {
+        let pins=json!([{"src":[8,8],"dst":[8,8]}]);
+        let base=json!({"pins":pins,"mesh":{"pins":pins,"verts":[[0,0],[64,0],[0,48]],"deformed":[[0,0],[64,0],[0,48]],"tris":[[0,1,2]]}});
+        assert!(validated_mesh(&base).is_ok());
+        let mut excessive=base.clone();excessive["mesh"]["tris"]=json!(vec![[0,1,2];17]);
+        assert!(validated_mesh(&excessive).unwrap_err().to_string().contains("coverage"));
+        let mut invalid=base.clone();invalid["mesh"]["tris"]=json!([[0,1,99]]);assert!(validated_mesh(&invalid).is_err());
+        let mut invalid=base.clone();invalid["mesh"]["verts"][0][0]=json!(100001);assert!(validated_mesh(&invalid).is_err());
+        let mut stale=base;stale["pins"][0]["dst"]=json!([9,8]);assert!(validated_mesh(&stale).is_err());
     }
 
     #[test]

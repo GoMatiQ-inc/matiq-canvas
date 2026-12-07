@@ -19,7 +19,7 @@
     "Accept explicitly supplied local font bytes and imported font aliases for SVG export",
     "Use managed sRGB for SVG content without reusing the CMYK print intent as an ICCBased resource",
     "Add bounded source-owned calculator shading for one gradient over its verified opaque backdrop, preserving PDF vectors, clips, source profiles and print intents",
-    "Compose bounded ordinary-PDF overlap regions as original clipped vector PDF forms from exact source colors and geometry; retain PDF/X overlap refusal until print-profile backdrop ownership is connected"
+    "Compose bounded PDF overlap regions as original clipped vector forms and declare the validated opaque RGB page working space, preserving source RGB profiles and the CMYK print output intent"
   ],
   "qualification": "Retained library regressions, independent PDF proof and connected workflow tests are documented in native/README.md. Full artifact and target qualification remains separate."
 }

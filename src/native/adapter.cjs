@@ -91,7 +91,7 @@ async function activate(host,options={}){
    case 'prepare-retouch':if(nativeDirty)throw Error('Save the open native photo session before preparing retouch.');return graphRenderer.captureSampling({id:value.id,graph:value.graph,target:value.target,sample:value.sample});
    case 'prepare-refinement':if(nativeDirty)throw Error('Save the open native photo before refining another image.');return refinement.prepare(value);
    case 'capture-original-smart':if(nativeDirty)throw Error('Save the open native photo before copying its original smart object.');return graphRenderer.captureOriginalSmart({id:value.id,graph:value.graph});
-   case 'capture-subtree':if(nativeDirty)throw Error('Save the open native photo before retaining a subtree copy.');return graphRenderer.captureSubtree({id:value.id,graph:value.graph,layer:value.layer});
+   case 'capture-subtree':if(nativeDirty)throw Error('Save the open native photo before retaining a subtree copy.');if(!Number.isSafeInteger(value.layer)&&!(typeof value.layer==='string'&&/^(pixel|vector):[-a-zA-Z0-9_]{1,100}$/.test(value.layer)))throw Error('Choose one retained native or generated Smart root before copying.');return graphRenderer.captureSubtree({id:value.id,graph:value.graph,layer:value.layer});
    case 'finish-subtree':return graphRenderer.finishSubtree(value.token,value.keep);
    case 'capture-history':if(nativeDirty)throw Error('Save the open native photo session before capturing history.');return graphRenderer.capture({id:value.id,graph:value.graph,name:value.name});
    case 'prepare-inpaint':if(nativeDirty)throw Error('Save the open native photo before local removal.');return inpainting.prepare(value);

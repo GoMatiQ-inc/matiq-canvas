@@ -31,13 +31,14 @@ export function validateNativeStyleTargets(program,importedLayers=[]){
  const projection=replayProjection(program.originalInitial),context={...program.originalInitial,...projection,importedLayers,replay:{initial:replayProjection(program.originalInitial),events:[],payloads:{}}};
  for(const {event,value}of program.originalEvents){
   if(event.kind==='filterCreate'){
+   if(value.preparation.retainedCopy){filterOwners.set(value.operation.id,'native:'+value.operation.target.id);}else{
    const group=value.preparation.group,owner=value.preparation.generated?value.preparation.generated.target.kind+':'+value.preparation.generated.target.id:'native:'+group.id;
    const wrapped=value.preparation.generated?sourceKeys(owner):group.kind==='groupSources'&&group.all?new Set([...photoPlacementStack(context).map(row=>row.key),baseKey()]):sourceKeys(group.kind==='groupSources'?baseKey():'native:'+group.layer);
-   for(const [id,key]of filterOwners)if(wrapped.has(key))filterOwners.set(id,owner);filterOwners.set(value.operation.id,owner);
+   for(const [id,key]of filterOwners)if(wrapped.has(key))filterOwners.set(id,owner);filterOwners.set(value.operation.id,owner);}
   }else if(event.kind==='filterDelete')filterOwners.delete(value.id);
   else if(event.kind==='native'&&(['duplicate','convertSmart','delete'].includes(value.action.kind)||value.action.kind==='transform'&&value.action.settings?.transform==='puppet warp')){
-   const action=value.action,key=action.layer==='base'?baseKey():'native:'+action.layer,keys=sourceKeys(key);
-   if(action.kind==='duplicate'&&[...filterOwners.values()].some(owner=>keys.has(owner)))throw Error('Retain independent filter source-copy descriptors before duplicating this filtered subtree.');
+   const action=value.action,key=action.layer==='base'?baseKey():typeof action.layer==='string'?action.layer:'native:'+action.layer,keys=sourceKeys(key);
+   if(action.kind==='duplicate'){const needed=[...filterOwners].filter(([,owner])=>keys.has(owner)),adopted=program.originalEvents.filter(row=>row.event.kind==='filterCreate'&&row.value.preparation.retainedCopy?.event===event.id).map(row=>row.value.preparation.retainedCopy.source);if(needed.length&&(!action.nativeCopySource||needed.some(([id])=>!adopted.includes(id))||adopted.length!==needed.length))throw Error('Retain independent filter source-copy descriptors before duplicating this filtered subtree.');}
    if(action.kind==='convertSmart'||action.kind==='transform'&&action.settings?.transform==='puppet warp'){for(const [id,owner]of filterOwners)if(keys.has(owner))filterOwners.set(id,key);}
    else if(action.kind==='delete'){for(const [id,owner]of filterOwners)if(keys.has(owner))filterOwners.delete(id);}
   }else if(event.kind==='delete'){const key=event.target.kind+':'+event.target.id;for(const [id,owner]of filterOwners)if(owner===key)filterOwners.delete(id);}

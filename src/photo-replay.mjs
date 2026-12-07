@@ -76,7 +76,7 @@ export function reducePhotoReplay(state,event,value,{inPlace=false,sourceOrigins
     if(source.sourcePath)fail('Keep linked work-path filters guarded until their chronological source integration is connected.');
     if(marker.afterMask!==(source.mask?.length||0)||!vector&&marker.after!==(source.strokes?.length||0))fail('Place every generated filter wrapper after exactly its original paint and mask events.');
     if(inPlace)(source[list]||=[]).push(clone(marker));else source[list]=[...(source[list]||[]),clone(marker)];source.maskPresent=false;source.maskEnabled=true;source.maskLinked=true;
-   }else{
+   }else if(!value.preparation.retainedCopy){
     const group=value.preparation.group,allocated=(next.nativeEdits||[]).flatMap(action=>['group','groupSources'].includes(action.kind)?[action.id]:action.kind==='duplicate'?[...(action.members||[]),...(action.generatedMembers||[])].map(member=>member.id):[]);
     if(allocated.includes(group.id))fail('Create a fresh native wrapper identity for each filter.');
     if(group.kind==='groupSources'){

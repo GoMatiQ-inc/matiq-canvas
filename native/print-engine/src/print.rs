@@ -90,7 +90,6 @@ pub fn render(root: &Path, params: &Value) -> Result<Value,String> {
     let bleed=number(&job["bleedMm"],0.0,25.0,"bleed millimeters")?*72.0/25.4;
     let overlap_requested=match job.get("analyticOverlap"){None|Some(Value::Null)|Some(Value::Bool(false))=>false,Some(Value::Bool(true))=>true,_=>return Err("Choose an explicit analytic overlap print mode.".into())};
     if overlap_requested&&(job["analyticGradient"]!=true||job["links"].as_array().is_some_and(|pages|pages.iter().any(|p|p.as_array().is_some_and(|links|!links.is_empty())))){return Err("Analytic overlap print needs its explicit gradient mode without unowned hyperlink regions; preserve linked scenes and choose SVG or PNG.".into());}
-    if overlap_requested&&standard==Standard::PdfX4{return Err("PDF/X-4 cannot yet preserve this overlap backdrop through its print profile. Choose ordinary PDF or SVG; your editable design stays unchanged.".into());}
     let mut overlap=None;
     let analytic=match job.get("analyticGradient"){None|Some(Value::Null)|Some(Value::Bool(false))=>None,Some(Value::Bool(true))=>{
         if pages.len()!=1||bleed!=0.||job["cropMarks"].as_bool().unwrap_or(false){return Err("Analytic gradient print currently needs one ordinary page without bleed or marks; keep your print settings and choose SVG or PNG.".into());}
