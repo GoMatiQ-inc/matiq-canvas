@@ -16,6 +16,12 @@ use crate::AutomationError;
 /// The request that authenticates a TCP connection: with the token itself (the original form),
 /// or with the client's proof after [`CHALLENGE_METHOD`].
 pub const AUTH_METHOD: &str = "auth";
+/// SHA-256 of bounded local content, using the same pinned security dependency.
+pub fn content_sha256(bytes:&[u8])->String{
+ use sha2::Digest;
+ format!("{:x}",Sha256::digest(bytes))
+}
+
 /// The first frame of challenge authentication: it carries a client nonce, never the token (NV-6).
 pub const CHALLENGE_METHOD: &str = "auth.challenge";
 /// Maximum encoded JSON request line, including its newline.

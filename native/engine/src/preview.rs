@@ -33,7 +33,7 @@ impl DisplayRgb {
 }
 
 /// Convert document RGB to display sRGB before raster encoding; float samples are linear.
-pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Renderer) -> Result<Value, String> {
+pub(crate) fn encoded(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Renderer) -> Result<(Value,Vec<u8>), String> {
     let side = params.get("maxSide").and_then(Value::as_u64).unwrap_or(2048);
     if !(1..=4096).contains(&side) { return Err("Choose a native preview side from 1 to 4096 pixels.".into()); }
     let matte=match params.get("matte"){None|Some(Value::Null)=>false,Some(Value::String(value)) if value=="white"=>true,_=>return Err("Choose a white matte or preserve alpha for native rendering.".into())};
@@ -88,9 +88,14 @@ pub fn render(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Rend
     };
     let bounds=doc.bounds();
     let geometry=json!({"version":1,"canvasSize":[doc.size.width,doc.size.height],"sourceBounds":[bounds.x0,bounds.y0,bounds.x1,bounds.y1],"previewSize":[image.width,image.height],"scale":[f64::from(image.width)/f64::from(bounds.width()),f64::from(image.height)/f64::from(bounds.height())]});
-    let mut result=json!({"mime":mime,"width":image.width,"height":image.height,"previewGeometry":geometry,"profile":"sRGB","progressive":jpeg.map(|(_,progressive,_)|progressive),"rendering":rendering,"base64":base64::engine::general_purpose::STANDARD.encode(bytes)});
+    let mut result=json!({"mime":mime,"width":image.width,"height":image.height,"previewGeometry":geometry,"profile":"sRGB","progressive":jpeg.map(|(_,progressive,_)|progressive),"rendering":rendering});
     if proof{result["proof"]=json!({"enabled":true,"target":"coated-cmyk","profile":Builtin::CoatedCmyk.profile().description,"intent":"relative","bpc":true,"simulatePaper":false});}
-    Ok(result)
+    Ok((result,bytes))
+}
+
+pub fn render(engine:&Headless,params:&Value,renderer:&mut crate::gpu::Renderer)->Result<Value,String>{
+ let (mut result,bytes)=encoded(engine,params,renderer)?;
+ result["base64"]=json!(base64::engine::general_purpose::STANDARD.encode(bytes));Ok(result)
 }
 
 fn fit_raster(quality:u8,max_bytes:Option<usize>,format:&str,encode:impl Fn(u8)->Result<Vec<u8>,String>)->Result<Vec<u8>,String>{

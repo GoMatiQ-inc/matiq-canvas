@@ -63,6 +63,20 @@ pub fn capture_artifact(engine:&mut Headless,params:&Value)->Result<Value,String
  let mut doc=Document::new("Canvas Lens depth",source.size,ColorMode::Rgb,SampleType::F32);doc.layers.push(Layer::raster("Empty Lens RGB",doc.pixel_format()));doc.channels.push(AlphaChannel::new("Canvas Lens depth",plane));scalar_info(&doc)?;
  let document=engine.session.add_document(doc,None);let identity=engine.session.documents()[document].instance_id.to_string();Ok(serde_json::json!({"document":document,"identity":identity,"width":bounds.width(),"height":bounds.height()}))
 }
+/// Read the actual retained source placement; a bounding box is not a scope transform.
+pub fn scope_info(engine:&Headless,p:&Value)->Result<Value,String>{
+ use photocraft_doc::{LayerId,LayerContent,SmartSource};
+ if !p.as_object().is_some_and(|p|p.len()==1&&p.contains_key("layer")){return Err("Read one exact native Lens contents container.".into());}
+ let doc=&engine.session.active().ok_or("Keep the Lens parent document active.")?.doc;
+ let id=LayerId(p["layer"].as_u64().ok_or("Choose the exact Lens contents container.")?);
+ let LayerContent::Smart(sm)=&doc.layer(id).ok_or("Restore the Lens contents container.")?.content else{return Err("Keep the Lens container as its retained Smart Object.".into());};
+ let retained=match &sm.source{SmartSource::Embedded{..}=>true,SmartSource::Linked{path}=>photocraft_io::linked::embedded_payload(&doc.metadata,path).is_some()};
+ if !retained||sm.vector_preview.is_some()||sm.stack_mode.is_some(){return Err("Keep scoped Lens depth on retained editable native contents without a display substitute or stack mode.".into());}
+ let placement=photocraft_engine::smart_cmds::placement(sm).0;
+ if placement.iter().any(|v|!v.is_finite()||v.abs()>100000.){return Err("Restore a bounded finite Lens contents placement.".into());}
+ let translated=sm.smart_filters.is_empty()&&sm.warp.is_none()&&[0,4,8].iter().all(|i|(placement[*i]-1.).abs()<=1e-9)&&[1,3,6,7].iter().all(|i|placement[*i].abs()<=1e-9)&&[2,5].iter().all(|i|placement[*i].fract()==0.);
+ Ok(serde_json::json!({"contentsId":sm.contents_id.0.to_string(),"origin":if translated{serde_json::json!([placement[2] as i32,placement[5] as i32])}else{Value::Null}}))
+}
 fn small_lens_params(params:&Value)->Result<(),String>{
  let keys=["radius","shape","bladeCurvature","rotation","brightness","threshold","noise","distribution","monochromatic","depthMap","focalDistance","invert","seed","depthChannel","target"];
  if !params.as_object().is_some_and(|p|p.keys().all(|k|keys.contains(&k.as_str()))){return Err("Send only small Lens parameters; immutable f32 snapshots stay inside the native worker.".into());}
@@ -140,6 +154,12 @@ mod scalar_tests{
    assert!(std::sync::Arc::ptr_eq(&original,&engine.session.documents()[0].doc));engine.close(Some(1)).unwrap();engine.session.set_active(0);assert_eq!(capture(&engine,&json!({"channel":0})).unwrap(),expected);
    let before=engine.session.documents().len();assert!(capture_artifact(&mut engine,&json!({"channel":0,"path":"/outside"})).is_err());assert_eq!(engine.session.documents().len(),before);
   }
+ }
+ #[test]fn scoped_lens_info_reports_actual_placement_and_shared_identity_without_mutation(){
+  let mut engine=seed(SampleType::F32);let layer=engine.session.active().unwrap().doc.layers[0].id;let smart=engine.command_run("layer.smartObjects.convertToSmartObject",json!({"layer":layer.0})).unwrap();let layer=LayerId(smart["layer"].as_u64().unwrap());
+  let info=scope_info(&engine,&json!({"layer":layer.0})).unwrap();assert!(info["contentsId"].is_string());assert_eq!(info["origin"],json!([0,0]));let before=engine.session.active().unwrap().doc.clone();scope_info(&engine,&json!({"layer":layer.0})).unwrap();assert!(std::sync::Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
+  engine.session.edit("Synthetic scope translation",|doc,_|{let LayerContent::Smart(sm)=&mut doc.layer_mut(layer).unwrap().content else{unreachable!()};sm.transform.m[4]=3.;sm.transform.m[5]=-2.;Ok(())}).unwrap();assert_eq!(scope_info(&engine,&json!({"layer":layer.0})).unwrap()["origin"],json!([3,-2]));
+  engine.session.edit("Synthetic fractional scope",|doc,_|{let LayerContent::Smart(sm)=&mut doc.layer_mut(layer).unwrap().content else{unreachable!()};sm.transform.m[4]=3.5;Ok(())}).unwrap();assert!(scope_info(&engine,&json!({"layer":layer.0})).unwrap()["origin"].is_null());assert!(scope_info(&engine,&json!({"layer":layer.0,"path":"/outside"})).is_err());
  }
  #[test]fn initial_scalar_creation_appends_without_json_roundtrip_and_refuses_wrong_owner(){
   let mut engine=seed(SampleType::F32);let expected=capture(&engine,&json!({"channel":0})).unwrap();

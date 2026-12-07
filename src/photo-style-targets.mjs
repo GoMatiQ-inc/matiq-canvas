@@ -26,7 +26,7 @@ export function validateNativeStyleTargets(program,importedLayers=[]){
   if(row.kind==='Adjustment')throw Error('Choose drawable native pixels, Type, Shape, Fill, Smart objects or groups for this historical style.');
  };
  for(const operation of program.originalInitial.operations||[])check(operation);
- const filterOwners=new Map(),baseKey=()=>Number.isSafeInteger(base)?'native:'+base:'base';
+ const filterOwners=new Map(),contentsScoped=new Set(),contentsRoots=new Set(),baseKey=()=>Number.isSafeInteger(base)?'native:'+base:'base';
  const sourceKeys=key=>{const stack=photoPlacementStack(context),at=stack.findIndex(row=>row.key===key),keys=new Set([key]);if(at>=0)for(let i=at+1;i<stack.length&&stack[i].depth>stack[at].depth;i++)keys.add(stack[i].key);return keys;};
  const projection=replayProjection(program.originalInitial),context={...program.originalInitial,...projection,importedLayers,replay:{initial:replayProjection(program.originalInitial),events:[],payloads:{}}};
  for(const {event,value}of program.originalEvents){
@@ -34,13 +34,13 @@ export function validateNativeStyleTargets(program,importedLayers=[]){
    if(value.preparation.retainedCopy){filterOwners.set(value.operation.id,'native:'+value.operation.target.id);}else{
    const group=value.preparation.group,owner=value.preparation.generated?value.preparation.generated.target.kind+':'+value.preparation.generated.target.id:'native:'+group.id;
    const wrapped=value.preparation.generated?sourceKeys(owner):group.kind==='groupSources'&&group.all?new Set([...photoPlacementStack(context).map(row=>row.key),baseKey()]):sourceKeys(group.kind==='groupSources'?baseKey():'native:'+group.layer);
-   for(const [id,key]of filterOwners)if(wrapped.has(key))filterOwners.set(id,owner);filterOwners.set(value.operation.id,owner);}
+   let nested=false;for(const [id,key]of filterOwners)if(wrapped.has(key)){filterOwners.set(id,owner);contentsScoped.add(id);nested=true;}for(const key of [...contentsRoots])if(wrapped.has(key)){contentsRoots.delete(key);nested=true;}if(nested)contentsRoots.add(owner);filterOwners.set(value.operation.id,owner);}
   }else if(event.kind==='filterDelete')filterOwners.delete(value.id);
   else if(event.kind==='native'&&(['duplicate','convertSmart','delete'].includes(value.action.kind)||value.action.kind==='transform'&&value.action.settings?.transform==='puppet warp')){
    const action=value.action,key=action.layer==='base'?baseKey():typeof action.layer==='string'?action.layer:'native:'+action.layer,keys=sourceKeys(key);
-   if(action.kind==='duplicate'){const needed=[...filterOwners].filter(([,owner])=>keys.has(owner)),adopted=program.originalEvents.filter(row=>row.event.kind==='filterCreate'&&row.value.preparation.retainedCopy?.event===event.id).map(row=>row.value.preparation.retainedCopy.source);if(needed.length&&(!action.nativeCopySource||needed.some(([id])=>!adopted.includes(id))||adopted.length!==needed.length))throw Error('Retain independent filter source-copy descriptors before duplicating this filtered subtree.');}
-   if(action.kind==='convertSmart'||action.kind==='transform'&&action.settings?.transform==='puppet warp'){for(const [id,owner]of filterOwners)if(keys.has(owner))filterOwners.set(id,key);}
-   else if(action.kind==='delete'){for(const [id,owner]of filterOwners)if(keys.has(owner))filterOwners.delete(id);}
+   if(action.kind==='duplicate'){const needed=[...filterOwners].filter(([,owner])=>keys.has(owner)),direct=needed.filter(([id])=>!contentsScoped.has(id)),adopted=program.originalEvents.filter(row=>row.event.kind==='filterCreate'&&row.value.preparation.retainedCopy?.event===event.id).map(row=>row.value.preparation.retainedCopy.source);const nested=[...contentsRoots].some(root=>keys.has(root));if((needed.length||nested)&&(!action.nativeCopySource||direct.some(([id])=>!adopted.includes(id))||adopted.length!==direct.length))throw Error('Retain independent filter source-copy descriptors before duplicating this filtered subtree.');if(nested){const copy=typeof action.layer==='string'?(action.generatedMembers||[]).find(member=>member.source===action.layer)?.id:action.members?.find(member=>member.source===action.layer)?.id;if(!Number.isSafeInteger(copy))throw Error('Restore the exact copied Smart source root before retaining its scoped filter lifetimes.');contentsRoots.add('native:'+copy);}}
+   if(action.kind==='convertSmart'||action.kind==='transform'&&action.settings?.transform==='puppet warp'){let nested=false;for(const [id,owner]of filterOwners)if(keys.has(owner)){filterOwners.set(id,key);if(owner!==key){contentsScoped.add(id);nested=true;}else if(contentsScoped.has(id))nested=true;}for(const root of [...contentsRoots])if(keys.has(root)){contentsRoots.delete(root);nested=true;}if(nested)contentsRoots.add(key);}
+   else if(action.kind==='delete'){for(const [id,owner]of filterOwners)if(keys.has(owner)){filterOwners.delete(id);contentsScoped.delete(id);}for(const root of [...contentsRoots])if(keys.has(root))contentsRoots.delete(root);}
   }else if(event.kind==='delete'){const key=event.target.kind+':'+event.target.id;for(const [id,owner]of filterOwners)if(owner===key)filterOwners.delete(id);}
   if(event.kind==='native')advance(value.action);
   else if(event.kind==='filterCreate'&&value.preparation.group){
@@ -60,4 +60,5 @@ export function validateNativeStyleTargets(program,importedLayers=[]){
   }else if(event.kind==='styleCreate')check(value.operation);
   reducePhotoReplay(projection,event,value,{inPlace:true});Object.assign(context,projection);context.replay.events.push(event);context.replay.payloads[event.payload]=value;
  }
+ return {owners:filterOwners,contents:contentsScoped,roots:contentsRoots};
 }

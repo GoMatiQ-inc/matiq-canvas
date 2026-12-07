@@ -1,4 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{randomUUID}=require('node:crypto'),{zipSync,strToU8}=require('fflate'),{NativeProjectImport}=require('../../src/native/project-import.cjs');
+const {PROJECT_BYTES,FILE_NATIVE_BYTES}=require('../../src/native/project-limits.cjs');
 const manifest=extra=>({format:'doory-project',version:1,title:'Retained backup',document:{pages:[]},assets:[],...extra});
 async function fixture(run){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-project-import-')),archive={async finish(){}},imports=new NativeProjectImport({root,archive});
@@ -21,8 +22,8 @@ test('ZIP traversal, duplicate names, CRC corruption and inconsistent geometry f
  for(const bytes of bad){const file=path.join(root,randomUUID()+'.zip');await fs.writeFile(file,bytes);await assert.rejects(imports.stage(file));assert.equal(imports.pending.size,0);assert.deepEqual(await fs.readdir(path.join(root,'archive-imports')),[]);}
  await assert.rejects(fs.stat(path.join(root,'escape')),e=>e.code==='ENOENT');
 }));
-test('Archive limits and undeclared files retain legacy admission without allocating their forged expansion',{timeout:10000},()=>fixture(async({root,imports})=>{
- const sparse=path.join(root,'too-large.zip'),handle=await fs.open(sparse,'wx');await handle.truncate(512*1024*1024+1);await handle.close();await assert.rejects(imports.stage(sparse),/512 MiB/);
+test('File-backed ZIP limits and undeclared files reject forged expansion before allocation',{timeout:10000},()=>fixture(async({root,imports})=>{
+ const sparse=path.join(root,'too-large.zip'),handle=await fs.open(sparse,'wx');await handle.truncate(PROJECT_BYTES+1);await handle.close();await assert.rejects(imports.stage(sparse),/ZIP32/);
  await assert.rejects(imports.stage(await zip(root,manifest(),{undeclared:strToU8('x')})),/undeclared/);
  const tooMuch=manifest({padding:'x'.repeat(10*1024*1024)});await assert.rejects(imports.stage(await zip(root,tooMuch,{}, {level:6})),/ten MiB/);assert.equal(imports.pending.size,0);
 }));
@@ -72,10 +73,10 @@ test('Embedded-only staged restore clears stale native project caches without ch
  assert.equal(out.document.pages[0].objects[0].canvasPhoto.graph.nativeProject,undefined);delete before.pages[0].objects[0].canvasPhoto.graph.nativeProject;assert.deepEqual(out.document,before);assert(document.pages[0].objects[0].canvasPhoto.graph.nativeProject);await imports.finish(r.token,false);
 }));
 
-test('Native ZIP byte admission refuses 128 MiB overflow from directory metadata before decompression',{timeout:10000},()=>fixture(async({root,imports})=>{
+test('Native ZIP byte admission refuses its charged native overflow from directory metadata before decompression',{timeout:10000},()=>fixture(async({root,imports})=>{
  const bytes=Buffer.from(zipSync({'project.json':strToU8(JSON.stringify(manifest())),'native/source':strToU8('tiny')},{level:6}));let at=bytes.indexOf(Buffer.from([80,75,1,2]));
  while(bytes.toString('ascii',at+46,at+46+bytes.readUInt16LE(at+28))!=='native/source')at+=46+bytes.readUInt16LE(at+28)+bytes.readUInt16LE(at+30)+bytes.readUInt16LE(at+32);
- bytes.writeUInt32LE(128*1024*1024+1,at+24);bytes.writeUInt32LE(128*1024*1024+1,bytes.readUInt32LE(at+42)+22);const file=path.join(root,'native-overflow.zip');await fs.writeFile(file,bytes);await assert.rejects(imports.stage(file),/existing 128 MiB/);assert.equal(imports.pending.size,0);assert.deepEqual(await fs.readdir(path.join(root,'archive-imports')),[]);
+ bytes.writeUInt32LE(FILE_NATIVE_BYTES+1,at+24);bytes.writeUInt32LE(FILE_NATIVE_BYTES+1,bytes.readUInt32LE(at+42)+22);const file=path.join(root,'native-overflow.zip');await fs.writeFile(file,bytes);await assert.rejects(imports.stage(file),/native.*ZIP32/);assert.equal(imports.pending.size,0);assert.deepEqual(await fs.readdir(path.join(root,'archive-imports')),[]);
 }));
 
 test('The next Import retries the pinned native finish choice without discarding an undecided restore',{timeout:10000},()=>fixture(async({root,imports,archive})=>{

@@ -10,7 +10,7 @@ class PhotoGraphJobs{
   const controller=new AbortController(),job={token,...metadata,controller,signal:controller.signal,canceled:false,phase:'queued',rollback:new Map(),abort:null,stopped:false,settled:false};job.done=new Promise(resolve=>job.resolve=resolve);this.jobs.set(token,job);return token;
  }
  release(token){const job=this.jobs.get(token);if(job&&job!==this.active){this.jobs.delete(token);job.settled=true;job.resolve();}}
- ensureEngine(){if(!this.native){this.native=this.createEngine();this.native.renderMode=this.mode;this.generation++;this.onGeneration?.(this.generation);}return this.native;}
+ ensureEngine(){if(!this.native){this.native=this.createEngine();this.native.renderMode=this.mode;this.generation++;this.native.jobGeneration=this.generation;this.onGeneration?.(this.generation);}return this.native;}
  check(){if(this.active?.canceled)throw canceled();if(this.recovery)throw Error('Photo cancellation cleanup needs recovery. Retry cancel before processing another image.',{cause:this.recovery});if(this.native?.cleanupPending||this.active?.nativeCleanupFailed)throw this.active?.nativeCleanupError||Object.assign(Error('Recover the owned native save cleanup before continuing Photo processing.'),{nativeCleanupFailed:true});}
  async request(method,params){this.check();try{const result=await this.ensureEngine().request(method,params);this.check();return result;}catch(error){if(error.nativeCleanupFailed&&this.active){this.active.nativeCleanupFailed=true;this.active.nativeCleanupError=error;}throw error;}}
  async recoverWorkspace(job){

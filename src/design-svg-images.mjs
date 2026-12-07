@@ -47,6 +47,14 @@ export function nativeSvgImageNeedsField(node){
  return true;
 }
 
+function normalizedSvgField(field,refused){
+ if(!field||field.x!==0||field.y!==0||field.mime!=='image/png'||field.profile!=='sRGB'||field.normalized!==true||!Number.isSafeInteger(field.width)||!Number.isSafeInteger(field.height)||field.width<1||field.height<1||field.width>4096||field.height>4096||field.width*field.height>16000000)refused();
+ const range=field.normalizedRange;if(!range||!Array.isArray(range.min)||!Array.isArray(range.max)||range.min.length!==4||range.max.length!==4||range.min.some((v,i)=>!Number.isFinite(v)||!Number.isFinite(range.max[i])||v<0||range.max[i]>1||v>range.max[i]))refused();
+ if(!Array.isArray(field.sourceScale)||field.sourceScale.length!==2||field.sourceScale.some(v=>!Number.isFinite(v)||v<=0||v>1000000)||typeof field.base64!=='string'||!field.base64.length||field.base64.length>32*1024*1024||!/^[A-Za-z0-9+/]*={0,2}$/.test(field.base64))refused();
+ const source='data:image/png;base64,'+field.base64,frame=svgPngSource(source,true);if(frame.width!==field.width||frame.height!==field.height)refused();
+ return {source,frame};
+}
+
 export function nativeSvgImageField(node,field,index,budget,pageFrame){
  const refused=()=>{throw Error('Restore this export job\'s bounded, normalized linear-sRGB image field and exact source mapping before SVG export.');};
  if(!nativeSvgImageNeedsField(node)||node.styles?.length||node.stroke||!Number.isSafeInteger(index)||index<0||!field||field.source!==index||field.x!==0||field.y!==0||field.mime!=='image/png'||field.profile!=='sRGB'||field.normalized!==true||!Number.isSafeInteger(field.width)||!Number.isSafeInteger(field.height)||field.width<1||field.height<1||field.width>4096||field.height>4096||field.width*field.height>16000000)refused();
@@ -54,9 +62,8 @@ export function nativeSvgImageField(node,field,index,budget,pageFrame){
   const ref=sourceReference(node.graph.nativeSource),color=field.sourceColor;
   if(field.space!=='page'||!color||color.kind!=='native-source'||color.sourceHash!==ref.sourceHash||!['srgb','display-p3','adobe-rgb-compat','prophoto-compat'].includes(color.profile)||![8,16,32].includes(color.depth)||!['srgb','display-p3','adobe-rgb-compat','prophoto-compat'].includes(color.originalProfile)||![8,16,32].includes(color.originalDepth)||color.conversion!=='native-graph-and-freeze-linear-srgb-v1')refused();
  }else if(field.sourceColor!==undefined)refused();
- const range=field.normalizedRange;if(!range||!Array.isArray(range.min)||!Array.isArray(range.max)||range.min.length!==4||range.max.length!==4||range.min.some((v,i)=>!Number.isFinite(v)||!Number.isFinite(range.max[i])||v<0||range.max[i]>1||v>range.max[i]))refused();
- if(!Array.isArray(field.sourceScale)||field.sourceScale.length!==2||field.sourceScale.some(v=>!Number.isFinite(v)||v<=0||v>1000000)||typeof field.base64!=='string'||!field.base64.length||field.base64.length>32*1024*1024||!/^[A-Za-z0-9+/]*={0,2}$/.test(field.base64)||!Array.isArray(node.matrix)||node.matrix.length!==6)refused();
- const source='data:image/png;base64,'+field.base64,frame=svgPngSource(source,true);if(frame.width!==field.width||frame.height!==field.height)refused();
+ const {source,frame}=normalizedSvgField(field,refused);
+ if(!Array.isArray(node.matrix)||node.matrix.length!==6)refused();
  if(field.space==='page'){
   if(!nativeSvgImageNeedsPlacement(node)||!pageFrame||field.width!==pageFrame.width||field.height!==pageFrame.height||field.sourceScale.some(v=>v!==1))refused();
   return svgImage({...node,graph:{source},matrix:[1,0,0,1,field.width/2,field.height/2],imageFilters:undefined,imageCrop:undefined},budget,true,frame);
@@ -65,4 +72,49 @@ export function nativeSvgImageField(node,field,index,budget,pageFrame){
  const m=[node.matrix[0]*field.sourceScale[0],node.matrix[1]*field.sourceScale[0],node.matrix[2]*field.sourceScale[1],node.matrix[3]*field.sourceScale[1],node.matrix[4],node.matrix[5]];
  const target=[1,0,0,1];for(let i=0;i<4;i++){if(!Number.isFinite(m[i])||Math.abs(m[i]-target[i])>1e-12)refused();m[i]=target[i];}
  return svgImage({...node,graph:{source},matrix:m,imageFilters:undefined,imageCrop:undefined},budget,true,frame);
+}
+
+// Native attestation is checked before lossless scalar-to-geometry conversion; no alpha threshold is applied.
+export async function nativeSvgBinaryMask(field,index,frame,budget){
+ const refused=()=>{throw Error('Linked SVG image masks require this job\'s exact binary native coverage and bounded original frame. Keep fractional or inverted masks in native PNG.');};
+ if(!field||field.source!==index||!Number.isSafeInteger(index)||index<0||field.binary!==true||field.mime!=='image/png'||!frame||['x','y','width','height'].some(key=>!Number.isSafeInteger(frame[key])||field[key]!==frame[key])||Math.abs(frame.x)>1000000||Math.abs(frame.y)>1000000||Math.abs(frame.x+frame.width)>1000000||Math.abs(frame.y+frame.height)>1000000||typeof field.base64!=='string'||!field.base64.length||field.base64.length%4||field.base64.length>Math.ceil(32*1024*1024/3)*4||!/^[A-Za-z0-9+/]+={0,2}$/.test(field.base64))refused();
+ const size=svgPngSource('data:image/png;base64,'+field.base64),pixels=size.width*size.height,bytes=field.base64.length*3/4-(field.base64.endsWith('==')?2:field.base64.endsWith('=')?1:0);
+ if(size.width!==frame.width||size.height!==frame.height)refused();
+ if(!budget||!Number.isSafeInteger(budget.work)||budget.work<0||budget.work+2*pixels>64000000||!Number.isSafeInteger(budget.contourPoints??0)||(budget.contourPoints??0)<0||!Number.isSafeInteger(budget.maskBytes??0)||(budget.maskBytes??0)<0||(budget.maskBytes??0)+bytes>32*1024*1024||!Number.isSafeInteger(budget.maskGeometryBytes??0)||(budget.maskGeometryBytes??0)<0)throw Error('Keep binary SVG mask geometry within the existing pixel, contour and encoded-byte budgets.');
+ let bitmap,canvas;const segments=[];let points=0,length=0;
+ try{
+  bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(field.base64),c=>c.charCodeAt(0))],{type:'image/png'}));
+  if(bitmap.width!==frame.width||bitmap.height!==frame.height)refused();
+  canvas=document.createElement('canvas');canvas.width=frame.width;canvas.height=frame.height;const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)throw Error('Restore the local SVG mask decoder before exporting linked image clipping.');context.drawImage(bitmap,0,0);
+  for(let y=0;y<frame.height;y++){
+   const row=context.getImageData(0,y,frame.width,1).data;let start=-1;
+   for(let x=0;x<=frame.width;x++){
+    const alpha=x<frame.width?row[x*4+3]:0;if(alpha!==0&&alpha!==255)refused();
+    if(alpha===255&&start<0)start=x;
+    if(alpha===0&&start>=0){
+     points+=4;if((budget.contourPoints??0)+points>250000)throw Error('Keep binary SVG mask geometry within 250000 cumulative contour points; simplify the mask or choose PNG.');
+     const x0=frame.x+start,x1=frame.x+x,y0=frame.y+y,y1=y0+1,segment='M'+x0+' '+y0+'L'+x1+' '+y0+'L'+x1+' '+y1+'L'+x0+' '+y1+'Z';length+=segment.length;
+     if((budget.maskGeometryBytes??0)+length>16*1024*1024)throw Error('Keep binary SVG mask geometry below sixteen MiB; simplify the mask or choose PNG.');
+     segments.push(segment);start=-1;
+    }
+   }
+  }
+  budget.work+=2*pixels;budget.contourPoints=(budget.contourPoints??0)+points;budget.maskBytes=(budget.maskBytes??0)+bytes;budget.maskGeometryBytes=(budget.maskGeometryBytes??0)+length;
+  return segments.length?[segments.join('')]:[];
+ }finally{bitmap?.close();if(canvas){canvas.width=0;canvas.height=0;}}
+}
+
+
+// Pattern color fields are tied to an unchanged, locally embedded sRGB tile, not a display preview.
+export function nativeSvgPatternSource(fill){
+ if(!fill||fill.kind!=='pattern'||!fill.graph||Object.keys(fill.graph).some(key=>key!=='source')||!Array.isArray(fill.matrix)||fill.matrix.length!==6||fill.matrix.some(v=>!Number.isFinite(v)||Math.abs(v)>1000000)||Math.abs(fill.matrix[0]*fill.matrix[3]-fill.matrix[1]*fill.matrix[2])<1e-12||!['repeat','repeat-x','repeat-y','no-repeat'].includes(fill.repeat))throw Error('Keep this unproved pattern source or transform in native PNG; SVG color fields need an unchanged local sRGB tile.');
+ return svgPngSource(fill.graph.source);
+}
+
+export function nativeSvgPatternField(fill,field,budget,pageFrame){
+ const refused=()=>{throw Error("Restore this export job's exact normalized pattern color field and original paint identity before SVG export.");};
+ nativeSvgPatternSource(fill);
+ if(!field||field.source!==fill.vectorTile||field.role!=='pattern'||field.space!=='page'||JSON.stringify(field.matrix)!==JSON.stringify(fill.matrix)||field.repeat!==fill.repeat||field.sourceColor!==undefined||!pageFrame||field.width!==pageFrame.width||field.height!==pageFrame.height||!Array.isArray(field.sourceScale)||field.sourceScale.length!==2||field.sourceScale.some(v=>v!==1))refused();
+ const {source,frame}=normalizedSvgField(field,refused);
+ return svgImage({kind:'image',objectId:'pattern-'+fill.vectorTile,opacity:1,graph:{source},matrix:[1,0,0,1,field.width/2,field.height/2]},budget,true,frame);
 }

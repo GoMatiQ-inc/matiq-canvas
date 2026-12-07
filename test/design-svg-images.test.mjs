@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {nativeSvgImage,nativeSvgImageNeedsField,nativeSvgImageField} from '../src/design-svg-images.mjs';
+import {nativeSvgImage,nativeSvgImageNeedsField,nativeSvgImageField,nativeSvgPatternSource,nativeSvgPatternField} from '../src/design-svg-images.mjs';
 const {encode}=createRequire(import.meta.url)('fast-png'),source='data:image/png;base64,'+Buffer.from(encode({width:4,height:4,data:new Uint8Array(64).fill(128),channels:4,depth:8})).toString('base64');
 const image=()=>({kind:'image',objectId:'original',graph:{source},matrix:[1,0,0,1,4,4],opacity:.6});
 test('Linear SVG retains original PNG bytes, opacity and integral crop geometry',()=>{
@@ -43,4 +43,11 @@ test('Retained native images require exact managed native witness and never use 
  assert(nativeSvgImageNeedsField(n));assert.throws(()=>nativeSvgImage(n,{}),/unchanged static/);
  assert(nativeSvgImageField(n,f,2,{}, {width:4,height:4}).markup.includes(source));assert.deepEqual(n,before);
  for(const edit of [f=>delete f.sourceColor,f=>f.sourceColor.sourceHash='b'.repeat(64),f=>f.sourceColor.profile='custom ICC',f=>f.sourceColor.depth=12,f=>f.sourceColor.conversion='metadata-only',f=>delete f.space]){const bad=structuredClone(f);edit(bad);assert.throws(()=>nativeSvgImageField(n,bad,2,{}, {width:4,height:4}));}
+});
+
+test('Pattern fields bind exact source paint and page coordinates before shared normalized resource admission',()=>{
+ const fill={kind:'pattern',graph:{source},matrix:[1,.2,0,1,2.5,3.25],repeat:'repeat-x',vectorTile:'paint-a'},f={...field(),source:'paint-a',role:'pattern',space:'page',matrix:[...fill.matrix],repeat:fill.repeat},before=structuredClone(fill),budget={};
+ assert.deepEqual(nativeSvgPatternSource(fill),{width:4,height:4});const output=nativeSvgPatternField(fill,f,budget,{width:4,height:4});assert(output.markup.includes(source));assert.deepEqual(fill,before);
+ for(const patch of [{source:'paint-b'},{role:'image'},{space:undefined},{matrix:[1,0,0,1,0,0]},{repeat:'repeat'},{sourceScale:[2,1]},{normalizedRange:{min:[-.01,0,0,0],max:[1,1,1,1]}},{sourceColor:{profile:'sRGB'}}]){const unchanged={};assert.throws(()=>nativeSvgPatternField(fill,{...f,...patch},unchanged,{width:4,height:4}));assert.deepEqual(unchanged,{});}
+ for(const patch of [{graph:{source,operations:[]}},{graph:{nativeSource:{id:'unknown'}}},{matrix:[0,0,0,0,0,0]},{repeat:'unknown'}])assert.throws(()=>nativeSvgPatternSource({...fill,...patch}));
 });

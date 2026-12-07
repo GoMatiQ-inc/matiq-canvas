@@ -1,7 +1,8 @@
 const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID,createHash}=require('node:crypto'),{Inflate}=require('fflate');
 const {transferArchiveStage}=require('./project-stage-transfer.cjs');
 const {projectNativeRefs,remapProjectNative}=require('../project-native-refs.mjs');
-const COMPRESSED=512*1024*1024,EXPANDED=1024*1024*1024,MANIFEST=10*1024*1024,ASSET=40*1024*1024;
+const {PROJECT_BYTES,ZIP_OVERHEAD_BYTES,FILE_NATIVE_BYTES,MANIFEST_BYTES:MANIFEST}=require('./project-limits.cjs');
+const COMPRESSED=PROJECT_BYTES,EXPANDED=PROJECT_BYTES-ZIP_OVERHEAD_BYTES,ASSET=40*1024*1024;
 const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let bit=0;bit<8;bit++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
 function crcUpdate(crc,bytes){for(const byte of bytes)crc=crcTable[(crc^byte)&255]^(crc>>>8);return crc>>>0;}
 function safeName(name){return typeof name==='string'&&name.length>0&&name.length<=512&&/^[a-zA-Z0-9._/-]+$/.test(name)&&!name.startsWith('/')&&!name.split('/').some(p=>!p||p==='.'||p==='..');}
@@ -18,7 +19,7 @@ async function directory(handle,size){
   const flags=central.readUInt16LE(at+8),method=central.readUInt16LE(at+10),crc=central.readUInt32LE(at+16),compressed=central.readUInt32LE(at+20),bytes=central.readUInt32LE(at+24),n=central.readUInt16LE(at+28),extra=central.readUInt16LE(at+30),comment=central.readUInt16LE(at+32),local=central.readUInt32LE(at+42),mode=central.readUInt32LE(at+38)>>>16;
   if(at+46+n+extra+comment>central.length||n>512||extra>1024||comment>512||central.readUInt16LE(at+34)||flags&~0x80e||![0,8].includes(method)||(mode&0xf000)&&((mode&0xf000)!==0x8000))throw Error('Use unencrypted regular ZIP files with stored or deflated project entries.');
   const name=central.toString('utf8',at+46,at+46+n);if(!safeName(name)||names.has(name))throw Error('Use unique relative project archive paths without traversal or directory entries.');names.add(name);
-  total+=bytes;if(bytes>EXPANDED||total>EXPANDED||compressed>COMPRESSED||local>=offset||method===0&&compressed!==bytes)throw Error('Keep expanded project archive files below one GiB.');
+  total+=bytes;if(bytes>EXPANDED||total>EXPANDED||compressed>COMPRESSED||local>=offset||method===0&&compressed!==bytes)throw Error('Keep expanded project archive files within their bounded ZIP32 allowance.');
   rows.push({name,flags,method,crc,compressed,bytes,local});at+=46+n+extra+comment;
  }
  if(at!==central.length)throw Error('Remove undeclared ZIP directory records before importing.');
@@ -55,8 +56,8 @@ class NativeProjectImport{
   const token=randomUUID(),entry={token,root:path.join(this.root,'archive-imports',token),handles:new Set(),ready:false,rows:new Map(),deadline:Date.now()+240000};this.pending.set(token,entry);
   const check=()=>{if(Date.now()>entry.deadline)throw Error('Project archive extraction exceeded four minutes; retry a smaller backup.');};
   try{
-   await fs.mkdir(entry.root,{recursive:true,mode:0o700});const input=await fs.open(file,'r');entry.handles.add(input);const before=await input.stat();if(!before.isFile()||before.size<22||before.size>COMPRESSED)throw Error('Choose a complete project ZIP below 512 MiB.');
-   const rows=await directory(input,before.size);if(rows.filter(row=>row.name.startsWith('native/')).reduce((total,row)=>total+row.bytes,0)>128*1024*1024)throw Error('Keep retained native project sources within the existing 128 MiB limit.');let total=0;
+   await fs.mkdir(entry.root,{recursive:true,mode:0o700});const input=await fs.open(file,'r');entry.handles.add(input);const before=await input.stat();if(!before.isFile()||before.size<22||before.size>COMPRESSED)throw Error('Choose a complete project ZIP within the bounded ZIP32 byte allowance.');
+   const rows=await directory(input,before.size);if(rows.filter(row=>row.name.startsWith('native/')).reduce((total,row)=>total+row.bytes,0)>FILE_NATIVE_BYTES)throw Error('Keep file-backed native project sources within the charged ZIP32 byte allowance.');let total=0;
    for(const row of rows){
     check();if(row.name==='project.json'&&row.bytes>MANIFEST)throw Error('Keep project metadata below ten MiB.');
     const target=path.join(entry.root,row.name);await fs.mkdir(path.dirname(target),{recursive:true,mode:0o700});const output=await fs.open(target,'wx',0o600);entry.handles.add(output);let count=0,crc=0xffffffff,failure,tail=Promise.resolve();const hash=createHash('sha256');
@@ -87,8 +88,8 @@ class NativeProjectImport{
   const entry=this.entry(token);if(entry.restored||entry.restoring||entry.readers||entry.decision!==undefined)throw Error('Restore retained native data once per staged project.');
   const sidecar=entry.manifest.sidecar;
   if(!sidecar){if(projectNativeRefs(document).length)throw Error('This backup omits the retained native Photo originals; re-export it from its source device.');entry.restored=true;return {document:remapProjectNative(document,new Map())};}
-  entry.restoring=true;let result;try{result=await this.archive.restoreEntries(document,sidecar,{names:[...entry.rows.keys()].filter(name=>name.startsWith('native/')),copy:async(file,target,remaining)=>{
-   const row=entry.rows.get(file.path);if(!row||row.bytes>remaining||row.sha256!==file.sha256)throw Error('Restore verified native files within the existing 128 MiB source limit.');return transferArchiveStage(row.file,target,{stageRoot:entry.root,maxBytes:remaining,expectedBytes:row.bytes,expectedHash:row.sha256});
+  entry.restoring=true;let result;try{result=await this.archive.restoreEntries(document,sidecar,{fileBacked:true,names:[...entry.rows.keys()].filter(name=>name.startsWith('native/')),copy:async(file,target,remaining)=>{
+   const row=entry.rows.get(file.path);if(!row||row.bytes>remaining||row.sha256!==file.sha256)throw Error('Restore verified native files within their admitted remaining byte allowance.');return transferArchiveStage(row.file,target,{stageRoot:entry.root,maxBytes:remaining,expectedBytes:row.bytes,expectedHash:row.sha256});
   }});}catch(error){entry.restoring=false;entry.rollbackOnly=true;if(error.nativeRestoreToken)entry.nativeToken=error.nativeRestoreToken;try{await this.finish(token,false);}catch(cleanupError){throw new AggregateError([error,cleanupError],'Project import retained files need cleanup. Retry importing to finish the owned rollback.');}throw error;}entry.restoring=false;entry.nativeToken=result.token;entry.restored=true;return {document:result.document};
  }
  async finish(token,keep){

@@ -1,5 +1,6 @@
 const {spawn} = require('node:child_process');
 const fs = require('node:fs/promises');
+const {renderPreview,displayPreview}=require('./preview-transport.cjs');
 // Confirm an owned child's exit before releasing its files or accepting a canceled job.
 async function stopOwnedProcess(child,exited,isClosed){
   const wait=async milliseconds=>{let timer;try{return await Promise.race([exited.then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),milliseconds);})]);}finally{clearTimeout(timer);}};
@@ -47,6 +48,10 @@ class PhotoEngine {
   }
   fail(error){this.failure=error;for(const pending of this.pending.values()){clearTimeout(pending.timer);pending.reject(error);}this.pending.clear();}
   async request(method,params={}) {
+    if(method==='canvas.render'&&displayPreview(params))return renderPreview(this,{mode:this.renderMode,...params});
+    return this.requestRaw(method,params);
+  }
+  async requestRaw(method,params={}) {
     if([...this.pending.values()].some(entry=>entry.method==='canvas.recoverWorkspaceCleanup'&&entry.timedOut))throw Error('The owned native cleanup is still running. Preserve its worker and wait for its confirmed response before retrying.');
     if(method==='canvas.render')params={mode:this.renderMode,...params};
     const id=++this.sequence,line=JSON.stringify({id,method,params})+'\n';
@@ -54,7 +59,7 @@ class PhotoEngine {
     await this.start();if(this.failure)throw this.failure;
     return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{if(method==='canvas.recoverWorkspaceCleanup'&&this.cleanupPending){const entry=this.pending.get(id);if(entry){entry.timedOut=true;entry.reject(Object.assign(Error('Owned native save cleanup is still running. Preserve its live worker and wait for its confirmed response before retrying recovery.'),{code:'CANVAS_NATIVE_CLEANUP_PENDING',nativeCleanupFailed:true}));}return;}this.fail(Error('The native operation timed out. Recover the last checkpoint; do not repeat an unconfirmed edit.'));this.child.kill();},this.timeout);this.pending.set(id,{resolve,reject,timer,method});this.child.stdin.write(line,error=>{if(error)this.fail(Error('Native command delivery failed: '+error.message));});});
   }
-  get busy(){return this.pending.size>0;}
+  get busy(){return this.pending.size>0||!!this.previewLease;}
   // Only disposable job owners call abort; active Photo sessions retain normal save/close.
   async abort(error){
     if(this.cleanupPending)throw Error('Recover the owned native save cleanup before stopping this worker; retain its temporary files and open documents.');

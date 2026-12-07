@@ -6,8 +6,8 @@ type Clip = { before: string; after: string; hit?: { before: string; after: stri
 
 type HitClip = { inverted?: boolean; source?: number; children?: HitClip[]; clip?: HitClip }
 
-export function svgLinkNeedsMask(clips: readonly HitClip[], textSources: ReadonlySet<number> = new Set()): boolean {
-  return clips.some(clip => clip.inverted || clip.source !== undefined && !textSources.has(clip.source) || clip.children && svgLinkNeedsMask(clip.children, textSources) || clip.clip && svgLinkNeedsMask([clip.clip], textSources))
+export function svgLinkNeedsMask(clips: readonly HitClip[], geometrySources: ReadonlySet<number> = new Set()): boolean {
+  return clips.some(clip => clip.inverted || clip.source !== undefined && !geometrySources.has(clip.source) || clip.children && svgLinkNeedsMask(clip.children, geometrySources) || clip.clip && svgLinkNeedsMask([clip.clip], geometrySources))
 }
 
 /** Original geometry stays interactive outside appearance filters; image resources are not duplicated. */

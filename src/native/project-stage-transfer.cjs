@@ -1,10 +1,11 @@
+const {FILE_NATIVE_BYTES}=require('./project-limits.cjs');
 const filesystem=require('node:fs/promises'),{constants}=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto');
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const sameFile=(a,b)=>a?.isFile?.()&&b?.isFile?.()&&a.dev===b.dev&&a.ino===b.ino;
 const unchanged=(a,b)=>sameFile(a,b)&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
 const sameDirectory=(a,b)=>a?.isDirectory?.()&&b?.isDirectory?.()&&a.dev===b.dev&&a.ino===b.ino;
 async function transferArchiveStage(source,target,{stageRoot,maxBytes,expectedHash,expectedBytes,fs=filesystem}){
- if(!UUID.test(path.basename(stageRoot))||!['archive-imports','archive-staging'].includes(path.basename(path.dirname(stageRoot)))||!Number.isSafeInteger(maxBytes)||maxBytes<0||maxBytes>128*1024*1024||expectedHash!==undefined&&!/^[a-f0-9]{64}$/.test(expectedHash))throw Error('Transfer only a bounded, owned project archive staging file.');
+ if(!UUID.test(path.basename(stageRoot))||!['archive-imports','archive-staging'].includes(path.basename(path.dirname(stageRoot)))||!Number.isSafeInteger(maxBytes)||maxBytes<0||maxBytes>FILE_NATIVE_BYTES||expectedHash!==undefined&&!/^[a-f0-9]{64}$/.test(expectedHash))throw Error('Transfer only a bounded, owned project archive staging file.');
  source=path.resolve(source);target=path.resolve(target);stageRoot=path.resolve(stageRoot);
  const root=path.resolve(stageRoot,'../..');
  if(!path.resolve(source).startsWith(path.resolve(stageRoot)+path.sep)||!path.resolve(target).startsWith(root+path.sep)||path.resolve(source)===path.resolve(target))throw Error('Keep archive transfers inside their owned staging and destination roots.');

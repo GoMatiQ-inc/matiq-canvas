@@ -66,6 +66,21 @@ fn convert_patterns(patterns: &mut [photocraft_doc::Pattern], source: &Profile, 
  Ok(())
 }
 
+fn convert_owned_document(mut doc:Document,source:&Profile,destination:&Profile,depth:SampleType,intent:Intent,bpc:bool)->Result<Document,String>{
+ let was_float=doc.depth==SampleType::F32;
+ if !was_float{photocraft_engine::image_cmds::change_depth(&mut doc,SampleType::F32);}
+ if was_float{doc.icc_profile=Some(linear(source).to_bytes());}
+ else{color_surfaces(&mut doc.layers,&mut |surface|surface.map_color(photocraft_color::convert::linear_to_srgb));}
+ let target=if depth==SampleType::F32{linear(destination)}else{destination.clone()};
+ photocraft_engine::color_cmds::convert_document_with_extended_rgb(&mut doc,&target,intent,bpc,depth==SampleType::F32).map_err(|e|e.to_string())?;
+ doc.icc_profile=Some(destination.to_bytes());
+ if depth!=SampleType::F32{
+  color_surfaces(&mut doc.layers,&mut |surface|surface.map_color(photocraft_color::convert::srgb_to_linear));
+  photocraft_engine::image_cmds::change_depth(&mut doc,depth);
+ }
+ Ok(doc)
+}
+
 pub fn convert(engine:&mut Headless,params:&Value)->Result<Value,String>{
  if !params.is_object()||params.as_object().unwrap().keys().any(|k|!matches!(k.as_str(),"profile"|"depth"|"intent"|"bpc")){return Err("Use only RGB profile, depth, intent and black point compensation settings.".into());}
  let builtin=match params["profile"].as_str(){
@@ -91,22 +106,8 @@ pub fn convert(engine:&mut Headless,params:&Value)->Result<Value,String>{
  }
  let mut original=(*active.doc).clone();
  convert_patterns(&mut original.patterns, &source, builtin.profile(), sample, intent, bpc)?;
- // Stage on an isolated session so a failed transform never partially edits the open document.
- let mut staged=Headless::new();staged.session.add_document(original,None);
- let was_float=staged.session.active().unwrap().doc.depth==SampleType::F32;
- staged.session.execute("image.mode.bits32",json!({})).map_err(|e|e.to_string())?;
- let dst=builtin.profile();
- staged.session.edit("Convert RGB profile",|doc,_|{
-  if was_float{doc.icc_profile=Some(linear(&source).to_bytes());}
-  else{color_surfaces(&mut doc.layers,&mut |surface|surface.map_color(photocraft_color::convert::linear_to_srgb));}
-  let destination=if depth==32{linear(dst)}else{dst.clone()};
-  photocraft_engine::color_cmds::convert_document_with_extended_rgb(doc,&destination,intent,bpc,depth==32)?;
-  doc.icc_profile=Some(dst.to_bytes());
-  if depth!=32{color_surfaces(&mut doc.layers,&mut |surface|surface.map_color(photocraft_color::convert::srgb_to_linear));}
-  Ok(())
- }).map_err(|e|e.to_string())?;
- if depth!=32{staged.session.execute(&format!("image.mode.bits{depth}"),json!({})).map_err(|e|e.to_string())?;}
- let converted=(*staged.session.active().unwrap().doc).clone();
+ // Stage on an isolated document; intermediate conversion surfaces need no undo snapshots.
+ let converted=convert_owned_document(original,&source,builtin.profile(),sample,intent,bpc)?;
  engine.session.edit("Convert RGB profile",move |doc,_|{*doc=converted;Ok(())}).map_err(|e|e.to_string())?;
  Ok(json!({"profile":builtin.id(),"depth":depth}))
 }
@@ -268,5 +269,58 @@ mod sample_color_tests{
   assert!(Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
   assert!(sample_color(&mut engine,&json!({"x":1,"y":1,"size":2})).is_err());assert!(sample_color(&mut engine,&json!({"x":1,"y":1,"path":"unrelated"})).is_err());
   assert!(Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
+ }
+}
+
+#[cfg(test)]
+mod owned_conversion_tests{
+ use super::*;
+ use photocraft_doc::{Size,PixelFormat};
+ use photocraft_geom::Rect;
+ fn legacy(original:Document,source:&Profile,builtin:Builtin,depth:u32,intent:Intent,bpc:bool)->Result<Document,String>{
+ let mut staged=Headless::new();staged.session.add_document(original,None);
+ let was_float=staged.session.active().unwrap().doc.depth==SampleType::F32;
+ staged.session.execute("image.mode.bits32",json!({})).map_err(|e|e.to_string())?;
+ let dst=builtin.profile();
+ staged.session.edit("Convert RGB profile",|doc,_|{
+  if was_float{doc.icc_profile=Some(linear(&source).to_bytes());}
+  else{color_surfaces(&mut doc.layers,&mut |surface|surface.map_color(photocraft_color::convert::linear_to_srgb));}
+  let destination=if depth==32{linear(dst)}else{dst.clone()};
+  photocraft_engine::color_cmds::convert_document_with_extended_rgb(doc,&destination,intent,bpc,depth==32)?;
+  doc.icc_profile=Some(dst.to_bytes());
+  if depth!=32{color_surfaces(&mut doc.layers,&mut |surface|surface.map_color(photocraft_color::convert::srgb_to_linear));}
+  Ok(())
+ }).map_err(|e|e.to_string())?;
+ if depth!=32{staged.session.execute(&format!("image.mode.bits{depth}"),json!({})).map_err(|e|e.to_string())?;}
+ Ok((*staged.session.active().unwrap().doc).clone())
+
+ }
+ #[test]
+ fn isolated_document_conversion_matches_native_session_staging_without_mutating_source(){
+  for source_depth in [SampleType::U8,SampleType::U16,SampleType::F32]{
+   for source_profile in [Builtin::Srgb,Builtin::DisplayP3]{
+    let mut doc=Document::new("Exact conversion",Size::new(5,3),ColorMode::Rgb,source_depth);
+    let format=PixelFormat::new(ColorMode::Rgb,source_depth,true);
+    let mut surface=Surface::new(format);
+    let pixels=if source_depth==SampleType::F32{[-0.2,0.3,1.4,0.375]}else{[0.12,0.4,0.83,0.375]};
+    surface.write_region(Rect::new(0,0,5,3),&pixels.repeat(15));
+    doc.layers.push(Layer::new("Fractional alpha",LayerContent::Raster(surface)));
+    if source_depth==SampleType::F32{
+     let mut cached=Surface::new(PixelFormat::new(ColorMode::Rgb,SampleType::U8,true));
+     cached.fill_rect(Rect::new(1,1,4,3),&[0.35,0.7,0.2,0.375]);
+     doc.layers.push(Layer::new("Retained mixed-depth cache",LayerContent::Raster(cached)));
+    }
+    doc.icc_profile=Some(source_profile.profile().to_bytes());
+    let original=doc.clone();
+    for destination in [Builtin::Srgb,Builtin::DisplayP3,Builtin::AdobeRgbCompat,Builtin::ProPhotoCompat]{
+     for depth in [SampleType::U8,SampleType::U16,SampleType::F32]{
+      let expected=legacy(doc.clone(),source_profile.profile(),destination,depth.bits(),Intent::RelativeColorimetric,true).unwrap();
+      let actual=convert_owned_document(doc.clone(),source_profile.profile(),destination.profile(),depth,Intent::RelativeColorimetric,true).unwrap();
+      assert!(actual==expected,"Keep exact native pixels/profile/alpha/depth for {source_depth:?} to {depth:?}");
+      assert!(doc==original,"Never mutate the source while staging");
+     }
+    }
+   }
+  }
  }
 }

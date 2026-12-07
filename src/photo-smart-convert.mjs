@@ -21,10 +21,10 @@ export function convertImportedSmart(image,id,{chronological=false,filterSource=
   const sourceHash=contained.find(entry=>entry.layer.nativeLayerSource?.sourceHash)?.layer.nativeLayerSource.sourceHash||image.nativeProject?.sourceHash||image.nativeSource?.sourceHash;
   beginPhotoReplay(image,sourceHash,{styles:true});
  }
- if(childOperations.length){const program=compilePhotoReplay(image,{styles:true,filters:filterSource}),recorded=new Set([...(program?.originalInitial.operations||[]).filter(op=>op.label==='Layer styles').map(op=>op.id),...(program?.originalEvents||[]).filter(({event})=>event.kind==='styleCreate').map(({value})=>value.operation.id)]);if(!program?.styles||childOperations.some(op=>!recorded.has(op.id)&&!retainedFilters.has(op.id)))throw Error('Record child styles at their source origins before converting this group.');}
+ if(childOperations.length){const program=compilePhotoReplay(image,{styles:true,filters:filterSource,depthSources:filterSource}),recorded=new Set([...(program?.originalInitial.operations||[]).filter(op=>op.label==='Layer styles').map(op=>op.id),...(program?.originalEvents||[]).filter(({event})=>event.kind==='styleCreate').map(({value})=>value.operation.id)]);if(!program?.styles||childOperations.some(op=>!recorded.has(op.id)&&!retainedFilters.has(op.id)))throw Error('Record child styles at their source origins before converting this group.');}
  const masks=members.filter(layer=>layer.hasMask||layer.maskPresent).map(layer=>({layer:layer.id,enabled:layer.maskEnabled!==false}));
  const action={kind:'convertSmart',layer:id,masks,...(source.kind==='Type'?{appearanceVersion:1}:{})};nativeJournal(image).push(action);
- image.nativeLayerChanges=(image.nativeLayerChanges||[]).map(change=>ids.has(change.id)&&!(action.appearanceVersion===1&&change.id===id)?{...change,maskPresent:false,maskEnabled:true,maskLinked:true}:change);
+ if(image.nativeLayerChanges)image.nativeLayerChanges=image.nativeLayerChanges.map(change=>ids.has(change.id)&&!(action.appearanceVersion===1&&change.id===id)?{...change,maskPresent:false,maskEnabled:true,maskLinked:true}:change);
  if(contained.length){const removed=new Set(contained.map(entry=>entry.key)),order=photoLayers(image).map(entry=>entry.key);for(const [kind,field]of [['pixel','pixelLayers'],['vector','vectorLayers'],['adjustment','adjustments']])if(image[field])image[field]=image[field].filter(layer=>!removed.has(kind+':'+layer.id));image.layerOrder=order.filter(key=>!removed.has(key));}
  image.nativeTarget=id;delete image.nativeProject;return action;
 }

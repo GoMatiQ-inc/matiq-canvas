@@ -10,6 +10,7 @@
     "Ordinary Headless open connects the existing pinned capability directory ByteSource; directory checkpoints keep native IDs and require explicit Save As, while checked regular-file preflight remains file-only. This is new integration of an upstream-unwired public helper, not a restored upstream Headless behavior.",
     "Checked regular native ZIP opens reuse the same capability-owned read-only handle through the pinned-format positional ByteSource, preserving preflight and post-load file identity, save provenance and existing loader limits.",
     "Actual capability Headless native saves stream into the existing write authority. One shared owned-output witness retains uncertain descriptors, exact temporary identity and the held publication directory; cleanup-only recovery never edits documents or replays rename. Non-unsupported sync/open/unlink/close failures remain visible. Ownership is process-local; process loss while pending cannot be labeled clean. Rust-only phase hooks support actual-route isolated fault tests, without JSON-selectable hooks or additional authority.",
-    "Expose exact native opening-instance identities on doc.open and doc.new without deriving them from file content or a later session query."
+    "Expose exact native opening-instance identities on doc.open and doc.new without deriving them from file content or a later session query.",
+    "Expose a bounded local content SHA-256 helper using the existing pinned sha2 dependency for exact Canvas preview chunk witnesses."
   ]
 }

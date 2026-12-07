@@ -1153,7 +1153,8 @@ fn convert_depth(s: &mut Session, depth: SampleType) -> Result<Value> {
     Ok(Value::Null)
 }
 
-pub(crate) fn change_depth(doc: &mut Document, depth: SampleType) {
+/// Change an isolated document depth using the native tone-curve and scalar-channel policy.
+pub fn change_depth(doc: &mut Document, depth: SampleType) {
     let current = doc.depth;
     // 32-bit documents hold linear light (as Photoshop's do: grey 128 becomes 0.2159, measured
     // in Photoshop 27.11), so the colour samples cross the document's tone curve when the

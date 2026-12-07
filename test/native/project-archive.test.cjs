@@ -160,3 +160,24 @@ test('Clipping repair derives a new checkpoint witness only after archived bytes
  }
  assert.equal(createHash('sha256').update(await fs.readFile(record.checkpoint)).digest('hex'),archivedHash,'Restore never repairs the source device checkpoint.');
 }));
+
+test('Portable managed images preserve native-verified working profiles without trusting forged metadata',{timeout:30000},()=>fixture(async({open})=>{
+ const {DesignRaster}=require('../../src/native/design-raster.cjs'),a=await open('profile-source'),b=await open('profile-destination');
+ await fs.mkdir(a.folder,{recursive:true});const input=path.join(a.folder,'profile.png'),data=new Uint8Array(12*10*4);for(let at=0;at<data.length;at+=4)data.set([100,110,135,128],at);await fs.writeFile(input,encode({width:12,height:10,channels:4,data}));
+ const opened=await a.engine.request('doc.open',{path:input});
+ await a.engine.request('canvas.convertRgbProfile',{profile:'display-p3',depth:16,intent:'relative',bpc:true});
+ const file=path.join(a.folder,'source-p3.pcraft');await a.engine.request('doc.save',{path:file,format:'pcraft'});await a.engine.request('doc.close',{index:opened.index});
+ const imported=await a.files.import(file);if(imported.warnings.length)await a.files.accept(imported.nativeSource.id);
+ const managed={nativeSource:imported.nativeSource,operations:[{label:'Image color and depth',settings:{model:'RGB',profile:'Display P3',depth:'16-bit',intent:'relative colorimetric'}}]},document=doc(managed),bundle=await a.archive.export(document);
+ assert.equal(bundle.records[0].record.workingProfile,'display-p3');
+ for(const value of ['unproved','srgb']){const bad=structuredClone(bundle);bad.records[0].record.workingProfile=value;await assert.rejects(b.archive.restore(document,bad),/working profile/i);assert.deepEqual(await b.store.list('imports'),[]);}
+ const restored=await b.archive.restore(document,bundle),nextGraph=restored.document.pages[0].objects[0].canvasPhoto.graph,next=await b.store.read('imports',nextGraph.nativeSource.id);assert.equal(next.workingProfile,'display-p3');
+ const before=new DesignRaster({binary,root:path.join(a.folder,'jobs'),renderer:a.renderer,store:a.store}),after=new DesignRaster({binary,root:path.join(b.folder,'jobs'),renderer:b.renderer,store:b.store});
+ try{
+  const scene=source=>({width:40,height:32,background:'#a060c0',fonts:[],objects:[{kind:'image',graph:source,matrix:[1,0,0,1,4,4],opacity:.65,blend:'multiply'}]});
+  const expected=await before.render(require('node:crypto').randomUUID(),scene(managed),{imageSources:[0],imagePlacementSources:[0]}),actual=await after.render(require('node:crypto').randomUUID(),scene(nextGraph),{imageSources:[0],imagePlacementSources:[0]});
+  assert.equal(actual.imageFields[0].sourceColor.originalProfile,'display-p3');assert.equal(actual.imageFields[0].sourceColor.originalDepth,16);assert.deepEqual(actual.imageFields[0].sourceColor,expected.imageFields[0].sourceColor);assert.equal(actual.base64,expected.base64);assert.equal(actual.imageFields[0].base64,expected.imageFields[0].base64);
+ }finally{await before.dispose();await after.dispose();}
+ await b.archive.finish(restored.token,true);
+ const legacy=structuredClone(bundle);delete legacy.records[0].record.workingProfile;const old=await b.archive.restore(document,legacy),oldRecord=await b.store.read('imports',old.document.pages[0].objects[0].canvasPhoto.graph.nativeSource.id);assert.equal(oldRecord.workingProfile,'display-p3','Observe the actual native checkpoint profile for older backups; do not trust absent metadata.');await b.archive.finish(old.token,false);
+}));
