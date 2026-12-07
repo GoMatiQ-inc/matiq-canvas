@@ -79,9 +79,9 @@ class GraphSourceCache{
   return this.engine.request('doc.open',{path:file});
  }
  async clone(key){
-  if(!key){this.result=null;await this.engine.request('canvas.sourceCache',{action:'clear'});this.stats.sourceMisses++;return null;}
+  if(!key){await this.engine.request('canvas.sourceCache',{action:'clear'});this.stats.sourceMisses++;return null;}
   const result=await this.engine.request('canvas.sourceCache',{action:'clone',key});
-  if(!result.cached){this.result=null;this.stats.sourceMisses++;return null;}
+  if(!result.cached){this.stats.sourceMisses++;return null;}
   this.stats.sourceHits++;return result;
  }
  async retain(key){if(key)return this.engine.request('canvas.sourceCache',{action:'retain',key});}
@@ -99,10 +99,12 @@ class GraphSourceCache{
   }
   return hash.digest('hex');
  }
- get(key){
+ async get(key){
   this.jobs?.check();
   if(this.jobs?.native?.failure||this.jobs?.native?.cleanupPending)return null;
   if(!key||this.result?.key!==key){this.result=null;return null;}
+  try{const health=await this.engine.request('canvas.sourceCache',{action:'health'});if(health?.healthy!==true)throw Error('Confirm native source cache health before returning retained preview pixels.');this.jobs?.check();}
+  catch(error){this.result=null;throw error;}
   this.stats.previewHits++;return clonePreview(this.result.value);
  }
  put(key,value){

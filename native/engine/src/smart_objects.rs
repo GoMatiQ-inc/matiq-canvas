@@ -376,7 +376,7 @@ mod subtree_copy_tests{
   let(mut engine,root,_,_)=setup();engine.session.set_active(0);engine.session.set_active_layer(Some(root));
   engine.session.edit("Owned unrelated sibling",|doc,_|{doc.layers.push(Layer::new("Unrelated",LayerContent::Raster(photocraft_raster::Surface::new(photocraft_doc::PixelFormat::RGBA32F))));Ok(())}).unwrap();
   let before=engine.session.active().unwrap().doc.clone();let result=action(&mut engine,&json!({"action":"capture-subtree-document","layer":root.0})).unwrap();
-  let captured=&engine.session.active().unwrap().doc;assert_eq!(captured.layers.len(),1);assert_eq!(captured.layers[0],*before.layer(root).unwrap());assert_ne!(captured.id,before.id);assert!(Arc::ptr_eq(&before,&engine.session.documents()[0].doc));assert_eq!(result["members"],2);
+  let captured=&engine.session.active().unwrap().doc;assert_eq!(captured.layers.len(),1);assert_eq!(captured.layers[0],*before.layer(root).unwrap());assert_ne!(captured.id,before.id);assert!(Arc::ptr_eq(&before,&engine.session.documents()[0].doc));assert_eq!(result["members"],2);assert_eq!(result["identity"],engine.session.active().unwrap().instance_id.to_string());assert_ne!(engine.session.active().unwrap().instance_id,engine.session.documents()[0].instance_id);
   assert!(action(&mut engine,&json!({"action":"capture-subtree-document","layer":root.0,"path":"/outside"})).is_err());
  }
 
@@ -391,5 +391,5 @@ fn capture_subtree_document(engine:&mut Headless,p:&Value)->Result<Value,String>
  let mut members=Vec::new();subtree(layer,&mut members,0)?;for member in &members{if let LayerContent::Smart(smart)=&member.content{memory_contents(&active.doc,&smart.source)?;}}
  // Document resources remain attached; unrelated layer trees never enter the checkpoint.
  let mut doc=(*active.doc).clone();doc.id=photocraft_doc::DocId::fresh();doc.name="Retained editable subtree".into();doc.layers=vec![layer.clone()];doc.selection=None;
- let count=members.len();let index=engine.session.add_document(doc,None);engine.session.set_active_layer(Some(root));Ok(json!({"document":index,"layer":root.0,"members":count}))
+ let count=members.len();let index=engine.session.add_document(doc,None);engine.session.set_active_layer(Some(root));let identity=engine.session.documents()[index].instance_id.to_string();Ok(json!({"document":index,"identity":identity,"layer":root.0,"members":count}))
 }

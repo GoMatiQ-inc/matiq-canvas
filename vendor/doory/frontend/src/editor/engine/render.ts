@@ -25,6 +25,7 @@ export interface RenderOptions {
 export interface PageSvgOptions {
   nativeLinkGeometry?: ReadonlyMap<string, SvgLinkHit>
   gradientTarget?: 'svg' | 'pdf' | 'pdf-analytic'
+  nativeBackground?: string
   nativePageCompose?: (parts: readonly string[], blends: readonly string[], effects?: readonly ({ shadow: string; opacity: number } | undefined)[]) => string
   /** Tool-owned document-space glyph markup for exact native text deformation. */
   nativeImages?: ReadonlyMap<string, string | { markup: string; shadow: string; opacity: number }>
@@ -212,10 +213,16 @@ export async function renderPageToSvg(page: DocPage, size: { width: number; heig
     if (options.links && !interaction) markLinks(canvas.getObjects(), links, options.strictLinks)
     const frame = { width: size.width + 2 * bleed, height: size.height + 2 * bleed }
     if (options.nativePageCompose) {
-      if (canvas.backgroundImage && (!(canvas.backgroundImage instanceof Rect) || typeof canvas.backgroundImage.fill !== 'string') || typeof canvas.backgroundColor !== 'string') throw new Error('Use a solid page backdrop for the connected native vector blend export.')
       const parts: string[] = [], modes: string[] = [], paintEffects: ({ shadow: string; opacity: number } | undefined)[] = []
-      if (canvas.backgroundColor) { parts.push('<rect x="' + (-bleed) + '" y="' + (-bleed) + '" width="' + frame.width + '" height="' + frame.height + '" fill="' + escapeAttr(canvas.backgroundColor) + '"/>'); modes.push('source-over'); paintEffects.push(undefined) }
-      if (canvas.backgroundImage) { parts.push(canvas.backgroundImage.toSVG()); modes.push('source-over'); paintEffects.push(undefined); canvas.backgroundImage = undefined }
+      if (options.nativeBackground !== undefined) {
+        if (typeof options.nativeBackground !== 'string' || !options.nativeBackground || !canvas.backgroundImage) throw new Error('Restore the exact detached native page background before SVG composition.')
+        parts.push(options.nativeBackground); modes.push('source-over'); paintEffects.push(undefined)
+        const detached = canvas.backgroundImage; canvas.backgroundImage = undefined; detached.dispose()
+      } else {
+        if (canvas.backgroundImage && (!(canvas.backgroundImage instanceof Rect) || typeof canvas.backgroundImage.fill !== 'string') || typeof canvas.backgroundColor !== 'string') throw new Error('Restore the owned native page background for the connected SVG compositor.')
+        if (canvas.backgroundColor) { parts.push('<rect x="' + (-bleed) + '" y="' + (-bleed) + '" width="' + frame.width + '" height="' + frame.height + '" fill="' + escapeAttr(canvas.backgroundColor) + '"/>'); modes.push('source-over'); paintEffects.push(undefined) }
+        if (canvas.backgroundImage) { parts.push(canvas.backgroundImage.toSVG()); modes.push('source-over'); paintEffects.push(undefined); canvas.backgroundImage = undefined }
+      }
       canvas.backgroundColor = ''
       for (const object of canvas.getObjects()) if (!object.excludeFromExport) { object.globalCompositeOperation = 'source-over'; parts.push(object.toSVG().replace(/<text\b/g, '<text text-rendering="geometricPrecision"')); modes.push(blends.get(object) || 'source-over'); paintEffects.push(effects.get(object)); object.excludeFromExport = true }
       const markup = options.nativePageCompose(parts, modes, paintEffects), owned = new Rect({ width: 0, height: 0, strokeWidth: 0, fill: null })

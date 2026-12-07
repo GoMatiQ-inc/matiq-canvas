@@ -58,6 +58,7 @@ export interface ExportContext {
   nativeLinkGeometryPages?: ReadonlyMap<string, ReadonlyMap<string, SvgLinkHit>>
   nativePdfAnalytic?: boolean
   nativePdfOverlap?: boolean
+  nativePageBackgrounds?: ReadonlyMap<string, string>
   nativePageComposers?: ReadonlyMap<string, (parts: readonly string[], blends: readonly string[], effects?: readonly ({ shadow: string; opacity: number } | undefined)[]) => string>
   /** Prepared native glyph markup, keyed by page and then text identity. */
   nativeImagePages?: ReadonlyMap<string, ReadonlyMap<string, string | { markup: string; shadow: string; opacity: number }>>

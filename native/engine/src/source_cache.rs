@@ -6,17 +6,24 @@ use serde_json::{Value, json};
 
 const SHARED_AND_METADATA_LIMIT: usize = 512 << 20;
 const METADATA_LIMIT: usize = 16 << 20;
-struct Source { key: String, doc: Arc<Document>, shared: usize, metadata_charge: usize }
+struct Source { key: String, doc: Arc<Document>, shared: usize, metadata_charge: usize, source_read_only: bool }
 #[derive(Default)]
 pub struct SourceCache { source: Option<Source> }
 impl SourceCache {
  pub fn request(&mut self, engine: &mut Headless, params: &Value) -> Result<Value, String> {
   let fields=params.as_object().ok_or("Request a native source cache action.")?;
   if fields.keys().any(|key|!["action","key"].contains(&key.as_str())) {return Err("Use only an explicit source cache action and immutable identity.".into());}
-  let action=params["action"].as_str().ok_or("Choose retain, clone or clear for the native source cache.")?;
+  let action=params["action"].as_str().ok_or("Choose retain, clone, health or clear for the native source cache.")?;
   if action=="clear" {
    if fields.len()!=1{return Err("Clear the owned source cache without a replacement identity.".into());}
    self.source=None; return Ok(json!({"cleared":true}));
+  }
+  if action=="health" {
+   if fields.len()!=1{return Err("Check source cache health without changing its immutable identity.".into());}
+   if let Some(source)=self.source.as_ref() {
+    if let Err(error)=source.doc.scratch_health(){self.source=None;return Err(error.to_string());}
+   }
+   return Ok(json!({"healthy":true}));
   }
   let key=params["key"].as_str().filter(|key|key.len()==64&&key.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase())).ok_or("Bind the cache to a complete lowercase SHA-256 source identity.")?;
   match action {
@@ -35,7 +42,7 @@ impl SourceCache {
     if size.shared_bytes.saturating_add(metadata_charge)>SHARED_AND_METADATA_LIMIT {
      self.source=None;return Ok(json!({"retained":false,"reason":"Native source storage exceeds the bounded cache allowance."}));
     }
-    self.source=Some(Source{key:key.to_owned(),doc:doc.clone(),shared:size.shared_bytes,metadata_charge});
+    self.source=Some(Source{key:key.to_owned(),doc:doc.clone(),shared:size.shared_bytes,metadata_charge,source_read_only:active.source_read_only});
     Ok(json!({"retained":true,"sharedBytes":size.shared_bytes,"metadataCharge":metadata_charge,"budget":SHARED_AND_METADATA_LIMIT}))
    },
    "clone" => {
@@ -45,10 +52,11 @@ impl SourceCache {
     doc.id=DocId::fresh();
     let (width,height,name)=(doc.size.width,doc.size.height,doc.name.clone());
     let index=engine.session.add_document(doc,None);
+    engine.session.active_mut().ok_or("Restore the newly admitted cache clone before assigning its source provenance.")?.source_read_only=source.source_read_only;
     let identity=engine.session.documents()[index].instance_id.to_string();
     Ok(json!({"cached":true,"index":index,"identity":identity,"width":width,"height":height,"name":name,"warnings":[],"sharedBytes":source.shared,"metadataCharge":source.metadata_charge}))
    },
-   _=>Err("Choose retain, clone or clear for the native source cache.".into())
+   _=>Err("Choose retain, clone, health or clear for the native source cache.".into())
   }
  }
 }
@@ -104,4 +112,51 @@ mod tests {
   let again=cache.request(&mut engine,&json!({"action":"clone","key":"b".repeat(64)})).unwrap();
   assert_eq!(again["cached"],false);assert!(cache.source.is_none());
  }
+ #[test]
+ fn actual_open_and_source_clone_preserve_initial_target_selection_workpath_channels_and_readonly_context(){
+  use std::{fs,panic::{catch_unwind,AssertUnwindSafe}};
+  let root=std::env::temp_dir().join(format!("canvas-source-state-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+  fs::create_dir(&root).unwrap();let file=root.join("source.pcraft");
+  let result=catch_unwind(AssertUnwindSafe(||{
+   let mut source=Headless::new();source.session.add_document(Document::new("Source state",Size::new(32,24),ColorMode::Rgb,SampleType::U8),None);
+   source.command_run("layer.new.layer",json!({"name":"Top"})).unwrap();
+   source.command_run("path.set",json!({"name":"canvas-work","path":{"subpaths":[{"knots":[[2,3],[20,4],[18,18]],"closed":true}]}})).unwrap();
+   source.command_run("select.rect",json!({"x":3,"y":4,"width":10,"height":8,"feather":0,"antiAlias":false})).unwrap();
+   let bytes=photocraft_format::save_to_bytes(&source.session.active().unwrap().doc,&Default::default()).unwrap();fs::write(&file,&bytes).unwrap();
+   let mut engine=Headless::with_workspace(photocraft_automation::AuthorizedWorkspace::new(Some(&root),Some(&root)).unwrap());
+   engine.session.add_document(Document::new("Main",Size::new(7,5),ColorMode::Rgb,SampleType::F32),None);let main=engine.session.active().unwrap().doc.clone();
+   let opened=engine.open_with_options_checked(&file,&Default::default(),|_,_|Ok(())).unwrap();assert_eq!(opened["index"],1);
+   let baseline=engine.session.active().unwrap().clone();assert!(baseline.doc.selection.is_some());assert!(!baseline.doc.paths.is_empty());
+   let mut cache=SourceCache::default();let key="d".repeat(64);
+   assert_eq!(cache.request(&mut engine,&json!({"action":"retain","key":key})).unwrap()["retained"],true);
+   engine.close(Some(1)).unwrap();cache.request(&mut engine,&json!({"action":"clone","key":key})).unwrap();
+   let clone=engine.session.active().unwrap();
+   assert_ne!(clone.instance_id,baseline.instance_id);assert_ne!(clone.doc.id,baseline.doc.id);
+   assert_eq!(clone.active_layer,baseline.active_layer);assert_eq!(clone.selected_layers,baseline.selected_layers);assert_eq!(clone.layer_anchor,baseline.layer_anchor);assert_eq!(clone.channel_view,baseline.channel_view);
+   assert_eq!(clone.doc.selection,baseline.doc.selection);assert_eq!(clone.doc.paths,baseline.doc.paths);assert_eq!(clone.source_read_only,baseline.source_read_only);
+   engine.session.active_mut().unwrap().source_read_only=true;
+   assert_eq!(cache.request(&mut engine,&json!({"action":"retain","key":key})).unwrap()["retained"],true);
+   engine.close(Some(1)).unwrap();cache.request(&mut engine,&json!({"action":"clone","key":key})).unwrap();
+   assert!(engine.session.active().unwrap().source_read_only);assert!(engine.session.active().unwrap().path.is_none());
+   engine.close(Some(1)).unwrap();assert!(Arc::ptr_eq(&main,&engine.session.active().unwrap().doc));assert_eq!(fs::read(&file).unwrap(),bytes);
+   assert_eq!(cache.request(&mut engine,&json!({"action":"health"})).unwrap(),json!({"healthy":true}));
+   assert!(cache.request(&mut engine,&json!({"action":"health","key":key})).is_err());
+  }));fs::remove_dir_all(&root).unwrap();assert!(!root.exists());if let Err(error)=result{std::panic::resume_unwind(error);}
+ }
+ #[test]
+ fn actual_unique_source_storage_budget_declines_without_retaining_or_changing_the_open_document(){
+  let mut engine=Headless::new();let mut doc=Document::new("Over cache storage budget",Size::new(16,16),ColorMode::Rgb,SampleType::F32);
+  for index in 0..513 {
+   let mut layer=Layer::raster(format!("Unique {index}"),doc.pixel_format());
+   layer.surface_mut().unwrap().fill_rect(Rect::new(0,0,1,1),&[index as f32/1024.,0.2,0.4,1.]);
+   doc.layers.push(layer);
+  }
+  engine.session.add_document(doc,None);let before=engine.session.active().unwrap().doc.clone();let refs=Arc::strong_count(&before);
+  let mut cache=SourceCache::default();let key="e".repeat(64);
+  let result=cache.request(&mut engine,&json!({"action":"retain","key":key})).unwrap();
+  assert_eq!(result["retained"],false);assert_eq!(result["reason"],"Native source storage exceeds the bounded cache allowance.");
+  assert!(cache.source.is_none());assert!(Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));assert_eq!(Arc::strong_count(&before),refs);
+  assert_eq!(cache.request(&mut engine,&json!({"action":"health"})).unwrap(),json!({"healthy":true}));
+ }
+
 }

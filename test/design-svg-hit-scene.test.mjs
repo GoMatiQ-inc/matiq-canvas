@@ -26,6 +26,8 @@ test('Ordinary SVG masked links and retained Photo sources enter native ownershi
  assert(hasNativeSvgMaskLinks([{type:'group',link:{url:'https://example.com/'},clipPath:{type:'image',inverted:true},objects:[{type:'rect'}]}]));
  assert(!hasNativeSvgMaskLinks([{type:'rect',link:{url:'https://example.com/'},clipPath:{type:'rect'}}]));
  assert(!hasNativeSvgMaskLinks([{type:'image',clipPath:{type:'image'}}]));
+ assert(hasNativeSvgMaskLinks([{type:'image',link:{url:'https://example.com/'},clipPath:{type:'ellipse',inverted:true}}]));
+ assert(hasNativeSvgMaskLinks([{type:'group',link:{url:'https://example.com/'},clipPath:{type:'group',inverted:true,objects:[{type:'rect'},{type:'i-text'}]},objects:[{type:'rect'}]}]));
  assert(hasNativeSvgMaskLinks([{type:'rect',link:{url:'https://example.com/'}},{type:'rect',clipPath:{type:'image'}}]),'A clipped unlinked foreground blocker must remain part of page hit ownership.');
  assert(!hasNativeSvgMaskLinks([{type:'group',visible:false,link:{url:'https://example.com/'},objects:[{type:'image',clipPath:{type:'image'}}]}]));
  for(const graph of [{nativeSource:{id:'retained'}},{nativeProject:{id:'checkpoint'}},{operations:[]}])assert(hasNativeSvgPhotoSources([{type:'group',objects:[{type:'image',canvasPhoto:{graph}}]}]));

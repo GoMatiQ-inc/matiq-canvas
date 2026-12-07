@@ -4,7 +4,7 @@ const {NativeFiles}=require('../../src/native/files.cjs');
 const binary=process.env.CANVAS_NATIVE_ENGINE;if(!binary)throw Error('Choose the exact connected source-cache native candidate.');
 test('Connected Graph cache reuses source and pure preview, preserves edits and recovers after actual cancellation',{timeout:45000},async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-connected-graph-cache-')),calls=[],main=new PhotoEngine({binary,root});let hold=false,entered,release;
- const jobs=new PhotoGraphJobs({createEngine:()=>{const engine=new PhotoEngine({binary,root}),request=engine.request.bind(engine);engine.request=async(method,params)=>{calls.push(method);const result=await request(method,params);if(hold&&method==='canvas.render'){hold=false;entered();await new Promise(resolve=>{release=resolve;});}return result;};return engine;}});
+ const jobs=new PhotoGraphJobs({createEngine:()=>{const engine=new PhotoEngine({binary,root}),request=engine.request.bind(engine);engine.request=async(method,params)=>{calls.push(method==='canvas.sourceCache'?method+':'+params.action:method);const result=await request(method,params);if(hold&&method==='canvas.render'){hold=false;entered();await new Promise(resolve=>{release=resolve;});}return result;};return engine;}});
  let renderer;
  try{
   const store=createStore(path.join(root,'records'));renderer=new GraphRenderer({root,engine:jobs.engine,store,jobs});
@@ -15,10 +15,11 @@ test('Connected Graph cache reuses source and pure preview, preserves edits and 
   const count=method=>calls.filter(value=>value===method||(method==='doc.open'&&value==='canvas.openRetainedSource')).length;
   const firstStart=performance.now(),first=await renderer.render({id:'cached-image',graph,preview:true}),firstMs=performance.now()-firstStart,sourceStat=await fs.stat(file,{bigint:true});
   assert.equal(count('doc.open'),1);assert.equal(count('canvas.render'),1);assert.equal(first.nativeProject,undefined);assert.deepEqual(await store.list('graphs'),[]);
+  const sourceClones=count('canvas.sourceCache:clone'),sessions=count('session.list');
   const warmStart=performance.now(),warm=await renderer.render({id:'cached-image',graph,preview:true}),warmMs=performance.now()-warmStart;
-  assert.deepEqual(warm,first);assert.equal(count('doc.open'),1);assert.equal(count('canvas.render'),1);assert.equal(renderer.sourceCache.stats.previewHits,1);
+  assert.deepEqual(warm,first);assert.equal(count('doc.open'),1);assert.equal(count('canvas.render'),1);assert.equal(renderer.sourceCache.stats.previewHits,1);assert.equal(count('canvas.sourceCache:clone'),sourceClones);assert.equal(count('session.list'),sessions);
   const unchanged=await fs.stat(file,{bigint:true});assert.equal(unchanged.ino,sourceStat.ino);assert.equal(unchanged.ctimeNs,sourceStat.ctimeNs);
-  graph.strokes[0].color='#1144cc';const edited=await renderer.render({id:'cached-image',graph,preview:true});assert.notEqual(edited.base64,first.base64);assert.equal(count('doc.open'),1);assert.equal(count('canvas.render'),2);assert.equal(renderer.sourceCache.stats.sourceHits,2);
+  graph.strokes[0].color='#1144cc';const edited=await renderer.render({id:'cached-image',graph,preview:true});assert.notEqual(edited.base64,first.base64);assert.equal(count('doc.open'),1);assert.equal(count('canvas.render'),2);assert.equal(renderer.sourceCache.stats.sourceHits,1);
   graph.strokes[0].color='#33aa44';const ready=new Promise(resolve=>{entered=resolve;});hold=true;const running=renderer.render({id:'cached-image',graph,preview:true});await ready;
   const owned=jobs.native.child,exited=owned.exitCode!==null||owned.signalCode!==null?Promise.resolve():once(owned,'exit'),cancel=jobs.cancel(jobs.active.token);
   await exited;release();await assert.rejects(running,error=>error.name==='AbortError'||/canceled/.test(error.message));await cancel;assert.throws(()=>process.kill(owned.pid,0),error=>error.code==='ESRCH');assert.equal(jobs.busy,false);
@@ -82,5 +83,37 @@ test('Checked Graph cold open refuses a replaced source inode between Node verif
   if(jobs.active)await jobs.cancel(jobs.active.token);const graphPid=jobs.native?.child?.pid;await jobs.dispose();if(graphPid)assert.throws(()=>process.kill(graphPid,0),error=>error.code==='ESRCH');
   const mainPid=main.child?.pid;await main.dispose();if(mainPid)assert.throws(()=>process.kill(mainPid,0),error=>error.code==='ESRCH');await fs.rm(root,{recursive:true,force:true});await assert.rejects(fs.stat(root),error=>error.code==='ENOENT');
   console.log('Checked-open owned PIDs/root absent:',graphPid,mainPid,root);
+ }
+});
+
+
+test('Pure preview survives actual native source eviction without opening a document and fails visibly on health errors',{timeout:20000},async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-early-preview-cache-')),calls=[],main=new PhotoEngine({binary,root});let failHealth=false;
+ const jobs=new PhotoGraphJobs({createEngine:()=>{
+  const engine=new PhotoEngine({binary,root}),request=engine.request.bind(engine);
+  engine.request=async(method,params)=>{
+   calls.push(method==='canvas.sourceCache'?method+':'+params.action:method);
+   if(failHealth&&method==='canvas.sourceCache'&&params.action==='health'){failHealth=false;throw Error('Controlled native health request failure');}
+   return request(method,params);
+  };return engine;
+ }});
+ try{
+  await main.request('doc.new',{width:7,height:5,depth:32,background:'white'});const mainChild=main.child,mainDoc=await main.request('doc.inspect'),mainPixels=(await main.request('canvas.render',{})).base64;
+  const data=new Uint8Array(32*24*4);for(let at=0;at<data.length;at+=4)data.set([10,80,170,255],at);
+  const graph={source:'data:image/png;base64,'+Buffer.from(encode({width:32,height:24,data,channels:4})).toString('base64'),strokes:[],operations:[]},store=createStore(path.join(root,'records')),renderer=new GraphRenderer({root,engine:jobs.engine,store,jobs});
+  const first=await renderer.render({id:'early-preview',graph,preview:true}),child=jobs.native.child,count=name=>calls.filter(value=>value===name).length;
+  await jobs.engine.request('canvas.sourceCache',{action:'clear'});
+  const previous={open:count('canvas.openRetainedSource'),clone:count('canvas.sourceCache:clone'),render:count('canvas.render'),session:count('session.list')};
+  assert.deepEqual(await renderer.render({id:'early-preview',graph,preview:true}),first);
+  assert.equal(count('canvas.openRetainedSource'),previous.open);assert.equal(count('canvas.sourceCache:clone'),previous.clone);assert.equal(count('canvas.render'),previous.render);assert.equal(count('session.list'),previous.session);
+  assert.equal(jobs.native.child,child);assert.deepEqual((await jobs.engine.request('session.list')).documents,[]);
+  failHealth=true;await assert.rejects(renderer.render({id:'early-preview',graph,preview:true}),/Controlled native health request failure/);
+  assert.equal(renderer.sourceCache.result,null);assert.equal(count('canvas.openRetainedSource'),previous.open);assert.equal(count('canvas.render'),previous.render);
+  assert.deepEqual(await renderer.render({id:'early-preview',graph,preview:true}),first);assert.equal(count('canvas.openRetainedSource'),previous.open+1);assert.equal(count('canvas.render'),previous.render+1);
+  assert.equal(main.child,mainChild);assert.deepEqual(await main.request('doc.inspect'),mainDoc);assert.equal((await main.request('canvas.render',{})).base64,mainPixels);assert.deepEqual(await store.list('graphs'),[]);
+ }finally{
+  if(jobs.active)await jobs.cancel(jobs.active.token);const graphPid=jobs.native?.child?.pid;await jobs.dispose();if(graphPid)assert.throws(()=>process.kill(graphPid,0),error=>error.code==='ESRCH');
+  const mainPid=main.child?.pid;await main.dispose();if(mainPid)assert.throws(()=>process.kill(mainPid,0),error=>error.code==='ESRCH');await fs.rm(root,{recursive:true,force:true});await assert.rejects(fs.stat(root),error=>error.code==='ENOENT');
+  console.log('Early-preview owned PIDs/root absent:',graphPid,mainPid,root);
  }
 });
