@@ -1,3 +1,4 @@
+const {advanceLinkedAffine}=require('../photo-path-replay.mjs');
 const {lensDepthReference,lensDepthRecord,lensDepthSelector}=require('../photo-lens-depth-source.mjs');
 const {captureLensDepth,applyLensDepthSource,lensDepthContext,captureEphemeralLensDepth}=require('./lens-depth-sources.cjs');
 const {filterSourceKey}=require('../photo-filter-lifetime.mjs');
@@ -147,12 +148,13 @@ class GraphRenderer{
   if(!combine&&!Object.hasOwn(edits,operation))throw Error('Choose a listed native path operation.');
   if(!Array.isArray(paths)||paths.length<(combine?2:1)||paths.length>(combine?32:1))throw Error(combine?'Choose 2–32 paths in component order.':'Choose one retained path to edit.');
   const outlines=paths.map(input=>outlinePath(input,{minimum:2,closed:input.closed??false}));if(!params||typeof params!=='object'||Array.isArray(params)||Object.keys(params).some(key=>!(edits[operation]||[]).includes(key)))throw Error('Use only the listed parameters for this path edit.');
-  const previous=await this.engine.request('session.list'),execute=(command,params={})=>this.engine.request('engine.execute',{command,params});let document,primaryError;
-  try{document=(await this.engine.request('doc.new',{width,height,mode:'rgb',depth:32,background:'transparent'})).document;if(!Number.isInteger(document))throw Error('The native path document did not return its identity.');
+  const previous=await this.engine.request('session.list'),owner=fileDocumentOwner(this.engine,previous),execute=(command,params={})=>this.engine.request('engine.execute',{command,params});let primaryError,closed=false;
+  const cleanup=async()=>{if(closed)return;if(!await this.jobs?.skipNativeCleanup())await closeFileDocument(this.engine,owner,primaryError);closed=true;this.jobs?.forget(cleanup);};this.jobs?.track(cleanup,cleanup);
+  try{const opened=await this.engine.request('doc.new',{width,height,mode:'rgb',depth:32,background:'transparent'});await confirmFileDocument(this.engine,owner,{index:opened.document,identity:opened.identity});const current=await this.engine.request('session.list');if(this.engine.child!==owner.child)throw Error('Restore the original owned native worker before editing its path.');if(current.documents[current.active]?.identity!==owner.identity)throw Error('Keep the newly owned path document active before editing; the current document remains unchanged.');
    await execute('path.set',{name:'canvas-work',path:outlines[0]});
    if(combine)for(const path of outlines.slice(1))await execute('path.set',{name:'canvas-work',path,op:operation});else await execute('path.'+operation,{...params,name:'canvas-work'});
    const result=await execute('path.info',{name:'canvas-work'});return {nativePath:validateNativePath(result.path)};
-  }catch(error){primaryError=error;throw error;}finally{if(!(await this.jobs?.skipNativeCleanup())&&document!==undefined)try{await this.engine.request('doc.close',{index:document});if(previous.active!==null&&previous.active!==undefined)await execute('document.activate',{document:previous.active});}catch(error){if(this.jobs?.active)this.jobs.active.nativeCleanupFailed=true;if(primaryError)throw new AggregateError([primaryError,error],'Path editing failed and cleanup could not finish. Preserve the photo and reopen Canvas.');throw error;}}
+  }catch(error){primaryError=error;throw error;}finally{try{await cleanup();}catch(error){if(this.jobs?.active)this.jobs.active.nativeCleanupFailed=true;const failure=new AggregateError([primaryError,error].filter(Boolean),'Path editing cleanup needs recovery. Preserve its exact native worker and document instances.');failure.retryCleanup=cleanup;throw failure;}}
  }
  async pendingCoverageSources(){
   for(const receipt of await this.coverage.preparations())if(!this.pendingCoverage.has(receipt.token))this.pendingCoverage.set(receipt.token,receipt);
@@ -379,7 +381,7 @@ class GraphRenderer{
   try{
    const sources=[...new Set((resources.operations||[]).filter(o=>o.label==='Displace').map(o=>o.settings.mapSource))];if(sources.length>4)throw Error('Use at most four distinct displacement maps in one photo.');
    for(const source of sources){const map=displacementMap(source),file=path.join(this.root,'originals','displace-'+map.hash+'.png');await writeAtomicFile(file,map.bytes);const before=await this.engine.request('session.list'),opened=await this.engine.request('doc.open',{path:file});if(opened.index!==before.documents.length)throw Error('Preserve the photo: the displacement map did not append its owned document.');ownedMaps.push(opened.index);mapDocuments.set(source,opened.index);const info=await this.engine.request('doc.inspect');if(info.width!==map.width||info.height!==map.height)throw Error('Restore matching native displacement-map dimensions.');}
-   const cachedSource=this.jobs?await this.sourceCache.clone(sourceCacheKey):null,opened=cachedSource||await this.engine.request('doc.open',{path:imported?.checkpoint||source});document=opened.index;if(opened.warnings?.length)throw Error('Review native import warnings before applying Photo: '+opened.warnings.join('; '));if(Math.max(opened.width,opened.height)>4096)throw Error('This native integration currently supports originals up to 4096 pixels per side. The original is retained; larger-image tiling still requires qualification.');
+   const cachedSource=this.jobs?await this.sourceCache.clone(sourceCacheKey):null,opened=cachedSource||await (this.jobs?this.sourceCache.open(sourceCacheKey,imported?.checkpoint||source):this.engine.request('doc.open',{path:imported?.checkpoint||source}));document=opened.index;if(opened.warnings?.length)throw Error('Review native import warnings before applying Photo: '+opened.warnings.join('; '));if(Math.max(opened.width,opened.height)>4096)throw Error('This native integration currently supports originals up to 4096 pixels per side. The original is retained; larger-image tiling still requires qualification.');
    const initialGeometry=await this.engine.request('doc.inspect');sourceFrame(initialGeometry.width,initialGeometry.height,initialGeometry.sourceBounds);if(!cachedSource&&sourceCacheKey)await this.sourceCache.retain(sourceCacheKey);
    this.sourceFrames.delete(sourceHash);this.sourceFrames.set(sourceHash,{sourceHash,width:opened.width,height:opened.height});if(this.sourceFrames.size>128)this.sourceFrames.delete(this.sourceFrames.keys().next().value);
    const coverageContext={sourceHash,width:opened.width,height:opened.height},checkedCoverage=new Map(),coverageContexts=new Map([[requestedGraph,coverageContext]]);
@@ -705,6 +707,7 @@ class GraphRenderer{
      }
      const pose={matrix,...(projective?{projective}:{}),actions:matrices,...(hasWarp||hasSmartWarp?{baseMatrix:operation.transform,geoActions:hasSmartWarp?geoActions.filter(i=>i<conversion.index):geoActions,nativePath:sourceGeometry}:{}),...(smartPose?{smartWarp:smartPose}:{}),...(inverseError?{inverseError}:{}),...(meshActions.length?{meshActions,nativePath:sourceGeometry}:{})};
      const bytes=Buffer.byteLength(JSON.stringify(pose));workPathMeshBytes+=bytes;if(bytes>8*1024*1024||workPathMeshBytes>16*1024*1024)throw Error('Keep each linked path pose within eight MiB and the complete retained pose graph within sixteen MiB.');
+     if(program&&!pose.nativePath)pose.nativePath=(await execute('shape.info',{layer:created.layer})).path;
      workPathTransforms[vector.id]=pose;
      if(!ephemeral)retainedPathGeometry.set(vector.sourcePath,puppetSteps.length||hasWarp?sourceGeometry:(await execute('shape.info',{layer:created.layer})).path);
     }
@@ -948,7 +951,8 @@ class GraphRenderer{
       }
       if(!generated&&preparation.group.appearance)await execute('layer.setProps',{layer:resolveLayer(layerIds.get('native:'+preparation.group.id)),...preparation.group.appearance});
       if(!generated&&preparation.group.kind==='groupSources'&&!preparation.group.all)await execute('layer.setProps',{layer:resolveLayer(layerIds.get('native:'+preparation.group.id)),visible:preparation.group.sourceVisible});
-      await applyFilter(operation,{prepared:true});if(operation.label==='Lens blur')timedLensTargets.set(operation.id,{layer:resolveLayer(layerIds.get(operation.target.kind==='base'?'base':operation.target.kind+':'+operation.target.id)),path:[]});timedLensDepths.delete(operation.id);placementTops.clear();paintTargets.clear();
+      await applyFilter(operation,{prepared:true});
+      if(generated?.target.kind==='vector'){const vector=graph.vectorLayers.find(layer=>layer.id===generated.target.id);if(vector?.sourcePath){const pose=workPathTransforms[vector.id],index=vector.transforms.findIndex(action=>action.kind==='filterWrapper'&&action.operationId===operation.id);if(!pose||index<0)throw Error('Restore the exact linked path pose before retaining its filter wrapper.');pose.actions[index]={identity:true};}}if(operation.label==='Lens blur')timedLensTargets.set(operation.id,{layer:resolveLayer(layerIds.get(operation.target.kind==='base'?'base':operation.target.kind+':'+operation.target.id)),path:[]});timedLensDepths.delete(operation.id);placementTops.clear();paintTargets.clear();
      }
      else if(event.kind==='filterRevision'||event.kind==='filterDelete'){}
      else if(event.kind==='styleCreate')await applyStyle(value.operation);
@@ -967,14 +971,16 @@ class GraphRenderer{
       if(!hidden)await paintMask(id,[value]);else{if((await this.engine.request('canvas.layerStates')).find(layer=>layer.id===id)?.locked)throw Error('Unlock the adjustment before painting its mask.');await execute('layer.setProps',{layer:id,visible:true});let primary;try{await paintMask(id,[value]);}catch(error){primary=error;throw error;}finally{try{await execute('layer.setProps',{layer:id,visible:false});}catch(error){throw new AggregateError([primary,error].filter(Boolean),'Adjustment mask painting could not restore its disabled visibility.');}}}
      }
      else if(event.kind==='vectorMask')await applyVectorMask(replayTarget(target),value.mask);
-     else if(event.kind==='transform'){paintTargets.clear();const id=replayTarget(target);if(!await generatedSmartAction(id,target.kind+':'+target.id,value)){if(value.component!==undefined)await this.engine.request('canvas.moveComponent',{layer:id,component:componentIndex(value.component),dx:value.dx,dy:value.dy});else{const vector=target.kind==='vector',row=graph[vector?'vectorLayers':'pixelLayers'].find(row=>row.id===target.id);await transformLayer(id,value,false,[target.kind+':'+target.id,(row[vector?'transforms':'moves']||[]).length-1]);}}}
+     else if(event.kind==='transform'){paintTargets.clear();const id=replayTarget(target);if(!await generatedSmartAction(id,target.kind+':'+target.id,value)){if(value.component!==undefined)await this.engine.request('canvas.moveComponent',{layer:id,component:componentIndex(value.component),dx:value.dx,dy:value.dy});else{const vector=target.kind==='vector',row=graph[vector?'vectorLayers':'pixelLayers'].find(row=>row.id===target.id);const index=(row[vector?'transforms':'moves']||[]).length-1,linked=vector&&row.sourcePath,step=await transformLayer(id,value,!!linked,[target.kind+':'+target.id,index]);if(linked){const pose=workPathTransforms[row.id];advanceLinkedAffine(pose,index,step,pose.nativePath);retainedPathGeometry.set(row.sourcePath,pose.nativePath);}}}}
      // Source parameters were already overlaid at their validated original creation event.
-     else if(event.kind==='sourceRevision'){}
+     else if(event.kind==='sourceRevision'||event.kind==='pathSourceRevision'||event.kind==='pathCreate'||event.kind==='pathProps'){}
+     else if(event.kind==='pathDelete'){for(const id of value.detach)delete workPathTransforms[id];retainedPathGeometry.delete(value.id);}
      else if(event.kind==='props')await applyReplayProps(replayTarget(target),value,true);
      else if(event.kind==='nativeProps'){const id=target.kind==='base'?baseLayer:layerIds.get('native:'+target.id);if(!Number.isSafeInteger(id))throw Error('Restore the native chronological appearance target.');await applyReplayProps(resolveLayer(id),value,false);}
      else if(event.kind==='place'){placementTops.clear();await placeGenerated(target);}
      else if(event.kind==='order'){placementTops.clear();const tree=nativeLayers((await this.engine.request('doc.inspect')).layers),previous=new Map();for(const entry of photoLayers(graph)){const id=replayTarget({kind:entry.kind,id:entry.layer.id}),parent=tree.find(row=>row.id===id)?.parent??null,anchor=previous.get(parent);if(anchor!==undefined)await execute('layer.moveTo',{layer:id,target:anchor,position:'above'});previous.set(parent,id);}}
     }
+    const poseSizes=Object.values(workPathTransforms).map(pose=>Buffer.byteLength(JSON.stringify(pose)));if(poseSizes.some(bytes=>bytes>8*1024*1024)||poseSizes.reduce((a,b)=>a+b,0)>16*1024*1024)throw Error('Keep each chronological path pose within eight MiB and all poses within sixteen MiB.');
     graph=requestedGraph;
     if(inspecting)return await inspectRetained();
    }

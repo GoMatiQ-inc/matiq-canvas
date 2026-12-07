@@ -18,7 +18,7 @@ impl Write for BoundedPng {
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
 }
 
-pub fn sample(engine: &Headless, params: &Value) -> Result<Value, String> {
+pub(crate) fn encoded(engine: &Headless, params: &Value) -> Result<(Value,Vec<u8>), String> {
     if !params.is_object() || params.as_object().unwrap().keys().any(|key| key != "maxBytes") {
         return Err("Request only the remaining PNG byte budget for the current frozen image source.".into());
     }
@@ -61,8 +61,12 @@ pub fn sample(engine: &Headless, params: &Value) -> Result<Value, String> {
         png.push(&image).map_err(|e| e.to_string())
     })?;
     png.finish().map_err(|e| e.to_string())?;
-    Ok(json!({"x":0,"y":0,"width":width,"height":height,"mime":"image/png","profile":"sRGB","normalized":true,
-        "normalizedRange":{"min":min,"max":max},"base64":base64::engine::general_purpose::STANDARD.encode(output.bytes)}))
+    Ok((json!({"x":0,"y":0,"width":width,"height":height,"mime":"image/png","profile":"sRGB","normalized":true,
+        "normalizedRange":{"min":min,"max":max}}),output.bytes))
+}
+
+pub fn sample(engine:&Headless,params:&Value)->Result<Value,String>{
+ let (mut metadata,bytes)=encoded(engine,params)?;metadata["base64"]=json!(base64::engine::general_purpose::STANDARD.encode(bytes));Ok(metadata)
 }
 
 #[cfg(test)]

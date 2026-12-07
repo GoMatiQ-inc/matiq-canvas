@@ -1,12 +1,13 @@
 const fs=require('node:fs/promises'),{constants}=require('node:fs'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
 const {syncDirectory,recoverAtomicCleanup}=require('./atomic-file.cjs');
 const SOURCE_LIMIT=128*1024*1024;
-async function readRetainedSource(source,memory,{target,expectedSourceHash,signal}={},limit=SOURCE_LIMIT,validate){
+async function readRetainedSource(source,memory,{target,expectedSourceHash,signal,onVerified}={},limit=SOURCE_LIMIT,validate){
  let input,output,temp,failure,result,tempOwned=false,tempIdentity,tempParent,needsDirectorySync=false;
  const directorySyncErrors=new Set();
  async function syncParent(){try{await syncDirectory(tempParent.path);}catch(error){directorySyncErrors.add(error);throw error;}}
  try{
   signal?.throwIfAborted();
+  if(onVerified!==undefined&&(typeof onVerified!=="function"||target||memory!==null))throw Error("Observe source identity only after a complete read-only hash.");
   let before;
   if(memory!==null){if(memory.length>SOURCE_LIMIT)throw Error('Keep retained native source bytes below 128 MiB.');}
   else{input=await fs.open(source,constants.O_RDONLY|(constants.O_NONBLOCK||0));before=await input.stat({bigint:true});
@@ -27,6 +28,7 @@ async function readRetainedSource(source,memory,{target,expectedSourceHash,signa
   signal?.throwIfAborted();const after=input?await input.stat({bigint:true}):null,sourceHash=hash.digest('hex');
   if(input&&(after.size!==before.size||after.mtimeNs!==before.mtimeNs||after.ctimeNs!==before.ctimeNs||BigInt(size)!==before.size)||memory!==null&&size!==memory.length||expectedSourceHash&&sourceHash!==expectedSourceHash)throw Error('The local source or retained original has changed. Preserve its snapshot and retry after saving the source.');
   if(validate)await validate(after);
+  if(onVerified)await onVerified(Object.freeze(Object.fromEntries(["dev","ino","size","mtimeNs","ctimeNs"].map(key=>[key,after[key]]))));
   if(output){await output.sync();await output.close();output=null;signal?.throwIfAborted();await assertTemp();await fs.link(temp,target);needsDirectorySync=true;await assertTemp();const published=await fs.lstat(target,{bigint:true});if(!published.isFile()||published.isSymbolicLink()||published.dev!==tempIdentity.dev||published.ino!==tempIdentity.ino)throw Error('Preserve the changed source destination and retry with its exact owned inode.');await fs.unlink(temp);temp=null;await assertParent();await syncParent();needsDirectorySync=false;}
   result={sourceHash,prefix,size};
  }catch(error){failure=error;}
@@ -55,13 +57,13 @@ async function readRetainedSource(source,memory,{target,expectedSourceHash,signa
  }
  if(failure)throw failure;return result;
 }
-async function readSourceFile(source,{target,expectedSourceHash,signal}={}){return readRetainedSource(source,null,{target,expectedSourceHash,signal});}
+async function readSourceFile(source,{target,expectedSourceHash,signal,onVerified}={}){return readRetainedSource(source,null,{target,expectedSourceHash,signal,onVerified});}
 async function retainSourceBytes(bytes,{target,expectedSourceHash,signal}={}){
  if(!Buffer.isBuffer(bytes)||typeof target!=='string'||!/^[a-f0-9]{64}$/.test(expectedSourceHash||''))throw Error('Retain source bytes only with an explicit owned destination and exact SHA-256 identity.');
  return readRetainedSource(null,bytes,{target,expectedSourceHash,signal});
 }
 // This verifier observes already-authored checkpoints; it does not admit larger imports.
-async function readRetainedCheckpoint(source,{root,expectedSourceHash,signal}={}){
+async function readRetainedCheckpoint(source,{root,expectedSourceHash,signal,onVerified}={}){
  if(typeof source!=='string'||typeof root!=='string'||path.extname(source).toLowerCase()!=='.pcraft')throw Error('Verify a named retained native checkpoint inside its owned store.');
  const base=await fs.realpath(root),baseIdentity=await fs.stat(base,{bigint:true}),original=await fs.lstat(source,{bigint:true}),actual=await fs.realpath(source);
  if(!original.isFile()||original.isSymbolicLink()||!actual.startsWith(base+path.sep))throw Error('Restore a regular checkpoint inside its original native store.');
@@ -69,6 +71,6 @@ async function readRetainedCheckpoint(source,{root,expectedSourceHash,signal}={}
   const currentRoot=await fs.stat(base,{bigint:true}),named=await fs.lstat(source,{bigint:true});
   if(await fs.realpath(root)!==base||currentRoot.dev!==baseIdentity.dev||currentRoot.ino!==baseIdentity.ino||!named.isFile()||named.isSymbolicLink()||named.dev!==identity.dev||named.ino!==identity.ino||await fs.realpath(source)!==actual)throw Error('Preserve the retained checkpoint: its named source or owned store changed during verification.');
  };
- return readRetainedSource(actual,null,{expectedSourceHash,signal},0xffffffff,validate);
+ return readRetainedSource(actual,null,{expectedSourceHash,signal,onVerified},0xffffffff,validate);
 }
 module.exports={readSourceFile,retainSourceBytes,readRetainedCheckpoint,SOURCE_LIMIT};

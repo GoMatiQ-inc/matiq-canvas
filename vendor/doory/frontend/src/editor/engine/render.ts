@@ -10,7 +10,7 @@ import { installBackground, buildBackground } from './objects/background'
 import { asDory } from './objects/dory'
 import { embedImages } from './export/svgEmbed'
 import { normalizeSvgGradientOpacity } from './export/svgGradients'
-import { svgLinkOverlay } from './export/svgLinks'
+import { svgLinkOverlay, type SvgLinkHit } from './export/svgLinks'
 import { type LoadContext, deserializeObjects } from './serialization'
 
 export interface RenderOptions {
@@ -23,14 +23,14 @@ export interface RenderOptions {
 }
 
 export interface PageSvgOptions {
-  nativeLinkGeometry?: ReadonlyMap<string, string>
+  nativeLinkGeometry?: ReadonlyMap<string, SvgLinkHit>
   gradientTarget?: 'svg' | 'pdf' | 'pdf-analytic'
   nativePageCompose?: (parts: readonly string[], blends: readonly string[], effects?: readonly ({ shadow: string; opacity: number } | undefined)[]) => string
   /** Tool-owned document-space glyph markup for exact native text deformation. */
   nativeImages?: ReadonlyMap<string, string | { markup: string; shadow: string; opacity: number }>
   nativeText?: ReadonlyMap<string, string | { markup: string; shadow: string; opacity: number }>
   /** Prepared world-space clip wrappers applied around complete objects or groups. */
-  nativeGroupClips?: ReadonlyMap<string, { before: string; after: string; hit?: { before: string; after: string }; compose?: (parts: readonly string[], blends?: readonly string[], effects?: readonly ({ shadow: string; opacity: number } | undefined)[]) => string | { markup: string; shadow: string; opacity: number } }>
+  nativeGroupClips?: ReadonlyMap<string, { before: string; after: string; hit?: { before: string; after: string; nativeOnly?: boolean }; compose?: (parts: readonly string[], blends?: readonly string[], effects?: readonly ({ shadow: string; opacity: number } | undefined)[]) => string | { markup: string; shadow: string; opacity: number } }>
   /**
    * Print bleed in px. The SVG's `viewBox` becomes the page grown by the bleed on every side (`-b -b w+2b h+2b`):
    * the layout stays 1:1, objects hanging over the page edge continue into the bleed, and the page background is

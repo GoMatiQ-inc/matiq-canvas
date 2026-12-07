@@ -2,12 +2,19 @@ import { type FabricObject, Group } from 'fabric'
 import { asDory } from '../objects/dory'
 import { safeLinkUrl } from '../api/style'
 
-type Clip = { before: string; after: string; hit?: { before: string; after: string } }
+export type SvgLinkHit = string | { body?: string; background?: string; clipped: true }
+type Clip = { before: string; after: string; nativeOnly?: boolean; hit?: { before: string; after: string; nativeOnly?: boolean } }
 
 type HitClip = { inverted?: boolean; source?: number; children?: HitClip[]; clip?: HitClip }
 
 export function svgLinkNeedsMask(clips: readonly HitClip[], geometrySources: ReadonlySet<number> = new Set()): boolean {
   return clips.some(clip => clip.inverted || clip.source !== undefined && !geometrySources.has(clip.source) || clip.children && svgLinkNeedsMask(clip.children, geometrySources) || clip.clip && svgLinkNeedsMask([clip.clip], geometrySources))
+}
+
+function sourceClipNeedsOwnership(clip: FabricObject | undefined, depth = 0): boolean {
+  if (!clip) return false
+  if (depth > 16) throw new Error('Keep SVG link clip ownership within sixteen levels.')
+  return !!(clip.inverted || ['image', 'text', 'i-text', 'textbox'].includes(clip.type) || clip instanceof Group && clip.getObjects().some(child => sourceClipNeedsOwnership(child, depth + 1)) || sourceClipNeedsOwnership(clip.clipPath, depth + 1))
 }
 
 /** Original geometry stays interactive outside appearance filters; image resources are not duplicated. */
@@ -25,7 +32,7 @@ export function svgHitGeometry(svg: string): string {
   return Array.from(doc.documentElement.childNodes, node => new XMLSerializer().serializeToString(node)).join('')
 }
 
-export function svgLinkOverlay(objects: readonly FabricObject[], urls: string[], nativeGeometry?: ReadonlyMap<string, string>, clips?: ReadonlyMap<string, Clip>): string {
+export function svgLinkOverlay(objects: readonly FabricObject[], urls: string[], nativeGeometry?: ReadonlyMap<string, SvgLinkHit>, clips?: ReadonlyMap<string, Clip>): string {
   let bytes = 0, count = 0, linked = false
   const scan = (items: readonly FabricObject[], depth: number): void => {
     if (depth > 64) throw new Error('Keep SVG link ownership within sixty-four group levels.')
@@ -55,15 +62,19 @@ export function svgLinkOverlay(objects: readonly FabricObject[], urls: string[],
       const url = own ?? inherited, clip = clips?.get(asDory(object).id), owned = clip?.hit ?? clip
       const ancestors = owned ? [...wrappers, owned] : wrappers
       const wrap = (body: string): string => ancestors.map(c => c.before).join('') + body + [...ancestors].reverse().map(c => c.after).join('')
-      const link = (body: string): string => {
+      const entry = nativeGeometry?.get(asDory(object).id), native = typeof entry === 'string' ? entry : entry?.body, complete = typeof entry === 'object' && entry.clipped, nativeOnly = ancestors.some(c => c.nativeOnly)
+      if (sourceClipNeedsOwnership(object.clipPath) && !owned && entry === undefined) throw new Error('Restore owned native mask geometry for every visible SVG link or blocker before export.')
+      const link = (body: string, preclipped = false): string => {
         const hit = '<g opacity="0" pointer-events="visiblePainted">' + body + '</g>'
-        return reserve(url ? '<a data-link="' + (urls.push(url) - 1) + '">' + wrap(hit) + '</a>' : wrap(hit))
+        const geometry = preclipped ? hit : wrap(hit)
+        return reserve(url ? '<a data-link="' + (urls.push(url) - 1) + '">' + geometry + '</a>' : geometry)
       }
       if (object instanceof Group) {
-        const matrix = object.calcTransformMatrix(), background = object.backgroundColor ? link('<rect x="' + (-object.width / 2) + '" y="' + (-object.height / 2) + '" width="' + object.width + '" height="' + object.height + '" transform="matrix(' + matrix.join(' ') + ')" fill="#000000"/>') : ''
+        if (nativeOnly && object.backgroundColor && !(typeof entry === 'object' && entry.background !== undefined)) throw new Error('Restore the original masked group background hit geometry before SVG export.')
+        const matrix = object.calcTransformMatrix(), background = object.backgroundColor ? link(typeof entry === 'object' && entry.background !== undefined ? entry.background : '<rect x="' + (-object.width / 2) + '" y="' + (-object.height / 2) + '" width="' + object.width + '" height="' + object.height + '" transform="matrix(' + matrix.join(' ') + ')" fill="#000000"/>', complete) : ''
         return background + visit(object.getObjects(), url, ancestors, depth + 1)
       }
-      const native = nativeGeometry?.get(asDory(object).id)
+      if (nativeOnly && (!complete || native === undefined)) throw new Error('Restore every original object in this masked SVG interaction group before export.')
       const parent = object.group?.calcTransformMatrix() ?? [1, 0, 0, 1, 0, 0]
       let body = native
       if (body === undefined) {
@@ -76,7 +87,7 @@ export function svgLinkOverlay(objects: readonly FabricObject[], urls: string[],
           object.clipPath = originalClip
         }
       }
-      return link(svgHitGeometry(body))
+      return link(svgHitGeometry(body), complete)
     }).join('')
   }
   return '<g data-canvas-link-geometry="true">' + visit(objects, null, [], 0) + '</g>'

@@ -2,6 +2,9 @@ const fs=require('node:fs/promises'),path=require('node:path'),{createHash}=requ
 const {readSourceFile,retainSourceBytes,readRetainedCheckpoint,SOURCE_LIMIT}=require('./source-file.cjs');
 const {projectNativeRefs}=require('../project-native-refs.mjs');
 const CACHE_RESULT_BYTES=32*1024*1024;
+const HASH_ENTRIES=64;
+const signature=stat=>Object.fromEntries(['dev','ino','size','mtimeNs','ctimeNs'].map(key=>[key,stat[key].toString()]));
+const sameSignature=(a,b)=>!!a&&['dev','ino','size','mtimeNs','ctimeNs'].every(key=>a[key]===b[key]);
 function clonePreview(value){
  if(Array.isArray(value))return value.map(clonePreview);
  if(!value||typeof value!=='object')return value;
@@ -12,7 +15,7 @@ function clonePreview(value){
  return copy;
 }
 class GraphSourceCache{
- constructor({engine,root,store,jobs}){this.engine=engine;this.root=root;this.store=store;this.jobs=jobs;this.result=null;this.stats={sourceHits:0,sourceMisses:0,previewHits:0};}
+ constructor({engine,root,store,jobs}){this.engine=engine;this.root=root;this.store=store;this.jobs=jobs;this.result=null;this.witnesses=new Map();this.openWitness=null;this.stats={sourceHits:0,sourceMisses:0,previewHits:0,hashHits:0,hashReads:0};}
  async bindRoot(){
   const canonical=await fs.realpath(this.root),stat=await fs.stat(canonical,{bigint:true});
   if(!stat.isDirectory())throw Error('Restore the retained Photo store directory before caching its sources.');
@@ -35,22 +38,45 @@ class GraphSourceCache{
   catch(error){if(error.code!=='EEXIST'||error.retryCleanup)throw error;}
   await verify();return {reused:false};
  }
- async hash(file,expected,checkpoint=false){
-  const canonicalRoot=await this.bindRoot(),canonical=await fs.realpath(file);
-  if(!canonical.startsWith(canonicalRoot+path.sep))throw Error('Restore cached Photo inputs inside their retained native store.');
-  const stat=await fs.stat(canonical);
-  if(!stat.isFile())throw Error('Restore a regular retained Photo source before using its cache.');
-  // Cache admission never imposes a new size limit on an otherwise valid native document.
-  if(!checkpoint&&stat.size>SOURCE_LIMIT)return null;
-  return (await (checkpoint?readRetainedCheckpoint(canonical,{root:this.root,expectedSourceHash:expected,signal:this.jobs?.signal}):readSourceFile(canonical,{expectedSourceHash:expected,signal:this.jobs?.signal}))).sourceHash;
+ async namespace(file){
+  const root=await this.bindRoot(),requested=path.resolve(file),named=await fs.lstat(requested,{bigint:true}),canonical=await fs.realpath(requested);
+  if(!named.isFile()||named.isSymbolicLink()||!canonical.startsWith(root+path.sep))throw Error('Restore a regular retained source inside its original native store.');
+  const parentPath=path.dirname(canonical),parent=await fs.lstat(parentPath,{bigint:true});
+  if(!parent.isDirectory()||parent.isSymbolicLink()||await fs.realpath(parentPath)!==parentPath)throw Error('Restore the owned source parent before reusing its digest.');
+  return {requested,canonical,parent:{path:parentPath,dev:parent.dev.toString(),ino:parent.ino.toString()},identity:signature(named)};
  }
+ async hash(file,expected,checkpoint=false){
+  const generation=this.jobs?.generation??0;const check=()=>{this.jobs?.check();if((this.jobs?.generation??0)!==generation)throw Error('Discard source verification from a replaced native generation.');};check();const scope=await this.namespace(file);check();
+  if(!checkpoint&&BigInt(scope.identity.size)>BigInt(SOURCE_LIMIT))return null;
+  const eligible=['linux','darwin'].includes(process.platform)&&/^[a-f0-9]{64}$/.test(expected||''),key=JSON.stringify([this.jobs?.generation??0,scope.requested,expected,checkpoint]);
+  const previous=this.witnesses.get(key),same=previous&&previous.canonical===scope.canonical&&JSON.stringify(previous.parent)===JSON.stringify(scope.parent)&&sameSignature(previous.identity,scope.identity);
+  if(eligible&&same){check();this.witnesses.delete(key);this.witnesses.set(key,previous);this.stats.hashHits++;return previous.digest;}
+  this.witnesses.delete(key);let verified;
+  const options={expectedSourceHash:expected,signal:this.jobs?.signal,onVerified:identity=>{verified=signature(identity);}};
+  const result=await (checkpoint?readRetainedCheckpoint(scope.canonical,{root:this.root,...options}):readSourceFile(scope.canonical,options));
+  this.stats.hashReads++;
+  check();const after=await this.namespace(file);
+  if(!sameSignature(verified,scope.identity)||!sameSignature(verified,after.identity)||after.canonical!==scope.canonical||JSON.stringify(after.parent)!==JSON.stringify(scope.parent))throw Error('Preserve the source: its exact file or parent changed while hashing.');
+  check();if(eligible){
+   this.witnesses.set(key,{...after,digest:result.sourceHash});
+   if(this.witnesses.size>HASH_ENTRIES)this.witnesses.delete(this.witnesses.keys().next().value);
+  }return result.sourceHash;
+ }
+
  async sourceKey(file,{sourceHash,imported}){
   if(!/^[a-f0-9]{64}$/.test(sourceHash))throw Error('Bind cached source pixels to their exact original SHA-256 identity.');
   if(imported&&imported.checkpointHash===undefined)return null;
   const expected=imported?imported.checkpointHash:sourceHash;
   if(!/^[a-f0-9]{64}$/.test(expected))throw Error('Restore the original durable import checkpoint witness before caching its pixels.');
   const digest=await this.hash(file,expected,!!imported);if(digest===null)return null;
-  return createHash('sha256').update(JSON.stringify([this.jobs?.generation??0,file,digest,{sourceHash,imported}])).digest('hex');
+  const key=createHash('sha256').update(JSON.stringify([this.jobs?.generation??0,file,digest,{sourceHash,imported}])).digest('hex');
+  const memo=this.witnesses.get(JSON.stringify([this.jobs?.generation??0,path.resolve(file),expected,!!imported]));
+  this.openWitness=memo?{key,generation:this.jobs?.generation??0,path:memo.canonical,identity:memo.identity}:null;return key;
+ }
+ async open(key,file){
+  const witness=this.openWitness;
+  if(witness?.key===key&&witness.generation===(this.jobs?.generation??0))return this.engine.request('canvas.openRetainedSource',{path:witness.path,identity:{version:1,...witness.identity}});
+  return this.engine.request('doc.open',{path:file});
  }
  async clone(key){
   if(!key){this.result=null;await this.engine.request('canvas.sourceCache',{action:'clear'});this.stats.sourceMisses++;return null;}
@@ -86,6 +112,6 @@ class GraphSourceCache{
   if(json.length*2>CACHE_RESULT_BYTES){this.result=null;return;}
   this.result={key,value:clonePreview(value)};
  }
- async clear(){this.result=null;return this.engine.request('canvas.sourceCache',{action:'clear'});}
+ async clear(){this.result=null;this.witnesses.clear();this.openWitness=null;return this.engine.request('canvas.sourceCache',{action:'clear'});}
 }
 module.exports={GraphSourceCache};
