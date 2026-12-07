@@ -10,3 +10,10 @@ test('Captured mask births retain an independent source origin and reject hidden
  const next=structuredClone(source);duplicateAdjustmentMasks(next,'tone',{reference:ref,metadata},'copy');recordPhotoReplay(source,next);assert(next.replay.events.some(e=>e.kind==='adjustmentMaskCopy'));const revised=structuredClone(next);revised.adjustments[1].value=65;recordPhotoReplay(next,revised,{sourceRevision:{kind:'adjustment',id:'copy'}});const compiled=compilePhotoReplay(revised);assert.equal(compiled.events.find(row=>row.event.kind==='adjustmentMaskCopy').value.layer.value,65);assert.equal(compiled.initial.adjustments[0].value,20);
  const before=JSON.stringify(source);assert.throws(()=>appendPhotoReplay(source,'adjustmentMaskCopy',{kind:'adjustment',id:'forged'},{layer:{...next.adjustments[1],id:'forged',nativeMaskSource:{...ref,member:'adjustment:missing'}}}),/declared immutable native masks/);assert.equal(JSON.stringify(source),before);
 });
+
+test('Captured Adjustment baselines refuse root, pixel and vector owners before any native command',async()=>{
+ const {GraphRenderer}=require('../src/native/graph.cjs');let calls=0;
+ const renderer=new GraphRenderer({root:'/unused-mask-admission',engine:{request:async()=>{calls++;throw Error('Do not start native work for an invalid mask owner.');}},store:{read:async()=>null}});
+ for(const extra of [{nativeMaskSource:ref},{pixelLayers:[{id:'pixel',nativeMaskSource:ref}]},{vectorLayers:[{id:'vector',type:'text',text:'Mask owner',font:'Inter',size:12,x:0,y:0,w:24,h:16,nativeMaskSource:ref}]}])await assert.rejects(renderer.render({id:'invalid-owner',graph:{source:'data:image/png;base64,AAAA',...extra}}),/declared Adjustment owner/);
+ assert.equal(calls,0);
+});

@@ -56,49 +56,14 @@ impl ZipWriter {
         if self.count == u16::MAX {
             return Err(FormatError::Unsupported("more than 65535 zip entries (ZIP64 not supported)".into()));
         }
-        let size = u32::try_from(data.len()).map_err(|_| FormatError::Unsupported("zip entry over 4 GiB".into()))?;
-        let offset = u32::try_from(self.out.len()).map_err(|_| FormatError::Unsupported("zip over 4 GiB".into()))?;
-        let name_b = name.as_bytes();
-        let name_len = u16::try_from(name_b.len()).map_err(|_| FormatError::Unsupported("zip entry path exceeds the 65535-byte format limit".into()))?;
-        let local_len = 30usize
-            .checked_add(name_b.len())
-            .and_then(|n| n.checked_add(data.len()))
-            .ok_or_else(|| FormatError::Unsupported("zip entry size overflow".into()))?;
-        self.out.try_reserve(local_len).map_err(|_| FormatError::LimitExceeded("not enough memory for zip entry".into()))?;
-        self.central.try_reserve(46 + name_b.len()).map_err(|_| FormatError::LimitExceeded("not enough memory for zip directory".into()))?;
-        let crc = crc32(data);
-        // Local file header.
-        let o = &mut self.out;
-        o.extend_from_slice(&LOCAL_SIG.to_le_bytes());
-        o.extend_from_slice(&20u16.to_le_bytes()); // version needed
-        o.extend_from_slice(&0x0800u16.to_le_bytes()); // flags: UTF-8 names
-        o.extend_from_slice(&0u16.to_le_bytes()); // method: store
-        o.extend_from_slice(&0u16.to_le_bytes()); // time
-        o.extend_from_slice(&0x21u16.to_le_bytes()); // date: 1980-01-01
-        o.extend_from_slice(&crc.to_le_bytes());
-        o.extend_from_slice(&size.to_le_bytes());
-        o.extend_from_slice(&size.to_le_bytes());
-        o.extend_from_slice(&name_len.to_le_bytes());
-        o.extend_from_slice(&0u16.to_le_bytes());
-        o.extend_from_slice(name_b);
-        o.extend_from_slice(data);
-        // Central directory entry.
-        let c = &mut self.central;
-        c.extend_from_slice(&CENTRAL_SIG.to_le_bytes());
-        c.extend_from_slice(&20u16.to_le_bytes()); // made by
-        c.extend_from_slice(&20u16.to_le_bytes()); // needed
-        c.extend_from_slice(&0x0800u16.to_le_bytes());
-        c.extend_from_slice(&0u16.to_le_bytes());
-        c.extend_from_slice(&0u16.to_le_bytes());
-        c.extend_from_slice(&0x21u16.to_le_bytes());
-        c.extend_from_slice(&crc.to_le_bytes());
-        c.extend_from_slice(&size.to_le_bytes());
-        c.extend_from_slice(&size.to_le_bytes());
-        c.extend_from_slice(&name_len.to_le_bytes());
-        c.extend_from_slice(&[0; 8]); // extra len, comment len, disk, internal attrs
-        c.extend_from_slice(&0u32.to_le_bytes()); // external attrs
-        c.extend_from_slice(&offset.to_le_bytes());
-        c.extend_from_slice(name_b);
+        let (local, central) = stored_headers(name, data, self.out.len() as u64)?;
+        self.out.try_reserve(30usize.checked_add(name.len()).and_then(|n| n.checked_add(data.len())).ok_or_else(|| FormatError::Unsupported("zip entry size overflow".into()))?).map_err(|_| FormatError::LimitExceeded("not enough memory for zip entry".into()))?;
+        self.central.try_reserve(46 + name.len()).map_err(|_| FormatError::LimitExceeded("not enough memory for zip directory".into()))?;
+        self.out.extend_from_slice(&local);
+        self.out.extend_from_slice(name.as_bytes());
+        self.out.extend_from_slice(data);
+        self.central.extend_from_slice(&central);
+        self.central.extend_from_slice(name.as_bytes());
         self.count += 1;
         Ok(())
     }
@@ -109,14 +74,98 @@ impl ZipWriter {
         let cd_size = u32::try_from(self.central.len()).map_err(|_| FormatError::Unsupported("zip directory over 4 GiB".into()))?;
         self.out.try_reserve(self.central.len().saturating_add(22)).map_err(|_| FormatError::LimitExceeded("not enough memory to finish zip".into()))?;
         self.out.extend_from_slice(&self.central);
-        self.out.extend_from_slice(&EOCD_SIG.to_le_bytes());
-        self.out.extend_from_slice(&[0; 4]); // disk numbers
-        self.out.extend_from_slice(&self.count.to_le_bytes());
-        self.out.extend_from_slice(&self.count.to_le_bytes());
-        self.out.extend_from_slice(&cd_size.to_le_bytes());
-        self.out.extend_from_slice(&cd_offset.to_le_bytes());
-        self.out.extend_from_slice(&0u16.to_le_bytes());
+        self.out.extend_from_slice(&end_record(self.count, cd_size, cd_offset));
         Ok(self.out)
+    }
+}
+
+// Both output transports use exactly the same STORE headers, names, CRC and end record.
+fn stored_headers(name: &str, data: &[u8], offset: u64) -> Result<([u8; 30], [u8; 46]), FormatError> {
+    let size = u32::try_from(data.len()).map_err(|_| FormatError::Unsupported("zip entry over 4 GiB".into()))?;
+    let offset = u32::try_from(offset).map_err(|_| FormatError::Unsupported("zip over 4 GiB".into()))?;
+    let length = u16::try_from(name.len()).map_err(|_| FormatError::Unsupported("zip entry path exceeds the 65535-byte format limit".into()))?;
+    let crc = crc32(data);
+    let mut local = [0u8; 30];
+    local[0..4].copy_from_slice(&LOCAL_SIG.to_le_bytes());
+    local[4..6].copy_from_slice(&20u16.to_le_bytes());
+    local[6..8].copy_from_slice(&0x0800u16.to_le_bytes());
+    local[12..14].copy_from_slice(&0x21u16.to_le_bytes());
+    local[14..18].copy_from_slice(&crc.to_le_bytes());
+    local[18..22].copy_from_slice(&size.to_le_bytes());
+    local[22..26].copy_from_slice(&size.to_le_bytes());
+    local[26..28].copy_from_slice(&length.to_le_bytes());
+    let mut central = [0u8; 46];
+    central[0..4].copy_from_slice(&CENTRAL_SIG.to_le_bytes());
+    central[4..6].copy_from_slice(&20u16.to_le_bytes());
+    central[6..8].copy_from_slice(&20u16.to_le_bytes());
+    central[8..10].copy_from_slice(&0x0800u16.to_le_bytes());
+    central[14..16].copy_from_slice(&0x21u16.to_le_bytes());
+    central[16..20].copy_from_slice(&crc.to_le_bytes());
+    central[20..24].copy_from_slice(&size.to_le_bytes());
+    central[24..28].copy_from_slice(&size.to_le_bytes());
+    central[28..30].copy_from_slice(&length.to_le_bytes());
+    central[42..46].copy_from_slice(&offset.to_le_bytes());
+    Ok((local, central))
+}
+
+fn end_record(count: u16, size: u32, offset: u32) -> [u8; 22] {
+    let mut end = [0u8; 22];
+    end[0..4].copy_from_slice(&EOCD_SIG.to_le_bytes());
+    end[8..10].copy_from_slice(&count.to_le_bytes());
+    end[10..12].copy_from_slice(&count.to_le_bytes());
+    end[12..16].copy_from_slice(&size.to_le_bytes());
+    end[16..20].copy_from_slice(&offset.to_le_bytes());
+    end
+}
+
+/// STORE output directly into the caller's sink. Only the bounded directory is retained.
+pub struct ZipStreamWriter<'a> {
+    output: &'a mut dyn std::io::Write,
+    central: Vec<u8>,
+    directory_bytes: usize,
+    expected: u16,
+    count: u16,
+    position: u64,
+    _metadata: photocraft_raster::memory::Reservation,
+}
+
+impl<'a> ZipStreamWriter<'a> {
+    pub fn with_names<'n>(output: &'a mut dyn std::io::Write, names: impl IntoIterator<Item = &'n str>) -> Result<Self, FormatError> {
+        let (count, directory_bytes) = names.into_iter().try_fold((0usize, 0usize), |(count, size), name| {
+            if name.len() > u16::MAX as usize { return Err(FormatError::Unsupported("zip entry path exceeds the 65535-byte format limit".into())); }
+            if count == u16::MAX as usize { return Err(FormatError::Unsupported("more than 65535 zip entries (ZIP64 not supported)".into())); }
+            let size = size.checked_add(46 + name.len()).ok_or_else(|| FormatError::Unsupported("zip directory size overflow".into()))?;
+            Ok((count + 1, size))
+        })?;
+        let expected = u16::try_from(count).map_err(|_| FormatError::Unsupported("more than 65535 zip entries (ZIP64 not supported)".into()))?;
+        let metadata = photocraft_raster::memory::try_reserve_operation(directory_bytes as u64).map_err(FormatError::LimitExceeded)?;
+        let mut central = Vec::new();
+        central.try_reserve_exact(directory_bytes).map_err(|_| FormatError::LimitExceeded("not enough memory for zip directory".into()))?;
+        Ok(Self { output, central, directory_bytes, expected, count: 0, position: 0, _metadata: metadata })
+    }
+
+    pub fn add(&mut self, name: &str, data: &[u8]) -> Result<(), FormatError> {
+        if self.count >= self.expected || self.central.len().saturating_add(46).saturating_add(name.len()) > self.directory_bytes {
+            return Err(FormatError::LimitExceeded("zip entries exceed the reserved directory".into()));
+        }
+        let (local, central) = stored_headers(name, data, self.position)?;
+        self.output.write_all(&local)?;
+        self.output.write_all(name.as_bytes())?;
+        self.output.write_all(data)?;
+        self.position = self.position.checked_add(30 + name.len() as u64 + data.len() as u64).ok_or_else(|| FormatError::Unsupported("zip size overflow".into()))?;
+        self.central.extend_from_slice(&central);
+        self.central.extend_from_slice(name.as_bytes());
+        self.count += 1;
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<(), FormatError> {
+        if self.count != self.expected { return Err(FormatError::corrupt("write every reserved zip entry before publication")); }
+        let offset = u32::try_from(self.position).map_err(|_| FormatError::Unsupported("zip over 4 GiB".into()))?;
+        let size = u32::try_from(self.central.len()).map_err(|_| FormatError::Unsupported("zip directory over 4 GiB".into()))?;
+        self.output.write_all(&self.central)?;
+        self.output.write_all(&end_record(self.count, size, offset))?;
+        Ok(())
     }
 }
 
@@ -300,7 +349,13 @@ impl<'a> ZipReader<'a> {
             let local = u32_at(&central, p + 42)? as usize;
             let name_end = header_end.checked_add(nlen).filter(|end| *end <= central.len()).ok_or_else(|| FormatError::corrupt("zip entry name out of range"))?;
             let raw_name = central.get(header_end..name_end).ok_or_else(|| FormatError::corrupt("truncated zip name"))?;
-            let name = String::from_utf8_lossy(raw_name).into_owned();
+            let name = match &bytes {
+                Input::Bytes(all) => {
+                    let all: &'a [u8] = all;
+                    String::from_utf8_lossy(&all[cd_off + header_end..cd_off + name_end])
+                }
+                Input::Positional { .. } => Cow::Owned(String::from_utf8_lossy(raw_name).into_owned()),
+            };
             if flags & 1 != 0 { return Err(FormatError::Unsupported("encrypted zip entries".into())); }
             let entry_end = name_end.checked_add(elen).and_then(|end| end.checked_add(clen)).filter(|end| *end <= central.len()).ok_or_else(|| FormatError::corrupt("zip central directory entry out of range"))?;
             let header = bytes.range(local, 30)?;
@@ -309,8 +364,8 @@ impl<'a> ZipReader<'a> {
             let lelen = u16_at(&header, 28)? as usize;
             let data_offset = local.checked_add(30).and_then(|offset| offset.checked_add(lnlen)).and_then(|offset| offset.checked_add(lelen)).ok_or_else(|| FormatError::corrupt("zip data offset overflow"))?;
             if data_offset.checked_add(compressed).is_none_or(|end| end > bytes.len()) { return Err(FormatError::corrupt(format!("zip entry `{name}` out of range"))); }
-            by_name.entry(Cow::Owned(name.clone())).or_insert(entries.len());
-            entries.push(Entry { name, method, crc, compressed, uncompressed, data_offset });
+            by_name.entry(name.clone()).or_insert(entries.len());
+            entries.push(Entry { name: name.into_owned(), method, crc, compressed, uncompressed, data_offset });
             p = entry_end;
         }
         Ok(ZipReader { bytes, entries, by_name, _metadata: metadata })

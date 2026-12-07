@@ -16,7 +16,7 @@ test('Native design rejects malformed scenes before touching active work',()=>{
  for(const input of [{...scene([]),width:4097},{...scene([]),fonts:[{id:'bad'}]},scene([{kind:'rect',matrix:[1,0,0,1,0,0],width:4,height:4,fill:'#ffffff',opacity:2}]),scene([{kind:'image',matrix:[0,0,0,0,0,0],graph:{source}}])])assert.throws(()=>validateScene(input));
 });
 test('Canceling source preparation preserves the main Photo worker and removes only export-owned data',{timeout:10000},()=>fixture(async({service,renderer,root,engine,store})=>{
- let release,entered;const started=new Promise(resolve=>entered=resolve);service.renderer={async captureScene(input){const result=await renderer.captureScene(input);entered();await new Promise(resolve=>release=resolve);return result;}};const id=randomUUID(),pending=service.render(id,scene([image({source})]));await started;assert.equal(service.busy,true);await service.cancel(id);release();await assert.rejects(pending,/canceled/);assert.equal(service.busy,false);assert.deepEqual(await store.list('history'),[]);assert.deepEqual(await fs.readdir(path.join(root,'design-jobs')),[]);const doc=await engine.request('doc.new',{width:2,height:2,mode:'rgb',depth:32});await engine.request('doc.close',{index:doc.document});
+ let release,entered;const started=new Promise(resolve=>entered=resolve);service.renderer={engine:renderer.engine,async captureScene(input){const result=await renderer.captureScene(input);entered();await new Promise(resolve=>release=resolve);return result;}};const id=randomUUID(),pending=service.render(id,scene([image({source})]));await started;assert.equal(service.busy,true);await service.cancel(id);release();await assert.rejects(pending,/canceled/);assert.equal(service.busy,false);assert.deepEqual(await store.list('history'),[]);assert.deepEqual(await fs.readdir(path.join(root,'design-jobs')),[]);const doc=await engine.request('doc.new',{width:2,height:2,mode:'rgb',depth:32});await engine.request('doc.close',{index:doc.document});
 }));
 
 test('Failed native design cleanup retains owned data and busy state until Cancel retries shutdown',{timeout:10000},()=>fixture(async({root,service})=>{
@@ -888,4 +888,11 @@ test('Prepared source cache enforces its memory/count bound and LRU eviction',()
  const bytes=Buffer.alloc(3*1024*1024,7);for(let i=0;i<30;i++)service.rememberSource('source-'+i,bytes);
  assert(service.sourceCacheBytes<=64*1024*1024);assert(service.sourceCache.size<=32);assert(!service.sourceCache.has('source-0'));assert(service.sourceCache.has('source-29'));
  service.rememberSource('source-10',bytes);service.rememberSource('next',bytes);assert(service.sourceCache.has('source-10'));assert(!service.sourceCache.has('source-9'));await service.closePreview();assert.equal(service.sourceCacheBytes,0);
+}));
+
+
+test('Invisible text fill remains valid while native glyph strokes retain their coverage',{timeout:15000},()=>fixture(async({service})=>{
+ const bytes=await fs.readFile(path.resolve(__dirname,'../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')),font={id:'exact',family:'Invisible fill fixture',base64:bytes.toString('base64')},node={kind:'text',font:'exact',size:24,weight:400,italic:false,fill:null,matrix:[1,0,0,1,0,0],lines:[{text:'O',x:5,y:28}]},input={width:48,height:40,background:'#214365',fonts:[font],objects:[node]},pixels=result=>decode(Buffer.from(result.base64,'base64')).data;
+ for(const fill of [null,'#ff000000']){node.fill=fill;const result=pixels(await service.render(randomUUID(),input));for(let i=0;i<result.length;i+=4)assert.deepEqual(Array.from(result.subarray(i,i+4)),[33,67,101,255]);}
+ node.stroke={width:3,color:'#ffffff'};node.fill=null;const none=pixels(await service.render(randomUUID(),input));node.fill='#ff000000';const transparent=pixels(await service.render(randomUUID(),input));assert.deepEqual(transparent,none);assert(none.some((value,i)=>i%4===0&&value>180),'Retain visible stroke coverage despite the invisible fill.');assert.equal(service.busy,false);
 }));

@@ -30,6 +30,7 @@ pub mod atomic;
 pub mod autosave;
 mod convert;
 mod finite;
+mod footprint;
 mod import_conversion;
 pub mod manifest;
 mod migrate;
@@ -48,6 +49,7 @@ pub use atomic::{atomic_write, atomic_write_no_follow, atomic_write_progress, at
 pub use autosave::RecoveryStore;
 pub use autosave::{Autosaver, RecoveryEntry, discard_recovery, list_recovery, recover};
 pub use convert::MAX_GROUP_DEPTH;
+pub use footprint::{RetainedFootprint, retained_footprint};
 pub use manifest::{FORMAT_VERSION, Manifest};
 pub use noreplace::{PublishNewError, rename_noreplace, write_noreplace};
 pub use read::{read_file, read_file_limited};

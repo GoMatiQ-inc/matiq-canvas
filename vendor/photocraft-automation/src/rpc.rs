@@ -165,7 +165,12 @@ impl Headless {
                 opts.remove("index");
                 self.replace_smart_object(index_of(&p)?, path, &Value::Object(opts))
             }
-            "doc.new" => self.command_run("file.new", p),
+            "doc.new" => {
+                let mut result = self.command_run("file.new", p)?;
+                let state = self.session.active().ok_or_else(|| bad("The new document did not become active."))?;
+                result["identity"] = json!(state.instance_id.to_string());
+                Ok(result)
+            },
             "doc.save" => {
                 let tga_bits = photocraft_engine::file_cmds::tga_bits_param(&p, "doc.save").map_err(|e| bad(e.to_string()))?;
                 let pdf_spot_plates = photocraft_engine::file_cmds::pdf_spot_plates_param(&p, "doc.save").map_err(|e| bad(e.to_string()))?;

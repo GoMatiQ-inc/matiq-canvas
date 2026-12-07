@@ -702,7 +702,7 @@ fn rasterize_many_caret_passes(
 pub fn rasterize_warped_with_patterns(layout:&TextLayout,transform:&Affine,format:PixelFormat,antialias:AntiAlias,warp:Option<&Warp>,patterns:&[photocraft_doc::Pattern])->Result<Rendered,String>{
     let prepared=crate::run_paint::PreparedRunPatterns::new(patterns,&layout.styles,format)?;
     let rendered=rasterize_many_caret_painted(layout,transform,format,antialias,&[warp],true,None,Some(&prepared));
-    if rendered.rect.is_empty()&&!ink_rect_warped_many(layout,transform,&[warp]).is_empty(){return Err("Reduce text raster dimensions or retained pattern memory before rendering this layer.".into());}
+    if rendered.rect.is_empty()&&!visible_color_passes(layout,warp).is_empty()&&!ink_rect_warped_many(layout,transform,&[warp]).is_empty(){return Err("Reduce text raster dimensions or retained pattern memory before rendering this layer.".into());}
     Ok(rendered)
 }
 #[allow(clippy::too_many_arguments)]

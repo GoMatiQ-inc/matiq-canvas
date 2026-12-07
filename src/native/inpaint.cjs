@@ -1,5 +1,5 @@
 const {coverageBinding}=require('../photo-coverage-binding.mjs');
-const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID}=require('node:crypto'),{decode}=require('fast-png'),{writeAtomicFile}=require('./atomic-file.cjs'),{outputResample}=require('../photo-resample.mjs'),manifest=require('../../models/lama-fp32.json');
+const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID}=require('node:crypto'),{decode}=require('fast-png'),{writeAtomicFile,recoverAtomicCleanup}=require('./atomic-file.cjs'),{outputResample}=require('../photo-resample.mjs'),manifest=require('../../models/lama-fp32.json');
 class Inpaint{
  constructor({engine,root,store,renderer,files,models}){Object.assign(this,{engine,root,store,renderer,files,models});this.active=null;this.pending=new Map();}
  get busy(){return !!this.active||!!this.pending.size||this.models.busy;}
@@ -8,6 +8,7 @@ class Inpaint{
  async finish(token,keep){const record=this.pending.get(token);if(!record)throw Error('Finish an active local removal preview.');if(!keep)await this.removeResult(record);this.pending.delete(token);return {finished:true};}
  async cleanup(){
   const op=this.active;if(!op?.settled)return;if(op.cleaning)throw Error('Wait for local removal cleanup to finish.');op.cleaning=true;try{
+  await recoverAtomicCleanup(op.failure);
   while(op.owned.length){await this.engine.request('doc.close',{index:op.owned.at(-1)});op.owned.pop();}
   if(!op.restored){if(op.previous?.active!==null&&op.previous?.active!==undefined)await this.engine.request('engine.execute',{command:'document.activate',params:{document:op.previous.active}});op.restored=true;}
   if(op.history){await this.store.remove('history',op.history.id);await fs.rm(op.history.checkpoint,{force:true});op.history=null;}
@@ -39,7 +40,7 @@ class Inpaint{
    const imported=await this.files.import(file);op.result=await this.store.read('imports',imported.nativeSource.id);if(imported.warnings?.length)throw Error('Review removal import warnings before applying: '+imported.warnings.join('; '));
    const provenance={model:result.model,revision:result.revision,roi:result.roi,selectionWidth:mask.width,selectionHeight:mask.height,originalRetained:true};op.result.modelRemoval=provenance;await this.store.write('imports',op.result.id,op.result);this.pending.set(token,op.result);
    return {token,imported:{...imported,modelRemoval:provenance}};
-  }catch(error){failure=error;op.discard=true;throw error;}
+  }catch(error){failure=error;op.failure=error;op.discard=true;throw error;}
   finally{op.settled=true;try{await this.cleanup();}catch(error){op.discard=true;op.recovery=true;throw new AggregateError([failure,error].filter(Boolean),'Local removal cleanup needs recovery. Cancel the LaMa operation to retry cleanup before editing another image: '+[failure,error].filter(Boolean).map(e=>e.message).join('; '));}}
  }
 }

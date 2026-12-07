@@ -1,5 +1,5 @@
 const fs=require('node:fs/promises'),path=require('node:path');
-const {patternTile}=require('./pattern-tile.cjs'),{writeAtomicFile}=require('./atomic-file.cjs'),{PhotoEngine}=require('./photo.cjs');
+const {patternTile}=require('./pattern-tile.cjs'),{writeAtomicFile,finishAtomicCleanup}=require('./atomic-file.cjs'),{PhotoEngine}=require('./photo.cjs');
 const {validateBrushAssets}=require('../photo-brush-assets.mjs');
 class NativeBrushAssets{
  constructor({engine,root}){this.engine=engine;this.root=root;this.entries=new Map();this.tail=Promise.resolve();}
@@ -34,7 +34,7 @@ class NativeBrushAssets{
     // The stable name was absent before this serialized import. Clean only its confirmed new preset.
     try{const after=(await execute('brush.presets.list',{})).presets,newName=imported?.name||name,current=after?.find(item=>item.name===newName);if(current&&!existing.has(newName.toLowerCase())&&!current.builtin)await execute('brush.presets.delete',{name:newName});}catch(cleanup){throw new AggregateError([error,cleanup],'Native brush import cleanup failed. Preserve its isolated renderer before retrying.');}
     throw error;
-   }finally{try{await fs.rm(folder,{recursive:true,force:true});}catch(error){throw new AggregateError([...(failure?[failure]:[]),error],'PNG brush temporary-file cleanup failed. Restore local storage before retrying.');}}
+   }finally{await finishAtomicCleanup(failure,async()=>{await fs.rm(folder,{recursive:true,force:true});});}
   }
   return result;
  }
@@ -52,8 +52,8 @@ async function inspectBrushAsset({binary,root,bytes,name}){
  const source='data:image/png;base64,'+bytes.toString('base64'),tip=patternTile(source),asset={hash:tip.hash,name,source,width:tip.width,height:tip.height};
  validateBrushAssets([asset],[{brush:{asset:asset.hash}}]);
  await fs.mkdir(root,{recursive:true,mode:0o700});const folder=await fs.mkdtemp(path.join(root,'inspect-brush-')),engine=new PhotoEngine({binary,root:folder,label:'brush inspection',timeout:15000}),manager=new NativeBrushAssets({engine,root:folder});
- try{await manager.prepare([asset],[{brush:{asset:asset.hash}}]);return {asset};}
- finally{await engine.dispose();await fs.rm(folder,{recursive:true,force:true});}
+ let primaryError;try{await manager.prepare([asset],[{brush:{asset:asset.hash}}]);return {asset};}
+ catch(error){primaryError=error;throw error;}finally{await finishAtomicCleanup(primaryError,async()=>{await engine.dispose();await fs.rm(folder,{recursive:true,force:true});});}
 }
 async function inspectBrushFile({binary,root,file}){
  const input=await fs.open(file,require('node:fs').constants.O_RDONLY|(require('node:fs').constants.O_NONBLOCK||0));

@@ -25,5 +25,22 @@ test('Edited sources require native range/identity proof and preserve retained g
  const n=image();n.graph.operations=[];const before=structuredClone(n);assert(nativeSvgImageNeedsField(n));const result=nativeSvgImageField(n,field(),2,{});assert(result.markup.includes(source));assert.deepEqual(n,before);
  const scaled={...n,matrix:[.5,0,0,.5,4,4]},f=field();f.sourceScale=[2,2];assert(nativeSvgImageField(scaled,f,2,{}).markup.includes('matrix(1 0 0 1 4 4)'));
  for(const edit of [f=>f.source=3,f=>f.x=1,f=>f.width=3,f=>f.profile='Adobe RGB',f=>f.normalized='true',f=>f.normalizedRange.min[0]=-.01,f=>f.normalizedRange.max[0]=1.01,f=>f.normalizedRange.min[0]=NaN,f=>f.normalizedRange.min[0]=2,f=>f.sourceScale=[.5,1],f=>f.base64='<bad>']){const f=field(),budget={};edit(f);assert.throws(()=>nativeSvgImageField(n,f,2,budget));assert.deepEqual(budget,{});}
- assert(!nativeSvgImageNeedsField(image()));const imported=structuredClone(n);imported.graph.nativeSource={id:'retained'};assert.throws(()=>nativeSvgImageNeedsField(imported),/ICC\/HDR/);
+ assert(!nativeSvgImageNeedsField(image()));const imported=structuredClone(n);imported.graph.nativeSource={id:'retained'};assert.throws(()=>nativeSvgImageNeedsField(imported),/Import and review/);
+});
+
+test('Placed fields require exact native page space and preserve original editable source identity',()=>{
+ const n=image();n.matrix=[1.4,0,0,1.2,4,4];const before=structuredClone(n),f={...field(),space:'page'};
+ assert(nativeSvgImageNeedsField(n));assert.throws(()=>nativeSvgImage(n,{}),/pixel-aligned/);
+ const result=nativeSvgImageField(n,f,2,{}, {width:4,height:4});assert(result.markup.includes('matrix(1 0 0 1 2 2)'));assert.deepEqual(n,before);
+ for(const edit of [f=>f.space='source',f=>f.sourceScale=[2,1],f=>f.normalizedRange.max[0]=1.001,f=>f.source=3]){const bad={...field(),space:'page'};edit(bad);assert.throws(()=>nativeSvgImageField(n,bad,2,{}, {width:4,height:4}));}
+ assert.throws(()=>nativeSvgImageField(n,f,2,{}, {width:5,height:4}));assert.throws(()=>nativeSvgImageField(n,f,2,{}));
+ const budget={imagePixels:64000000,imageBytes:0};assert.throws(()=>nativeSvgImageField(n,f,2,budget,{width:4,height:4}),/cumulatively/);assert.deepEqual(budget,{imagePixels:64000000,imageBytes:0});
+});
+
+test('Retained native images require exact managed native witness and never use display bytes as source',()=>{
+ const n=image();n.graph={nativeSource:{id:'retained-managed',sourceHash:'a'.repeat(64)},source:'untrusted display preview'};
+ const before=structuredClone(n),f={...field(),space:'page',sourceColor:{kind:'native-source',sourceHash:'a'.repeat(64),originalProfile:'display-p3',originalDepth:16,profile:'display-p3',depth:16,conversion:'native-graph-and-freeze-linear-srgb-v1'}};
+ assert(nativeSvgImageNeedsField(n));assert.throws(()=>nativeSvgImage(n,{}),/unchanged static/);
+ assert(nativeSvgImageField(n,f,2,{}, {width:4,height:4}).markup.includes(source));assert.deepEqual(n,before);
+ for(const edit of [f=>delete f.sourceColor,f=>f.sourceColor.sourceHash='b'.repeat(64),f=>f.sourceColor.profile='custom ICC',f=>f.sourceColor.depth=12,f=>f.sourceColor.conversion='metadata-only',f=>delete f.space]){const bad=structuredClone(f);edit(bad);assert.throws(()=>nativeSvgImageField(n,bad,2,{}, {width:4,height:4}));}
 });

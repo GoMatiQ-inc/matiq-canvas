@@ -250,3 +250,19 @@ test('Failed project export cleanup holds the adapter until its exact owned stag
   blocked=false;assert.deepEqual(await request('project-native',{action:'export-file',id,assetIds:[]}),{saved:true});assert.equal((await instance.status()).busy,false);assert.deepEqual(await fs.readdir(path.join(root,'canvas/photo-engine/archive-exports')),[]);
  }finally{blocked=false;fs.rm=remove;}
 },()=>{},{dialog:{async showSaveDialog(window,options){return {canceled:false,filePath:projectExportRecoveryTarget};}}}));
+
+
+for(const mode of ['standalone','hosted'])test(mode+': external atomic save holds the public adapter until its file closes',{timeout:30000},async()=>{
+ let target;
+ await fixture(mode,async({request,root,instance})=>{
+  await complete(request);target=path.join(root,'chosen-export.png');await fs.writeFile(target,'Previous destination');const open=fs.open;let allow=false,held,temp;
+  fs.open=async(name,...args)=>{const handle=await open(name,...args);if(typeof name==='string'&&name.startsWith(target+'.')){held=handle;temp=name;return new Proxy(handle,{get(object,key){if(key==='close')return async()=>{if(!allow)throw Error('External file close unconfirmed.');return object.close();};const value=Reflect.get(object,key,object);return typeof value==='function'?value.bind(object):value;}});}return handle;};
+  try{
+   const value={name:'Image.png',base64:Buffer.from('New export').toString('base64')};
+   await assert.rejects(request('export-file',value),/close|save/i);assert(held.fd>=0);await held.stat();assert.equal(await fs.readFile(target,'utf8'),'Previous destination');assert.equal(await fs.readFile(temp,'utf8'),'New export');assert.equal((await instance.status()).busy,true);assert.equal(instance.diagnostics().graph.recovering,true);await assert.rejects(instance.dispose(),/Finish or save/);
+   await assert.rejects(request('photo',{action:'recover-graph'}),/close|cleanup/i);assert(held.fd>=0);
+   allow=true;assert.equal((await request('photo',{action:'recover-graph'})).requested,true);assert.equal(held.fd,-1);assert.equal((await instance.status()).busy,false);assert.equal(await fs.readFile(target,'utf8'),'Previous destination');assert.equal(await fs.readFile(temp,'utf8'),'New export');
+   assert.deepEqual(await request('export-file',value),{saved:true});assert.equal(await fs.readFile(target,'utf8'),'New export');
+  }finally{allow=true;fs.open=open;await request('photo',{action:'recover-graph'});if(held?.fd>=0)await held.close();}
+ },()=>{},{dialog:{async showSaveDialog(){return {canceled:false,filePath:target};}}});
+});

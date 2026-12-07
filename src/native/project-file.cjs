@@ -1,6 +1,6 @@
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
 const {Zip,ZipPassThrough}=require('fflate');
-const {copyAtomicFile}=require('./atomic-file.cjs');
+const {copyAtomicFile,recoverAtomicCleanup}=require('./atomic-file.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX=1024*1024*1024,CHUNK=64*1024;
 function blobBytes(blob){
@@ -42,7 +42,7 @@ async function exportProjectFile({archive,store,id,assetIds,root,target,recovery
   await copyAtomicFile(file,target);
  }catch(error){failure=error;}finally{
   try{await tail;}catch(error){failure??=error;}
-  const cleanup=async()=>{for(const file of [...handles])await close(file);if(handles.size)throw Error('Close every owned project backup file before deleting its staging.');await fs.rm(directory,{recursive:true,force:true});recovery.delete(directory);};
+  const cleanup=async()=>{await recoverAtomicCleanup(failure);for(const file of [...handles])await close(file);if(handles.size)throw Error('Close every owned project backup file before deleting its staging.');await fs.rm(directory,{recursive:true,force:true});recovery.delete(directory);};
   try{await cleanup();}catch(error){recovery.set(directory,cleanup);failure=failure?new AggregateError([failure,error],'Project backup cleanup needs recovery. Retry backup before closing Canvas.'):error;}
  }
  if(failure)throw failure;return {saved:true};

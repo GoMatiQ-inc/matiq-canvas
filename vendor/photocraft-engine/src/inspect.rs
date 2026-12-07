@@ -12,6 +12,7 @@ pub fn session(s: &Session) -> Value {
         "active": s.active_index(),
         "documents": s.documents().iter().enumerate().map(|(i, d)| json!({
             "index": i,
+            "identity": d.instance_id.to_string(),
             "name": d.doc.name,
             "path": d.path,
             "width": d.doc.size.width,

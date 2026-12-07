@@ -209,7 +209,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await lamaJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_LAMA_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await depthJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_DEPTH_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await realesrganJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_REALESRGAN_ROOT,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
-   await textEntryJourney(page,{folder:config.exports,navigation:shell});
+   await textEntryJourney(page,{folder:config.exports,navigation:shell,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
    await warpClipsJourney(page,{folder:config.exports,navigation:shell,maskWarpOnly:true});
    await warpClipsJourney(page,{folder:config.exports,navigation:shell,decorationsOnly:true});
    await warpClipsJourney(page,{folder:config.exports,navigation:shell,imageOnly:true});

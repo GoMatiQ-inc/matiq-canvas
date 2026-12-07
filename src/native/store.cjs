@@ -2,10 +2,11 @@ const {projectNativeRefs}=require('../project-native-refs.mjs');
 const filesystem = require('node:fs/promises');
 const path = require('node:path');
 const {isDeepStrictEqual} = require('node:util');
-const {writeAtomicFile,syncDirectory} = require('./atomic-file.cjs');
+const {writeAtomicFile,syncDirectory,recoverAtomicCleanup,atomicCleanupHooks} = require('./atomic-file.cjs');
 
 function createStore(root, {fs = filesystem} = {}) {
   let tail = Promise.resolve();
+  const pendingAtomic = new Set();
   const collections = ['designs', 'assets', 'state', 'photos', 'graphs', 'imports', 'history'];
   function directory(kind) {
     if (!collections.includes(kind)) throw Error('Choose a listed Canvas record collection.');
@@ -16,7 +17,11 @@ function createStore(root, {fs = filesystem} = {}) {
     return path.join(directory(kind), id + '.json');
   }
   function enqueue(operation) {
-    const result = tail.then(operation);
+    const result = tail.then(async () => {
+      for (const error of pendingAtomic) { await recoverAtomicCleanup(error); pendingAtomic.delete(error); }
+      try { return await operation(); }
+      catch (error) { if (atomicCleanupHooks(error).length) pendingAtomic.add(error); throw error; }
+    });
     // Return each failure to its caller while leaving the queue available for a retry.
     tail = result.then(() => {}, () => {});
     return result;
@@ -47,7 +52,7 @@ function createStore(root, {fs = filesystem} = {}) {
     }
   }
   return {
-    async read(kind, id) { const target = file(kind, id); await tail; return readFile(target); },
+    async read(kind, id) { const target = file(kind, id); await enqueue(async () => {}); return readFile(target); },
     write(kind, id, value) {
       const target = file(kind, id);
       const bytes = JSON.stringify(value);
@@ -70,12 +75,12 @@ function createStore(root, {fs = filesystem} = {}) {
       });
     },
     async coveragePreparations(){
-      const folder=directory('state');await tail;let names;try{names=await fs.readdir(folder);}catch(error){if(error.code==='ENOENT')return [];throw error;}
+      const folder=directory('state');await enqueue(async () => {});let names;try{names=await fs.readdir(folder);}catch(error){if(error.code==='ENOENT')return [];throw error;}
       names=names.filter(name=>/^coverage-pending-[a-f0-9-]+\.json$/.test(name));if(names.length>512)throw Error('Preserve the pending coverage inventory and recover its bounded ownership receipts before another selection.');
       const result=[];for(const name of names){const target=path.join(folder,name),stat=await fs.lstat(target);if(!stat.isFile()||stat.size>65536)throw Error('Restore a regular, bounded coverage ownership receipt before continuing.');result.push({token:name.slice('coverage-pending-'.length,-5),value:(await readEntry(target)).value});}return result;
     },
     async list(kind) {
-      const folder = directory(kind); await tail;
+      const folder = directory(kind); await enqueue(async () => {});
       let names;
       try { names = await fs.readdir(folder); }
       catch (error) { if (error.code === 'ENOENT') return []; throw error; }
@@ -86,7 +91,7 @@ function createStore(root, {fs = filesystem} = {}) {
       return enqueue(async () => { try { await fs.rm(target); } catch (error) { if (error.code === 'ENOENT') return; throw error; } await syncDirectory(path.dirname(target),fs); });
     },
     async recoveries() {
-      await tail;
+      await enqueue(async () => {});
       const result = [];
       for (const kind of collections) {
         let names;
@@ -101,7 +106,7 @@ function createStore(root, {fs = filesystem} = {}) {
       }
       return result;
     },
-    idle: () => tail,
+    idle: () => enqueue(async () => {}),
   };
 }
 module.exports = {createStore};

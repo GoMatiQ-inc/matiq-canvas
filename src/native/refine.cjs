@@ -1,7 +1,7 @@
 const {coverageBinding}=require('../photo-coverage-binding.mjs');
 const fs=require('node:fs/promises'),path=require('node:path'),{randomUUID}=require('node:crypto');
 const {decode}=require('fast-png');
-const {number}=require('./paint.cjs'),{nativeLayers}=require('./files.cjs'),{writeAtomicFile}=require('./atomic-file.cjs');
+const {number}=require('./paint.cjs'),{nativeLayers}=require('./files.cjs'),{writeAtomicFile,recoverAtomicCleanup,atomicCleanupHooks,finishAtomicCleanup}=require('./atomic-file.cjs');
 const outputs={'selection':'selection','layer mask':'layerMask','new layer':'newLayer','new layer with mask':'newLayerWithMask','new document':'newDocument','new document with mask':'newDocumentWithMask'};
 function refinementSettings(settings={}){
  const key=settings.output??'layer mask',output=Object.hasOwn(outputs,key)?outputs[key]:null;if(!output)throw Error('Choose a supported Select and Mask output.');
@@ -94,14 +94,18 @@ class Refinement{
    this.pending.set(token,()=>removeRecord(retained.kind,retained.record));return {output:result.output,token,reference,mask:maskState?{...maskState,preview:maskPreview}:null,...(preview?{preview}:{}),name:record.name};
   }catch(error){primaryError=error;throw error;}
   finally{
+   await finishAtomicCleanup(primaryError,async()=>{
    // Close native documents before removing files they may still reference.
    const errors=[];
-   for(const index of [...new Set(owned)].sort((a,b)=>b-a))try{await this.engine.request('doc.close',{index});}catch(error){errors.push(error);}
+   for(const index of [...new Set(owned)].sort((a,b)=>b-a))try{await this.engine.request('doc.close',{index});owned.splice(owned.indexOf(index),1);}catch(error){errors.push(error);}
    if(previous.active!==null&&previous.active!==undefined)try{await execute('document.activate',{document:previous.active});}catch(error){errors.push(error);}
-   for(const record of intermediate)try{await removeRecord('history',record);}catch(error){errors.push(error);}
+   for(const record of [...intermediate])try{await removeRecord('history',record);intermediate.splice(intermediate.indexOf(record),1);}catch(error){errors.push(error);}
+   if(errors.some(error=>atomicCleanupHooks(error).length))throw new AggregateError(errors,'Finish refinement cleanup before editing another photo. Preserve the current work.');
    try{await fs.rm(stage,{recursive:true,force:true});}catch(error){errors.push(error);}
-   if(errors.length)throw new AggregateError([...(primaryError?[primaryError]:[]),...errors],'Finish refinement cleanup before editing another photo. Preserve the current work.');
+   if(errors.length)throw new AggregateError(errors,'Finish refinement cleanup before editing another photo. Preserve the current work.');
+   });
   }}catch(error){
+   try{await recoverAtomicCleanup(error);}catch(cleanupError){throw new AggregateError([error,cleanupError],'Retain refinement ownership until atomic cleanup succeeds.');}
    this.pending.delete(token);
    if(retained)try{await removeRecord(retained.kind,retained.record);}catch(cleanupError){throw new AggregateError([error,cleanupError],'Remove the failed refinement result before continuing. Preserve the current work.');}
    throw error;

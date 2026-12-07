@@ -1,3 +1,4 @@
+import {lensDepthReference} from './photo-lens-depth-source.mjs';
 import {coverageBinding} from './photo-coverage-binding.mjs';
 import {subtreeCopyMapping} from './photo-subtree-copy.mjs';
 import {photoLayerBlend} from './photo-layer-blends.mjs';
@@ -7,14 +8,15 @@ export const isFilterLabel=label=>labels.has(label);
 const own=(value,key)=>Object.hasOwn(value,key),id=value=>typeof value==='string'&&/^[-a-zA-Z0-9_]{1,100}$/.test(value);
 const fail=message=>{throw Error(message);};
 const shape=(value,keys,message)=>{if(!value||typeof value!=='object'||Array.isArray(value)||![Object.prototype,null].includes(Object.getPrototypeOf(value))||Object.keys(value).some(key=>!keys.includes(key)))fail(message);};
-export const filterEvents=new Set(['filterCreate','filterRevision','filterDelete']);
+export const filterEvents=new Set(['filterCreate','filterRevision','filterDelete','filterDepthSource']);
 export function filterOperation(operation){
- shape(operation,['id','label','tool','target','settings','geometry','selection','enabled','opacity','native'],'Restore one immutable chronological filter descriptor.');
+ shape(operation,['id','label','tool','target','settings','geometry','selection','enabled','opacity','native','nativeDepthSource'],'Restore one immutable chronological filter descriptor.');
  if(!id(operation.id)||!labels.has(operation.label))fail('Choose a connected filter and a stable operation identity.');
  shape(operation.target,['kind','id'],'Choose the declared retained Smart filter wrapper.');
  if(operation.target.kind==='base'?operation.target.id!==undefined:operation.target.kind==='native'?!Number.isSafeInteger(operation.target.id)||operation.target.id>=0:!['pixel','vector'].includes(operation.target.kind)||!id(operation.target.id))fail('Retain the explicit native or generated identity of the Smart filter wrapper.');
  if(operation.enabled!==undefined&&typeof operation.enabled!=='boolean'||operation.opacity!==undefined&&(!Number.isFinite(operation.opacity)||operation.opacity<0||operation.opacity>100))fail('Choose explicit filter enablement and opacity between zero and one hundred.');
  if(operation.settings!==undefined)shape(operation.settings,Object.keys(operation.settings||{}),'Restore filter settings as a plain parameter object.');
+ if(operation.nativeDepthSource!==undefined){lensDepthReference(operation.nativeDepthSource);if(operation.label!=='Lens blur'||!['channel','layerMask'].includes(operation.settings?.depth))fail('Bind an immutable scalar source only to a Lens depth filter.');}
  const visit=(value,depth=0)=>{if(depth>32)fail('Keep chronological filter parameters within thirty-two nested levels.');if(value===null||typeof value==='string'||typeof value==='boolean')return;if(typeof value==='number'){if(!Number.isFinite(value))fail('Restore finite chronological filter parameters.');return;}if(!value||typeof value!=='object'||!Array.isArray(value)&&![Object.prototype,null].includes(Object.getPrototypeOf(value)))fail('Retain filter parameters as plain JSON.');for(const child of Object.values(value))visit(child,depth+1);};visit(operation);
  if(operation.settings?.useSelection!==undefined&&typeof operation.settings.useSelection!=='boolean')fail('Choose an explicit selection-mask enablement for the filter.');
  const selection=coverageBinding(operation.selection);
@@ -58,6 +60,19 @@ export function filterCreation(value){
  if(!Array.isArray(conversion.consumed)||conversion.consumed.length>256||!Array.isArray(conversion.changes)||conversion.changes.length>4096)fail('Retain bounded complete generated members and native appearance changes for the filter conversion.');
  return value;
 }
+export function filterDepthSource(value){
+ shape(value,['id','origin','operation'],'Retain one explicit timed Lens source revision.');
+ filterOperation(value.operation);
+ if(!id(value.id)||value.id!==value.operation.id||typeof value.origin!=='string'||!/^e[1-9][0-9]*$/.test(value.origin)||value.operation.label!=='Lens blur')fail('Bind the changed Lens depth to its existing filter creation and scalar source.');
+ const settings=value.operation.settings||{};if(value.operation.nativeDepthSource===undefined){if(!['none','transparency'].includes(settings.depth))fail('Retain an immutable scalar artifact for saved-channel or target-mask Lens depth.');return value;}
+ const ref=lensDepthReference(value.operation.nativeDepthSource);
+ if(settings.depth!==ref.source.kind||settings.depth==='channel'&&settings.depthChannel!==ref.source.id||settings.depth==='layerMask'&&ref.source.id!==(value.operation.target.kind==='base'?'base':value.operation.target.kind+':'+value.operation.target.id))fail('Retain the exact declared channel or target mask identity of the Lens scalar source.');
+ return value;
+}
+export function sameLensDepthOwner(previous,operation){
+ const immutable=value=>{const next={...value};for(const key of ['settings','opacity','enabled','nativeDepthSource'])delete next[key];return next;};
+ if(!previous||previous.label!=='Lens blur'||JSON.stringify(immutable(previous))!==JSON.stringify(immutable(operation))||!!previous.settings?.useSelection!==!!operation.settings?.useSelection)fail('Change Lens scalar depth separately from filter target, saved mask and source identity.');
+}
 export function filterSourceKey(value){const prep=value.preparation,target=prep.generated?.target||value.operation.target;return prep.retainedCopy||prep.generated?target.kind+':'+target.id:'native:'+prep.group.id;}
 export function filterRevision(value,revision=true){
  shape(value,revision?['id','origin','patch']:['id','origin'],'Restore one original chronological filter lifetime.');
@@ -77,7 +92,7 @@ export function applyFilterRevision(operation,patch){
 }
 // Raw immutable preparations stay at their event; parameter overlays never move a wrapper.
 export function compileFilterLifetimes(replay){
- const origins=new Map(),live=new Set(),effective=new Map(),current=new Map(),copies=new Map(),creations=new Map();
+ const origins=new Map(),live=new Set(),effective=new Map(),current=new Map(),copies=new Map(),creations=new Map(),depthOrigins=new Map();
  const used=new Set((replay.initial.operations||[]).map(operation=>operation.id));
  for(const event of replay.events){
   const value=replay.payloads[event.payload];
@@ -92,14 +107,18 @@ export function compileFilterLifetimes(replay){
    current.set(operation.id,structuredClone(operation));creations.set(operation.id,value);
    if(used.has(operation.id))fail('Never reuse an earlier operation identity for a filter source.');
    used.add(operation.id);live.add(operation.id);origins.set(operation.id,event.id);effective.set(event.id,structuredClone(value));
+  }else if(event.kind==='filterDepthSource'){
+   filterDepthSource(value);const previous=current.get(value.id);
+   if(!live.has(value.id)||origins.get(value.id)!==value.origin||previous?.label!=='Lens blur'||JSON.stringify(previous.target)!==JSON.stringify(value.operation.target))fail('Retain the matching live Lens filter and target before changing its timed depth source.');
+   sameLensDepthOwner(previous,value.operation);current.set(value.id,structuredClone(value.operation));effective.set(event.id,structuredClone(value));depthOrigins.set(value.id,event.id);
   }else if(event.kind==='filterRevision'||event.kind==='filterDelete'){
    filterRevision(value,event.kind==='filterRevision');
    if(!live.has(value.id)||origins.get(value.id)!==value.origin)fail('Revise or delete the matching live filter at its original creation event.');
-   const source=effective.get(value.origin);if(event.kind==='filterRevision')current.set(value.id,applyFilterRevision(current.get(value.id),value.patch));else current.delete(value.id);if(event.kind==='filterRevision')source.operation=applyFilterRevision(source.operation,value.patch);else{source.operation.enabled=false;live.delete(value.id);}
+   const source=effective.get(depthOrigins.get(value.id)||value.origin);if(event.kind==='filterRevision')current.set(value.id,applyFilterRevision(current.get(value.id),value.patch));else current.delete(value.id);if(event.kind==='filterRevision')source.operation=applyFilterRevision(source.operation,value.patch);else{source.operation.enabled=false;live.delete(value.id);}
   }else if(event.kind==='styleCreate'){if(used.has(value.operation.id))fail('Never reuse an earlier operation identity.');used.add(value.operation.id);}
  }
  return {effective,checks:{*[Symbol.iterator](){
   const current=new Map();
-  for(const event of replay.events){const value=replay.payloads[event.payload];if(event.kind==='filterCreate'){const operation=structuredClone(value.operation);current.set(operation.id,operation);yield operation;}else if(event.kind==='filterRevision'){const operation=applyFilterRevision(current.get(value.id),value.patch);current.set(value.id,operation);yield operation;}else if(event.kind==='filterDelete')current.delete(value.id);}
+  for(const event of replay.events){const value=replay.payloads[event.payload];if(event.kind==='filterCreate'){const operation=structuredClone(value.operation);current.set(operation.id,operation);yield operation;}else if(event.kind==='filterDepthSource'){const operation=structuredClone(value.operation);current.set(operation.id,operation);yield operation;}else if(event.kind==='filterRevision'){const operation=applyFilterRevision(current.get(value.id),value.patch);current.set(value.id,operation);yield operation;}else if(event.kind==='filterDelete')current.delete(value.id);}
  }}};
 }

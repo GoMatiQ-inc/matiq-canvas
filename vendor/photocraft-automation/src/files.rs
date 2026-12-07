@@ -70,7 +70,7 @@ pub fn previews(doc: &Document) -> SaveOptions {
 /// ([`ExportOptions::pcraft_full_composite`]). Fails when a scratch tile of `doc` could not be
 /// read while they were rendered: the previews may then hold placeholder pixels, and the
 /// bundle's own scratch checks only cover reads made after it starts.
-fn native_options(doc: &Document, opts: &ExportOptions) -> Result<SaveOptions, AutomationError> {
+pub(crate) fn native_options(doc: &Document, opts: &ExportOptions) -> Result<SaveOptions, AutomationError> {
     doc.scratch_health().map_err(AutomationError::Io)?;
     let generation = photocraft_raster::spill::read_error_generation();
     let mut out = previews(doc);
@@ -86,7 +86,7 @@ fn native_options(doc: &Document, opts: &ExportOptions) -> Result<SaveOptions, A
 /// Encode the name the saved native bundle will report on reopening. Save As updates
 /// the session identity only *after* a successful write; without a separate snapshot
 /// the manifest serializes the previous name instead.
-fn named_for_output(doc: &Document, path: &str) -> Document {
+pub(crate) fn named_for_output(doc: &Document, path: &str) -> Document {
     let mut named = doc.clone();
     if let Some(name) = path.rsplit(['/', '\\']).next().filter(|name| !name.is_empty()) {
         named.name = name.to_owned();

@@ -17,7 +17,7 @@ class PhotoEngine {
   constructor({binary, root, timeout = 120000, args, label = "photo", renderMode = "cpu"}) {
     this.renderMode=renderMode;this.renderInfo=null;
     this.label=label; this.binary=binary; this.root=root; this.timeout=timeout; this.args=args||['--data-root',root];
-    this.pending=new Map(); this.sequence=0; this.child=null; this.failure=null; this.diagnostics=''; this.starting=null;
+    this.cleanupPending=false;this.pending=new Map(); this.sequence=0; this.child=null; this.failure=null; this.diagnostics=''; this.starting=null;
   }
   async start() {
     if(this.failure)throw this.failure;
@@ -34,7 +34,7 @@ class PhotoEngine {
         buffer+=chunk;
         if(Buffer.byteLength(buffer)>64*1024*1024){this.fail(Error('The native preview exceeded its transport limit. Keep the project open and recover at a smaller preview size.'));child.kill();return;}
         let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);
-          try{const reply=JSON.parse(line),pending=this.pending.get(reply.id);if(!pending||typeof reply.ok!=='boolean')throw Error('Unexpected native response ID or status.');clearTimeout(pending.timer);this.pending.delete(reply.id);if(reply.ok){if(pending.method==='canvas.render')this.renderInfo=reply.result.rendering||null;pending.resolve(reply.result);}else pending.reject(Error(typeof reply.error==='string'?reply.error:reply.error?.message||JSON.stringify(reply.error)));}
+          try{const reply=JSON.parse(line),pending=this.pending.get(reply.id);if(!pending||typeof reply.ok!=='boolean')throw Error('Unexpected native response ID or status.');clearTimeout(pending.timer);this.pending.delete(reply.id);if(reply.ok){if(pending.method==='canvas.render')this.renderInfo=reply.result.rendering||null;if(pending.method==='canvas.recoverWorkspaceCleanup'&&reply.result?.clean===true)this.cleanupPending=false;pending.resolve(reply.result);}else{const error=Error(typeof reply.error==='string'?reply.error:reply.error?.message||JSON.stringify(reply.error));if(reply.error?.code==='CANVAS_NATIVE_CLEANUP_PENDING'){error.code=reply.error.code;error.nativeCleanupFailed=true;this.cleanupPending=true;}pending.reject(error);}}
           catch(error){this.fail(Error('The native engine returned an invalid response. Keep the recovery project: '+error.message));child.kill();return;}
         }
       });
@@ -47,15 +47,17 @@ class PhotoEngine {
   }
   fail(error){this.failure=error;for(const pending of this.pending.values()){clearTimeout(pending.timer);pending.reject(error);}this.pending.clear();}
   async request(method,params={}) {
+    if([...this.pending.values()].some(entry=>entry.method==='canvas.recoverWorkspaceCleanup'&&entry.timedOut))throw Error('The owned native cleanup is still running. Preserve its worker and wait for its confirmed response before retrying.');
     if(method==='canvas.render')params={mode:this.renderMode,...params};
     const id=++this.sequence,line=JSON.stringify({id,method,params})+'\n';
     if(Buffer.byteLength(line)>1024*1024)throw Error('This native command exceeds one MiB. Split the stroke or use a local file import.');
     await this.start();if(this.failure)throw this.failure;
-    return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.fail(Error('The native operation timed out. Recover the last checkpoint; do not repeat an unconfirmed edit.'));this.child.kill();},this.timeout);this.pending.set(id,{resolve,reject,timer,method});this.child.stdin.write(line,error=>{if(error)this.fail(Error('Native command delivery failed: '+error.message));});});
+    return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{if(method==='canvas.recoverWorkspaceCleanup'&&this.cleanupPending){const entry=this.pending.get(id);if(entry){entry.timedOut=true;entry.reject(Object.assign(Error('Owned native save cleanup is still running. Preserve its live worker and wait for its confirmed response before retrying recovery.'),{code:'CANVAS_NATIVE_CLEANUP_PENDING',nativeCleanupFailed:true}));}return;}this.fail(Error('The native operation timed out. Recover the last checkpoint; do not repeat an unconfirmed edit.'));this.child.kill();},this.timeout);this.pending.set(id,{resolve,reject,timer,method});this.child.stdin.write(line,error=>{if(error)this.fail(Error('Native command delivery failed: '+error.message));});});
   }
   get busy(){return this.pending.size>0;}
   // Only disposable job owners call abort; active Photo sessions retain normal save/close.
   async abort(error){
+    if(this.cleanupPending)throw Error('Recover the owned native save cleanup before stopping this worker; retain its temporary files and open documents.');
     if(this.aborting)return this.aborting;
     this.stopping=true;this.fail(error);
     this.aborting=(async()=>{
@@ -66,6 +68,7 @@ class PhotoEngine {
     try{await this.aborting;}finally{this.aborting=null;}
   }
   async dispose(){
+    if(this.cleanupPending)throw Error('Recover the owned native save cleanup before closing Canvas.');
     if(this.aborting)await this.aborting;
     if(!this.child)return;if(this.busy)throw Error('Wait for native processing before closing Canvas.');
     this.stopping=true;this.child.stdin.end();let timer;

@@ -709,6 +709,18 @@ impl Object {
         compressor.object(self)
     }
 
+    fn compression_working_bytes(&self) -> u64 {
+        let length = match self { Self::Tile(tile, _) => tile.len(), Self::Blob(blob) => blob.len() } as u64;
+        // Shrinking may temporarily retain both old and new encoded allocations.
+        length.saturating_add(length / 16384).saturating_add(64).saturating_mul(2)
+            .saturating_add(if cfg!(target_endian = "big") { length } else { 0 })
+    }
+
+    fn compressed_bounded(&self, compressor: &mut Compressor) -> Result<(Vec<u8>, photocraft_raster::memory::Reservation)> {
+        let reserved = photocraft_raster::memory::try_reserve_operation(self.compression_working_bytes()).map_err(FormatError::LimitExceeded)?;
+        Ok((self.compressed(compressor), reserved))
+    }
+
     /// The bytes this object stores (tiles little-endian).
     fn content(&self) -> LeBytes<'_> {
         match self {
@@ -1069,6 +1081,76 @@ fn par_compress<'a>(objects: &[(&'a String, &'a Object)]) -> Result<Vec<Compress
     })
 }
 
+// At most two queued/computing outputs, including temporary shrink allocations.
+// A larger object drains the pipeline and runs alone under the existing operation budget.
+const STREAM_SLOTS: usize = 2;
+const STREAM_WORKING_BYTES: u64 = 8 << 20;
+const COMPRESSOR_SCRATCH_BYTES: u64 = 4 << 20;
+
+fn stream_objects(objects: &BTreeMap<String, Object>, zip: &mut crate::zip::ZipStreamWriter<'_>) -> Result<(usize, usize)> {
+    if objects.is_empty() { return Ok((0, 0)); }
+    let count = if objects.len() < 2 || std::thread::available_parallelism().map_or(true, |n| n.get() < 2) { 1 } else { STREAM_SLOTS };
+    let _scratch = photocraft_raster::memory::try_reserve_operation(COMPRESSOR_SCRATCH_BYTES * count as u64).map_err(FormatError::LimitExceeded)?;
+    if count == 1 {
+        let mut compressor = Compressor::new();
+        let mut stats = (0, 0);
+        for (path, object) in objects {
+            let (data, _working) = object.compressed_bounded(&mut compressor)?;
+            zip.add(path, &data)?;
+            match object { Object::Tile(..) => stats.0 += 1, Object::Blob(_) => stats.1 += 1 }
+        }
+        return Ok(stats);
+    }
+    // This reservation lives outside the scope: even an early sink/error return
+    // keeps the active byte allowance until every scoped compressor has joined.
+    let mut active_working = None;
+    let result = std::thread::scope(|scope| {
+        let workers = (0..count).map(|_| {
+            let (send, receive) = std::sync::mpsc::sync_channel::<&Object>(0);
+            let (finished, result) = std::sync::mpsc::sync_channel::<Result<Vec<u8>>>(1);
+            scope.spawn(move || {
+                let mut compressor = Compressor::new();
+                while let Ok(object) = receive.recv() {
+                    let encoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| object.compressed(&mut compressor)))
+                        .map_err(|_| FormatError::Io(std::io::Error::other("native compression worker panicked; keep the previous checkpoint and retry the owned save")));
+                    let failed = encoded.is_err();
+                    if finished.send(encoded).is_err() || failed { break; }
+                }
+            });
+            (send, result)
+        }).collect::<Vec<_>>();
+        let mut entries = objects.iter().peekable();
+        let mut stats = (0, 0);
+        while let Some(first) = entries.next() {
+            let mut bytes = first.1.compression_working_bytes();
+            let mut jobs = Vec::with_capacity(STREAM_SLOTS);
+            jobs.push(first);
+            if bytes <= STREAM_WORKING_BYTES
+                && let Some(next) = entries.peek()
+                && bytes.saturating_add(next.1.compression_working_bytes()) <= STREAM_WORKING_BYTES
+                && let Some(next) = entries.next()
+            {
+                bytes += next.1.compression_working_bytes();
+                jobs.push(next);
+            }
+            active_working = Some(photocraft_raster::memory::try_reserve_operation(bytes).map_err(FormatError::LimitExceeded)?);
+            for ((_, object), (send, _)) in jobs.iter().zip(&workers) {
+                send.send(*object).map_err(|_| FormatError::Io(std::io::Error::other("native compression worker stopped; preserve the previous checkpoint")))?;
+            }
+            // Fixed worker assignment preserves the original BTree/ZIP entry order.
+            for ((path, object), (_, result)) in jobs.iter().zip(&workers) {
+                let data = result.recv().map_err(|_| FormatError::Io(std::io::Error::other("native compression reply was lost; preserve the previous checkpoint")))??;
+                zip.add(path, &data)?;
+                match object { Object::Tile(..) => stats.0 += 1, Object::Blob(_) => stats.1 += 1 }
+            }
+            drop(active_working.take());
+        }
+        Ok(stats)
+    });
+    drop(active_working);
+    result
+}
+
 impl PcraftWriter {
     pub fn new() -> Self {
         Self::default()
@@ -1228,6 +1310,53 @@ impl PcraftWriter {
         scratch_ok(doc, generation)?;
         self.compressed = next;
         Ok((z.finish()?, stats))
+    }
+
+    /// Write the same ZIP bytes directly to a fresh caller-owned sink. Hash caches remain
+    /// reusable; at most two bounded compressed payloads are consumed instead of retained.
+    /// An optional full composite needs a size-only compression pass to preserve its exact
+    /// ZIP-limit omission decision; ordinary checkpoints compress each object only once.
+    pub fn save_zip_stream(&mut self, doc: &Document, opts: &SaveOptions, output: &mut dyn crate::atomic::WriteSeek) -> Result<SaveStats> {
+        self.save_zip_stream_within(doc, opts, output, ZIP_LIMIT)
+    }
+
+    fn save_zip_stream_within(&mut self, doc: &Document, opts: &SaveOptions, output: &mut dyn crate::atomic::WriteSeek, limit: (u64, usize)) -> Result<SaveStats> {
+        if output.stream_position()? != 0 { return Err(FormatError::corrupt("start the native ZIP sink at byte zero")); }
+        let generation = photocraft_raster::spill::read_error_generation();
+        let (encoded, prepared) = beside(
+            opts.thumbnail.is_some() || opts.composite.is_some() || opts.full_composite.is_some(),
+            || previews(opts),
+            || self.prepare(doc, opts),
+        );
+        let mut p = prepared?;
+        let mut previews = encoded?;
+        p.match_previews(&previews)?;
+        self.compressed.clear();
+        let stored = |name: &str, length: usize| 76 + 2 * name.len() as u64 + length as u64;
+        if previews.iter().any(|(name, _)| *name == FULL_COMPOSITE) {
+            let _scratch = photocraft_raster::memory::try_reserve_operation(COMPRESSOR_SCRATCH_BYTES).map_err(FormatError::LimitExceeded)?;
+            let mut compressor = Compressor::new();
+            let mut total = 22 + stored(MANIFEST, p.manifest.len()) + previews.iter().map(|(name, data)| stored(name, data.len())).sum::<u64>();
+            for (path, object) in &p.objects {
+                let (data, _reserved) = object.compressed_bounded(&mut compressor)?;
+                total = total.checked_add(stored(path, data.len())).ok_or_else(|| FormatError::Unsupported("zip size overflow".into()))?;
+            }
+            if total > limit.0 || 1 + previews.len() + p.objects.len() > limit.1 {
+                previews.retain(|(name, _)| *name != FULL_COMPOSITE);
+                p.manifest = manifest_json(&p.model, false)?;
+                p.stats.manifest_bytes = p.manifest.len();
+            }
+        }
+        let names = std::iter::once(MANIFEST).chain(previews.iter().map(|(name, _)| *name)).chain(p.objects.keys().map(String::as_str));
+        let mut zip = crate::zip::ZipStreamWriter::with_names(output, names)?;
+        zip.add(MANIFEST, &p.manifest)?;
+        for (name, data) in &previews { zip.add(name, data)?; }
+        let (tiles, blobs) = stream_objects(&p.objects, &mut zip)?;
+        p.stats.tiles_written += tiles;
+        p.stats.blobs_written += blobs;
+        scratch_ok(doc, generation)?;
+        zip.finish()?;
+        Ok(p.stats)
     }
 
     /// Save into a directory bundle: reuses only valid existing objects,
@@ -1394,11 +1523,114 @@ impl PcraftWriter {
         if path.is_dir() || s.ends_with('/') || s.ends_with('\\') {
             self.save_dir(doc, path, opts)
         } else {
-            let (bytes, stats) = self.save_zip(doc, opts)?;
-            write_atomic(path, &bytes)?;
-            Ok(stats)
+            let mut stats = None;
+            crate::atomic::atomic_write_stream(path, &mut |output| {
+                stats = Some(self.save_zip_stream(doc, opts, output).map_err(std::io::Error::other)?);
+                Ok(())
+            })?;
+            stats.ok_or_else(|| FormatError::corrupt("finish the native ZIP before publication"))
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn streamed_zip_matches_byte_api_and_optional_composite_omission_without_payload_cache() {
+    use photocraft_doc::{Layer, LayerContent};
+    use photocraft_geom::Size;
+    use photocraft_raster::Surface;
+    for sample in [SampleType::U8, SampleType::U16, SampleType::F32] {
+        let mut doc = Document::new("stream", Size::new(257, 3), photocraft_color::ColorMode::Rgb, sample);
+        let mut surface = Surface::new(doc.pixel_format());
+        surface.write_pixel(0, 0, &[0.2, 0.4, 0.6, 0.375]);
+        surface.write_pixel(256, 2, &[1.25, 0.4, 0.2, 1.0]);
+        doc.layers.push(Layer::new("pixels", LayerContent::Raster(surface)));
+        let image = Rgba8Image { width: 2, height: 1, pixels: vec![10,20,30,100,40,50,60,255] };
+        for full in [false, true] {
+            let opts = SaveOptions { thumbnail: Some(image.clone()), composite: Some(image.clone()), full_composite: full.then_some(image.clone()), ..Default::default() };
+            let full_bytes = PcraftWriter::new().save_zip(&doc, &opts).unwrap().0;
+            for limit in [ZIP_LIMIT, (full_bytes.len().saturating_sub(1) as u64, usize::MAX), (u64::MAX, 1)] {
+                let mut writer = PcraftWriter::new();
+                let expected = writer.save_zip_within(&doc, &opts, limit).unwrap().0;
+                assert!(!writer.compressed.is_empty());
+                let mut output = std::io::Cursor::new(Vec::new());
+                writer.save_zip_stream_within(&doc, &opts, &mut output, limit).unwrap();
+                assert_eq!(output.into_inner(), expected, "Keep headers, entry order, compressed bytes and full-composite omission exact");
+                assert!(writer.compressed.is_empty(), "Do not retain compressed payloads after a file save");
+                assert!(crate::load_from_bytes(&expected).is_ok());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn streaming_zip_refuses_partial_sink_without_mutating_the_document() {
+    struct Broken { position: u64, remaining: usize }
+    impl std::io::Write for Broken {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.remaining == 0 { return Err(std::io::Error::other("owned stream write failed")); }
+            let count = bytes.len().min(self.remaining); self.remaining -= count; self.position += count as u64; Ok(count)
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    impl std::io::Seek for Broken {
+        fn seek(&mut self, at: std::io::SeekFrom) -> std::io::Result<u64> {
+            if matches!(at, std::io::SeekFrom::Current(0)) { Ok(self.position) } else { Err(std::io::Error::other("Do not seek a streaming STORE payload")) }
+        }
+    }
+    let doc = Document::new("unchanged", photocraft_geom::Size::new(2, 1), photocraft_color::ColorMode::Rgb, SampleType::U8);
+    let original = doc.clone();
+    for remaining in [0, 1, 30, 128] {
+        let mut sink = Broken { position: 0, remaining };
+        let error = PcraftWriter::new().save_zip_stream(&doc, &Default::default(), &mut sink).unwrap_err();
+        assert!(error.to_string().contains("owned stream write failed"));
+        assert!(doc == original);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn bounded_stream_workers_preserve_order_large_objects_and_release_sources_on_sink_error() {
+    use crate::zip::ZipStreamWriter;
+    let objects = BTreeMap::from([
+        ("blobs/a".to_owned(), Object::Blob(Arc::new(vec![11; 256 << 10]))),
+        ("blobs/b".to_owned(), Object::Blob(Arc::new(vec![22; 512 << 10]))),
+        ("blobs/c".to_owned(), Object::Blob(Arc::new(vec![33; 5 << 20]))),
+        ("blobs/d".to_owned(), Object::Blob(Arc::new(vec![44; 128 << 10]))),
+    ]);
+    assert!(objects["blobs/c"].compression_working_bytes() > STREAM_WORKING_BYTES, "A large embedded blob must run alone");
+    let counts = || objects.values().map(|object| match object { Object::Blob(data) => Arc::strong_count(data), _ => 0 }).collect::<Vec<_>>();
+    let before = counts();
+    let mut expected = ZipWriter::new();
+    let mut compressor = Compressor::new();
+    for (path, object) in &objects { expected.add(path, &object.compressed(&mut compressor)).unwrap(); }
+    let expected = expected.finish().unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    let mut zip = ZipStreamWriter::with_names(&mut output, objects.keys().map(String::as_str)).unwrap();
+    assert_eq!(stream_objects(&objects, &mut zip).unwrap(), (0, 4));
+    zip.finish().unwrap();
+    assert_eq!(output.into_inner(), expected);
+    assert_eq!(counts(), before);
+
+    struct Broken { position: u64 }
+    impl std::io::Write for Broken {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let remaining = 38u64.saturating_sub(self.position) as usize;
+            if remaining == 0 { return Err(std::io::Error::other("owned sink stopped during a bounded worker output")); }
+            let count = remaining.min(bytes.len()); self.position += count as u64; Ok(count)
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let mut broken = Broken { position: 0 };
+    let mut zip = ZipStreamWriter::with_names(&mut broken, objects.keys().map(String::as_str)).unwrap();
+    assert!(stream_objects(&objects, &mut zip).unwrap_err().to_string().contains("owned sink stopped"));
+    drop(zip);
+    assert_eq!(counts(), before, "Join and release every scoped compressor before returning a sink error");
+    let mut retry = std::io::Cursor::new(Vec::new());
+    let mut zip = ZipStreamWriter::with_names(&mut retry, objects.keys().map(String::as_str)).unwrap();
+    stream_objects(&objects, &mut zip).unwrap(); zip.finish().unwrap();
+    assert_eq!(retry.into_inner(), expected);
 }
 
 #[cfg(test)]
@@ -1739,12 +1971,6 @@ fn list_objects(dir: &Path) -> Result<HashSet<String>> {
         }
     }
     Ok(out)
-}
-
-/// Crash-safe replace of one file (see [`crate::atomic`]).
-pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
-    crate::atomic::atomic_write(path, data)?;
-    Ok(())
 }
 
 #[cfg(all(test, windows))]

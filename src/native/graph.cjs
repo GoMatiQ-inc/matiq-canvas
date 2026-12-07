@@ -1,3 +1,6 @@
+const {lensDepthReference,lensDepthRecord,lensDepthSelector}=require('../photo-lens-depth-source.mjs');
+const {captureLensDepth,applyLensDepthSource,lensDepthContext}=require('./lens-depth-sources.cjs');
+const {filterSourceKey}=require('../photo-filter-lifetime.mjs');
 const {adjustmentMaskReference}=require('../photo-adjustment-mask-source.mjs');
 const {captureAdjustmentMasks,restoreAdjustmentMasks}=require('./adjustment-masks.cjs');
 const {validateChannels,duplicateOriginalChannel}=require('./alpha-channels.cjs');
@@ -35,7 +38,7 @@ const {outlinePath,validateNativePath}=require('./path-data.cjs');
 const {vectorMaskParams,validateVectorMaskActions}=require('./vector-masks.cjs');
 const {encode,decode}=require('fast-png');
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
-const {writeAtomicFile}=require('./atomic-file.cjs');
+const {writeAtomicFile,recoverAtomicCleanup}=require('./atomic-file.cjs');
 const {nativeAdjustment}=require('./adjustments.cjs');
 const {nativeStroke,nativeMaskStroke,nativeAlphaStroke,number,bucketSettings}=require('./paint.cjs');
 const {nativeFilter}=require('./smart.cjs');
@@ -116,9 +119,11 @@ function validateGraph(graph,{inspectPattern,filterMarkers=false,channelSelectio
   }
  }
  for(const stroke of [...(graph.strokes||[]),...(graph.pixelLayers||[]).flatMap(l=>l.strokes||[])])if((stroke.variant||stroke.tool)==='colorReplacement'&&depth===32)throw Error('Color replacement requires 8-bit or 16-bit processing. Choose it explicitly in Image → Image color and depth; the float source is retained.');
+ for(const operation of graph.operations||[])if(operation.nativeDepthSource!==undefined){lensDepthReference(operation.nativeDepthSource);if(operation.label!=='Lens blur')throw Error('Bind immutable scalar depth only to its declared Lens filter.');}
  for(const operation of graph.operations||[])if(operation.enabled!==false&&operation.label!=='Image color and depth'&&operation.label!=='Image size and resampling'){if(operation.label==='Layer styles')nativeStyle(operation,{inspectPattern});else if(operation.tool==='gradient'&&operation.label==='Gradient')nativeGradient(operation);else nativeFilter(operation);}
  if(graph.opacity!==undefined&&(typeof graph.opacity!=='number'||!Number.isFinite(graph.opacity)||graph.opacity<0||graph.opacity>100))throw Error('Use image opacity between 0 and 100.');
  if(graph.blend&&graph.blend!=='normal')throw Error('Keep the Photo image-stack blend mode Normal; the design object retains its own blend setting.');
+ for(const owner of [graph,...(graph.pixelLayers||[]),...(graph.vectorLayers||[])])if(owner.nativeMaskSource!==undefined)throw Error('Use a captured native mask baseline only on its declared Adjustment owner; nested native-mask strokes keep their separate retained source.');
  for(const adjustment of graph.adjustments||[]){
   if(adjustment.nativeMaskSource!==undefined)adjustmentMaskReference(adjustment.nativeMaskSource);
   if(adjustment.nativeIdentity!==undefined&&adjustment.nativeIdentity!==1)throw Error('Restore the stable generated adjustment native identity.');
@@ -249,6 +254,12 @@ class GraphRenderer{
   if(!graph?.replay||typeof layer==='string'&&!/^(pixel|vector|adjustment):/.test(layer))throw Error('Choose one retained chronological Smart root before copying.');if(typeof layer==='string'&&layer.startsWith('adjustment:')){if(!/^adjustment:[-a-zA-Z0-9_]{1,100}$/.test(layer))throw Error('Choose one stable Adjustment mask source.');}else subtreeRootKey(layer);
   const result=await this.render({id,graph,subtreeCapture:layer});this.pendingSubtreeCopies.set(result.token,path.join(this.root,'history',result.reference.id+'.pcraft'));this.jobs?.track('subtree:'+result.token,async()=>{this.pendingSubtreeCopies.delete(result.token);});return result;
  }
+ async captureLensDepth({id,graph,operation,source}){
+  lensDepthSelector(source);if(!graph?.replay||typeof operation!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(operation))throw Error('Choose an existing chronological Lens operation before retaining new scalar depth.');
+  if(this.pendingSubtreeCopies.size>=8)throw Error('Finish pending immutable sources before capturing another Lens depth.');
+  const result=await this.render({id,graph,lensDepthCapture:{operation,source}});
+  this.pendingSubtreeCopies.set(result.token,path.join(this.root,'history',result.reference.id+'.pcraft'));this.jobs?.track('subtree:'+result.token,async()=>{this.pendingSubtreeCopies.delete(result.token);});return result;
+ }
  async finishSubtree(token,keep){
   const checkpoint=this.pendingSubtreeCopies.get(token);if(!checkpoint||typeof keep!=='boolean')throw Error('Finish an active subtree copy with an explicit keep choice.');
   if(!keep&&this.jobs?.recovery)throw Error('Finish owned native cleanup before releasing this retained source.');
@@ -272,17 +283,17 @@ class GraphRenderer{
  async resample(engine,settings){if(settings.resample==='realesrgan'){if(!this.upscaler)throw Error('Open Canvas Local models and explicitly import the pinned Real-ESRGAN package before upscaling.');const job=this.jobs?.active,running=this.upscaler.apply(engine,settings),owned=this.upscaler.active;if(job&&owned)job.cancelNested=()=>this.upscaler.active===owned?this.upscaler.cancel():undefined;try{return await running;}finally{if(job)job.cancelNested=null;}}return engine.request('engine.execute',{command:'image.imageSize',params:settings});}
  async captureScene({id,graph}){return this.render({id,graph,sceneCapture:true});}
  async render(input){return this.jobs?this.jobs.within(()=>this.renderOwned(input)):this.renderOwned(input);}
- async renderOwned({id,graph,preview:ephemeral=false,retainCoverage=false,fillSample,historyCapture,samplingCapture,subtreeCapture,sceneCapture=false,originalSmartCapture=false,shapeInspect,typeInspect,patternFillInspect,fillInspect,selectionStroke,selectionSample,channelView,colorSample}){
+ async renderOwned({id,graph,preview:ephemeral=false,retainCoverage=false,fillSample,historyCapture,samplingCapture,subtreeCapture,lensDepthCapture,sceneCapture=false,originalSmartCapture=false,shapeInspect,typeInspect,patternFillInspect,fillInspect,selectionStroke,selectionSample,channelView,colorSample}){
   if(channelView!==undefined&&(typeof channelView!=='string'||!graph?.channels?.some(c=>c.id===channelView&&!c.deleted)))throw Error('Choose an existing saved alpha channel for this view.');
   if(typeof retainCoverage!=='boolean'||retainCoverage&&!selectionSample&&!fillSample)throw Error('Retain scalar coverage only through an explicit selection or fill preparation.');
-  const smart=selectionSample?smartSelection(selectionSample):null;if(smart&&(!ephemeral||fillSample||historyCapture||subtreeCapture!==undefined||samplingCapture||originalSmartCapture||(shapeInspect!==undefined||typeInspect!==undefined||patternFillInspect!==undefined||fillInspect!==undefined)||selectionStroke))throw Error('Prepare smart selections through their read-only request.');
+  const smart=selectionSample?smartSelection(selectionSample):null;if(smart&&(!ephemeral||fillSample||historyCapture||lensDepthCapture!==undefined||subtreeCapture!==undefined||samplingCapture||originalSmartCapture||(shapeInspect!==undefined||typeInspect!==undefined||patternFillInspect!==undefined||fillInspect!==undefined)||selectionStroke))throw Error('Prepare smart selections through their read-only request.');
   if(selectionStroke!==undefined&&(!ephemeral||typeof selectionStroke!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(selectionStroke)))throw Error('Request the resulting selection through a named region preview.');
-  if((historyCapture||subtreeCapture!==undefined||samplingCapture||sceneCapture||originalSmartCapture||(shapeInspect!==undefined||typeInspect!==undefined||patternFillInspect!==undefined||fillInspect!==undefined))&&(ephemeral||fillSample))throw Error('Capture a history source through its explicit save operation.');
+  if((historyCapture||lensDepthCapture!==undefined||subtreeCapture!==undefined||samplingCapture||sceneCapture||originalSmartCapture||(shapeInspect!==undefined||typeInspect!==undefined||patternFillInspect!==undefined||fillInspect!==undefined))&&(ephemeral||fillSample))throw Error('Capture a history source through its explicit save operation.');
   if(fillSample&&!ephemeral)throw Error('Prepare a bucket region through the read-only sampling operation.');
   if(colorSample!==undefined){if(!ephemeral||!colorSample||typeof colorSample!=='object'||Array.isArray(colorSample)||Object.keys(colorSample).some(key=>!['x','y','size','sample','target'].includes(key))||![colorSample.x,colorSample.y].every(Number.isFinite)||![1,3,5,11,31].includes(colorSample.size)||!['current layer','all layers'].includes(colorSample.sample)||fillSample||selectionSample||selectionStroke||channelView!==undefined)throw Error('Sample the edited photo through an explicit point, sample size and layer choice.');}
   const channelSelections=new Map(),patternChecks=new Map(),inspectPattern=source=>{if(!patternChecks.has(source))patternChecks.set(source,patternTile(source));return patternChecks.get(source);};
   if(typeof id!=='string'||!id)throw Error('Use a stable image-session identity before applying Photo.');validateGraph(graph,{inspectPattern,channelSelections});
-  const requestedGraph=graph,program=compilePhotoReplay(graph,{styles:true,filters:true,channels:true}),resources=replayResourceGraph(graph,program);
+  const requestedGraph=graph,program=compilePhotoReplay(graph,{styles:true,filters:true,channels:true,depthSources:true}),resources=replayResourceGraph(graph,program);
   if(program){
    for(const operation of program.styleChecks)nativeStyle(operation,{inspectPattern});
    for(const operation of program.filterChecks)nativeFilter(operation);
@@ -319,7 +330,18 @@ class GraphRenderer{
    if(ref.contextHash!==await subtreeContext({root:this.root,store:this.store,graph:requestedGraph,sourceHash,target:ref.member,eventCount:index,maskOnly:true}))throw Error('Restore the exact chronological prefix of these copied Adjustment masks.');
   }
   if(resources.adjustments?.some(layer=>layer.nativeMaskSource&&!program?.originalEvents.some(({event,value})=>event.kind==='adjustmentMaskCopy'&&value.layer.id===layer.id&&JSON.stringify(value.layer.nativeMaskSource)===JSON.stringify(layer.nativeMaskSource))))throw Error('Keep captured Adjustment masks at their explicit copy event.');
-  const copiedFilterRecords=new Map();
+  const lensRecords=new Map();
+  for(const operation of resources.operations||[])if(operation.nativeDepthSource){
+   const ref=lensDepthReference(operation.nativeDepthSource),record=await this.store.read('history',ref.id);lensDepthRecord(ref,record);
+   if(ref.sourceHash!==sourceHash)throw Error('Restore Lens scalar depth bound to this exact original source.');
+   await checkpointHash(this.root,record.checkpoint,ref.checkpointHash);lensRecords.set(ref.id,record);
+  }
+  for(const [index,{event,value}]of (program?.originalEvents||[]).entries())if(event.kind==='filterDepthSource'&&value.operation.nativeDepthSource){
+   const ref=value.operation.nativeDepthSource,creation=program.originalEvents.find(row=>row.event.kind==='filterCreate'&&row.value.operation.id===value.id);
+   if(!creation||ref.contextHash!==await lensDepthContext({root:this.root,store:this.store,graph:requestedGraph,sourceHash,operation:value.id,target:filterSourceKey(creation.value),source:ref.source,sourceOrigin:ref.sourceOrigin,eventCount:index}))throw Error('Restore the exact chronological prefix and declared scalar source of this Lens depth event.');
+  }
+  if((resources.operations||[]).some(operation=>operation.nativeDepthSource&&!program?.originalEvents.some(({event,value})=>event.kind==='filterDepthSource'&&JSON.stringify(value.operation.nativeDepthSource)===JSON.stringify(operation.nativeDepthSource))))throw Error('Keep immutable Lens depth artifacts at their explicit source-capture events.');
+  const copiedFilterRecords=new Map(),copiedFilterSelections=new Map();
   for(const [index,{event,value}]of (program?.originalEvents||[]).entries())if(event.kind==='native'&&value.action.nativeCopySource){
    const action=value.action,ref=action.nativeCopySource,record=await this.store.read('history',ref.id);subtreeCopyMapping(action);
    if(ref.sourceHash!==sourceHash||!record||record.kind!=='subtree'||record.sourceHash!==sourceHash||record.checkpointHash!==ref.checkpointHash||record.contextHash!==ref.contextHash||JSON.stringify(record.copyMetadata)!==JSON.stringify(action.copyMetadata))throw Error('Restore the exact immutable source record for this copied subtree.');
@@ -330,11 +352,10 @@ class GraphRenderer{
   for(const row of program?.events||[])if(row.event.kind==='filterCreate'&&row.value.preparation.retainedCopy){
    const raw=program.originalEvents.find(item=>item.event.id===row.event.id).value,copy=raw.preparation.retainedCopy,record=copiedFilterRecords.get(copy.event),member=record?.copyMetadata.members.find(member=>member.key===copy.member);
    if(!member?.smartFilterHash)throw Error('Restore one captured native filter at its independent copied wrapper.');
-   const operation=row.value.operation;
-   if(!!operation.settings?.useSelection!==!!raw.operation.settings?.useSelection)throw Error('Keep the captured copied-filter selection mask until its explicit mask revision is connected.');
+   const operation=row.value.operation;copiedFilterSelections.set(row.event.id,raw.operation.settings?.useSelection===true);
+   if(!!operation.settings?.useSelection!==!!raw.operation.settings?.useSelection&&(!raw.operation.settings?.useSelection||copy.index!==0||!coverageBinding(raw.operation.selection)))throw Error('Keep this copied filter mask unchanged: retain one captured masked wrapper before independently toggling its saved selection.');
    if(operation.label==='Lens blur'&&['channel','layerMask'].includes(operation.settings?.depth)&&operation.enabled!==false&&raw.operation.enabled===false)throw Error('Keep the copied Lens disabled until its original depth has a retained snapshot. Capture an enabled Lens before making its independently editable copy.');
    if(operation.label==='Lens blur'&&JSON.stringify([operation.settings?.depth,operation.settings?.depthChannel])!==JSON.stringify([raw.operation.settings?.depth,raw.operation.settings?.depthChannel]))throw Error('Keep the immutable copied Lens depth source; depth retargeting needs its own retained snapshot.');
-   if(operation.label==='Displace'&&JSON.stringify(operation.settings)!==JSON.stringify(raw.operation.settings))throw Error('Keep captured copied displacement settings until independent map rebinding is qualified.');
   }
   const metadataStates=new Map((imported?.layerStates||[]).map(row=>[row.id,row]));validateNativeStyleTargets(program,imported?nativeLayers(imported.layers).map(row=>({...row,blend:metadataStates.get(row.id)?.blend??row.blend})):[]);
   if(!imported)await writeAtomicFile(source,bytes);
@@ -344,6 +365,7 @@ class GraphRenderer{
   const previousSession=await this.engine.request('session.list');let document,primaryError,regionSelection,capturedSource,candidateRecord,candidateCheckpoint,publicationPrevious;const mapDocuments=new Map(),ownedMaps=[],ownedPatterns=[];
   const maskDirectory=path.join(this.root,'selections',randomUUID()),maskFiles=new Map();let maskDirectoryOwned=false,maskHandle,maskNativeReleased=false;
   const cleanupMasks=async()=>{
+   await recoverAtomicCleanup(primaryError);
    if(!maskDirectoryOwned&&!maskHandle)return;
    if(!maskNativeReleased&&!await this.jobs?.skipNativeCleanup())throw Error('Confirm the owned render document is closed or stopped before releasing selection files.');
    if(maskHandle){await maskHandle.close();maskHandle=null;}
@@ -421,7 +443,7 @@ class GraphRenderer{
     if(operation.selectionOpacity!==undefined&&operation.selectionOpacity!==1){if(typeof coverage==='object')coverage=await this.coverage.png(coverage,coverageContext);const mask=coverage?decode(Buffer.from(coverage.split(',')[1],'base64')):null;if(mask&&(mask.width!==opened.width||mask.height!==opened.height||mask.channels!==4||mask.depth!==8))throw Error('Restore this eraser selection as an RGBA 8-bit PNG at the original dimensions.');const data=new Uint8Array(opened.width*opened.height*4);for(let i=0;i<data.length;i+=4)data.set([255,255,255,Math.round((mask?.data[i+3]??255)*operation.selectionOpacity)],i);coverage='data:image/png;base64,'+Buffer.from(encode({width:opened.width,height:opened.height,data,channels:4})).toString('base64');}
     if(!await selection(coverage,target))continue;
     if(operation.historySource){const ref=operation.historySource,record=ref.kind==='snapshot'?await this.store.read('history',ref.id):null;if(ref.kind==='snapshot'&&(!record||record.sourceHash!==sourceHash))throw Error('Restore the retained history snapshot for this image before painting.');const sourceLayer=record?record.layers?.[ref.layer]:originalLayers.get(ref.layer);if(!Number.isSafeInteger(sourceLayer))throw Error('This layer did not exist in the history source. Capture a snapshot containing it and choose Latest snapshot.');const key=[ref.kind,ref.id||'',sourceLayer,target].join(':');if(!boundHistory.has(key)){const result=await this.engine.request('canvas.historySource',{...(record?{path:record.checkpoint}:{snapshot:originalHistory}),sourceLayer,targetLayer:target});boundHistory.set(key,result.snapshot);}operation.params.snapshot=boundHistory.get(key);}
-    if(operation.params.contents==='pattern'||operation.command==='paint.patternStamp')operation.params.pattern=stroke.settings?.pattern==='custom'?customPatterns.get(stroke.settings.patternSource):(await this.engine.request('canvas.pattern',{name:operation.params.pattern,depth})).pattern;await execute('tools.setColors',{foreground:workingColor(stroke.color||'#243d2d',depth),background:operation.backgroundColor||workingColor('#ffffff',depth)});if(operation.brushState){const previous=await execute('brush.get');try{if(operation.brushPreset){await execute('tools.setBrush',{reset:true});await execute('tools.setBrush',{preset:operation.brushPreset,brush:operation.brushState});}else await execute('tools.setBrush',{reset:true,...operation.brushState});await execute(operation.command,operation.params);}finally{await execute('tools.setBrush',{reset:true,...previous});}}else if(stroke.sampleSource){const record=await this.store.read('history',stroke.sampleSource.id);if(!record||record.kind!=='retouch'||record.sourceHash!==sourceHash||record.scope!==(stroke.settings?.sample||'current and below'))throw Error('Restore the retained sampling source for this stroke before replaying it.');const result=await this.engine.request('canvas.retouchStroke',{path:record.checkpoint,scope:record.scope,sourceLayer:record.layers[record.targetKey],targetLayer:target,crop:record.crop,command:operation.command,options:operation.params,returnSelection:!!selectionStroke&&stroke.id===selectionStroke});if(selectionStroke&&stroke.id===selectionStroke)regionSelection={stroke:stroke.id,...result.selection};}else await execute(operation.command,operation.params);}await clearSelection();};
+    if(operation.params.contents==='pattern'||operation.command==='paint.patternStamp')operation.params.pattern=stroke.settings?.pattern==='custom'?customPatterns.get(stroke.settings.patternSource):(await this.engine.request('canvas.pattern',{name:operation.params.pattern,depth})).pattern;await execute('tools.setColors',{foreground:workingColor(stroke.color||'#243d2d',depth),background:operation.backgroundColor||workingColor('#ffffff',depth)});const dispatch=async()=>{if(stroke.sampleSource){const record=await this.store.read('history',stroke.sampleSource.id);if(!record||record.kind!=='retouch'||record.sourceHash!==sourceHash||record.scope!==(stroke.settings?.sample||'current and below'))throw Error('Restore the retained sampling source for this stroke before replaying it.');const result=await this.engine.request('canvas.retouchStroke',{path:record.checkpoint,scope:record.scope,sourceLayer:record.layers[record.targetKey],targetLayer:target,crop:record.crop,command:operation.command,options:operation.params,returnSelection:!!selectionStroke&&stroke.id===selectionStroke});if(selectionStroke&&stroke.id===selectionStroke)regionSelection={stroke:stroke.id,...result.selection};}else await execute(operation.command,operation.params);};if(operation.brushState){const previous=await execute('brush.get');try{if(operation.brushPreset){await execute('tools.setBrush',{reset:true});await execute('tools.setBrush',{preset:operation.brushPreset,brush:operation.brushState});}else await execute('tools.setBrush',{reset:true,...operation.brushState});await dispatch();}finally{await execute('tools.setBrush',{reset:true,...previous});}}else await dispatch();}await clearSelection();};
    const transformLayer=async(layer,action,captureMatrix=false,reference=null,captureSmart=false)=>{
     layer=resolveLayer(layer);await clearSelection();const mode=action.settings?.transform||'free transform';let frame,smartWarpTarget=false,convertedSource=false;
     if(mode!=='free transform'){
@@ -738,7 +760,7 @@ class GraphRenderer{
     for(const index of importedChannels.filter(channel=>channel.deleted).map(channel=>channel.nativeIndex).sort((a,b)=>b-a))await deleteChannelIndex(originalChannelIndices.get(index));
     for(const channel of graph.channels||[])if(!channel.deleted)await createSavedChannel(channel);await execute('channel.target',{channel:'composite'});
    };
-   const filterTargets=new Map(),timedLensDepths=new Map();
+   const filterTargets=new Map(),timedLensDepths=new Map(),timedLensTargets=new Map();
    const prefix=(path,scope)=>scope.every((step,index)=>path[index]?.layer===step.layer);
    const retainFilterContainer=async(layer,scope=[],selected=null,target=null)=>{
     const bounds=(await this.engine.request('canvas.layerStates')).find(state=>state.id===layer)?.bounds;
@@ -828,21 +850,30 @@ class GraphRenderer{
      else if(event.kind==='channelPaint'){await paintSavedChannel(channelIndex(target.id),[value.stroke]);await execute('channel.target',{channel:'composite'});}
      else if(event.kind==='channelTransform'){await transformSavedChannel(channelIndex(target.id),value.action);await execute('channel.target',{channel:'composite'});}
      else if(event.kind==='channelTransformEdit'||event.kind==='channelTransformsReset')await rebuildSavedChannel(graph.channels.find(channel=>channel.id===target.id));
+     else if(event.kind==='filterDepthSource'){
+      const operation=value.operation,ref=operation.nativeDepthSource,layer=timedLensTargets.get(operation.id),row=nativeLayers((await this.engine.request('doc.inspect')).layers).find(row=>row.id===layer);
+      if(row?.kind!=='Smart Object')throw Error('Keep this Lens wrapper in its declared native scope before changing its depth; converted nested contents require exact scope mapping.');
+      const filter=nativeFilter(operation,{depth,colors:workingColor});if(ref){depthBytes+=Math.ceil(ref.width*ref.height*4/3)*4;if(depthBytes>24*1024*1024)throw Error('Keep chronological Lens depth below 24 MiB per photo.');await applyLensDepthSource({engine:this.engine,jobs:this.jobs,root:this.root,reference:ref,record:lensRecords.get(ref.id),layer,params:filter.params,origin:[0,0]});}else await this.engine.request('canvas.updateLensDepth',{layer,index:0,params:filter.params});
+      await execute('layer.smartFilter.blendingOptions',{layer,index:0,opacity:filter.opacity});await execute('layer.smartFilter.setVisible',{layer,index:0,visible:operation.enabled!==false});
+     }
      else if(event.kind==='filterCreate'){
       const {operation,preparation}=value;
       if(preparation.retainedCopy){
        const copy=preparation.retainedCopy,record=copiedFilterRecords.get(copy.event),layer=resolveLayer(layerIds.get('native:'+operation.target.id)),row=nativeLayers((await this.engine.request('doc.inspect')).layers).find(row=>row.id===layer);
        if(row?.kind!=='Smart Object'||filterStateHash(filterState(row))!==record.copyMetadata.members.find(member=>member.key===copy.member).smartFilterHash)throw Error('Restore the exact captured copied filter state before adopting its independent operation.');
        const state=filterState(row);if(state.filters.length>1)throw Error('Restore one copied native filter per declared source wrapper.');
+       const capturedSelection=copiedFilterSelections.get(event.id),maskChanged=!!operation.settings?.useSelection!==capturedSelection;if(maskChanged&&(state.filters.length!==1||copy.index!==0))throw Error('Toggle only one captured masked filter; preserve shared or missing native filter masks.');
        const original=state.filters[0];
        if(!original){if(operation.enabled!==false)await applyFilter(operation,{prepared:true});}
        else{
-        const snapshot=original.params.__canvasLensDepth,filter=nativeFilter(operation,{depth,colors:workingColor,mapDocument:mapDocuments.get(operation.settings?.mapSource),depthSnapshot:snapshot});
+        const mapDocument=mapDocuments.get(operation.settings?.mapSource);if(operation.label==='Displace'&&!Number.isSafeInteger(mapDocument))throw Error('Restore the owned embedded displacement-map document before editing this copied filter.');
+        const scalarLens=operation.label==='Lens blur'&&['channel','layerMask'].includes(operation.settings?.depth),filter=nativeFilter(operation,{depth,colors:workingColor,mapDocument,...(!scalarLens?{depthSnapshot:original.params.__canvasLensDepth}:{})});
         if(filter.command!==original.command)throw Error('Preserve the captured copied native filter command identity.');
-        if(operation.label!=='Displace')await execute('layer.smartFilter.setParams',{layer,index:copy.index,params:filter.params,replace:true});
+        if(scalarLens)await this.engine.request('canvas.updateLensDepth',{layer,index:copy.index,params:filter.params});else await execute('layer.smartFilter.setParams',{layer,index:copy.index,params:filter.params,replace:true});
         await execute('layer.smartFilter.blendingOptions',{layer,index:copy.index,opacity:filter.opacity});await execute('layer.smartFilter.setVisible',{layer,index:copy.index,visible:operation.enabled!==false});
+        if(capturedSelection){await execute('layer.select',{layer});await execute('layer.smartFilter.disableFilterMask',{layer,enabled:operation.settings?.useSelection===true});}
        }
-       placementTops.clear();paintTargets.clear();continue;
+       if(operation.label==='Lens blur')timedLensTargets.set(operation.id,layer);placementTops.clear();paintTargets.clear();continue;
       }
       const generated=preparation.generated,sourceKey=generated?generated.target.kind+':'+generated.target.id:preparation.group.kind==='groupSources'?'base':'native:'+preparation.group.layer;
       if(operation.enabled!==false&&operation.label==='Lens blur'){
@@ -876,7 +907,7 @@ class GraphRenderer{
       }
       if(!generated&&preparation.group.appearance)await execute('layer.setProps',{layer:resolveLayer(layerIds.get('native:'+preparation.group.id)),...preparation.group.appearance});
       if(!generated&&preparation.group.kind==='groupSources'&&!preparation.group.all)await execute('layer.setProps',{layer:resolveLayer(layerIds.get('native:'+preparation.group.id)),visible:preparation.group.sourceVisible});
-      await applyFilter(operation,{prepared:true});timedLensDepths.delete(operation.id);placementTops.clear();paintTargets.clear();
+      await applyFilter(operation,{prepared:true});if(operation.label==='Lens blur')timedLensTargets.set(operation.id,resolveLayer(layerIds.get(operation.target.kind==='base'?'base':operation.target.kind+':'+operation.target.id)));timedLensDepths.delete(operation.id);placementTops.clear();paintTargets.clear();
      }
      else if(event.kind==='filterRevision'||event.kind==='filterDelete'){}
      else if(event.kind==='styleCreate')await applyStyle(value.operation);
@@ -985,6 +1016,17 @@ class GraphRenderer{
    for(const [key,id]of layerIds)filterTargets.set(key,{layer:resolveLayer(id),path:[]});
    if(!program?.filters)await prepareLegacyLens();
    if(!program?.filters)for(const operation of graph.operations||[])await applyFilter(operation);
+   if(lensDepthCapture!==undefined){
+    if(!program)throw Error('Retain chronological source history before capturing Lens scalar depth.');
+    const {operation:id,source:selector}=lensDepthCapture;lensDepthSelector(selector);const operation=requestedGraph.operations?.find(row=>row.id===id),creation=program.originalEvents.find(row=>row.event.kind==='filterCreate'&&row.value.operation.id===id),layer=timedLensTargets.get(id),row=nativeLayers((await this.engine.request('doc.inspect')).layers).find(row=>row.id===layer);
+    if(operation?.label!=='Lens blur'||!creation||row?.kind!=='Smart Object')throw Error('Choose a live Lens wrapper in its exact native scope before capturing new depth.');
+    let params;if(selector.kind==='channel'){const channel=requestedGraph.channels?.find(row=>row.id===selector.id&&!row.deleted&&!row.spot),index=channelIndices.get(selector.id);if(!channel||!Number.isSafeInteger(index))throw Error('Capture an existing saved alpha channel before its later deletion or reindexing.');params={channel:index};}
+    else{const key=operation.target.kind==='base'?'base':operation.target.kind+':'+operation.target.id;if(selector.id!==key)throw Error('Capture the declared target layer mask for this Lens filter.');params={layer};}
+    const sourceOrigin=[0,0],contextHash=await lensDepthContext({root:this.root,store:this.store,graph:requestedGraph,sourceHash,operation:id,target:filterSourceKey(creation.value),source:selector,sourceOrigin});
+    const captured=await captureLensDepth({engine:this.engine,jobs:this.jobs,params,save:async info=>{if(depthBytes+Math.ceil(info.width*info.height*4/3)*4>24*1024*1024)throw Error('Keep chronological Lens depth below 24 MiB before retaining another scalar artifact.');const saved=await saveSource('lens-depth','Canvas Lens depth',{width:info.width,height:info.height,depth:32,source:selector,sourceOrigin,contextHash},new Map(),true);return {...saved,checkpoint:path.join(this.root,'history',saved.id+'.pcraft')};}});
+    const record=await this.store.read('history',captured.id),digest=await checkpointHash(this.root,record.checkpoint);await this.store.write('history',captured.id,{...record,checkpointHash:digest});
+    return {token:captured.id,reference:lensDepthReference({version:1,id:captured.id,role:'lens-depth',sourceHash,checkpointHash:digest,contextHash,width:captured.info.width,height:captured.info.height,source:selector,sourceOrigin})};
+   }
    if(typeof subtreeCapture==='string'&&subtreeCapture.startsWith('adjustment:')){
     if(!program)throw Error('Retain a chronological source before copying Adjustment masks.');
     const sourceId=resolveLayer(layerIds.get(subtreeCapture)),contextHash=await subtreeContext({root:this.root,store:this.store,graph:requestedGraph,sourceHash,target:subtreeCapture,maskOnly:true});

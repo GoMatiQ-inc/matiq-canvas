@@ -58,3 +58,24 @@ test('Wrapped subtree hash cleanup retains its exact real descriptor and dedupli
   refuse=false;assert.equal((await jobs.recover()).requested,true);assert.equal(held.fd,-1);assert.equal(jobs.busy,false);assert.equal(hash(await fs.readFile(checkpoint)),before);
  }finally{fs.open=open;refuse=false;if(held?.fd>=0)await held.close();}
 }));
+
+test('Native save cleanup completes before owned worker stop and outer rollback',{timeout:10000},async()=>{
+ const events=[],failure=Object.assign(Error('Owned native descriptor remains held.'),{nativeCleanupFailed:true}),engine={cleanupPending:false,request:async method=>{if(method==='save'){engine.cleanupPending=true;events.push('save');throw failure;}assert.equal(method,'canvas.recoverWorkspaceCleanup');events.push('recover');engine.cleanupPending=false;return {clean:true};},abort:async()=>{assert.equal(engine.cleanupPending,false);events.push('abort');},dispose:async()=>{}},jobs=new PhotoGraphJobs({createEngine:()=>engine});
+ await assert.rejects(jobs.within(async()=>{jobs.track('outer-file',async()=>{assert.equal(engine.cleanupPending,false);assert(events.includes('abort'));events.push('rollback');});try{await jobs.engine.request('save');}finally{await jobs.skipNativeCleanup();}}),error=>error===failure);
+ assert.deepEqual(events,['save','recover','abort','rollback']);assert.equal(jobs.busy,false);assert.equal(jobs.native,null);
+});
+test('Unconfirmed native save cleanup retains its live owner until Recover can close it',{timeout:10000},async()=>{
+ const events=[];let allow=false;const failure=Object.assign(Error('Owned native save remains held.'),{nativeCleanupFailed:true}),engine={cleanupPending:false,request:async method=>{if(method==='save'){engine.cleanupPending=true;throw failure;}assert.equal(method,'canvas.recoverWorkspaceCleanup');events.push('recover');if(!allow)throw Error('Close is still unconfirmed.');engine.cleanupPending=false;return {clean:true};},abort:async()=>{assert.equal(engine.cleanupPending,false);events.push('abort');},dispose:async()=>{}},jobs=new PhotoGraphJobs({createEngine:()=>engine});
+ await assert.rejects(jobs.within(async()=>{jobs.track('outer-file',async()=>events.push('rollback'));try{await jobs.engine.request('save');}finally{await jobs.skipNativeCleanup();}}),/recovery/);
+ assert(jobs.busy&&jobs.recovery);assert.equal(jobs.native,engine);assert(engine.cleanupPending);assert(!events.includes('abort')&&!events.includes('rollback'));await assert.rejects(jobs.recover(),/unconfirmed/);assert.equal(jobs.native,engine);allow=true;assert.equal((await jobs.recover()).requested,true);assert.equal(jobs.busy,false);assert.deepEqual(events.slice(-3),['recover','abort','rollback']);
+});
+test('A lost transport while native save cleanup is pending cannot pretend its files are released',{timeout:10000},async()=>{
+ let aborts=0,rollbacks=0;const failure=Object.assign(Error('Owned native save remains held.'),{nativeCleanupFailed:true}),engine={cleanupPending:false,request:async method=>{if(method==='save'){engine.cleanupPending=true;throw failure;}throw Error('Native cleanup transport is unavailable.');},abort:async()=>{aborts++;},dispose:async()=>{}},jobs=new PhotoGraphJobs({createEngine:()=>engine});
+ await assert.rejects(jobs.within(async()=>{jobs.track('outer-file',async()=>{rollbacks++;});try{await jobs.engine.request('save');}finally{await jobs.skipNativeCleanup();}}),/recovery/);
+ await assert.rejects(jobs.recover(),/transport/);assert(jobs.busy&&jobs.recovery&&engine.cleanupPending);assert.equal(aborts,0);assert.equal(rollbacks,0);
+});
+
+test('A swallowed native cleanup error cannot publish a successful Photo job',{timeout:10000},async()=>{
+ const events=[],failure=Object.assign(Error('Native cleanup remains owned.'),{nativeCleanupFailed:true}),engine={cleanupPending:false,request:async method=>{if(method==='save'){engine.cleanupPending=true;throw failure;}engine.cleanupPending=false;events.push('recover');return {clean:true};},abort:async()=>events.push('abort'),dispose:async()=>{}},jobs=new PhotoGraphJobs({createEngine:()=>engine});
+ await assert.rejects(jobs.within(async()=>{jobs.track('source',async()=>events.push('rollback'));try{await jobs.engine.request('save');}catch{}return {saved:true};}),error=>error===failure);assert.deepEqual(events,['recover','abort','rollback']);assert.equal(jobs.busy,false);
+});

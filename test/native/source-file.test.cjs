@@ -52,3 +52,18 @@ test('A failed source close retains its exact handle and temporary bytes until e
  fs.open=async(...args)=>{const current=await open(...args);if(args[0]===source){handle=current;const read=current.read.bind(current),close=current.close.bind(current);current.read=async(...params)=>{const result=await read(...params);controller.abort();return result;};current.close=async()=>{if(!allowClose)throw Error('Synthetic retained descriptor close failure.');return close();};}return current;};
  try{await assert.rejects(readSourceFile(source,{target,signal:controller.signal}),error=>{failure=error;return error instanceof AggregateError&&typeof error.retryCleanup==='function';});assert(handle.fd>=0);assert((await fs.readdir(path.dirname(target))).some(name=>name.endsWith('.tmp')));await assert.rejects(fs.stat(target),{code:'ENOENT'});allowClose=true;await failure.retryCleanup();assert.equal(handle.fd,-1);assert.deepEqual(await fs.readdir(path.dirname(target)),[]);}finally{fs.open=open;allowClose=true;if(failure)await failure.retryCleanup();}
 }));
+
+test('Exclusive-create collisions preserve unidentified real temporary bytes',{timeout:10000},()=>fixture(async root=>{
+ const source=path.join(root,'source.bin'),target=path.join(root,'retained.bin'),open=fs.open;let foreign;
+ await fs.writeFile(source,'verified synthetic original');
+ fs.open=async function(file,flags,...rest){
+  if(flags==='wx'&&String(file).startsWith(target+'.')&&String(file).endsWith('.tmp')){
+   foreign=String(file);const handle=await open(foreign,'wx',0o600);try{await handle.writeFile('foreign synthetic bytes');}finally{await handle.close();}
+   throw Object.assign(Error('Injected actual exclusive-create collision'),{code:'EEXIST'});
+  }
+  return open.call(this,file,flags,...rest);
+ };
+ try{await assert.rejects(readSourceFile(source,{target}),{code:'EEXIST'});}finally{fs.open=open;}
+ assert.ok(foreign);assert.equal(await fs.readFile(foreign,'utf8'),'foreign synthetic bytes');
+ assert.equal(await fs.readFile(source,'utf8'),'verified synthetic original');await assert.rejects(fs.stat(target),{code:'ENOENT'});
+}));

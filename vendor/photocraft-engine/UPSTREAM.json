@@ -18,6 +18,7 @@
     "Provide explicit extended RGB float color conversion for Canvas linear-profile workflows, retain the default bounded policy, and include named-style gradient stops in color conversion.",
     "Supply document patterns on every text-cache refresh and propagate failures through transforms, artboards, comps, clipboard and named styles; keep Type Mask coverage independent of paint alpha.",
     "Expose the existing source_box Smart Object source-frame query without changing its native decoding, preview or rendering semantics; Canvas bounds admission and original-source privacy remain in its readonly bridge.",
-    "Reexport the unchanged pinned vector map_path callback for bounded readonly Smart source Warp plus placement geometry; retain its native document-pixel tolerance and subdivision bounds."
+    "Reexport the unchanged pinned vector map_path callback for bounded readonly Smart source Warp plus placement geometry; retain its native document-pixel tolerance and subdivision bounds.",
+    "Assign a nonserialized process-local opening instance in DocState::new, preserved by transaction clones; session inspection and editContents return opaque string identities independently of persisted Document IDs."
   ]
 }

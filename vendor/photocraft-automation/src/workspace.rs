@@ -6,10 +6,12 @@ use std::sync::Arc;
 
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
-use photocraft_format::atomic::RenameRetry;
 use serde_json::Value;
 
 use crate::AutomationError;
+#[path = "workspace_write.rs"]
+mod write_owned;
+pub use write_owned::{OutputHooks,OutputStage};
 
 const DENIED: &str = "automation filesystem access is not granted";
 
@@ -35,6 +37,7 @@ struct RootCapability {
 pub struct AuthorizedWorkspace {
     read: Vec<RootCapability>,
     write: Option<RootCapability>,
+    pending_write: Arc<std::sync::Mutex<Option<write_owned::PendingWrite>>>,
 }
 
 impl AuthorizedWorkspace {
@@ -53,7 +56,7 @@ impl AuthorizedWorkspace {
             read.push(root);
         }
         let write = write_root.map(|path| open_root(path, "write", &read)).transpose()?;
-        Ok(Self { read, write })
+        Ok(Self { read, write, pending_write: Default::default() })
     }
 
     /// Read the first matching regular file, trying roots in their configured order.
@@ -215,80 +218,25 @@ impl AuthorizedWorkspace {
     /// file (it may seek back to patch lengths), so a large PSD/PSB is never held in memory
     /// whole (#5333). The same refusals, the same atomic replace.
     pub fn write_stream(&self, path: &str, write: &mut photocraft_format::atomic::StreamWriter<'_>) -> Result<(), AutomationError> {
-        let relative = request_path(path, self.write.as_ref())?;
-        let root = self.write.as_ref().ok_or_else(|| AutomationError::BadRequest(format!("{DENIED}: write authority is absent")))?;
-        let leaf = relative.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        // The bytes are an image or document whatever the name says (`format` picks them), so
-        // only a file of a kind PhotoCraft writes is replaced: never source, settings or notes
-        // that share the root (`src/main.rs`, `.env`; #9439). A new file may have any name, and
-        // an image saved under one (`out` with `format: png`) can be saved over again.
-        let exists = root.dir.symlink_metadata(&relative).is_ok();
-        // Only a regular file is ever opened below (its head here, its attributes on Unix): a
-        // FIFO would block that open until a writer appears, and with it every other request.
-        // Links are followed for this check; a dangling one falls through to the name rule.
-        if exists && root.dir.metadata(&relative).is_ok_and(|m| !m.is_file()) {
-            return Err(AutomationError::BadRequest(format!("automation write refused: `{path}` already exists and is not a regular file")));
-        }
-        if exists && !written_kind(&leaf) && !holds_image(&root.dir, &relative) {
-            return Err(AutomationError::BadRequest(format!(
-                "automation write refused: `{path}` already exists and is not an image or document file PhotoCraft writes; save to a new name"
-            )));
-        }
-        let parent = relative.parent().map(Path::to_path_buf).unwrap_or_default();
-        let tmp = parent.join(photocraft_format::atomic::temp_name(&leaf));
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        let opened = root.dir.open_with(&tmp, &options);
-        // Removes the temporary file on every way out but a rename, a panicking writer included
-        // (unwinding closes the handle inside the closure first), and only one this call made.
-        let mut cleanup = TempRemoval { dir: &root.dir, path: &tmp, armed: opened.is_ok() };
-        let written = opened.and_then(|file| {
-            let mut file = file.into_std();
-            write(&mut file)?;
-            #[cfg(unix)]
-            {
-                use std::os::fd::AsFd;
-                // Best effort, and only when there is a file being replaced: a save still
-                // succeeds for a document whose Finder tag could not come along.
-                if let Ok(old) = root.dir.open(&relative) {
-                    let old = old.into_std();
-                    let _ = photocraft_format::atomic::meta::copy_xattrs(old.as_fd(), file.as_fd());
-                    // The creation time too (#9388), through the same handles.
-                    let _ = photocraft_format::atomic::meta::copy_created_file(&old, &file);
-                }
-            }
-            // Falls back to a plain fsync on shares that refuse a full flush (#1336).
-            photocraft_format::atomic::sync_file(&file)
-        });
-        let renamed = written.and_then(|()| photocraft_format::atomic::retry_rename(RenameRetry::platform(), || rename_in(root, &tmp, &relative)));
-        if let Err(e) = renamed {
-            return Err(file_error("write", path, e));
-        }
-        cleanup.armed = false;
-        // Flush the directory entry (Unix); best effort, the new bytes are already in place.
-        #[cfg(unix)]
-        {
-            let dir = if parent.as_os_str().is_empty() { PathBuf::from(".") } else { parent };
-            if let Ok(d) = root.dir.open(&dir) {
-                let _ = photocraft_format::atomic::sync_file(&d.into_std());
-            }
-        }
-        Ok(())
+        write_owned::write(self, path, write)
     }
-}
 
-/// Removes a temporary file on drop unless `armed` was cleared after its rename. The removal
-/// goes through the held directory handle ([`remove_file_in`]), so it works below every root.
-struct TempRemoval<'a> {
-    dir: &'a Dir,
-    path: &'a Path,
-    armed: bool,
-}
+    /// Same capability writer with Rust-only phase hooks; namespace operations cannot be overridden.
+    pub fn write_stream_with(&self, path: &str, write: &mut photocraft_format::atomic::StreamWriter<'_>, hooks: &dyn OutputHooks) -> Result<(), AutomationError> {
+        write_owned::write_with(self, path, write, hooks)
+    }
 
-impl Drop for TempRemoval<'_> {
-    fn drop(&mut self) {
-        if self.armed {
-            let _ = remove_file_in(self.dir, self.path);
+    /// Retry only retained output ownership; never edit a document or replay publication.
+    pub fn retry_owned_cleanup(&self) -> Result<(), AutomationError> {
+        write_owned::retry(self)
+    }
+
+    /// An exact owned output still needs descriptor, temporary-file or publication recovery.
+    pub fn cleanup_pending(&self) -> bool {
+        match self.pending_write.try_lock() {
+            Ok(state) => state.is_some(),
+            Err(std::sync::TryLockError::Poisoned(state)) => state.into_inner().is_some(),
+            Err(std::sync::TryLockError::WouldBlock) => true,
         }
     }
 }

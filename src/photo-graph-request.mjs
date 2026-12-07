@@ -1,5 +1,5 @@
 import {nativePhotoGraph} from './photo-native-source.mjs';
-export const photoGraphActions=new Set(['import-file','import-linked-source','reimport-pdf','redecode-raw','refresh-smart-source','export-graph','prepare-smart-selection','prepare-path','prepare-selection','prepare-retouch','prepare-refinement','capture-original-smart','capture-subtree','capture-history','prepare-inpaint','prepare-fill','inspect-fill','inspect-pattern-fill','inspect-type','inspect-shape','open-smart-contents','save-smart-contents','preview-graph','render-graph']);
+export const photoGraphActions=new Set(['import-file','import-linked-source','reimport-pdf','redecode-raw','refresh-smart-source','export-graph','prepare-smart-selection','prepare-path','prepare-selection','prepare-retouch','prepare-refinement','capture-original-smart','capture-subtree','capture-lens-depth','capture-history','prepare-inpaint','prepare-fill','inspect-fill','inspect-pattern-fill','inspect-type','inspect-shape','open-smart-contents','save-smart-contents','preview-graph','render-graph']);
 export function createPhotoGraphRequest(send){
  const pending=new Map();
  async function request(value,{signal}={}){

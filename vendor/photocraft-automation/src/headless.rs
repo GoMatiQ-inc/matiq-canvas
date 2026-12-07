@@ -88,6 +88,18 @@ impl Headless {
         untrusted(Filesystem::Workspace(workspace))
     }
 
+    pub fn retry_workspace_cleanup(&self) -> Result<(), AutomationError> {
+        match &self.filesystem {
+            Filesystem::Workspace(workspace) => workspace.retry_owned_cleanup(),
+            _ => Ok(()),
+        }
+    }
+
+    /// Only capability-owned output recovery can request the native cleanup error code.
+    pub fn workspace_cleanup_pending(&self) -> bool {
+        matches!(&self.filesystem, Filesystem::Workspace(workspace) if workspace.cleanup_pending())
+    }
+
     /// Configure a custom [`photocraft_io::BandRenderer`] for flat exports and previews.
     pub fn with_renderer(mut self, renderer: Box<dyn photocraft_io::BandRenderer>) -> Self {
         self.renderer = Some(renderer);
@@ -231,6 +243,7 @@ impl Headless {
         warnings.extend(photocraft_engine::type_extra_cmds::missing_font_warnings(&d.doc));
         Ok(json!({
             "index": index,
+            "identity": d.instance_id.to_string(),
             "name": d.doc.name,
             "width": d.doc.size.width,
             "height": d.doc.size.height,
@@ -396,6 +409,7 @@ impl Headless {
             }
         };
         let target_text = target.to_str().ok_or_else(|| AutomationError::BadRequest("automation paths must be valid UTF-8".into()))?;
+        let ext = format.map(|f| f.trim_start_matches('.').to_ascii_lowercase()).or_else(|| target.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()));
         let mut warnings = match &self.filesystem {
             Filesystem::Denied => return Err(AutomationError::BadRequest("automation filesystem access is not granted: write authority is absent".into())),
             Filesystem::TrustedLocal => {
@@ -416,6 +430,27 @@ impl Headless {
                 // Only the target is granted: a linked smart object's stored path is document
                 // data, so PSD export writes that layer as pixels instead of embedding the file.
                 let opts = ExportOptions { read_linked_files: false, ..opts.clone() };
+                if ext.as_deref() == Some(photocraft_format::EXTENSION) {
+                    let named = files::named_for_output(&doc, target_text);
+                    let native = files::native_options(&named, &opts)?;
+                    let mut writer = PcraftWriter::new();
+                    let mut encoded = false;
+                    let written = workspace.write_stream(target_text, &mut |output| {
+                        writer.save_zip_stream(&named, &native, output).map_err(std::io::Error::other)?;
+                        encoded = true;
+                        Ok(())
+                    });
+                    let mut warnings = Vec::new();
+                    if encoded && let Some(renderer) = self.renderer.as_mut() {
+                        warnings.push("native .pcraft format uses CPU compositor for previews".into());
+                        warnings.extend(renderer.drain_diagnostics());
+                    }
+                    if let Err(error) = written {
+                        self.pending_diagnostics.extend(warnings);
+                        return Err(error);
+                    }
+                    warnings
+                } else {
                 let (bytes, warnings) = files::save_bytes_with_renderer(
                     &doc,
                     target_text,
@@ -431,6 +466,7 @@ impl Headless {
                     return Err(error);
                 }
                 warnings
+                }
             }
         };
         warnings.extend(photocraft_engine::type_extra_cmds::missing_font_warnings(&doc));
@@ -439,8 +475,6 @@ impl Headless {
         // stops reporting `dirty`, and make the file the document's path. A flat export (PNG,
         // JPEG, …), or an OpenRaster file that drops part of it, is a copy and leaves both alone
         // (#1547, #3806).
-        let ext =
-            format.map(|f| f.trim_start_matches('.').to_ascii_lowercase()).or_else(|| target.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()));
         if ext.as_deref().is_some_and(|e| file_cmds::holds(&doc, e)) {
             // Saving by index must not retarget the next automation command.
             self.on_doc(Some(i), |this| {

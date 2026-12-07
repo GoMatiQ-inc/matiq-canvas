@@ -120,7 +120,7 @@ pub(super) fn edit_contents(s: &mut Session, p: &Value) -> Result<Value> {
         s.smart_links.iter().find(|l| l.parent == parent && l.contents_id == contents_id).and_then(|l| s.documents().iter().position(|d| d.doc.id == l.child))
     {
         s.set_active(index);
-        return Ok(json!({"document": index, "parentLayer": id.0}));
+        return Ok(json!({"document": index, "identity": s.documents()[index].instance_id.to_string(), "parentLayer": id.0}));
     }
     let source = &smart(&st.doc, id)?.source;
     let (name, bytes) = authorized_source_bytes(s, "layer.smartObjects.editContents", &st.doc.metadata, source)?
@@ -134,7 +134,7 @@ pub(super) fn edit_contents(s: &mut Session, p: &Value) -> Result<Value> {
     let child_id = s.documents().get(index).ok_or(EngineError::NoDocument)?.doc.id;
     s.smart_links.retain(|l| l.child != child_id);
     s.smart_links.push(SmartLink { child: child_id, parent, layer: id, contents_id });
-    Ok(json!({"document": index, "parentLayer": id.0}))
+    Ok(json!({"document": index, "identity": s.documents()[index].instance_id.to_string(), "parentLayer": id.0}))
 }
 
 /// Writes an Edit Contents document back into all its parent instances (one undoable step in the

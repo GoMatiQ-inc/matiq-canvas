@@ -1,8 +1,12 @@
 use super::{Arc, Document, History, LayerId, LayerTarget, channel_cmds, float_cmds, history_cmds, layer_multi_cmds, symmetry_cmds};
 
+static NEXT_INSTANCE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 /// Per-document editing state.
 #[derive(Clone, Debug)]
 pub struct DocState {
+    /// Process-local opening instance; never loaded from a persisted Document.
+    pub instance_id: u64,
     pub doc: Arc<Document>,
     pub history: History,
     /// The primary ("key") layer: what single-layer commands act on. Always a member of
@@ -101,6 +105,7 @@ impl DocState {
         // panel's top row can always bring it back (#2966).
         let first = history_cmds::Snapshot { id: 0, name: doc.name.clone(), doc: doc.clone(), layers: target };
         Self {
+            instance_id: NEXT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             doc,
             history,
             active_layer,

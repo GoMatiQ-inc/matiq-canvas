@@ -2133,10 +2133,11 @@ source-byte/dimension admission remain unchanged.
 
 The vendored format crate retains the existing pinned ZIP index, bounded entry
 decoder and CRC validation for both borrowed bytes and a positional ReadAt
-source. The checked native file loader keeps its owned descriptor alive for the
-document, preserves its cursor, and validates identity during lazy reads.
-Metadata and referenced entries are read without first allocating the complete
-encoded ZIP. Native .pcraft preflight uses the same checked file rather than
+source. The checked native file loader retains its descriptor for loading,
+preserves its cursor, and checks its source identity around that load.
+It returns an owned document after reading its referenced data; it does not
+retain a file descriptor for later document rendering. Metadata and referenced
+entries are read without first allocating the complete encoded ZIP. Native .pcraft preflight uses the same checked file rather than
 materializing a second complete copy.
 
 The 128 MiB source allowance and all existing image/archive limits remain.
@@ -2145,3 +2146,99 @@ STORE/DEFLATE entries, truncation, surplus output, mutable source refusal, exact
 HDR document data and descriptor cleanup. Original upstream tests and their
 dev dependencies are retained; these focused checks do not claim execution of
 the separate upstream property suite.
+
+
+### Recovering native checkpoint publication
+
+A native workspace reports `CANVAS_NATIVE_CLEANUP_PENDING` only while it retains
+ownership of unfinished file cleanup or directory durability work. Canvas keeps
+that worker alive and blocks completion. Recover calls
+`canvas.recoverWorkspaceCleanup` with empty parameters before stopping a
+disposable worker or removing its outer job directory. A successful recovery
+does not replay the rename or modify an open document.
+
+Recovery timeouts retain the outstanding response and ownership until the worker
+acknowledges cleanup. Losing the worker while cleanup is pending remains a
+visible hold. Main-session exports bind each temporary document to an opaque editing-instance
+identity and its actual worker. Reopening the same file creates a new instance.
+Cleanup closes the matching instance and restores focus with an atomic current-focus
+guard, preserving unrelated open Photo documents. Export reads and cleanup also verify the
+original directory identity before using a temporary output path.
+
+Focused transport and ownership checks cover failed close/retry, late recovery
+acknowledgements, replaced output directories and unchanged main documents.
+These checks do not establish recovery for every storage helper or qualify an
+installed shell.
+
+### Copied filter settings and painting controls
+
+A copied Displace filter can replace its explicitly selected map and edit its
+offsets, fit, edges and opacity through the existing native filter commands.
+The original filter retains its embedded map. A single copied filter with a
+captured selection mask can disable and re-enable that mask; creating a new
+mask for an originally unmasked filter remains unsupported.
+
+Clone and Healing can use the connected named brush presets through the native
+stroke renderer. The existing tonal-tool Pen pressure checkbox now selects
+recorded bounded pressure; leaving it off preserves constant-pressure strokes.
+Unsupported preset dynamics retain their visible refusal. Native checks compare
+pixels, retained settings, original source data and fresh checkpoint reopening.
+Actual renderer journeys and final installed-shell qualification are separate.
+
+
+### Retained atomic file cleanup
+
+The shared `atomic-file.cjs` save helper retains the actual file and directory handles when close or
+durability work fails. File-backed copies use an exclusive temporary descriptor
+and a bounded 64 KiB transfer buffer. A failed exclusive creation does not grant
+ownership of an existing path. Cleanup verifies the temporary file and parent
+identities before deleting an unpublished copy.
+
+Recovery closes owned handles and completes pending directory synchronization.
+It never repeats publication or deletes the published destination. Failed
+ordinary writes preserve their recovery snapshots after close; unpublished copy
+staging can be removed only after every dependent handle closes. Callers retain
+the inner cleanup owner before removing source files or temporary directories.
+The store drains that owner before another queued operation, and the adapter
+keeps unfinished external saves visible through status and Recover.
+
+Real-handle checks exercise failed close, partial transfer, replaced namespaces,
+post-rename durability errors and dependent export sources. Final platform and
+installed-shell qualification remain separate.
+
+
+### Timed Lens sources and managed SVG image fields
+
+Copied Lens filters can explicitly rebind or refresh a channel or raw layer-mask
+depth source. Each change retains its own immutable Gray32 checkpoint at that
+point in history. Later paint, channel deletion or reindexing does not alter it.
+Intrinsic none/transparency changes deliberately remove the stored snapshot.
+Native updates keep float samples inside the worker, including snapshots larger
+than the unchanged one MiB command limit. Copied groups retain their own target
+and source-frame identity. Unsupported Smart-contents locations still fail
+visibly rather than borrowing another wrapper's source.
+
+SVG image export can request a native page-space image field after placement.
+This preserves linear sampling for qualified resized, rotated, clipped and
+grouped images. Exact one-image/background groups retain independent opacity,
+blend, clip and shadow ownership. Imported native sources use the existing
+working-profile conversion and managed freeze, with an original/computed color
+witness bound to the source hash. The four tested RGB working profiles retain
+original ICC resources, depths and source bytes.
+
+Derived image fields require matching indices, frames, scales and bounded color
+ranges. HDR/out-of-range fields, unsupported ICC ownership and remaining complex
+image groups retain explicit refusals. These SVG admissions do not widen PDF
+transparency or geometry admission.
+
+### Native source-cache primitive
+
+The internal process-owned source cache can retain one pristine copy-on-write
+Document and append fresh working clones with new document IDs and unchanged
+layer IDs. Admission accounts unique shared tiles/blobs and bounded metadata,
+within a 512 MiB allowance. Clear and process exit release the retained source.
+
+This primitive is not yet connected to Graph previews. Its isolated decode
+benchmark does not establish whole-app preview latency or larger-source
+admission. The existing 128 MiB/4096-side workflow bounds remain until the
+connected source, editing, archive and output path is implemented and checked.

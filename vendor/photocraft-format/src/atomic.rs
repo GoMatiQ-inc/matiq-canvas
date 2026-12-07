@@ -393,7 +393,7 @@ fn open_dir_for_sync(dir: &Path) -> io::Result<Option<std::fs::File>> {
 /// `ERROR_INVALID_FUNCTION` (1) and `ERROR_NOT_SUPPORTED` (50), which network shares (SMB, #9440)
 /// return when asked to flush a directory handle; access denied and I/O errors stay failures.
 /// Any other error is returned: the flush was attempted and failed.
-pub(crate) fn dir_synced(result: io::Result<()>) -> io::Result<()> {
+pub fn dir_synced(result: io::Result<()>) -> io::Result<()> {
     match result {
         Err(e) if dir_sync_unsupported(&e) => Ok(()),
         other => other,
