@@ -30,6 +30,7 @@ test('Brush studio connects exact retained Dry Bristle and pinned procedural Tex
  const dual=nativeStroke({...stroke,brush:{...stroke.brush,'Dual brush':true}}).params.brush.dualBrush;
  assert.deepEqual(dual,{enabled:true,mode:'multiply',tip:'round',size:20,hardness:1,roundness:1,angle:0,spacing:.25,scatter:0,bothAxes:false,count:1,flip:false});
  for(const tool of ['brush','pencil','erase','mixerBrush','colorReplacement']){const operation=nativeStroke({...stroke,tool,brush:{preset:'Dry bristle'}});assert.equal(operation.params.preset,'Dry Bristle');assert.equal(operation.params.brush.tip,undefined);}
+ for(const tool of ['historyBrush','patternStamp']){const op=nativeStroke({...stroke,tool,brush:{preset:'Dry bristle'},...(tool==='historyBrush'?{historySource:{kind:'original',layer:'base'}}:{})});assert.equal(op.brushPreset,'Dry Bristle');assert.equal(op.brushState.tip,undefined);}
  for(const brush of [{Texture:'true'},{'Dual brush':'true'},{Texture:true,'Texture depth':101},{Texture:true,'Texture depth':NaN},{preset:'Watercolor'},{preset:'Texture'},{preset:'unknown'}])assert.throws(()=>nativeStroke({...stroke,brush}));
  assert.throws(()=>nativeStroke({...stroke,brush:{preset:'Dry bristle'},settings:{tip:'square'}}),/native bristle tip/);
  assert.throws(()=>nativeStroke({...stroke,tool:'clone',brush:{preset:'Dry bristle'}}),/basic brush/);
@@ -131,4 +132,33 @@ test('Brush Studio preferences are scoped only away from proven nonconsuming too
  for(const tool of ['brush','pencil','erase','mixerBrush','colorReplacement','historyBrush','patternStamp','blur','sharpen','sponge','dodge','burn','remove','backgroundErase']){
   const retained=brushPreferencesForTool(tool,prefs);assert.deepEqual(retained,prefs);assert.notEqual(retained,prefs);retained.custom.retained=false;assert.deepEqual(prefs,original);
  }
+});
+
+
+test('Named History and Pattern presets match full pinned native BrushSettings with pressure',{timeout:60000},async()=>{const replay=[];await fixture(async({root,engine,renderer,store})=>{
+ const file=path.join(root,'named-brush-source.png');await fs.writeFile(file,Buffer.from(source().split(',')[1],'base64'));
+ const execute=(command,params={})=>engine.request('engine.execute',{command,params}),presets=(await execute('brush.presets.list',{full:true})).presets;
+ const ink={tool:'brush',points:[{x:4,y:24},{x:60,y:24}],size:40,color:'#ff0000',settings:{hardness:100}},settings={pressure:true,hardness:75,flow:70,spacing:10,smoothing:0},digest=v=>require('node:crypto').createHash('sha256').update(v).digest('hex'),points=[{x:8,y:12,pressure:.2},{x:32,y:24,pressure:.7},{x:56,y:36,pressure:1}],names=['Dry bristle','Watercolor Wet Edges','Watercolor Wash','Canvas Texture'],{brushPresetDefaults,nativeBrushPreset}=require('../../src/photo-brush-presets.mjs');
+ const render=async(tool,name,depth,full,constant=false)=>{
+  const opened=await engine.request('doc.open',{path:file});try{
+   await engine.request('canvas.convertRgbProfile',{profile:'srgb',depth,intent:'relative',bpc:true});await execute('layer.new.layerFromBackground',{ifPresent:true,select:false});await execute('channel.target',{channel:'composite'});
+   await execute('tools.setBrush',{reset:true});const snapshot=(await execute('history.newSnapshot',{name:'Original native oracle'})).snapshot;
+   if(tool==='historyBrush'){const stroke=nativeStroke(ink,{depth});await execute(stroke.command,stroke.params);}
+   const base=nativeStroke({tool:'brush',points:constant?points.map(p=>({...p,pressure:1})):points,size:32,opacity:80,color:'#ef2060',settings:{pressure:true,hardness:75,flow:70,spacing:10,smoothing:0},brush:brushPresetDefaults(name)}),preset=nativeBrushPreset(name);
+   await execute('tools.setBrush',{reset:true});
+   if(full)await execute('tools.setBrush',presets.find(p=>p.name===preset).brush);else await execute('tools.setBrush',{preset});
+   await execute('tools.setBrush',{brush:base.params.brush});
+   const params={points:base.params.points,size:32,hardness:75,opacity:80,flow:70,spacing:10,smoothing:0,target:'pixels',mode:'normal',seed:0,...(tool==='historyBrush'?{snapshot}:{pattern:(await engine.request('canvas.pattern',{name:'Checkerboard',depth})).pattern,scale:100,angle:0,aligned:true,impressionist:false})};
+   await execute('paint.'+tool,params);return (await engine.request('canvas.render',{maxSide:4096})).base64;
+  }finally{await execute('tools.setBrush',{reset:true});await engine.request('doc.close',{index:opened.index});}
+ };
+ for(const depth of [8,16,32])for(const tool of ['historyBrush','patternStamp'])for(const name of names){
+  const actual=await render(tool,name,depth,false),expected=await render(tool,name,depth,true);assert.equal(digest(actual),digest(expected),tool+' '+name+' '+depth+' must use the original pinned native tip/texture/dynamics');assert.equal(digest(await render(tool,name,depth,false)),digest(actual),'Exact native preset replay must be deterministic.');
+  const graph={source:source(),operations:[{label:'Image color and depth',settings:{model:'RGB',profile:'sRGB',depth:depth===32?'32-bit float':depth+'-bit'}}],strokes:[...(tool==='historyBrush'?[ink]:[]),{tool,points,size:32,opacity:80,color:'#ef2060',settings,brush:brushPresetDefaults(name),...(tool==='historyBrush'?{historySource:{kind:'original',layer:'base'}}:{})}]},copy=structuredClone(graph),prior=await execute('brush.get'),result=await renderer.render({id:'named-'+tool+'-'+name+'-'+depth,graph});
+  assert.deepEqual(graph,copy);assert.deepEqual(await execute('brush.get'),prior,'Scoped named strokes restore the complete prior native brush.');assert.equal(digest(result.base64),digest(expected),'Retained '+tool+' '+name+' '+depth+' must equal the independent native full-preset oracle.');
+  const record=await store.read('graphs',result.nativeProject.id),opened=await engine.request('doc.open',{path:record.checkpoint});assert.equal((await engine.request('canvas.render',{maxSide:4096})).base64,result.base64);await engine.request('doc.close',{index:opened.index});
+  if(depth===8)assert.notEqual(digest(await render(tool,name,depth,true,true)),digest(expected),'Retain varying pen pressure in '+tool+' '+name);
+  if(depth===32)replay.push({graph,base64:result.base64});
+ }
+ });await fixture(async({renderer})=>{for(const [i,{graph,base64}]of replay.entries())assert.equal((await renderer.render({id:'named-fresh-'+i,graph})).base64,base64,'A fresh worker retains native preset resources and pressure.');});
 });

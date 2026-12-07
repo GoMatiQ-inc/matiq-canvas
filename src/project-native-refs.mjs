@@ -8,7 +8,7 @@ export function nativePreviewSource(reference){
 function collectNativeRefs(document,coverageContexts=false){
  const refs=[];
  const graphRefs=graph=>{
-  const add=(kind,ref,coverage=false)=>{if(ref&&typeof ref==='object'){nativePreviewSource(ref);if(coverageContexts){if(coverage)refs.push({ref,graph});}else refs.push({kind,ref});}};
+  const add=(kind,ref,coverage=false)=>{if(ref&&typeof ref==='object'){nativePreviewSource(ref);if(coverageContexts){if(coverageContexts==='masks'?ref.version===1&&ref.member?.startsWith('adjustment:'):coverage)refs.push({ref,graph});}else refs.push({kind,ref});}};
   add('imports',graph.nativeSource);
   if(graph.modelOriginalGraph)graphRefs(graph.modelOriginalGraph);
   for(const snapshot of graph.historySnapshots||[])add('history',snapshot);
@@ -25,6 +25,7 @@ function collectNativeRefs(document,coverageContexts=false){
 }
 export function projectNativeRefs(document){return collectNativeRefs(document);}
 export function coverageGraphBindings(document){return collectNativeRefs(document,true);}
+export function adjustmentMaskGraphBindings(document){return collectNativeRefs(document,'masks');}
 export function remapProjectNative(document,replacements){
  const next=structuredClone(document),mapped=new Set();
  for(const {kind,ref}of projectNativeRefs(next)){if(mapped.has(ref))continue;mapped.add(ref);const id=replacements.get(kind+':'+ref.id);if(!id)throw Error('Restore every retained Photo source before opening this project.');ref.id=id;}

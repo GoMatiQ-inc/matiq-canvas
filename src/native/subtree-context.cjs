@@ -1,7 +1,7 @@
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash}=require('node:crypto');
 const {readSourceFile}=require('./source-file.cjs');
 const {projectNativeRefs}=require('../project-native-refs.mjs');
-const {subtreeRootKey}=require('../photo-subtree-copy.mjs');
+const {subtreeRootKey,subtreeMemberKey}=require('../photo-subtree-copy.mjs');
 const HASH=/^[a-f0-9]{64}$/;
 const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 async function checkpointHash(root,checkpoint,expected){
@@ -9,11 +9,11 @@ async function checkpointHash(root,checkpoint,expected){
  if(!actual.startsWith(base+path.sep))throw Error('Restore this copied subtree from owned retained history storage.');
  return (await readSourceFile(actual,{expectedSourceHash:expected})).sourceHash;
 }
-async function subtreeContext({root,store,graph,sourceHash,target,eventCount=graph.replay?.events.length}){
- if(typeof sourceHash!=='string'||!HASH.test(sourceHash)||!graph.replay||graph.replay.sourceHash!==sourceHash||!Number.isInteger(eventCount)||eventCount<0||eventCount>graph.replay.events.length||subtreeRootKey(target)!==target)throw Error('Restore the exact chronological prefix before retaining a copied subtree.');
+async function subtreeContext({root,store,graph,sourceHash,target,eventCount=graph.replay?.events.length,maskOnly=false}){
+ if(typeof sourceHash!=='string'||!HASH.test(sourceHash)||!graph.replay||graph.replay.sourceHash!==sourceHash||!Number.isInteger(eventCount)||eventCount<0||eventCount>graph.replay.events.length||(maskOnly?(subtreeMemberKey(target).kind!=='adjustment'||subtreeMemberKey(target).path):subtreeRootKey(target)!==target))throw Error('Restore the exact chronological prefix before retaining a copied subtree.');
  const events=graph.replay.events.slice(0,eventCount),payloads={};
  for(const event of events){if(!Object.hasOwn(graph.replay.payloads,event.payload))throw Error('Restore every retained copy-prefix payload.');payloads[event.payload]=graph.replay.payloads[event.payload];}
- const prefix=structuredClone({sourceHash,target,initialTarget:graph.replay.initialTarget,initial:graph.replay.initial,events,payloads});
+ const prefix=structuredClone({...(maskOnly?{purpose:'adjustment-masks'}:{}),sourceHash,target,initialTarget:graph.replay.initialTarget,initial:graph.replay.initial,events,payloads});
  const resources=new Map(),normalized=new Set();
  for(const {kind,ref}of projectNativeRefs({canvasPhoto:{graph:prefix}})){
   if(normalized.has(ref))continue;normalized.add(ref);const key=kind+':'+ref.id;let identity=resources.get(key);

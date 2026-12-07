@@ -37,7 +37,7 @@ function placementTree(image){
  for(const {event,value}of events()){
   const target=event.target&&nodes.get(key(event.target));
   if(event.kind==='generatedSmart'){if(!target)throw Error('Restore the generated filter source in its original parent.');target.type='Smart Object';}
-  else if(event.kind==='create'||event.kind==='adjustmentCreate'){const node={key:key(event.target),kind:event.target.kind,parent:null,children:[]};if(nodes.has(node.key))throw Error('Keep retained placement identities unique.');nodes.set(node.key,node);place(node,value.layer.nativePlacement);}
+  else if(event.kind==='create'||event.kind==='adjustmentCreate'||event.kind==='adjustmentMaskCopy'){const node={key:key(event.target),kind:event.target.kind,parent:null,children:[]};if(nodes.has(node.key))throw Error('Keep retained placement identities unique.');nodes.set(node.key,node);place(node,value.layer.nativePlacement);}
   else if(event.kind==='delete'){if(!target)throw Error('Restore the deleted retained layer identity.');remove(target);}
   else if(event.kind==='place'){if(!target)throw Error('Restore the retained layer before placing it.');place(target,value.placement);}
   else if(event.kind==='order'){const previous=new Map();for(const entry of value){const node=nodes.get(entry);if(!node)throw Error('Restore every retained stacking identity.');const anchor=previous.get(node.parent);if(anchor)move(node,anchor,'above');previous.set(node.parent,node);}}

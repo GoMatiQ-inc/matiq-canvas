@@ -1,3 +1,4 @@
+import {adjustmentMaskReference} from './photo-adjustment-mask-source.mjs';
 import {pixelIsSmart} from './photo-pixel-smart.mjs';
 import {photoLayers} from './photo-layer-order.mjs';
 import {retainedPixelParent} from './photo-imported-layers.mjs';
@@ -21,4 +22,10 @@ export function duplicatePixelSmart(image,id,copyId){
  if(source.locked)throw Error('Unlock '+source.name+' before copying its smart object.');
  if(image.pixelLayers.length>=128)throw Error('Keep at most 128 native pixel layers per linked image.');
  return duplicatePhotoLayer(image,'pixel',id,copyId);
+}
+
+export function duplicateAdjustmentMasks(image,id,capture,copyId){
+ const reference=adjustmentMaskReference(capture.reference),source=image.adjustments?.find(layer=>layer.id===id),metadata=capture.metadata;
+ if(!source||reference.member!=='adjustment:'+id||metadata?.root!==reference.layer||metadata.members?.length!==2||metadata.members[1].key!==reference.member||metadata.members[1].kind!=='Adjustment'||metadata.members[1].hasMask!==reference.pixel||metadata.members[1].hasVectorMask!==reference.vector)throw Error('Restore the captured Adjustment mask member before creating its editable copy.');
+ const copy=duplicatePhotoLayer(image,'adjustment',id,copyId);copy.nativeIdentity=1;copy.nativeMaskSource=structuredClone(reference);copy.mask=[];copy.vectorMasks=[];copy.maskPresent=reference.pixel;copy.maskEnabled=metadata.members[1].maskEnabled;copy.maskLinked=metadata.members[1].maskLinked;return copy;
 }

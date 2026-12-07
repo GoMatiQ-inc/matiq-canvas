@@ -2127,3 +2127,21 @@ checkpoint loader when its source is a directory. It retains native IDs and
 requires an explicit Save As. Checked file-descriptor imports continue to
 require a regular file. Directory/path/symlink/blob limits and current Canvas
 source-byte/dimension admission remain unchanged.
+
+
+### Positional native ZIP checkpoint reads
+
+The vendored format crate retains the existing pinned ZIP index, bounded entry
+decoder and CRC validation for both borrowed bytes and a positional ReadAt
+source. The checked native file loader keeps its owned descriptor alive for the
+document, preserves its cursor, and validates identity during lazy reads.
+Metadata and referenced entries are read without first allocating the complete
+encoded ZIP. Native .pcraft preflight uses the same checked file rather than
+materializing a second complete copy.
+
+The 128 MiB source allowance and all existing image/archive limits remain.
+Focused checks cover short/interrupted reads, duplicate-name behavior, corrupt
+STORE/DEFLATE entries, truncation, surplus output, mutable source refusal, exact
+HDR document data and descriptor cleanup. Original upstream tests and their
+dev dependencies are retained; these focused checks do not claim execution of
+the separate upstream property suite.

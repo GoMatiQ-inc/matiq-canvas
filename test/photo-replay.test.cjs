@@ -26,7 +26,7 @@ test('Replay creates update explicit stacking order atomically and mixed produce
 });
 test('Chronological appearance and view selection remain distinct; unsupported source fields cannot silently escape the journal',()=>{
  const image={nativeTarget:5,nativeLayerChanges:[{id:5,visible:true,opacity:.8}]};beginPhotoReplay(image,hash);const previous=structuredClone(image);image.nativeTarget=6;image.nativeLayerChanges[0].maskPresent=true;image.nativeLayerChanges[0].maskEnabled=false;recordPhotoReplay(previous,image);assert.equal(image.replay.events.length,1);assert.equal(image.replay.events[0].kind,'nativeProps');assert.equal(compilePhotoReplay(image).initial.nativeTarget,5);
- const old=structuredClone(image);image.channels=[{id:'untracked'}];assert.throws(()=>recordPhotoReplay(old,image),/unrecorded chronological fields/);assert.deepEqual(image.replay,old.replay);
+ const old=structuredClone(image);image.channels=[{id:'untracked'}];assert.throws(()=>recordPhotoReplay(old,image),/saved-channel producer/);assert.deepEqual(image.replay,old.replay);
 });
 
 test('Replay target discriminants and historical identities reject inherited names and ambiguous keys atomically',()=>{

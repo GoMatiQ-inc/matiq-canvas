@@ -19,6 +19,7 @@ pub fn open(engine:&mut Headless,_root:&Path,params:&Value)->Result<Value,String
     let method=params.get("demosaic").map_or(Some("ahd"),Value::as_str).ok_or("Choose an explicit RAW demosaic method.")?;
     let demosaic=photocraft_io::raw::Demosaic::from_id(method).ok_or("Choose AHD, MHC or bilinear RAW decoding.")?;
     let (dpi,pages)=pdf_options(params)?;
+    let native=Path::new(name).extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case(photocraft_format::EXTENSION));
     let (mut raw,mut pdf)=(false,false);
     let options=photocraft_io::ImportOptions{demosaic,pdf_dpi:dpi,flat_max_pixel_bytes:crate::import_admission::FLAT_PIXEL_BYTES,..Default::default()};
     let mut opened=engine.open_with_options_checked(Path::new(name),&options,|file,options|{
@@ -27,7 +28,9 @@ pub fn open(engine:&mut Headless,_root:&Path,params:&Value)->Result<Value,String
         if length>SOURCE_BYTES{return Err(AutomationError::BadRequest("Choose a regular native image/project at or below 128 MiB for this workflow.".into()));}
         let mut prefix=vec![0u8;length.min(26) as usize];
         file.read_exact(&mut prefix).map_err(|error|AutomationError::Io(error.to_string()))?;
-        if prefix.starts_with(b"8BPS"){
+        if native{
+            // The checked native ZIP loader reads only metadata and referenced blobs from this same file.
+        }else if prefix.starts_with(b"8BPS"){
             crate::import_admission::check_psd(&prefix).map_err(AutomationError::BadRequest)?;
         }else{
             file.rewind().map_err(|error|AutomationError::Io(error.to_string()))?;
@@ -132,6 +135,142 @@ mod tests {
             assert_eq!(engine.session.documents().len(),count);assert!(engine.session.documents()[0].doc.as_ref()==&main);
             #[cfg(target_os="linux")]
             for entry in fs::read_dir("/proc/self/fd").unwrap(){if let Ok(target)=fs::read_link(entry.unwrap().path()){assert!(!target.starts_with(&bundle),"Close every temporary directory/blob handle after loading");}}
+        }));
+        drop(engine);fs::remove_dir_all(&root).unwrap();assert!(!root.exists());if let Err(error)=result{std::panic::resume_unwind(error);}
+    }
+
+    struct ChunkedArchive {
+        bytes: Vec<u8>,
+        max_read: std::cell::Cell<usize>,
+        total: std::cell::Cell<usize>,
+        visible: std::cell::Cell<usize>,
+        interrupt: std::cell::Cell<bool>,
+    }
+    impl ChunkedArchive {
+        fn new(bytes: Vec<u8>) -> Self {
+            let visible=bytes.len();
+            Self{bytes,max_read:std::cell::Cell::new(0),total:std::cell::Cell::new(0),visible:std::cell::Cell::new(visible),interrupt:std::cell::Cell::new(true)}
+        }
+    }
+    impl photocraft_format::zip::ReadAt for ChunkedArchive {
+        fn len(&self)->usize{self.bytes.len()}
+        fn read_at(&self,offset:usize,out:&mut[u8])->std::io::Result<usize>{
+            if self.interrupt.replace(false){return Err(std::io::ErrorKind::Interrupted.into());}
+            self.max_read.set(self.max_read.get().max(out.len()));
+            let n=out.len().min(97).min(self.visible.get().saturating_sub(offset));
+            if n>0 {out[..n].copy_from_slice(&self.bytes[offset..offset+n]);}
+            self.total.set(self.total.get()+n);Ok(n)
+        }
+    }
+    fn archive_bytes()->Vec<u8>{
+        let mut writer=photocraft_format::zip::ZipWriter::new();
+        writer.add("manifest.json",b"first exact manifest").unwrap();
+        writer.add("manifest.json",b"second duplicate is not selected").unwrap();
+        writer.add("unused", &vec![7;2<<20]).unwrap();
+        writer.finish().unwrap()
+    }
+    #[test]
+    fn positional_zip_reads_only_requested_entries_and_matches_borrowed_bytes(){
+        use photocraft_format::zip::ZipReader;
+        let source=ChunkedArchive::new(archive_bytes());
+        let borrowed=ZipReader::new(&source.bytes).unwrap();
+        let positional=ZipReader::from_read_at(&source).unwrap();
+        assert_eq!(positional.entries.iter().map(|e|&e.name).collect::<Vec<_>>(),borrowed.entries.iter().map(|e|&e.name).collect::<Vec<_>>());
+        assert_eq!(positional.read_by_name("manifest.json",100).unwrap(),borrowed.read_by_name("manifest.json",100).unwrap());
+        assert_eq!(positional.read_by_name("manifest.json",100).unwrap(),b"first exact manifest");
+        assert!(positional.read_by_name("MANIFEST.JSON",100).is_err());
+        let before=source.total.get();assert!(positional.read_by_name("unused",16).is_err());
+        assert_eq!(source.total.get(),before,"Reject oversized entry before reading its body");
+        assert!(source.total.get()<70000,"Do not materialize an unreferenced two-MiB ZIP entry");
+        assert!(source.max_read.get()<=65557,"Use bounded tail, metadata and entry reads");
+    }
+    #[test]
+    fn positional_zip_preserves_crc_truncation_and_header_rejections(){
+        use photocraft_format::zip::ZipReader;
+        let good=archive_bytes();
+        let central=u32::from_le_bytes(good[good.len()-6..good.len()-2].try_into().unwrap()) as usize;
+        for (offset,mask) in [(0,1),(central,1),(central+8,1),(central+16,1),(central+42,128)]{
+            let mut bytes=good.clone();bytes[offset]^=mask;
+            let source=ChunkedArchive::new(bytes.clone());
+            let bytes_result=ZipReader::new(&bytes).and_then(|z|z.read_by_name("manifest.json",100));
+            let file_result=ZipReader::from_read_at(&source).and_then(|z|z.read_by_name("manifest.json",100));
+            assert!(bytes_result.is_err()&&file_result.is_err(),"Reject corrupted field at {offset} on both source kinds");
+        }
+        for cut in [0,1,21,good.len()-1]{
+            let source=ChunkedArchive::new(good[..cut].to_vec());
+            assert!(ZipReader::from_read_at(&source).is_err());
+        }
+        let source=ChunkedArchive::new(good);
+        let reader=ZipReader::from_read_at(&source).unwrap();
+        source.visible.set(32);
+        assert!(reader.read_by_name("manifest.json",100).is_err(),"Refuse a source truncated after its index was read");
+    }
+
+    #[test]
+    fn positional_zip_deflate_crc_surplus_and_truncated_stream_match_byte_oracles(){
+        use photocraft_format::zip::{ZipReader,ZipWriter,crc32};
+        // Raw DEFLATE: one final uncompressed block containing "hello".
+        let raw=[1,5,0,250,255,b'h',b'e',b'l',b'l',b'o'];
+        let mut writer=ZipWriter::new();writer.add("manifest.json",&raw).unwrap();
+        let mut bytes=writer.finish().unwrap();
+        let central=u32::from_le_bytes(bytes[bytes.len()-6..bytes.len()-2].try_into().unwrap()) as usize;
+        for offset in [8,central+10]{bytes[offset..offset+2].copy_from_slice(&8u16.to_le_bytes());}
+        for offset in [14,central+16]{bytes[offset..offset+4].copy_from_slice(&crc32(b"hello").to_le_bytes());}
+        for offset in [22,central+24]{bytes[offset..offset+4].copy_from_slice(&5u32.to_le_bytes());}
+        for candidate in [bytes.clone()]{
+            let source=ChunkedArchive::new(candidate.clone());
+            assert_eq!(ZipReader::new(&candidate).unwrap().read_by_name("manifest.json",5).unwrap(),b"hello");
+            assert_eq!(ZipReader::from_read_at(&source).unwrap().read_by_name("manifest.json",5).unwrap(),b"hello");
+        }
+        for declared in [0,1,4,6,u32::MAX]{
+            let mut forged=bytes.clone();
+            for offset in [22,central+24]{forged[offset..offset+4].copy_from_slice(&declared.to_le_bytes());}
+            let source=ChunkedArchive::new(forged.clone());
+            assert!(ZipReader::new(&forged).unwrap().read_by_name("manifest.json",16).is_err());
+            assert!(ZipReader::from_read_at(&source).unwrap().read_by_name("manifest.json",16).is_err());
+        }
+        for cut in 0..raw.len(){
+            let mut truncated=bytes.clone();
+            for offset in [18,central+20]{truncated[offset..offset+4].copy_from_slice(&(cut as u32).to_le_bytes());}
+            let source=ChunkedArchive::new(truncated.clone());
+            assert!(ZipReader::new(&truncated).unwrap().read_by_name("manifest.json",5).is_err(),"Reject incomplete byte DEFLATE at {cut}");
+            assert!(ZipReader::from_read_at(&source).unwrap().read_by_name("manifest.json",5).is_err(),"Reject incomplete positional DEFLATE at {cut}");
+        }
+        let mut corrupt=bytes;corrupt[central+16]^=1;
+        let source=ChunkedArchive::new(corrupt.clone());
+        assert!(ZipReader::new(&corrupt).unwrap().read_by_name("manifest.json",5).unwrap_err().to_string().contains("CRC"));
+        assert!(ZipReader::from_read_at(&source).unwrap().read_by_name("manifest.json",5).unwrap_err().to_string().contains("CRC"));
+    }
+    #[test]
+    fn positional_native_checkpoint_preserves_document_cursor_capability_and_fd_cleanup(){
+        use std::{fs,io::{Seek,SeekFrom},panic::{catch_unwind,AssertUnwindSafe}};
+        use photocraft_automation::AuthorizedWorkspace;
+        use photocraft_doc::{Document,Layer,LayerContent,Size,ColorMode,SampleType};
+        let root=std::env::temp_dir().join(format!("canvas-positional-pcraft-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let inside=root.join("inside");fs::create_dir_all(&inside).unwrap();
+        let mut original=Document::new("Read exact checkpoint",Size::new(32,24),ColorMode::Rgb,SampleType::F32);
+        let mut layer=Layer::raster("Exact HDR and fractional alpha",original.pixel_format());
+        if let LayerContent::Raster(surface)=&mut layer.content{surface.fill_rect(photocraft_geom::Rect::new(3,2,17,13),&[1.25,0.5,0.75,0.375]);}
+        original.layers.push(layer);
+        let mut zip=photocraft_format::PcraftWriter::new();
+        let bytes=zip.save_zip(&original,&Default::default()).unwrap().0;
+        let source=inside.join("source.PCRAFT");fs::write(&source,&bytes).unwrap();let outside=root.join("outside.pcraft");fs::write(&outside,&bytes).unwrap();
+        let mut engine=Headless::with_workspace(AuthorizedWorkspace::new(Some(&inside),Some(&inside)).unwrap());
+        let main=Document::new("Keep current main",Size::new(7,5),ColorMode::Rgb,SampleType::U8);engine.session.add_document(main.clone(),None);
+        let result=catch_unwind(AssertUnwindSafe(||{
+            let mut file=fs::File::open(&source).unwrap();file.seek(SeekFrom::Start(7)).unwrap();
+            let loaded=photocraft_format::load_from_file(&file,&Default::default()).unwrap();
+            assert!(loaded==original);assert_eq!(file.stream_position().unwrap(),7,"Do not change the caller-owned file cursor");drop(file);
+            let opened=open(&mut engine,&inside,&json!({"path":source})).unwrap();assert_eq!(opened["index"],1);
+            assert!(engine.session.documents()[1].doc.as_ref()==&original);engine.close(Some(1)).unwrap();
+            assert!(open(&mut engine,&inside,&json!({"path":outside})).is_err());
+            assert!(open(&mut engine,&inside,&json!({"path":inside.join("../outside.pcraft")})).is_err());
+            let count=engine.session.documents().len();
+            let changed=engine.open_with_options_checked(&source,&Default::default(),|_,_|{let mut changed=bytes.clone();changed[0]^=1;fs::write(&source,changed).map_err(|e|AutomationError::Io(e.to_string()))?;Ok(())});
+            assert!(changed.is_err());assert_eq!(engine.session.documents().len(),count);
+            assert!(engine.session.documents()[0].doc.as_ref()==&main);
+            #[cfg(target_os="linux")]
+            for entry in fs::read_dir("/proc/self/fd").unwrap(){if let Ok(target)=fs::read_link(entry.unwrap().path()){assert!(target!=source&&target!=outside,"Close source descriptors on success, refusal and mutation");}}
         }));
         drop(engine);fs::remove_dir_all(&root).unwrap();assert!(!root.exists());if let Err(error)=result{std::panic::resume_unwind(error);}
     }

@@ -1,6 +1,6 @@
 const fail=message=>{throw Error(message);};
 const own=(value,key)=>Object.hasOwn(value,key);
-export const adjustmentEvents=new Set(['adjustmentCreate','adjustmentActivate','adjustmentRevision']);
+export const adjustmentEvents=new Set(['adjustmentCreate','adjustmentMaskCopy','adjustmentActivate','adjustmentRevision']);
 export function adjustmentRevision(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!['origin','patch'].includes(key))||value.origin!=='initial'&&!/^e[1-9][0-9]*$/.test(value.origin))fail('Restore the original adjustment creation event before changing its parameters.');
  const patch=value.patch;if(!patch||typeof patch!=='object'||Array.isArray(patch)||!Object.keys(patch).length||Object.keys(patch).some(key=>!['value','settings','unsetSettings'].includes(key)))fail('Revise only declared adjustment source parameters.');

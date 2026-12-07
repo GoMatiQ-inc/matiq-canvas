@@ -23,7 +23,7 @@ function pixelStroke(stroke,{depth=32,colors=nativeColor,brushAssets}={}){
  const n=(key,fallback,min,max)=>number(s[key],fallback,min,max,key),pct=(key,fallback=0)=>n(key,fallback,0,100)/100;
  for(const key of ['Texture','Dual brush'])if(savedBrush[key]!==undefined&&typeof savedBrush[key]!=='boolean')throw Error('Choose an explicit Brush studio '+key+' setting.');
  if((savedBrush.Texture||savedBrush['Dual brush'])&&!['brush','pencil','erase','mixerBrush','colorReplacement','historyBrush','patternStamp'].includes(tool))throw Error('Choose a brush-driven tool for Texture or Dual brush; this native command does not consume Brush studio settings.');
- if(nativePreset&&!['brush','pencil','erase','mixerBrush','colorReplacement'].includes(tool))throw Error((asset===undefined?preset:'This imported PNG tip')+' uses its retained native preset with Brush, Pencil, Eraser, Mixer Brush or Color Replacement. Choose a basic brush for this tool.');
+ if(nativePreset&&!['brush','pencil','erase','mixerBrush','colorReplacement',...(asset===undefined?['historyBrush','patternStamp']:[])].includes(tool))throw Error((asset===undefined?preset:'This imported PNG tip')+' uses its retained native preset with supported brush tools. Choose a basic brush for this tool.');
  if(!Array.isArray(stroke.points)||!stroke.points.length||stroke.points.length>10000)throw Error('Keep each native stroke between one and ten thousand points.');
  if(stroke.sampleSource&&(!['clone','heal','spotHeal','remove','patch','contentAwareMove'].includes(tool)||typeof stroke.sampleSource.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(stroke.sampleSource.id)))throw Error('Choose a retained native retouch source.');
  if(['patch','contentAwareMove'].includes(tool)){
@@ -90,7 +90,7 @@ function pixelStroke(stroke,{depth=32,colors=nativeColor,brushAssets}={}){
   if(b.tilt||b.rotation||b['Color dynamics'])throw Error('History painting does not support pen tilt/rotation or foreground color dynamics. Use pressure, shape, scatter and transfer dynamics.');
   const params={points,size,hardness:n('hardness',80,0,100),opacity:opacity*100,flow:n('flow',100,1,100),spacing:n('spacing',20,1,1000),smoothing:n('smoothing',0,0,100),target:'pixels',brush,mode:s.mode??'normal'};
   if(!blendModes.includes(params.mode))throw Error('Choose a listed history blend mode.');
-  if(tool==='historyBrush')return {command:'paint.historyBrush',historySource:{...ref,layer},params};
+  if(tool==='historyBrush')return {command:'paint.historyBrush',historySource:{...ref,layer},params,...(nativePreset?{brushState:brush,brushPreset:nativePreset}:{})};
   if(depth!==8)throw Error('Art History requires an explicit 8-bit working depth. Choose Image → Image color and depth; the original remains retained.');
   if(tip!=='round'||s.pressure||s.smoothing||Object.entries(b).some(([k,v])=>v===true||typeof v==='number'&&v!==(k==='count'?1:0)||k==='pressure'&&v!=='linear'))throw Error('Art History uses its style, size, hardness, flow and opacity instead of Brush studio dynamics. Restore those brush settings.');
   const style={'tight short':'tightShort','tight medium':'tightMedium','tight long':'tightLong','loose medium':'looseMedium','loose long':'looseLong',dab:'dab','tight curl':'tightCurl','loose curl':'looseCurl'}[s.style??'tight short'];if(typeof style!=='string'||params.mode!=='normal')throw Error('Choose a listed Art History style and Normal mode.');
@@ -109,7 +109,7 @@ function pixelStroke(stroke,{depth=32,colors=nativeColor,brushAssets}={}){
   if(typeof pattern!=='string'||![...blendModes,'behind'].includes(mode))throw Error('Choose a listed pattern and stamp blend mode.');
   if(impressionist&&mode==='behind')throw Error('Choose Normal or another blend mode for Impressionist; the native engine does not combine it with Behind.');
   if(b.tilt||b.rotation||b['Color dynamics'])throw Error('Pattern stamping does not support pen tilt/rotation or foreground color dynamics. Use pressure, shape, scatter and transfer dynamics.');
-  return {command:'paint.patternStamp',brushState:brush,params:{points,size,hardness:n('hardness',80,0,100),opacity:opacity*100,flow:n('flow',100,1,100),spacing:n('spacing',20,1,1000),smoothing:n('smoothing',0,0,100),target:'pixels',seed:0,pattern,mode,scale:n('scale',100,1,1000),angle:n('angle',0,-180,180),aligned,impressionist}};
+  return {command:'paint.patternStamp',brushState:brush,...(nativePreset?{brushPreset:nativePreset}:{}),params:{points,size,hardness:n('hardness',80,0,100),opacity:opacity*100,flow:n('flow',100,1,100),spacing:n('spacing',20,1,1000),smoothing:n('smoothing',0,0,100),target:'pixels',seed:0,pattern,mode,scale:n('scale',100,1,1000),angle:n('angle',0,-180,180),aligned,impressionist}};
  }
  const command={clone:'cloneStamp',heal:'healingBrush',spotHeal:'spotHealing',remove:'remove',dodge:'dodge',burn:'burn',sponge:'sponge',blur:'blur',sharpen:'sharpen',smudge:'smudge'}[tool];if(!command)throw Error('The '+tool+' native painting tool is not connected; its stroke remains retained.');
  if(Object.entries(b).some(([key,value])=>value===true&&key!=='Smoothing')||tip!=='round'||s.pressure||b.pressure&&b.pressure!=='linear')throw Error('This retouch/tonal command requires a round brush without Brush studio dynamics. Keep its settings retained and choose the basic brush.');

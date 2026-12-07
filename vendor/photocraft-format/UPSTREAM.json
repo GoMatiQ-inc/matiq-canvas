@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/storytold/photocraft",
+  "revision": "45066c48292e92229ada3459a83453439514c83d",
+  "path": "crates/format",
+  "license": "MIT OR Apache-2.0",
+  "upstream_hashes": "UPSTREAM.sha256",
+  "changes": [
+    "Standalone manifest resolves exact pinned workspace dependencies and lints; original source/test hashes, MIT/Apache notices and proptest corruption-test intent are retained.",
+    "One shared ZIP index, size-limited STORE/DEFLATE decoder and CRC validation serve byte slices and a caller-owned ReadAt source. The positional route bounds metadata and temporary decode allocations through the pinned raster memory budget.",
+    "load_from_file borrows an already-open regular file, preserves its cursor, and fetches only referenced entries. The capability owner checks file identity before and after loading; no ambient path fallback or admission-cap change."
+  ]
+}

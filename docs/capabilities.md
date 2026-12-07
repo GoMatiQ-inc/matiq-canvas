@@ -1093,6 +1093,30 @@ The native capability layer also connects the pinned format's bounded directory
 checkpoint source to ordinary headless opening, with explicit Save As and its
 existing path/blob/manifest limits. Checked regular-file import remains a
 separate path. This connects an existing upstream helper; it does not change
-the current UI import, archive, source-byte or image-dimension limits. Regular
-ZIP checkpoints still require the remaining file-backed source work before
-larger-source admission.
+the current UI import, archive, source-byte or image-dimension limits.
+Regular ZIP checkpoint loading now also reads metadata and referenced entries
+from the owned file descriptor. The existing 128 MiB source and geometry limits
+remain in force; larger-source admission still requires the remaining work.
+
+
+### Independent native Adjustment masks and retained brush presets
+
+Copied imported Adjustments can retain their native pixel and Bezier masks
+while remaining editable. A dedicated copy event binds the exact source prefix,
+native member and immutable checkpoint; later original/copy edits have independent
+lifetimes. Portable restore remaps the captured checkpoint and validates that
+association before native work. Earlier readers fail visibly on the new event.
+
+The capture uses the existing native copy-to-document operation and a temporary
+document containing only the Adjustment and its owned group. It preserves the
+full float mask plane and vector path/properties, rather than flattening the
+parent image. Focused native checks cover pixel-only, vector-only, combined and
+perspective masks, moved/reparented copies, subsequent independent edits,
+portable reopening, forged references and uncertain native document ownership.
+
+History Brush and Pattern Stamp now reuse exact pinned named brush presets plus
+their retained Brush Studio overrides. Reset and preset application are separate
+native calls because the pinned reset operation discards a preset in the same
+call. The previous session brush is restored afterward. Focused native checks
+compare full preset settings and exact pixels at 8/16/32 depths, pressure,
+checkpoint and fresh-worker replay. Existing Art History/retouch limits remain.

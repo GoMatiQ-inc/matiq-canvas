@@ -80,8 +80,8 @@ impl AuthorizedWorkspace {
     }
 
     /// Preflight and decode from the same capability-opened regular file. The callback
-    /// borrows the handle; its position is restored before decoding. PSD channel data stays
-    /// in that source instead of duplicating the entire encoded file in memory.
+    /// borrows the handle; its position is restored before decoding. PSD channels and
+    /// native ZIP entries stay in that source instead of duplicating the encoded file.
     pub fn open_with_options_checked(
         &self,
         path: &str,
@@ -113,7 +113,12 @@ impl AuthorizedWorkspace {
             }
             file.rewind().map_err(|e| file_error("read", path, e))?;
             let native = Path::new(name).extension().is_some_and(|extension| extension.eq_ignore_ascii_case(photocraft_format::EXTENSION));
-            if !native && &magic == b"8BPS" {
+            if native {
+                let document = photocraft_format::load_from_file(&file, &photocraft_format::LoadOptions::default())?;
+                document.scratch_health().map_err(AutomationError::Io)?;
+                photocraft_raster::spill::check_since(generation).map_err(AutomationError::Io)?;
+                Ok(crate::files::Opened { warnings: photocraft_io::open_warnings(&document), document, source_read_only: false })
+            } else if &magic == b"8BPS" {
                 let source = photocraft_psd::FileSource::new(file).map_err(|e| file_error("read", path, e))?;
                 let (result, _) = photocraft_io::import_source_with_options(
                     name, photocraft_psd::Source::new(source), &photocraft_raster::Interrupt::NONE, &options,
