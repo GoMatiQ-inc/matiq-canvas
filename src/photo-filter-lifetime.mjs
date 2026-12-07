@@ -1,3 +1,4 @@
+import {coverageBinding} from './photo-coverage-binding.mjs';
 import {subtreeCopyMapping} from './photo-subtree-copy.mjs';
 import {photoLayerBlend} from './photo-layer-blends.mjs';
 import {filterFamilies} from './photo-tools.mjs';
@@ -16,8 +17,9 @@ export function filterOperation(operation){
  if(operation.settings!==undefined)shape(operation.settings,Object.keys(operation.settings||{}),'Restore filter settings as a plain parameter object.');
  const visit=(value,depth=0)=>{if(depth>32)fail('Keep chronological filter parameters within thirty-two nested levels.');if(value===null||typeof value==='string'||typeof value==='boolean')return;if(typeof value==='number'){if(!Number.isFinite(value))fail('Restore finite chronological filter parameters.');return;}if(!value||typeof value!=='object'||!Array.isArray(value)&&![Object.prototype,null].includes(Object.getPrototypeOf(value)))fail('Retain filter parameters as plain JSON.');for(const child of Object.values(value))visit(child,depth+1);};visit(operation);
  if(operation.settings?.useSelection!==undefined&&typeof operation.settings.useSelection!=='boolean')fail('Choose an explicit selection-mask enablement for the filter.');
- if(operation.settings?.useSelection&&!operation.selection?.source)fail('Save the exact selection before creating a masked filter.');
- if(operation.selection?.source!==undefined&&(typeof operation.selection.source!=='string'||!/^data:image\/png;base64,[A-Za-z0-9+/]*={0,2}$/.test(operation.selection.source)||operation.selection.source.length>24*1024*1024||![operation.selection.width,operation.selection.height].every(value=>Number.isSafeInteger(value)&&value>0)))fail('Restore the retained PNG filter selection, original dimensions and 18 MiB source limit.');
+ const selection=coverageBinding(operation.selection);
+ if(operation.settings?.useSelection&&!selection)fail('Save the exact selection before creating a masked filter.');
+ if(selection!==undefined){if(![operation.selection.width,operation.selection.height].every(value=>Number.isSafeInteger(value)&&value>0))fail('Restore the original filter selection dimensions.');if(typeof selection==='object'){if(selection.width!==operation.selection.width||selection.height!==operation.selection.height)fail('Restore matching retained filter coverage dimensions.');}else if(typeof selection!=='string'||!/^data:image\/png;base64,[A-Za-z0-9+/]*={0,2}$/.test(selection)||selection.length>24*1024*1024)fail('Restore the retained PNG filter selection, original dimensions and 18 MiB source limit.');}
  return operation;
 }
 export function filterCreation(value){

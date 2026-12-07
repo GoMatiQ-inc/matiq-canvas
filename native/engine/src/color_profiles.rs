@@ -231,3 +231,42 @@ mod retained_paint_tests {
   let Some(Fill::Gradient{stops,..})=&text.runs[0].style.gradient else {panic!()};assert!(stops.iter().all(|(_,c)|c.c.iter().all(|c|(0.0..=1.0).contains(c))));
  }
 }
+
+
+// Sample through the pinned engine's document-depth, alpha-weighted averaging.
+// Display conversion is separate: never clip or encode the retained working sample.
+pub fn sample_color(engine:&mut Headless,params:&Value)->Result<Value,String>{
+ if !params.is_object()||params.as_object().unwrap().keys().any(|key|!matches!(key.as_str(),"x"|"y"|"size"|"sampleLayer")){return Err("Choose only a sampling point, size and layer source.".into());}
+ let value=engine.command_run("document.sampleColor",params.clone()).map_err(|e|e.to_string())?;
+ let rgba:[f32;4]=serde_json::from_value(value).map_err(|_|"Restore four finite native color sample channels.")?;
+ if rgba.iter().any(|v|!v.is_finite()){return Err("Preserve the image: native color sampling returned nonfinite channels.".into());}
+ let doc=&engine.session.active().ok_or("Open a photo before sampling its color.")?.doc;
+ let profile=source_profile(doc)?;let mut srgb=rgba;
+ if let Some(transform)=model_input_transform(doc)?{transform.eval(&rgba[..3],&mut srgb[..3]);}
+ else if doc.depth==SampleType::F32{for v in &mut srgb[..3]{*v=photocraft_color::convert::linear_to_srgb(*v);}}
+ if srgb.iter().any(|v|!v.is_finite()){return Err("Preserve the native sample: display color conversion returned nonfinite channels.".into());}
+ for v in &mut srgb{*v=v.clamp(0.0,1.0);}
+ let depth=match doc.depth{SampleType::U8=>8,SampleType::U16=>16,SampleType::F32=>32};
+ Ok(json!({"rgba":rgba,"srgb":srgb,"profile":profile.description,"depth":depth}))
+}
+
+#[cfg(test)]
+mod sample_color_tests{
+ use super::*;
+ use photocraft_doc::{Size,PixelFormat};
+ use photocraft_geom::Rect;
+ #[test]
+ fn sample_keeps_signed_float_values_and_document_identity(){
+  let mut engine=Headless::new();let mut doc=Document::new("Sample original",Size::new(3,3),ColorMode::Rgb,SampleType::F32);
+  let mut surface=Surface::new(PixelFormat::new(ColorMode::Rgb,SampleType::F32,true));
+  surface.write_region(Rect::new(0,0,3,3),&[1.4,-0.2,0.1,0.5].repeat(9));let layer=Layer::new("Original",LayerContent::Raster(surface));doc.layers.push(layer);engine.session.add_document(doc,None);
+  let before=engine.session.active().unwrap().doc.clone();
+  let raw=engine.command_run("document.sampleColor",json!({"x":1,"y":1,"size":3})).unwrap();
+  let sampled=sample_color(&mut engine,&json!({"x":1,"y":1,"size":3,"sampleLayer":"all"})).unwrap();
+  assert_eq!(sampled["rgba"],raw);assert!(sampled["rgba"][0].as_f64().unwrap()>1.0);assert!(sampled["rgba"][1].as_f64().unwrap()<0.0);
+  assert_eq!(sampled["srgb"][0],1.0);assert_eq!(sampled["srgb"][1],0.0);assert_eq!(sampled["depth"],32);
+  assert!(Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
+  assert!(sample_color(&mut engine,&json!({"x":1,"y":1,"size":2})).is_err());assert!(sample_color(&mut engine,&json!({"x":1,"y":1,"path":"unrelated"})).is_err());
+  assert!(Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
+ }
+}

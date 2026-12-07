@@ -2103,3 +2103,13 @@ A preserved-worker comparison covers all five gradient styles, four RGB working
 profiles, three depths and both Fill/effect paths, comparing PNG output and
 floating RGBA samples exactly. Isolated geometry timing is development evidence;
 whole-app, physical GPU and final platform performance qualification remain open.
+
+### Native color readout
+
+The read-only `canvas.sampleColor` RPC reuses `document.sampleColor` for the
+point/averaged working-space sample. It returns working `rgba`, a separately
+converted bounded display `srgb`, the profile description and bit depth.
+Only `x`, `y`, `size` and `sampleLayer` are accepted. Sampling preserves
+the active document and its source data; display conversion never replaces
+the working sample. Run `test/native/color-sample.test.cjs` with the actual
+worker to check layer choices, averaging, crop and profile/depth behavior.

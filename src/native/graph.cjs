@@ -269,13 +269,14 @@ class GraphRenderer{
  async resample(engine,settings){if(settings.resample==='realesrgan'){if(!this.upscaler)throw Error('Open Canvas Local models and explicitly import the pinned Real-ESRGAN package before upscaling.');const job=this.jobs?.active,running=this.upscaler.apply(engine,settings),owned=this.upscaler.active;if(job&&owned)job.cancelNested=()=>this.upscaler.active===owned?this.upscaler.cancel():undefined;try{return await running;}finally{if(job)job.cancelNested=null;}}return engine.request('engine.execute',{command:'image.imageSize',params:settings});}
  async captureScene({id,graph}){return this.render({id,graph,sceneCapture:true});}
  async render(input){return this.jobs?this.jobs.within(()=>this.renderOwned(input)):this.renderOwned(input);}
- async renderOwned({id,graph,preview:ephemeral=false,retainCoverage=false,fillSample,historyCapture,samplingCapture,subtreeCapture,sceneCapture=false,originalSmartCapture=false,shapeInspect,typeInspect,patternFillInspect,fillInspect,selectionStroke,selectionSample,channelView}){
+ async renderOwned({id,graph,preview:ephemeral=false,retainCoverage=false,fillSample,historyCapture,samplingCapture,subtreeCapture,sceneCapture=false,originalSmartCapture=false,shapeInspect,typeInspect,patternFillInspect,fillInspect,selectionStroke,selectionSample,channelView,colorSample}){
   if(channelView!==undefined&&(typeof channelView!=='string'||!graph?.channels?.some(c=>c.id===channelView&&!c.deleted)))throw Error('Choose an existing saved alpha channel for this view.');
   if(typeof retainCoverage!=='boolean'||retainCoverage&&!selectionSample&&!fillSample)throw Error('Retain scalar coverage only through an explicit selection or fill preparation.');
   const smart=selectionSample?smartSelection(selectionSample):null;if(smart&&(!ephemeral||fillSample||historyCapture||subtreeCapture!==undefined||samplingCapture||originalSmartCapture||(shapeInspect!==undefined||typeInspect!==undefined||patternFillInspect!==undefined||fillInspect!==undefined)||selectionStroke))throw Error('Prepare smart selections through their read-only request.');
   if(selectionStroke!==undefined&&(!ephemeral||typeof selectionStroke!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(selectionStroke)))throw Error('Request the resulting selection through a named region preview.');
   if((historyCapture||subtreeCapture!==undefined||samplingCapture||sceneCapture||originalSmartCapture||(shapeInspect!==undefined||typeInspect!==undefined||patternFillInspect!==undefined||fillInspect!==undefined))&&(ephemeral||fillSample))throw Error('Capture a history source through its explicit save operation.');
   if(fillSample&&!ephemeral)throw Error('Prepare a bucket region through the read-only sampling operation.');
+  if(colorSample!==undefined){if(!ephemeral||!colorSample||typeof colorSample!=='object'||Array.isArray(colorSample)||Object.keys(colorSample).some(key=>!['x','y','size','sample','target'].includes(key))||![colorSample.x,colorSample.y].every(Number.isFinite)||![1,3,5,11,31].includes(colorSample.size)||!['current layer','all layers'].includes(colorSample.sample)||fillSample||selectionSample||selectionStroke||channelView!==undefined)throw Error('Sample the edited photo through an explicit point, sample size and layer choice.');}
   const channelSelections=new Map(),patternChecks=new Map(),inspectPattern=source=>{if(!patternChecks.has(source))patternChecks.set(source,patternTile(source));return patternChecks.get(source);};
   if(typeof id!=='string'||!id)throw Error('Use a stable image-session identity before applying Photo.');validateGraph(graph,{inspectPattern,channelSelections});
   const requestedGraph=graph,program=compilePhotoReplay(graph,{styles:true,filters:true,channels:true}),resources=replayResourceGraph(graph,program);
@@ -911,7 +912,10 @@ class GraphRenderer{
     if(opened.width*opened.height>16_000_000)throw Error('Use smart selection coverage up to 16 megapixels. The original remains retained.');
     const crop=graph.crop?{x:Math.round(graph.crop.x),y:Math.round(graph.crop.y),w:Math.round(graph.crop.w),h:Math.round(graph.crop.h)}:{x:0,y:0,w:opened.width,h:opened.height};
     if(crop.x+crop.w>opened.width||crop.y+crop.h>opened.height)throw Error('Keep the smart selection crop inside the retained original bounds.');
-    await clearSelection();let prior;const priorSource=smart.existingCoverageSource?await this.coverage.png(smart.existingCoverageSource,coverageContext):smart.existingSource;if(priorSource){prior=await placeMask(priorSource);await execute('layer.setProps',{layer:prior,visible:false});}
+    await clearSelection();let prior,priorChannel;
+    if(smart.existingCoverageSource){const loaded=await this.coverage.load(smart.existingCoverageSource,coverageContext);priorChannel='Canvas smart prior '+randomUUID();if(loaded.selected)await execute('select.saveSelection',{name:priorChannel,channel:'new',operation:'new'});else{await execute('channel.new',{name:priorChannel,fill:'black'});await execute('channel.target',{channel:'composite'});}await clearSelection();}
+    else if(smart.existingSource){prior=await placeMask(smart.existingSource);await execute('layer.setProps',{layer:prior,visible:false});}
+    const hasPrior=prior!==undefined||priorChannel!==undefined,loadPrior=(operation='replace')=>execute('select.loadSelection',{...(priorChannel?{channel:priorChannel}:{channel:'transparency',layer:prior}),operation});
     const t=smart.target||{},key=t.kind==='base'?'base':['pixel','native','vector'].includes(t.kind)?t.kind+':'+t.id:null,target=resolveLayer(layerIds.get(key));
     if(smart.kind==='type'){const layer=nativeLayers((await this.engine.request('doc.inspect')).layers).find(layer=>layer.id===target);if(layer?.kind!=='Type')throw Error('Choose an editable native text layer for Type Mask; retain rasterized or grouped content.');}
     if(!smart.sampleAll){const layer=nativeLayers((await this.engine.request('doc.inspect')).layers).find(layer=>layer.id===target);if(!layer||!['Pixel','Background'].includes(layer.kind))throw Error('Select a retained pixel layer, or enable Sample all layers before smart selection.');await execute('layer.select',{layer:target});}
@@ -921,14 +925,15 @@ class GraphRenderer{
     if(smart.kind==='range'){if(smart.params.color)params.color=workingColor(smart.params.color,depth).slice(0,3);if(points.length)params.points=points;params.mode=smart.mode;}
     if(smart.kind==='object'){if(points.length===1)params.point=points[0];else{const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);params.rect=[Math.min(...xs),Math.min(...ys),Math.max(1,Math.max(...xs)-Math.min(...xs)),Math.max(1,Math.max(...ys)-Math.min(...ys))];}}
     else if(smart.kind==='wand'){params.x=points[0][0];params.y=points[0][1];}else if(['quick','magnetic'].includes(smart.kind))params.points=points;
-    const seeded=smart.seedSelection||smart.kind==='range'&&prior?await execute('select.loadSelection',{channel:'transparency',layer:prior}):null;
+    const seeded=smart.seedSelection||smart.kind==='range'&&hasPrior?await loadPrior():null;
     const result=seeded&&!seeded.selected&&(smart.seedSelection||smart.kind==='range'&&smart.mode!=='add')?{changed:false}:await execute(smart.command,params),regionSelected=(await this.engine.request('doc.inspect')).hasSelection,found=smart.kind==='type'||smart.kind==='range'||result?.changed!==false&&regionSelected;
     if(found&&regionSelected&&smart.feather)await execute('select.modify.feather',{radius:smart.feather});
-    if(!found){if(prior)await execute('select.loadSelection',{channel:'transparency',layer:prior});}
+    if(!found){if(hasPrior)await loadPrior();}
     else if(!smart.seedSelection&&smart.kind!=='range'&&smart.mode!=='replace'){
-     if(prior){if(smart.mode==='subtract'){const region=await execute('layer.new.layer',{name:'New smart region'});if(regionSelected)await execute('edit.fill',{layer:region.layer,target:'pixels',contents:'white',opacity:100,mode:'normal'});await execute('select.loadSelection',{channel:'transparency',layer:prior});await execute('select.loadSelection',{channel:'transparency',layer:region.layer,operation:'subtract'});}else await execute('select.loadSelection',{channel:'transparency',layer:prior,operation:smart.mode==='add'?'add':'intersect'});}
+     if(hasPrior){if(smart.mode==='subtract'){if(priorChannel){const region='Canvas smart region '+randomUUID();if(regionSelected){await execute('select.saveSelection',{name:region,channel:'new',operation:'new'});await loadPrior();await execute('select.loadSelection',{channel:region,operation:'subtract'});await execute('channel.delete',{channel:region});}else await loadPrior();}else{const region=await execute('layer.new.layer',{name:'New smart region'});if(regionSelected)await execute('edit.fill',{layer:region.layer,target:'pixels',contents:'white',opacity:100,mode:'normal'});await loadPrior();await execute('select.loadSelection',{channel:'transparency',layer:region.layer,operation:'subtract'});}}else await loadPrior(smart.mode==='add'?'add':'intersect');}
      else if(smart.mode!=='add')await execute('select.deselect');
     }
+    if(priorChannel)await execute('channel.delete',{channel:priorChannel});
     const selected=(await this.engine.request('doc.inspect')).hasSelection;
     if(retainCoverage)return {...await retainPreparedCoverage(crop),empty:!selected,matched:!!found};
     const data=new Uint8Array(opened.width*opened.height*4);
@@ -942,20 +947,22 @@ class GraphRenderer{
     if(crop.x+crop.w>opened.width||crop.y+crop.h>opened.height)throw Error('Keep this fill crop inside the retained original bounds; expanded-image canvas filling still needs qualification.');
     const x=number(fillSample.point?.x,undefined,-100000,100000,'bucket X')-crop.x,y=number(fillSample.point?.y,undefined,-100000,100000,'bucket Y')-crop.y;
     if(x<0||y<0||x>=crop.w||y>=crop.h)return {empty:true};
-    await clearSelection();const active=(await this.engine.request('doc.inspect')).activeLayer;let clip;
-    const clipBinding=coverageBinding(fillSample,'selectionSource'),clipSource=typeof clipBinding==='object'?await this.coverage.png(clipBinding,coverageContext):clipBinding;
-    if(clipSource){clip=await placeMask(clipSource);await execute('layer.setProps',{layer:clip,visible:false});}
+    await clearSelection();const active=(await this.engine.request('doc.inspect')).activeLayer;let clip,clipChannel;
+    const clipBinding=coverageBinding(fillSample,'selectionSource');
+    if(typeof clipBinding==='object'){const loaded=await this.coverage.load(clipBinding,coverageContext);if(!loaded.selected)return {empty:true};clipChannel='Canvas bucket clip '+randomUUID();await execute('select.saveSelection',{name:clipChannel,channel:'new',operation:'new'});await clearSelection();}
+    else if(clipBinding){clip=await placeMask(clipBinding);await execute('layer.setProps',{layer:clip,visible:false});}
     await execute('layer.select',{layer:fillOptions.sampleAllLayers?active:fillTarget});
     if(graph.crop)await execute('image.crop',{x:crop.x,y:crop.y,width:crop.w,height:crop.h,deleteCroppedPixels:false});
     const selected=await execute('select.magicWand',{x,y,tolerance:fillOptions.tolerance,contiguous:fillOptions.contiguous,antiAlias:fillOptions.antiAlias,sampleAllLayers:fillOptions.sampleAllLayers,mode:'replace'});selectionActive=selected.selected;if(!selected.selected)return {empty:true};
     if(fillOptions.feather)await execute('select.modify.feather',{radius:fillOptions.feather});
-    if(clip)await execute('select.loadSelection',{channel:'transparency',layer:clip,operation:'intersect'});
+    if(clipChannel){await execute('select.loadSelection',{channel:clipChannel,operation:'intersect'});await execute('channel.delete',{channel:clipChannel});}
+    else if(clip)await execute('select.loadSelection',{channel:'transparency',layer:clip,operation:'intersect'});
+    if(retainCoverage){const sample=await this.engine.request('canvas.selectionSample',{x:Math.floor(x),y:Math.floor(y)});if(!Number.isInteger(sample.alpha)||sample.alpha<0||sample.alpha>255)throw Error('Restore the exact native selection seed byte before retaining bucket coverage.');if(!sample.alpha)return {empty:true};return retainPreparedCoverage(crop);}
     const mask=await execute('layer.new.layer',{name:'Bucket region preview'});await placeOnTop(mask.layer);
     for(const layer of (await this.engine.request('doc.inspect')).layers)if(layer.id!==mask.layer)await execute('layer.setProps',{layer:layer.id,visible:false});
     await execute('edit.fill',{layer:mask.layer,target:'pixels',contents:'white',opacity:100,mode:'normal'});
     const result=await this.engine.request('canvas.render',{maxSide:4096}),png=decode(Buffer.from(result.base64,'base64'));if(png.width!==crop.w||png.height!==crop.h||png.channels!==4||png.depth!==8)throw Error('Keep the image open: native bucket coverage dimensions did not match the sampled canvas.');
     if(!png.data[(Math.floor(y)*png.width+Math.floor(x))*4+3])return {empty:true};
-    if(retainCoverage)return retainPreparedCoverage(crop);
     const data=new Uint8Array(opened.width*opened.height*4);for(let row=0;row<png.height;row++)data.set(png.data.subarray(row*png.width*4,(row+1)*png.width*4),((crop.y+row)*opened.width+crop.x)*4);
     return {selectionSource:'data:image/png;base64,'+Buffer.from(encode({width:opened.width,height:opened.height,data,channels:4})).toString('base64'),width:opened.width,height:opened.height};
    };
@@ -996,6 +1003,13 @@ class GraphRenderer{
    const importedChannelInventory=originalChannels.filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),importedSpotInventory=originalChannels.filter(c=>c.spot).map(c=>({id:'imported-spot-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name,spot:{color:c.spot.color,solidity:c.spot.solidity*100}})),spotChannels=((await this.engine.request('doc.inspect')).channels?.alpha||[]).filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot}));
    const channelPreview=channelView===undefined?undefined:{...await this.engine.request('canvas.alphaPreview',{channel:channelIndices.get(channelView)}),id:channelView};
    if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}
+   if(colorSample!==undefined){
+    const crop=graph.crop?{x:Math.round(graph.crop.x),y:Math.round(graph.crop.y),w:Math.round(graph.crop.w),h:Math.round(graph.crop.h)}:{x:0,y:0,w:opened.width,h:opened.height},x=colorSample.x-crop.x,y=colorSample.y-crop.y;
+    if(x<0||y<0||x>=crop.w||y>=crop.h)throw Error('Sample a point inside the visible retained photo crop.');
+    if(colorSample.sample==='current layer'){const target=colorSample.target||{},key=target.kind==='base'?'base':['pixel','vector','native','adjustment'].includes(target.kind)?target.kind+':'+target.id:null,layer=resolveLayer(layerIds.get(key)),row=nativeLayers((await this.engine.request('doc.inspect')).layers).find(row=>row.id===layer);if(!row||row.kind==='Adjustment')throw Error('Choose an existing drawable layer before sampling its color.');await execute('layer.select',{layer});}
+    else if((graph.opacity??100)!==100){await clearSelection();await execute('select.allLayers');await execute('layer.groupLayers',{name:'Sample visible Photo opacity',mode:'normal',opacity:graph.opacity});}
+    return {...await this.engine.request('canvas.sampleColor',{x,y,size:colorSample.size,sampleLayer:colorSample.sample==='current layer'?'current':'all'}),sourceHash};
+   }
    const resize=outputResample(graph);if(resize)await this.resample(this.engine,resize);
    // Isolate the complete image before attenuation; per-child opacity changes overlaps.
    if((graph.opacity??100)!==100){await clearSelection();await execute('select.allLayers');await execute('layer.groupLayers',{name:'Photo opacity',mode:'normal',opacity:graph.opacity});}

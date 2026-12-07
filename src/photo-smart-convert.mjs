@@ -16,7 +16,7 @@ export function convertImportedSmart(image,id,{chronological=false,filterSource=
  if(contained.length||childOperations.length){
   if(!chronological&&!image.replay)throw Error('Move refinements outside this group before converting it to a smart object.');
   for(const entry of contained)if(entry.layer.locked)throw Error('Unlock '+entry.layer.name+' before converting its group.');
-  if(contained.some(entry=>entry.kind==='adjustment'&&entry.layer.enabled===false))throw Error('Enable or move the disabled adjustment before converting this retained group.');
+  if(contained.some(entry=>entry.kind==='adjustment'&&entry.layer.enabled===false&&entry.layer.nativeIdentity!==1))throw Error('Enable or move the disabled adjustment before converting this retained group.');
   if((image.nativeEdits?.length||0)>=4096)throw Error('Keep at most 4096 ordered image editing actions.');
   const sourceHash=contained.find(entry=>entry.layer.nativeLayerSource?.sourceHash)?.layer.nativeLayerSource.sourceHash||image.nativeProject?.sourceHash||image.nativeSource?.sourceHash;
   beginPhotoReplay(image,sourceHash,{styles:true});

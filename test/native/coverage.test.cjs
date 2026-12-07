@@ -15,7 +15,7 @@ test('Immutable Gray8 coverage retains all 256 alpha values across native depths
  assert.deepEqual(await engine.request('session.list'),session);assert.deepEqual(await engine.request('doc.inspect'),before);assert.equal(ref.version,1);assert(!JSON.stringify(ref).includes('data:'));const record=await store.read('history',ref.id);assert.equal((await inspectCoverageSource(engine,record)).format,'Gray8');
  for(const depth of [8,16,32])for(const crop of [undefined,{x:100,y:1,w:80,h:2}]){
   const w=crop?.w||width,h=crop?.h||height,doc=await engine.request('doc.new',{width:w,height:h,mode:'rgb',depth,background:'transparent'}),target=(await engine.request('doc.inspect')).activeLayer;
-  const loaded=await coverage.load(ref,{sourceHash,width,height},{crop});assert.equal(loaded.selected,true);
+  const loaded=await coverage.load(ref,{sourceHash,width,height},{crop});assert.equal(loaded.selected,true);if(depth===8&&!crop)for(let x=0;x<256;x++)assert.equal((await engine.request('canvas.selectionSample',{x,y:0})).alpha,x,'Read every exact retained alpha byte without rendering RGB.');
   await execute('edit.fill',{layer:target,target:'pixels',contents:'white',opacity:100,mode:'normal'});await execute('select.deselect');
   const actual=decode(Buffer.from((await engine.request('canvas.render',{maxSide:4096})).base64,'base64'));
   for(let y=0;y<h;y++)for(let x=0;x<w;x++)assert.equal(actual.data[(y*w+x)*4+3],x+(crop?.x||0),'Scalar byte at '+x+'/'+depth);
@@ -114,20 +114,24 @@ test('Retained smart and bucket preparations preserve cropped native selection a
  const {GraphRenderer}=require('../../src/native/graph.cjs'),{createHash}=require('node:crypto');
  const width=32,height=24,pixels=Uint8Array.from({length:width*height*4},(_,i)=>[96,128,64,255][i%4]),bytes=Buffer.from(encode({width,height,channels:4,data:pixels})),source='data:image/png;base64,'+bytes.toString('base64'),hash=createHash('sha256').update(bytes).digest('hex'),renderer=new GraphRenderer({engine,root,store});
  const alpha=png=>{const image=decode(Buffer.from(png.split(',')[1],'base64'));return Uint8Array.from({length:image.width*image.height},(_,i)=>image.data[i*4+3]);};
+ const retainedRequest=async operation=>{const png=renderer.coverage.png,request=engine.request.bind(engine);renderer.coverage.png=()=>{throw Error('Do not materialize full coverage PNGs for retained smart or bucket processing.');};engine.request=(method,params)=>{assert(!['canvas.render','canvas.alphaPreview'].includes(method),'Retained preparation must not render or transport full RGBA to inspect scalar coverage.');return request(method,params);};try{return await operation();}finally{renderer.coverage.png=png;engine.request=request;}};
  await renderer.render({id:'smart-source',graph:{source},preview:true});
  const legacy=await renderer.prepareSelection({width,height,shape:{kind:'rect',rect:{x:4,y:4,w:18,h:16}},settings:{feather:1}});
- const retained=await renderer.prepareSelection({width,height,sourceHash:hash,retainCoverage:true,shape:{kind:'rect',rect:{x:4,y:4,w:18,h:16}},settings:{feather:1}});
+ const retained=await renderer.prepareSelection({width,height,sourceHash:hash,retainCoverage:true,shape:{kind:'rect',rect:{x:4,y:4,w:18,h:16}},settings:{feather:1}});await renderer.finishCoverage(retained.coverageToken,true);
  for(const crop of [undefined,{x:3,y:2,w:24,h:18}]){
   const graph={source,...(crop?{crop}:{})};
-  for(const kind of ['wand','grow']){
-   const selection={kind,mode:kind==='grow'?'replace':'intersect',points:kind==='wand'?[{x:12,y:12}]:[],target:{kind:'base'},settings:{sampleAll:true,tolerance:12,antiAlias:true}};
-   const expected=await renderer.render({id:'smart-old',graph,preview:true,selectionSample:{...selection,existingSource:'data:image/png;base64,'+legacy.base64}}),actual=await renderer.render({id:'smart-ref',graph,preview:true,retainCoverage:true,selectionSample:{...selection,existingCoverageSource:retained.coverageSource}});
-   const png=await coverage.png(actual.coverageSource,{sourceHash:hash,width,height});assert.deepEqual(alpha(png),alpha('data:image/png;base64,'+expected.base64),'Retain '+kind+' crop '+!!crop);
+  for(const [kind,mode] of [['wand','replace'],['wand','add'],['wand','subtract'],['wand','intersect'],['grow','replace']]){
+   const selection={kind,mode,points:kind==='wand'?[{x:12,y:12}]:[],target:{kind:'base'},settings:{sampleAll:true,tolerance:12,antiAlias:true}};
+   const expected=await renderer.render({id:'smart-old',graph,preview:true,selectionSample:{...selection,existingSource:'data:image/png;base64,'+legacy.base64}}),actual=await retainedRequest(()=>renderer.render({id:'smart-ref',graph,preview:true,retainCoverage:true,selectionSample:{...selection,existingCoverageSource:retained.coverageSource}}));
+   const png=await coverage.png(actual.coverageSource,{sourceHash:hash,width,height});assert.deepEqual(alpha(png),alpha('data:image/png;base64,'+expected.base64),'Retain '+kind+' crop '+!!crop);await renderer.finishCoverage(actual.coverageToken,false);
   }
   const fillSample={target:{kind:'base'},point:{x:12,y:12},settings:{tolerance:12,sampleAll:false,contiguous:true,antiAlias:true,feather:1}};
-  const expected=await renderer.render({id:'bucket-old',graph,preview:true,fillSample:{...fillSample,selectionSource:'data:image/png;base64,'+legacy.base64}}),actual=await renderer.render({id:'bucket-ref',graph,preview:true,retainCoverage:true,fillSample:{...fillSample,coverageSource:retained.coverageSource}});
-  assert.deepEqual(alpha(await coverage.png(actual.coverageSource,{sourceHash:hash,width,height})),alpha(expected.selectionSource),'Retain bucket crop '+!!crop);
+  const expected=await renderer.render({id:'bucket-old',graph,preview:true,fillSample:{...fillSample,selectionSource:'data:image/png;base64,'+legacy.base64}}),actual=await retainedRequest(()=>renderer.render({id:'bucket-ref',graph,preview:true,retainCoverage:true,fillSample:{...fillSample,coverageSource:retained.coverageSource}}));
+  assert.deepEqual(alpha(await coverage.png(actual.coverageSource,{sourceHash:hash,width,height})),alpha(expected.selectionSource),'Retain bucket crop '+!!crop);await renderer.finishCoverage(actual.coverageToken,false);
  }
+ const empty=await renderer.prepareSelection({width,height,sourceHash:hash,retainCoverage:true,shape:{kind:'rect',rect:{x:40,y:40,w:8,h:8}}});assert.equal(empty.empty,true);await renderer.finishCoverage(empty.coverageToken,true);
+ const emptySmart=await retainedRequest(()=>renderer.render({id:'smart-empty-prior',graph:{source},preview:true,retainCoverage:true,selectionSample:{kind:'grow',mode:'replace',points:[],target:{kind:'base'},existingCoverageSource:empty.coverageSource,settings:{sampleAll:true,tolerance:12,antiAlias:true}}}));assert.equal(emptySmart.empty,true);await renderer.finishCoverage(emptySmart.coverageToken,false);
+ const emptyBucket=await retainedRequest(()=>renderer.render({id:'bucket-empty-prior',graph:{source},preview:true,retainCoverage:true,fillSample:{target:{kind:'base'},point:{x:12,y:12},coverageSource:empty.coverageSource,settings:{tolerance:12,sampleAll:false,contiguous:true,antiAlias:true,feather:1}}}));assert.deepEqual(emptyBucket,{empty:true});
  assert.deepEqual(await fs.readdir(path.join(root,'selections')),[],'Read-only mask preparations release their operation-owned PNG staging');
 }));
 test('Refinement and synthetic removal input consume retained coverage without persisting preview bytes',{timeout:20000},()=>fixture(async({root,engine,store,coverage,execute})=>{

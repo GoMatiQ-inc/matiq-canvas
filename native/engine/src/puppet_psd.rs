@@ -58,7 +58,9 @@ pub fn mesh(engine:&Headless,params:&Value)->Result<Value,String>{
     let index=params["index"].as_u64().filter(|i|*i<smart.smart_filters.len() as u64).ok_or("Choose the retained Puppet filter index.")? as usize;
     let filter=&smart.smart_filters[index];
     if !smart.filters_enabled||smart.filter_mask.is_some()||!filter.visible||filter.opacity!=1.||filter.blend!=photocraft_color::BlendMode::Normal||!matches!(filter.command.as_str(),"edit.puppetWarp"|"layer.smartObjects.puppetWarp"){return Err("Keep linked Puppet geometry on a fully enabled, unmasked native Puppet filter.".into());}
-    let canonical=item(doc,smart,index).map_err(|e|e.to_string())?;
+    let placed=photocraft_engine::distort_cmds::placed_puppet_params(&filter.command,&filter.params,smart);
+    // A stored field is already the renderer's Float64 geometry; PSD rounding belongs to export.
+    let canonical=if placed.get("mesh").is_some(){clean(&placed)}else{item(doc,smart,index)}.map_err(|e|e.to_string())?;
     let mut retained=json!({"pins":canonical["pins"],"mesh":canonical["mesh"],"interpolation":filter.params["interpolation"].as_str().unwrap_or("bicubic")});
     retained["mesh"]["placement"]=smart.placement_json();
     retained[SOLVER]=if let Some(value)=filter.params.get(SOLVER){clean_solver(value)}else{clean_solver(&filter.params)}.map_err(|e|e.to_string())?;
@@ -478,5 +480,22 @@ mod tests {
         let (mut engine,id)=fixture();let bytes=photocraft_format::save_to_bytes(&engine.session.active().unwrap().doc,&Default::default()).unwrap();
         engine.session.edit("Synthetic nested Smart contents",|doc,_|{let LayerContent::Smart(sm)=&mut doc.layer_mut(id).unwrap().content else{unreachable!()};sm.source=SmartSource::Embedded{file_name:"Nested.pcraft".into(),bytes:Arc::new(bytes.clone())};Ok(())}).unwrap();
         let prior=engine.session.active().unwrap().doc.clone();assert!(warp_state(&engine,&json!({"layer":id.0})).unwrap_err().contains("nested Smart"));assert!(Arc::ptr_eq(&prior,&engine.session.active().unwrap().doc));
+    }
+    #[test]
+    fn frozen_mesh_reader_preserves_actual_float64_geometry_without_psd_requantization(){
+        let (mut engine,id)=fixture();engine.session.edit("Enlarge fixture canvas",|doc,_|{doc.size=Size::new(96,80);Ok(())}).unwrap();
+        let mut params=mesh(&engine,&json!({"layer":id.0,"index":0})).unwrap()["params"].clone();
+        for key in ["verts","deformed"]{for point in params["mesh"][key].as_array_mut().unwrap(){point[0]=json!(point[0].as_f64().unwrap()+35.);}}
+        for pin in params["pins"].as_array_mut().unwrap(){for key in ["src","dst"]{pin[key][0]=json!(pin[key][0].as_f64().unwrap()+35.);}}
+        params["mesh"]["pins"]=params["pins"].clone();
+        for pin in params[SOLVER]["pins"].as_array_mut().unwrap(){for key in ["src","dst"]{pin[key][0]=json!(pin[key][0].as_f64().unwrap()+35.);}}
+        engine.session.execute("edit.transform",json!({"layers":[id.0],"matrix":[1.,0.,0.,1.,35.,0.]})).unwrap();
+        let LayerContent::Smart(sm)=&engine.session.active().unwrap().doc.layer(id).unwrap().content else{unreachable!()};params["mesh"]["placement"]=sm.placement_json();
+        engine.session.execute("layer.smartFilter.setParams",json!({"layer":id.0,"index":0,"params":params,"replace":true})).unwrap();
+        let prior=engine.session.active().unwrap().doc.clone();let captured=mesh(&engine,&json!({"layer":id.0,"index":0})).unwrap();
+        assert_eq!(captured["params"]["mesh"]["verts"],params["mesh"]["verts"],"A readonly mesh query must preserve the actual native stored vertices, not round them through PSD float32.");
+        assert_eq!(captured["params"]["mesh"]["deformed"],params["mesh"]["deformed"],"A readonly mesh query must preserve the actual native stored deformation.");
+        assert!(Arc::ptr_eq(&prior,&engine.session.active().unwrap().doc));
+        assert_eq!(mesh(&engine,&json!({"layer":id.0,"index":0})).unwrap(),captured,"Refreezing the exact same stored field must be idempotent.");
     }
 }

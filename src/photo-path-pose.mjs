@@ -1,5 +1,5 @@
 import {pointWarp,warpFrame} from './photo-path-warp.mjs';
-import {pointPuppet} from './photo-path-mesh.mjs';
+import {pointPuppet,puppetMeshFrame,frozenPuppetParams} from './photo-path-mesh.mjs';
 // Homography layout and rectangle mapping follow pinned photocraft-algo::transform
 // (MIT/Apache-2.0; upstream attribution is retained in vendor/photocraft-engine).
 export const affineProjective=m=>[m[0],m[2],m[4],m[1],m[3],m[5],0,0,1];
@@ -86,4 +86,14 @@ export function smartWarpSourceMatches(frame,state,conversion){
  const [dx,dy]=sourceTranslation(frame.conversion.placement,conversion.placement),[px,py]=sourceTranslation(frame.state.placement,state.placement);
  if(Math.abs(dx-px)>1e-7||Math.abs(dy-py)>1e-7||!nearGeometry(translatedWarp(frame.state.warp,dx,dy),state.warp))throw Error('Restore the canonical native Smart Warp field and source-origin binding before editing its anchors.');
  return frame.state.sourceBounds.map((v,i)=>v-(i%2?dy:dx));
+}
+
+export function translatedPuppetFrame(original,dx,dy){
+ if(![dx,dy].every(v=>Number.isFinite(v)&&Math.abs(v)<=100000))throw Error('Translate the complete Puppet field by finite native coordinates.');
+ const frame=structuredClone(original),p=frozenPuppetParams({settings:frame.settings,puppetFrame:frame}),point=q=>[q[0]+dx,q[1]+dy],pins=values=>values.map(pin=>({...pin,src:point(pin.src),dst:point(pin.dst)})),placement=structuredClone(frame.binding.placement);
+ p.pins=pins(p.pins);p.mesh.pins=structuredClone(p.pins);p.mesh.verts=p.mesh.verts.map(point);p.mesh.deformed=p.mesh.deformed.map(point);if(p.__canvasPuppetSolver)p.__canvasPuppetSolver.pins=pins(p.__canvasPuppetSolver.pins);
+ if(Array.isArray(placement.perspective)){
+  const h=composeProjective([1,0,dx,0,1,dy,0,0,1],placement.perspective),scale=h[8],matrix=h.map(v=>v/scale),o=pointProjective(matrix,{x:0,y:0}),x=pointProjective(matrix,{x:1,y:0}),y=pointProjective(matrix,{x:0,y:1});placement.perspective=matrix;placement.transform=[x.x-o.x,x.y-o.y,y.x-o.x,y.y-o.y,o.x,o.y];
+ }else{placement.transform[4]+=dx;placement.transform[5]+=dy;placement.transform=placement.transform.map(v=>Math.abs(v-Math.round(v))<1e-9?Math.round(v):v);}
+ frame.binding.placement=placement;p.mesh.placement=structuredClone(placement);frame.params=p;puppetMeshFrame(p.mesh);return frame;
 }

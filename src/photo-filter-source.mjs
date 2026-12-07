@@ -64,7 +64,7 @@ export function copyFilteredPhotoSubtree(image,id,capture){
   if(descriptor?.kind!=='Smart Object'||!descriptor.smartFilterHash)throw Error('Retain a typed independent filter source for every copied operation before copying this subtree.');
   return {operation:{...structuredClone(source),id:'copy-filter-'+Math.abs(action.members[0]?.id||target)+'-'+index,target:{kind:'native',id:target}},source,origin:creator.id,member};
  });
- work.operations=structuredClone(before.operations||[]);recordPhotoReplay(before,work,{styleEvents:true,filterLifetimes:true});
+ if(before.operations===undefined)delete work.operations;else work.operations=structuredClone(before.operations);recordPhotoReplay(before,work,{styleEvents:true,filterLifetimes:true});
  const event=work.replay.events.findLast(event=>event.kind==='native'&&work.replay.payloads[event.payload].action.nativeCopySource?.id===capture.reference.id);
  if(!event)throw Error('Retain the exact native copy event before adopting copied filter operations.');
  for(const {operation,source,origin,member}of sources)appendPhotoReplay(work,'filterCreate',null,{operation,preparation:{retainedCopy:{event:event.id,source:source.id,origin,member,index:0}}});

@@ -21,6 +21,16 @@ pub fn info(engine:&Headless)->Result<Value,String>{
  Ok(json!({"width":width,"height":height,"depth":8,"channel":0,"name":"Canvas coverage","format":"Gray8","blankRgb":true}))
 }
 
+/// Read one original-frame scalar selection byte without rendering source RGB.
+pub fn selection_sample(engine:&Headless,params:&Value)->Result<Value,String>{
+ let doc=&engine.session.active().ok_or("Open the retained original before sampling its selection.")?.doc;
+ if !params.is_object()||params.as_object().unwrap().keys().any(|key|!["x","y"].contains(&key.as_str())){return Err("Sample one original-frame selection pixel using only x and y.".into());}
+ let coordinate=|key:&str,max:u32|params[key].as_u64().filter(|value|*value<u64::from(max)).map(|value|value as i32).ok_or("Keep the selection sample inside the retained original canvas.");
+ let (x,y)=(coordinate("x",doc.size.width)?,coordinate("y",doc.size.height)?);
+ let alpha=doc.selection.as_ref().map_or(0,|selection|(selection.sample_channel(x,y,0).clamp(0.0,1.0)*255.0).round() as u8);
+ Ok(json!({"alpha":alpha}))
+}
+
 /// A transient display PNG of the scalar channel; never a replacement for retained coverage.
 pub fn preview(engine:&Headless,params:&Value)->Result<Value,String>{
  use base64::Engine as _;
@@ -78,4 +88,15 @@ mod tests{
  fn nonzero_default_coverage_is_refused_before_expanded_frame_sampling(){
   for default in [0.5,1.0]{assert!(info(&engine(default,false)).is_err());}
  }
+ #[test]
+ fn scalar_selection_sampling_preserves_byte_values_without_rgb_rendering(){
+  let mut engine=engine(0.0,false);
+  let mut selection=Surface::with_default(PixelFormat::new(ColorMode::Grayscale,SampleType::U8,false),&[0.0]);
+  for x in 0..8{selection.fill_rect(Rect::new(x,0,x+1,1),&[x as f32/255.0]);}
+  engine.session.edit("Set scalar test selection",|doc,_|{doc.selection=Some(selection);Ok(())}).unwrap();
+  for x in 0..8{assert_eq!(selection_sample(&engine,&json!({"x":x,"y":0})).unwrap()["alpha"],x);}
+  assert_eq!(selection_sample(&engine,&json!({"x":7,"y":5})).unwrap()["alpha"],0);
+  for params in [json!({"x":8,"y":0}),json!({"x":0.5,"y":0}),json!({"x":-1,"y":0}),json!({"x":0,"y":0,"other":1})]{assert!(selection_sample(&engine,&params).is_err());}
+ }
+
 }

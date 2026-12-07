@@ -2,7 +2,7 @@ import {subtreeCopyMapping,subtreeMetadata,subtreeReference,subtreeRootKey} from
 import {photoPlacementParent} from './photo-placement.mjs';
 import {vectorSmartAction} from './photo-vector-smart.mjs';
 import {pixelSmartAction,sourceReference} from './photo-pixel-smart.mjs';
-import {nativeJournal} from './photo-layer-order.mjs';
+import {nativeJournal,photoLayers} from './photo-layer-order.mjs';
 export function importedSubtree(layers,id){
  const ids=new Set([id]);for(const layer of layers)if(ids.has(layer.parent))ids.add(layer.id);
  return layers.filter(layer=>ids.has(layer.id));
@@ -54,12 +54,15 @@ export function retainedImportedLayers(image={}){
  return layers;
 }
 function createdImportedIds(image){return (image.nativeEdits||[]).flatMap(a=>a.kind==='duplicate'?[...a.members,...(a.generatedMembers||[])].map(m=>m.id):['group','groupSources'].includes(a.kind)?[a.id]:[]);}
+export function hasImportedGeneratedDescendants(image,id){
+ const members=new Set(importedSubtree(retainedImportedLayers(image),id).map(layer=>layer.id));return photoLayers(image).some(entry=>{const parent=photoPlacementParent(image,entry.key);return typeof parent==='string'&&parent.startsWith('native:')&&members.has(Number(parent.slice(7)));});
+}
 export function duplicateImportedLayer(image,id,{independent=false,capture}={}){
  if(typeof id==='string'&&!/^(pixel|vector):/.test(id))throw Error('Choose one explicit generated Smart root for its retained copy.');
  const logical=typeof id==='string',layers=retainedImportedLayers(image),source=logical?[]:importedSubtree(layers,id),root=logical&&capture?.metadata?.root===subtreeRootKey(id)?capture.metadata.members[0]:source.find(l=>l.id===id);
  if(!root)throw Error('Select a retained imported layer before duplicating it.');
  if(independent&&root.kind!=='Smart Object')throw Error('Choose a retained smart object before making independent contents.');
- const memberIds=new Set(source.map(layer=>layer.id));if(!capture&&(image.pixelLayers||[]).some(layer=>memberIds.has(retainedPixelParent(image,layer))))throw Error('Convert this mixed group to a smart object before duplicating it; copied refinement identities are not connected yet.');
+ if(!capture&&!logical&&hasImportedGeneratedDescendants(image,id))throw Error('Convert this mixed group to a smart object before duplicating it; copied refinement identities are not connected yet.');
  if(capture){if(!image.replay||independent||!['Group','Smart Object'].includes(root.kind))throw Error('Capture a chronological native group before duplicating its editable members.');subtreeReference(capture.reference);subtreeMetadata(capture.metadata);if(capture.reference.layer!==subtreeRootKey(id)||capture.metadata.root!==subtreeRootKey(id))throw Error('Restore the selected copied group capture.');}
  const allocated=createdImportedIds(image);
  const count=capture?capture.metadata.members.length:source.length;if(layers.length+count>4096||allocated.length+count>4096)throw Error('Keep the imported layer tree and copied identities within 4096 layers.');

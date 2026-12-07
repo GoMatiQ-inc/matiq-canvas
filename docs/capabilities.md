@@ -981,3 +981,77 @@ Gaussian Blur and Sharpen reuse the existing blur and Unsharp Mask controls.
 These entries no longer create adjustment records unsupported by the native
 adjustment enum. Their settings, layer target, selection mask and opacity remain
 editable through the shared smart-filter workflow.
+
+### Immutable coverage and chronological adjustment/channel editing
+
+Normal geometric, smart and bucket selections retain immutable native Gray8
+coverage checkpoints, identified by original source, checkpoint hash and canvas
+dimensions. SAM, Depth, Refine and region results enter the same retained
+selection path. Processing reads the retained coverage; display uses a separate
+bounded preview cache. Preview eviction does not change the saved selection.
+
+Coverage preparation records ownership before native output is written. A stale
+or canceled operation discards only its unreferenced owned result. Uncertain
+document saves preserve the checkpoint for recovery; saved documents and live
+undo/redo references prevent premature deletion. Portable projects remap and
+verify coverage with its owning original graph, including retained model input
+graphs after a processed image becomes the active source.
+
+Generated adjustments and saved channels record typed lifetime events in the
+ordered replay. Creation, property changes, mask edits, replacement, transforms
+and deletion occur at their recorded time. Earlier Lens filters keep the channel
+coverage they originally sampled; a later Lens sees later channel edits.
+Imported channel bytes, floating-point coverage, original identities and spot
+metadata remain retained while live native channel indices are rebuilt.
+
+Focused real-renderer journeys cover the seven affected selection/model flows,
+typed adjustment editing and a connected channel timeline through undo,
+save/reopen, Photo Apply and portable restore. Native checks additionally cover
+ownership failures, cancellation, stale results, source association and actual
+local inference. This does not admit larger originals: the existing
+4096-side/16-megapixel and encoded-source bounds remain until their complete
+processing and storage paths support larger inputs.
+
+### Native Warp controls and nonlinear bevel gloss
+
+Editable Shape path controls use the pinned native Warp mappings for straight
+and curved paths, including preset and custom meshes. Inverse anchor editing
+requires a certified unique inverse; folded or uncertifiable fields fail visibly
+without changing the graph. Whole-path Shape movement preserves the Warp field
+and records a later affine translation. Actual renderer checks cover preset and
+custom Warp controls, history, reopening and Photo-to-Design output.
+
+Smart-object controls read the native embedded source Warp and placement.
+Whole-path movement through Puppet preserves the stored float64 field instead
+of rounding it through a PSD conversion during a read query. The original
+curve-count and coordinate checks now pass with exact translated pixels. Four
+real-renderer cases cover preset/custom Warp on straight/curved paths through
+Puppet, control edits, whole-path movement, history, saved reopening and Photo
+Apply. Fresh Puppet solving and actual PSD export retain their existing
+canonicalization and validation.
+
+Bevel gloss now remaps lighting while retaining the original light-altitude
+neutral threshold. This restores nonlinear contour shading on flat faces, with
+native PSD reopening and actual CPU/GPU comparisons. Bevel height-contour Range
+and anti-alias rendering remain unfinished; their existing admission guards
+remain. These focused checks do not establish complete effect interoperability,
+physical GPU performance or installed-shell release qualification.
+
+### Native image color sampling
+
+Photo Color Sampler and Eyedropper now sample the edited native graph using the
+pinned engine's alpha-weighted averaging and current-layer or visible-composite
+choice. Point, 3, 5, 11 and 31 pixel sample sizes share the native implementation.
+Sampling uses original image coordinates and clips averaging at the retained
+crop, before optional output resampling. Eyedropper updates the foreground swatch;
+Color Sampler reports the sampled values without editing image data.
+
+The response retains working-space RGBA separately from a color-managed sRGB
+display swatch. Signed and extended float values remain in the working readout;
+display conversion alone is bounded for the color picker. A changed photo,
+selected layer, document or active tool rejects an asynchronous result.
+
+Focused native checks cover all four RGB working profiles at 8, 16 and float
+depths, averaging, current/composite layer choices, crop, opacity, original data,
+session focus and absence of graph publication. These checks do not establish
+physical display/proofing or final installed-shell qualification.

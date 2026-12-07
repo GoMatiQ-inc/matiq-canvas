@@ -73,3 +73,7 @@ test('Mixed imported-group duplication refuses only contained refinements before
  const sibling=structuredClone(image);assert(duplicateImportedLayer(sibling,2).members.length===1,'A refinement sibling is not inside its native pixel source.');
  const unrelated=seed();unrelated.pixelLayers=[{id:'root',strokes:[]}];assert(duplicateImportedLayer(unrelated,1).members.length===3,'Unrelated root paint must not block a native group copy.');
 });
+
+test('Mixed-copy inventory includes generated Type and adjustments while unrelated root layers retain ordinary copy admission',()=>{
+ const {hasImportedGeneratedDescendants}=require('../src/photo-imported-layers.mjs');for(const [field,layer]of [['pixelLayers',{id:'p',nativePlacement:{above:{kind:'native',id:1},position:'into'}}],['vectorLayers',{id:'v',type:'text',text:'Title',nativePlacement:{above:{kind:'native',id:1},position:'into'}}],['adjustments',{id:'a',kind:'Invert',nativePlacement:{above:{kind:'native',id:1},position:'into'}}]]){const graph=seed();graph[field]=[layer];assert.equal(hasImportedGeneratedDescendants(graph,1),true);const before=structuredClone(graph);assert.throws(()=>duplicateImportedLayer(graph,1),/copied refinement identities/);assert.deepEqual(graph,before);delete graph[field][0].nativePlacement;assert.equal(hasImportedGeneratedDescendants(graph,1),false);assert.doesNotThrow(()=>duplicateImportedLayer(graph,1));}
+});
