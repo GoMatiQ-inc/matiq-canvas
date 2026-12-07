@@ -54,6 +54,7 @@ export interface ExportFile {
 }
 
 export interface ExportContext {
+  nativeLinkGeometryPages?: ReadonlyMap<string, ReadonlyMap<string, string>>
   nativePdfAnalytic?: boolean
   nativePdfOverlap?: boolean
   nativePageComposers?: ReadonlyMap<string, (parts: readonly string[], blends: readonly string[], effects?: readonly ({ shadow: string; opacity: number } | undefined)[]) => string>
@@ -61,7 +62,7 @@ export interface ExportContext {
   nativeImagePages?: ReadonlyMap<string, ReadonlyMap<string, string | { markup: string; shadow: string; opacity: number }>>
   nativeTextPages?: ReadonlyMap<string, ReadonlyMap<string, string | { markup: string; shadow: string; opacity: number }>>
   /** Document-space wrappers for clipped ancestors; ordinary sibling fonts remain required. */
-  nativeGroupClipPages?: ReadonlyMap<string, ReadonlyMap<string, { before: string; after: string; compose?: (parts: readonly string[], blends?: readonly string[], effects?: readonly ({ shadow: string; opacity: number } | undefined)[]) => string | { markup: string; shadow: string; opacity: number } }>>
+  nativeGroupClipPages?: ReadonlyMap<string, ReadonlyMap<string, { before: string; after: string; hit?: { before: string; after: string }; compose?: (parts: readonly string[], blends?: readonly string[], effects?: readonly ({ shadow: string; opacity: number } | undefined)[]) => string | { markup: string; shadow: string; opacity: number } }>>
   engine: EditorEngine
   document: DoryDocument
   /** Pages to export, in document order, with their 0-based index in the document. */

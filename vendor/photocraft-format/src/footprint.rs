@@ -3,7 +3,17 @@
 use std::{collections::HashSet, io::{self, Write}, sync::Arc};
 use photocraft_doc::{Document, PixelFormat};
 use photocraft_raster::Tile;
-use crate::{convert::{self, Sink}, manifest::Hash, FormatError, Result};
+use crate::{convert::{self, Sink}, manifest::Hash, FormatError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum RetainedFootprintError {
+    #[error("Keep retained native cache metadata within {0} bytes.")]
+    MetadataLimit(usize),
+    #[error(transparent)]
+    Format(#[from] FormatError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetainedFootprint {
@@ -34,10 +44,11 @@ impl Sink for Count {
         self.allocation(true, Arc::as_ptr(data) as usize, data.capacity())
     }
 }
-struct MetadataSize { bytes: usize, limit: usize }
+struct MetadataSize { bytes: usize, limit: usize, exceeded: bool }
 impl Write for MetadataSize {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         if data.len() > self.limit.saturating_sub(self.bytes) {
+            self.exceeded = true;
             return Err(io::Error::other("Keep retained native cache metadata within its finite byte allowance."));
         }
         self.bytes += data.len(); Ok(data.len())
@@ -46,12 +57,14 @@ impl Write for MetadataSize {
 }
 /// Reuse the lossless native manifest traversal without reading pixels, hashing blobs,
 /// compressing objects, or allocating a serialized metadata buffer.
-pub fn retained_footprint(doc: &Document, metadata_limit: usize) -> Result<RetainedFootprint> {
+pub fn retained_footprint(doc: &Document, metadata_limit: usize) -> std::result::Result<RetainedFootprint, RetainedFootprintError> {
     convert::check_nesting(&doc.layers)?;
     let mut count = Count::default();
     let metadata = convert::doc_m(doc, &mut count)?;
-    let mut size = MetadataSize { bytes: 0, limit: metadata_limit };
-    serde_json::to_writer(&mut size, &metadata).map_err(|e| FormatError::corrupt(e.to_string()))?;
+    let mut size = MetadataSize { bytes: 0, limit: metadata_limit, exceeded: false };
+    if let Err(error) = serde_json::to_writer(&mut size, &metadata) {
+        return Err(if size.exceeded { RetainedFootprintError::MetadataLimit(metadata_limit) } else { error.into() });
+    }
     Ok(RetainedFootprint { shared_bytes: count.shared, metadata_bytes: size.bytes })
 }
 
@@ -72,6 +85,6 @@ mod tests {
         let size = retained_footprint(&doc, 1<<20).unwrap();
         assert_eq!(size.shared_bytes, tile_bytes + 4096);
         assert!(size.metadata_bytes > 100);
-        assert!(retained_footprint(&doc, 10).is_err());
+        assert!(matches!(retained_footprint(&doc, 10), Err(RetainedFootprintError::MetadataLimit(10))));
     }
 }

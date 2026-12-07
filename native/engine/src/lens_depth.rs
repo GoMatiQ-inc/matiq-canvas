@@ -61,7 +61,7 @@ pub fn capture_artifact(engine:&mut Headless,params:&Value)->Result<Value,String
  if image.ch!=1||image.data.iter().any(|v|!v.is_finite()||!(0.0..=1.0).contains(v)){return Err("Retain finite single-channel Lens depth samples between zero and one.".into());}
  let mut plane=Surface::new(PixelFormat::new(ColorMode::Grayscale,SampleType::F32,false));plane.write_region(bounds,&image.data);
  let mut doc=Document::new("Canvas Lens depth",source.size,ColorMode::Rgb,SampleType::F32);doc.layers.push(Layer::raster("Empty Lens RGB",doc.pixel_format()));doc.channels.push(AlphaChannel::new("Canvas Lens depth",plane));scalar_info(&doc)?;
- let document=engine.session.add_document(doc,None);Ok(serde_json::json!({"document":document,"width":bounds.width(),"height":bounds.height()}))
+ let document=engine.session.add_document(doc,None);let identity=engine.session.documents()[document].instance_id.to_string();Ok(serde_json::json!({"document":document,"identity":identity,"width":bounds.width(),"height":bounds.height()}))
 }
 fn small_lens_params(params:&Value)->Result<(),String>{
  let keys=["radius","shape","bladeCurvature","rotation","brightness","threshold","noise","distribution","monochromatic","depthMap","focalDistance","invert","seed","depthChannel","target"];
@@ -71,25 +71,45 @@ fn small_lens_params(params:&Value)->Result<(),String>{
  if params.get("target").is_some_and(|value|value.as_str()!=Some("pixels")){return Err("Keep Lens updates on their native pixel filter target.".into());}
  if params.get("depthChannel").is_some_and(|v|!v.as_str().is_some_and(|s|!s.is_empty()&&s.len()<=100&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'||b==b'-'))){return Err("Restore the stable saved Lens channel identity.".into());}Ok(())
 }
-/// Preserve or replace one native snapshot without sending its f32le through command transport.
-pub fn update(engine:&mut Headless,p:&Value)->Result<Value,String>{
- use photocraft_doc::{LayerId,LayerContent};
- if !p.as_object().is_some_and(|p|p.keys().all(|k|["layer","index","params","sourceDocument","sourceOrigin","origin"].contains(&k.as_str()))){return Err("Update one existing Lens filter using only its owned scalar source and exact scope origin.".into());}
- let layer=LayerId(p["layer"].as_u64().ok_or("Choose the existing Smart Lens target.")?);if p["index"].as_u64()!=Some(0){return Err("Update only the proved single-filter Lens wrapper at index zero.".into());}
- small_lens_params(&p["params"])?;
+fn source_snapshot(engine:&Headless,p:&Value)->Result<Value,String>{
  let current=engine.session.active_index().ok_or("Keep the target Lens document active.")?;
- let target=&engine.session.active().unwrap().doc;let LayerContent::Smart(smart)=&target.layer(layer).ok_or("Restore the exact Lens target.")?.content else{return Err("Choose an existing Smart Lens target.".into());};
- if smart.smart_filters.len()!=1||smart.smart_filters[0].command!="filter.blur.lensBlur"{return Err("Preserve one existing Lens filter and its native command identity.".into());}
- let mut params=p["params"].clone();
- let snapshot=if matches!(params["depthMap"].as_str(),Some("none"|"transparency")){if ["sourceDocument","sourceOrigin","origin"].iter().any(|key|p.get(*key).is_some()){return Err("Remove external scalar bindings before choosing intrinsic Lens depth.".into());}None}else if let Some(value)=p.get("sourceDocument"){
-  let index=value.as_u64().and_then(|v|usize::try_from(v).ok()).ok_or("Choose the owned immutable Lens scalar document.")?;
+  let index=p["sourceDocument"].as_u64().and_then(|v|usize::try_from(v).ok()).ok_or("Choose the owned immutable Lens scalar document.")?;
   if index==current||index.checked_add(1)!=Some(engine.session.documents().len()){return Err("Keep the immutable Lens source as the separately owned session tail.".into());}
   let source=&engine.session.documents()[index].doc;scalar_info(source)?;
   let point=|key:&str|->Result<[i32;2],String>{let values=p[key].as_array().filter(|v|v.len()==2).ok_or("Retain two exact scalar scope coordinates.")?;let mut out=[0;2];for(i,v)in values.iter().enumerate(){out[i]=v.as_i64().and_then(|v|i32::try_from(v).ok()).filter(|v|v.unsigned_abs()<=100000).ok_or("Keep scalar scope coordinates within one hundred thousand pixels.")?;}Ok(out)};
   let origin=point("origin")?;let source_origin=point("sourceOrigin")?;
   let mut image=photocraft_algo::Image::read(&source.channels[0].surface,source.bounds());let x=source_origin[0]-origin[0];let y=source_origin[1]-origin[1];
   if x.unsigned_abs()>100000||y.unsigned_abs()>100000{return Err("Keep the composed Lens scalar frame within supported native coordinates.".into());}
-  image.rect=photocraft_geom::Rect::new(x,y,x+image.rect.width() as i32,y+image.rect.height() as i32);Some(photocraft_engine::lens_depth::encode(&image)?)
+  image.rect=photocraft_geom::Rect::new(x,y,x+image.rect.width() as i32,y+image.rect.height() as i32);photocraft_engine::lens_depth::encode(&image)
+}
+pub fn create(engine:&mut Headless,p:&Value)->Result<Value,String>{
+ use photocraft_doc::{LayerId,LayerContent};
+ if !p.as_object().is_some_and(|p|p.keys().all(|k|["layer","params","sourceDocument","sourceOrigin","origin"].contains(&k.as_str()))){return Err("Create one Lens filter using only its exact owned scalar source and scope.".into());}
+ small_lens_params(&p["params"])?;
+ if !matches!(p["params"]["depthMap"].as_str(),Some("channel"|"layerMask")){return Err("Use native scalar creation only for channel or raw-mask Lens depth.".into());}
+ let layer=LayerId(p["layer"].as_u64().ok_or("Select the exact Lens wrapper before scalar creation.")?);
+ let active=engine.session.active().ok_or("Keep the Lens target active.")?;
+ if active.active_layer!=Some(layer)||!matches!(active.doc.layer(layer).map(|l|&l.content),Some(LayerContent::Smart(_))){return Err("Select the retained Smart wrapper before appending its Lens filter.".into());}
+ let snapshot=source_snapshot(engine,p)?;
+ let mut bytes=snapshot["f32le"].as_str().map_or(0,str::len);
+ for(_,_,row)in active.doc.walk(){if let LayerContent::Smart(smart)=&row.content{for filter in &smart.smart_filters{if let Some(text)=filter.params.get("__canvasLensDepth").and_then(|v|v["f32le"].as_str()){bytes=bytes.saturating_add(text.len());}}}}
+ if bytes>24*1024*1024{return Err("Keep native Lens depth snapshots below the existing 24 MiB aggregate budget.".into());}
+ let mut params=p["params"].clone();params.as_object_mut().unwrap().insert("__canvasLensDepth".into(),snapshot);
+ photocraft_engine::lens_depth::validate_stored(&params)?;
+ engine.command_run("filter.blur.lensBlur",params).map_err(|e|e.to_string())
+}
+/// Preserve or replace one native snapshot without sending its f32le through command transport.
+pub fn update(engine:&mut Headless,p:&Value)->Result<Value,String>{
+ use photocraft_doc::{LayerId,LayerContent};
+ if !p.as_object().is_some_and(|p|p.keys().all(|k|["layer","index","params","sourceDocument","sourceOrigin","origin"].contains(&k.as_str()))){return Err("Update one existing Lens filter using only its owned scalar source and exact scope origin.".into());}
+ let layer=LayerId(p["layer"].as_u64().ok_or("Choose the existing Smart Lens target.")?);if p["index"].as_u64()!=Some(0){return Err("Update only the proved single-filter Lens wrapper at index zero.".into());}
+ small_lens_params(&p["params"])?;
+ engine.session.active_index().ok_or("Keep the target Lens document active.")?;
+ let target=&engine.session.active().unwrap().doc;let LayerContent::Smart(smart)=&target.layer(layer).ok_or("Restore the exact Lens target.")?.content else{return Err("Choose an existing Smart Lens target.".into());};
+ if smart.smart_filters.len()!=1||smart.smart_filters[0].command!="filter.blur.lensBlur"{return Err("Preserve one existing Lens filter and its native command identity.".into());}
+ let mut params=p["params"].clone();
+ let snapshot=if matches!(params["depthMap"].as_str(),Some("none"|"transparency")){if ["sourceDocument","sourceOrigin","origin"].iter().any(|key|p.get(*key).is_some()){return Err("Remove external scalar bindings before choosing intrinsic Lens depth.".into());}None}else if let Some(value)=p.get("sourceDocument"){
+  let _=value;Some(source_snapshot(engine,p)?)
  }else{
   if p.get("origin").is_some()||p.get("sourceOrigin").is_some(){return Err("Preserve the stored Lens scope when no new scalar source is supplied.".into());}
   Some(smart.smart_filters[0].params.get("__canvasLensDepth").cloned().ok_or("Restore the existing native Lens scalar snapshot before revising its parameters.")?)
@@ -120,6 +140,17 @@ mod scalar_tests{
    assert!(std::sync::Arc::ptr_eq(&original,&engine.session.documents()[0].doc));engine.close(Some(1)).unwrap();engine.session.set_active(0);assert_eq!(capture(&engine,&json!({"channel":0})).unwrap(),expected);
    let before=engine.session.documents().len();assert!(capture_artifact(&mut engine,&json!({"channel":0,"path":"/outside"})).is_err());assert_eq!(engine.session.documents().len(),before);
   }
+ }
+ #[test]fn initial_scalar_creation_appends_without_json_roundtrip_and_refuses_wrong_owner(){
+  let mut engine=seed(SampleType::F32);let expected=capture(&engine,&json!({"channel":0})).unwrap();
+  let layer=engine.session.active().unwrap().doc.layers[0].id;
+  let smart=engine.command_run("layer.smartObjects.convertToSmartObject",json!({"layer":layer.0})).unwrap();let layer=LayerId(smart["layer"].as_u64().unwrap());engine.session.set_active_layer(Some(layer));
+  engine.command_run("filter.blur.gaussianBlur",json!({"radius":0.5})).unwrap();
+  let opened=capture_artifact(&mut engine,&json!({"channel":0})).unwrap();assert!(opened["identity"].is_string());engine.session.set_active(0);
+  let params=json!({"radius":0,"shape":"hexagon","bladeCurvature":0,"rotation":0,"brightness":0,"threshold":255,"noise":0,"distribution":"uniform","monochromatic":false,"depthMap":"channel","depthChannel":"depth","target":"pixels","focalDistance":0,"invert":false,"seed":0});
+  let request=json!({"layer":layer.0,"params":params,"sourceDocument":1,"sourceOrigin":[0,0],"origin":[0,0]});
+  let before=engine.session.active().unwrap().doc.clone();let mut bad=request.clone();bad["layer"]=json!(u64::MAX);assert!(create(&mut engine,&bad).is_err());assert!(std::sync::Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
+  create(&mut engine,&request).unwrap();let LayerContent::Smart(s)=&engine.session.active().unwrap().doc.layer(layer).unwrap().content else{panic!()};assert_eq!(s.smart_filters.len(),2);assert_eq!(s.smart_filters[0].command,"filter.blur.gaussianBlur");assert_eq!(s.smart_filters[1].params["__canvasLensDepth"],expected);
  }
  #[test]fn lens_updates_keep_large_snapshots_native_and_compose_scope_once(){
   let mut engine=seed(SampleType::F32);let expected=capture(&engine,&json!({"channel":0})).unwrap();

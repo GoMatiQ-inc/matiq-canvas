@@ -10,6 +10,7 @@ import { installBackground, buildBackground } from './objects/background'
 import { asDory } from './objects/dory'
 import { embedImages } from './export/svgEmbed'
 import { normalizeSvgGradientOpacity } from './export/svgGradients'
+import { svgLinkOverlay } from './export/svgLinks'
 import { type LoadContext, deserializeObjects } from './serialization'
 
 export interface RenderOptions {
@@ -22,13 +23,14 @@ export interface RenderOptions {
 }
 
 export interface PageSvgOptions {
+  nativeLinkGeometry?: ReadonlyMap<string, string>
   gradientTarget?: 'svg' | 'pdf' | 'pdf-analytic'
   nativePageCompose?: (parts: readonly string[], blends: readonly string[], effects?: readonly ({ shadow: string; opacity: number } | undefined)[]) => string
   /** Tool-owned document-space glyph markup for exact native text deformation. */
   nativeImages?: ReadonlyMap<string, string | { markup: string; shadow: string; opacity: number }>
   nativeText?: ReadonlyMap<string, string | { markup: string; shadow: string; opacity: number }>
   /** Prepared world-space clip wrappers applied around complete objects or groups. */
-  nativeGroupClips?: ReadonlyMap<string, { before: string; after: string; compose?: (parts: readonly string[], blends?: readonly string[], effects?: readonly ({ shadow: string; opacity: number } | undefined)[]) => string | { markup: string; shadow: string; opacity: number } }>
+  nativeGroupClips?: ReadonlyMap<string, { before: string; after: string; hit?: { before: string; after: string }; compose?: (parts: readonly string[], blends?: readonly string[], effects?: readonly ({ shadow: string; opacity: number } | undefined)[]) => string | { markup: string; shadow: string; opacity: number } }>
   /**
    * Print bleed in px. The SVG's `viewBox` becomes the page grown by the bleed on every side (`-b -b w+2b h+2b`):
    * the layout stays 1:1, objects hanging over the page edge continue into the bleed, and the page background is
@@ -37,6 +39,7 @@ export interface PageSvgOptions {
   bleed?: number
   /** Wrap objects that have a hyperlink in `<a href>` (http and https addresses only). */
   links?: boolean
+  strictLinks?: boolean
   /** Without the XML declaration and DOCTYPE: what the print server's sanitiser (no DTDs) accepts. */
   bare?: boolean
 }
@@ -113,15 +116,16 @@ const escapeAttr = (value: string): string => value.replace(/&/g, '&amp;').repla
  * Makes every object with a hyperlink write itself as `<a data-link="n">…</a>` and returns the addresses by `n`. The
  * addresses are put in after the images were embedded (`embedImages` fetches every `href` it sees).
  */
-function markLinks(objects: readonly FabricObject[], urls: string[]): void {
+function markLinks(objects: readonly FabricObject[], urls: string[], strict = false): void {
   for (const object of objects) {
-    const url = safeLinkUrl(asDory(object).link?.url ?? '')
+    const raw = asDory(object).link?.url ?? '', url = safeLinkUrl(raw)
+    if (strict && raw && url === null) throw new Error('Choose an absolute HTTP or HTTPS link before exporting this SVG.')
     if (url !== null) {
       const index = urls.push(url) - 1
       const toSVG = object.toSVG.bind(object)
       object.toSVG = (reviver) => `<a data-link="${index}">${toSVG(reviver)}</a>`
     }
-    if (object instanceof Group) markLinks(object.getObjects(), urls)
+    if (object instanceof Group) markLinks(object.getObjects(), urls, strict)
   }
 }
 
@@ -157,6 +161,7 @@ export async function renderPageToSvg(page: DocPage, size: { width: number; heig
   const links: string[] = []
   let svg: string
   try {
+    const interaction = options.links && options.nativeLinkGeometry ? svgLinkOverlay(canvas.getObjects(), links, options.nativeLinkGeometry, options.nativeGroupClips) : ''
     const blends = new WeakMap<FabricObject, string>(), effects = new WeakMap<FabricObject, { shadow: string; opacity: number }>()
     const remember = (objects: readonly FabricObject[]): void => { for (const object of objects) { blends.set(object, object.globalCompositeOperation); if (object instanceof Group) remember(object.getObjects()) } }
     if (options.nativePageCompose || options.nativeGroupClips) remember(canvas.getObjects())
@@ -204,7 +209,7 @@ export async function renderPageToSvg(page: DocPage, size: { width: number; heig
       }
       visit(canvas.getObjects())
     }
-    if (options.links) markLinks(canvas.getObjects(), links)
+    if (options.links && !interaction) markLinks(canvas.getObjects(), links, options.strictLinks)
     const frame = { width: size.width + 2 * bleed, height: size.height + 2 * bleed }
     if (options.nativePageCompose) {
       if (canvas.backgroundImage && (!(canvas.backgroundImage instanceof Rect) || typeof canvas.backgroundImage.fill !== 'string') || typeof canvas.backgroundColor !== 'string') throw new Error('Use a solid page backdrop for the connected native vector blend export.')
@@ -217,11 +222,18 @@ export async function renderPageToSvg(page: DocPage, size: { width: number; heig
       owned.toSVG = () => markup
       canvas.add(owned)
     }
+    if (interaction) {
+      const overlay = new Rect({ width: 0, height: 0, fill: null, strokeWidth: 0 })
+      overlay.toSVG = () => interaction
+      canvas.add(overlay)
+    }
     svg = canvas.toSVG({ width: `${frame.width}`, height: `${frame.height}`, viewBox: { x: -bleed, y: -bleed, ...frame }, suppressPreamble: options.bare === true })
   } finally {
     canvas.dispose()
   }
-  return writeLinks(await embedImages(svg), links)
+  const embedded = await embedImages(svg)
+  if (options.nativeLinkGeometry && new TextEncoder().encode(embedded).byteLength > 64 * 1024 * 1024) throw new Error('Keep complete SVG paint and interaction markup below sixty-four MiB.')
+  return writeLinks(embedded, links)
 }
 
 export function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {

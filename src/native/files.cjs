@@ -2,7 +2,7 @@ const {NativeCoverage}=require('./coverage.cjs');
 const {DISPLAY_SIDE,sourceFrame,previewGeometry}=require('./preview-geometry.cjs');
 const {NativeFonts}=require('./fonts.cjs');
 const {compilePhotoReplay,replayResourceGraph}=require('../photo-replay.mjs');
-const {readSourceFile}=require('./source-file.cjs');
+const {readSourceFile,readRetainedCheckpoint}=require('./source-file.cjs');
 const {pdfImportOptions}=require('../photo-pdf-import.mjs');
 const {vectorSmartKey}=require('../photo-vector-smart.mjs');
 const {pixelSmartKey}=require('../photo-pixel-smart.mjs');
@@ -89,9 +89,10 @@ class NativeFiles{
    sourceFrame(info.width,info.height,info.sourceBounds);
    const workingProfile=info.mode==='Rgb'?(await this.engine.request('canvas.rgbWorkingProfile')).profile:null;
    const saved=await this.engine.request('doc.save',{path:checkpoint,format:'pcraft'}),warnings=[...(opened.warnings||[]),...(saved.warnings||[])];
+   const {sourceHash:checkpointHash}=await readRetainedCheckpoint(checkpoint,{root:this.root,signal:(this.jobs||this.cleanupJobs)?.signal});
    if(info.mode==='Rgb')await this.engine.request('canvas.convertRgbProfile',{profile:'srgb',depth:32,intent:'relative',bpc:true});else{await this.engine.request('engine.execute',{command:'image.mode.bits32'});await this.engine.request('engine.execute',{command:'edit.convertToProfile',params:{profile:'srgb',intent:'relative',bpc:true}});}
    const preview=await this.engine.request('canvas.render',{maxSide:DISPLAY_SIDE});const geometry=previewGeometry(preview.previewGeometry,opened.width,opened.height,preview);
-   const record={id,original,checkpoint,sourceHash,...(linked?{localSource:source}:{}),name:displayName||path.basename(source),...(opened.rawDecode?{rawDecode:opened.rawDecode}:{}),...(opened.pdfImport?{pdfImport:opened.pdfImport}:{}),width:opened.width,height:opened.height,previewGeometry:geometry,depth:info.depth,workingProfile,layers:info.layers,layerStates,clippingRestored:true,paths:paths.map(({nativePath,...reference})=>reference),warnings,acceptedWarnings:!warnings.length};candidateRecord=record;
+   const record={id,original,checkpoint,checkpointHash,sourceHash,...(linked?{localSource:source}:{}),name:displayName||path.basename(source),...(opened.rawDecode?{rawDecode:opened.rawDecode}:{}),...(opened.pdfImport?{pdfImport:opened.pdfImport}:{}),width:opened.width,height:opened.height,previewGeometry:geometry,depth:info.depth,workingProfile,layers:info.layers,layerStates,clippingRestored:true,paths:paths.map(({nativePath,...reference})=>reference),warnings,acceptedWarnings:!warnings.length};candidateRecord=record;
    result={...(record.rawDecode?{rawDecode:record.rawDecode}:{}),...(record.pdfImport?{pdfImport:record.pdfImport}:{}),paths,nativePathsManaged:true,channels:(info.channels?.alpha||[]).filter(c=>!c.spot).map(c=>({id:'imported-alpha-'+c.index,nativeIndex:c.index,originalName:c.name,name:c.name})),spotChannels:(info.channels?.alpha||[]).filter(c=>c.spot).map(c=>({name:c.name,spot:c.spot})),nativeSource:{id,sourceHash},name:record.name,width:record.width,height:record.height,previewGeometry:geometry,depth:record.depth,workingProfile:record.workingProfile,layers:nativeLayers(record.layers).map(layer=>({depth:layer.depth,parent:layer.parent,id:layer.id,name:layer.name,kind:layer.kind,fillKind:layerStates.find(state=>state.id===layer.id)?.fillKind,blend:layerStates.find(state=>state.id===layer.id)?.blend,hasMask:layer.hasMask,...(layerStates.find(state=>state.id===layer.id)?.mask?{maskEnabled:layerStates.find(state=>state.id===layer.id).mask.enabled,maskLinked:layerStates.find(state=>state.id===layer.id).mask.linked}:{}),visible:layer.visible,locked:layerStates.find(state=>state.id===layer.id)?.locked,opacity:layer.opacity,bounds:layer.bounds})),warnings,preview};
   }catch(error){primaryError=error;if(error.retryCleanup){sourceCleanup=error.retryCleanup;if(!this.jobs&&this.cleanupJobs?.active)this.cleanupJobs.track('source:'+id,async()=>{await sourceCleanup();if(!(await fs.readdir(directory)).length)await fs.rmdir(directory);});}throw error;}finally{
    if(!await this.jobs?.skipNativeCleanup())try{await closeFileDocument(this.engine,owner,primaryError);}catch(error){if(this.jobs?.active)this.jobs.active.nativeCleanupFailed=true;throw error;}
@@ -190,4 +191,4 @@ class NativeFiles{
   catch(error){primaryError=error;throw error;}finally{try{await cleanup();}catch(error){this.pendingExports.set(directory,cleanup);const failure=new AggregateError([...(primaryError?[primaryError]:[]),error],'Native export cleanup failed. Retain the export and open documents; retry Photo recovery after restoring storage: '+[primaryError,error].filter(Boolean).map(e=>e.message).join('; '));failure.retryCleanup=()=>this.recover();throw failure;}}
  }
 }
-module.exports={NativeFiles,nativeLayers,unlockedSmartContents};
+module.exports={NativeFiles,nativeLayers,unlockedSmartContents,fileDocumentOwner,confirmFileDocument,closeFileDocument};

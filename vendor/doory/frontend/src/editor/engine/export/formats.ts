@@ -67,7 +67,7 @@ async function svgFiles(ctx: ExportContext): Promise<ExportFile[]> {
     const { page, index } = ctx.pages[i]
     const size = pageSize(ctx.document, page)
     const nativeText = ctx.nativeTextPages?.get(page.id)
-    const svg = await renderPageToSvg(page, size, ctx.engine.loadContext, { nativeText, nativeImages: ctx.nativeImagePages?.get(page.id), nativeGroupClips: ctx.nativeGroupClipPages?.get(page.id), nativePageCompose: ctx.nativePageComposers?.get(page.id) })
+    const svg = await renderPageToSvg(page, size, ctx.engine.loadContext, { links: true, strictLinks: true, nativeLinkGeometry: ctx.nativeLinkGeometryPages?.get(page.id), nativeText, nativeImages: ctx.nativeImagePages?.get(page.id), nativeGroupClips: ctx.nativeGroupClipPages?.get(page.id), nativePageCompose: ctx.nativePageComposers?.get(page.id) })
     const withFonts = await embedFontFaces(svg, svgFontObjects(page.objects, nativeText), (family) => ctx.engine.fonts.lookup(family), ctx.nativePageComposers?.has(page.id) ? { strict: true, maxBytes: 64 * 1024 * 1024 } : {})
     files.push({ blob: new Blob([withFonts], { type: 'image/svg+xml' }), filename: exportFilename(ctx, pageFilename(ctx.title, 'svg', index + 1, total, ctx.document.pages.length), 'svg', size, index) })
     ctx.onProgress((i + 1) / total)

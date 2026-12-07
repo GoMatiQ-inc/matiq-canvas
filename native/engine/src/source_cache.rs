@@ -26,7 +26,8 @@ impl SourceCache {
     if doc.size.width==0||doc.size.height==0||doc.size.width>4096||doc.size.height>4096{return Err("Keep retained source cache admission within the existing 4096-pixel workflow.".into());}
     let size=match photocraft_format::retained_footprint(doc,METADATA_LIMIT) {
      Ok(size)=>size,
-     Err(_)=>{self.source=None;return Ok(json!({"retained":false,"reason":"Native source metadata exceeds the bounded cache allowance."}));}
+     Err(error @ photocraft_format::RetainedFootprintError::MetadataLimit(_))=>{self.source=None;return Ok(json!({"retained":false,"reason":error.to_string()}));}
+     Err(error)=>{self.source=None;return Err(error.to_string());}
     };
     // Container overhead is charged separately from shared allocations; it is deliberately
     // conservative serialized-metadata accounting, not a logical full-image multiplier.
@@ -39,7 +40,7 @@ impl SourceCache {
    },
    "clone" => {
     let Some(source)=self.source.as_ref().filter(|source|source.key==key) else {self.source=None;return Ok(json!({"cached":false}));};
-    source.doc.scratch_health().map_err(|error|error.to_string())?;
+    if let Err(error)=source.doc.scratch_health(){self.source=None;return Err(error.to_string());}
     let mut doc=(*source.doc).clone();
     doc.id=DocId::fresh();
     let (width,height,name)=(doc.size.width,doc.size.height,doc.name.clone());

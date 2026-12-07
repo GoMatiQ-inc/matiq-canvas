@@ -108,3 +108,55 @@ test('File-backed backup retains exact owned descriptors and staging until faile
   }finally{blocked=false;fs.open=openFile;fs.rm=remove;for(const cleanup of recovery.values())await cleanup();}
  }
 }));
+
+test('Import checkpoint witnesses survive portable restore and refuse altered saved bytes',{timeout:30000},()=>fixture(async({open})=>{
+ const a=await open('witness-source'),b=await open('witness-destination'),{graph}=await source(a),document=doc(graph),record=await a.store.read('imports',graph.nativeSource.id);
+ const bytes=await fs.readFile(record.checkpoint),checkpointHash=createHash('sha256').update(bytes).digest('hex');
+ await a.store.write('imports',record.id,{...record,checkpointHash});
+ const bundle=await a.archive.export(document);
+ assert.equal(bundle.records[0].record.checkpointHash,checkpointHash);
+ const restored=await b.archive.restore(document,bundle),next=await b.store.read('imports',restored.document.pages[0].objects[0].canvasPhoto.graph.nativeSource.id);
+ assert.equal(next.checkpointHash,checkpointHash);
+ assert.equal(createHash('sha256').update(await fs.readFile(next.checkpoint)).digest('hex'),checkpointHash);
+ await b.archive.finish(restored.token,false);
+ for(const mutate of [bad=>bad.records[0].record.checkpointHash='invalid',bad=>bad.records[0].record.checkpointHash='0'.repeat(64)]){
+  const bad=structuredClone(bundle);mutate(bad);await assert.rejects(b.archive.restore(document,bad),/checkpoint.*hash|hash.*checkpoint/i);
+  assert.deepEqual(await b.store.list('imports'),[]);assert.equal(b.archive.pending.size,0);
+ }
+ await fs.writeFile(record.checkpoint,Buffer.concat([bytes,Buffer.from('changed checkpoint')]));
+ await assert.rejects(a.archive.export(document),/checkpoint.*hash|hash.*checkpoint/i);
+ assert.deepEqual(await fs.readFile(record.checkpoint),Buffer.concat([bytes,Buffer.from('changed checkpoint')]),'A refused backup preserves altered source bytes for recovery.');
+ await fs.writeFile(record.checkpoint,bytes);
+}));
+test('Legacy import restore preserves an absent checkpoint witness instead of adopting bytes',{timeout:30000},()=>fixture(async({open})=>{
+ const a=await open('legacy-source'),b=await open('legacy-destination'),{graph}=await source(a),record=await a.store.read('imports',graph.nativeSource.id);
+ delete record.checkpointHash;await a.store.write('imports',record.id,record);
+ const document=doc(graph),bundle=await a.archive.export(document),restored=await b.archive.restore(document,bundle),next=await b.store.read('imports',restored.document.pages[0].objects[0].canvasPhoto.graph.nativeSource.id);
+ assert.equal(Object.hasOwn(next,'checkpointHash'),false);
+ await b.archive.finish(restored.token,true);
+}));
+
+test('Clipping repair derives a new checkpoint witness only after archived bytes verify',{timeout:30000},()=>fixture(async({open})=>{
+ const a=await open('clipping-source'),b=await open('clipping-destination');
+ await a.engine.request('doc.new',{width:64,height:48,background:'white'});
+ const curve={subpaths:[{closed:true,op:'combine',knots:[{anchor:[8,8],in:[8,8],out:[8,8],smooth:false},{anchor:[40,8],in:[40,8],out:[40,8],smooth:false},{anchor:[24,40],in:[24,40],out:[24,40],smooth:false}]}],fillRule:'nonzero',inverted:false};
+ await a.engine.request('canvas.syncSavedPaths',{expectedNames:[],paths:[{name:'Clipping',path:curve}]});
+ await a.engine.request('engine.execute',{command:'path.clippingPath.set',params:{name:'Clipping',flatness:2.5}});
+ await a.engine.request('canvas.clippingMetadata',{action:'prepare-psd'});
+ const original=path.join(a.folder,'clipping.psd');await a.engine.request('doc.save',{path:original,format:'psd'});await a.engine.request('doc.close');
+ const imported=await a.files.import(original);if(imported.warnings.length)await a.files.accept(imported.nativeSource.id);
+ const record=await a.store.read('imports',imported.nativeSource.id),opened=await a.engine.request('doc.open',{path:record.checkpoint});
+ await a.engine.request('engine.execute',{command:'path.clippingPath.set',params:{name:'Clipping',flatness:7.25}});
+ await a.engine.request('doc.save',{path:record.checkpoint,format:'pcraft'});await a.engine.request('doc.close',{index:opened.index});
+ const archivedHash=createHash('sha256').update(await fs.readFile(record.checkpoint)).digest('hex'),document=doc({nativeSource:imported.nativeSource});
+ for(const witnessed of [true,false]){
+  const stored={...record};if(witnessed)stored.checkpointHash=archivedHash;else delete stored.checkpointHash;await a.store.write('imports',record.id,stored);
+  const bundle=await a.archive.export(document),restored=await b.archive.restore(document,bundle),next=await b.store.read('imports',restored.document.pages[0].objects[0].canvasPhoto.graph.nativeSource.id);
+  const repairedHash=createHash('sha256').update(await fs.readFile(next.checkpoint)).digest('hex');
+  assert.notEqual(repairedHash,archivedHash,'The fixture exercises an actual native clipping repair and checkpoint save.');
+  if(witnessed)assert.equal(next.checkpointHash,repairedHash);else assert.equal(Object.hasOwn(next,'checkpointHash'),false);
+  const check=await b.engine.request('doc.open',{path:next.checkpoint});try{assert.equal((await b.engine.request('canvas.savedPaths',{includeGeometry:false})).clippingPath.flatness,2.5);}finally{await b.engine.request('doc.close',{index:check.index});}
+  await b.archive.finish(restored.token,false);
+ }
+ assert.equal(createHash('sha256').update(await fs.readFile(record.checkpoint)).digest('hex'),archivedHash,'Restore never repairs the source device checkpoint.');
+}));
