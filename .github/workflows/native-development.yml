@@ -226,7 +226,7 @@ jobs:
           npm run test:model
           npm run test:depth
       - name: Qualify actual optional models sequentially with the current native engine
-        if: ${{ !inputs.desktop_diagnostics }}
+        if: ${{ !cancelled() && !inputs.desktop_diagnostics && steps.model_acquisition.outcome == 'success' }}
         timeout-minutes: 23
         env:
           CANVAS_NATIVE_ENGINE: ${{ github.workspace }}/native/bin/linux-x64/canvas-engine
@@ -239,6 +239,7 @@ jobs:
           timeout 1200 node --test --test-concurrency=1 test/models/*.test.cjs
       - name: Exercise the actual standalone SDK desktop shell
         id: standalone
+        if: ${{ !cancelled() && steps.model_acquisition.outcome == 'success' }}
         env:
           CANVAS_GPU_REQUIRED: '1'
           CANVAS_DESKTOP_MODE: standalone
@@ -251,7 +252,7 @@ jobs:
           CANVAS_PDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/pdf-proof/bin/python
         run: timeout 660 xvfb-run -a npm run test:desktop
       - name: Exercise the actual hosted SDK desktop shell
-        if: ${{ !cancelled() && (success() || steps.standalone.outcome == 'failure') }}
+        if: ${{ !cancelled() && steps.model_acquisition.outcome == 'success' }}
         env:
           CANVAS_GPU_REQUIRED: '1'
           CANVAS_DESKTOP_MODE: hosted
