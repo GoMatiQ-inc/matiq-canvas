@@ -4,6 +4,8 @@ const config=JSON.parse(require('node:fs').readFileSync(process.env.CANVAS_DESKT
 app.setPath('appData',config.appData);
 // Delay one real preview in this owned fixture without changing the frozen preload API.
 const handle=ipcMain.handle.bind(ipcMain);
+globalThis.canvasCompletedModelReplies=require('./completed-model-replies.cjs').createCompletedModelReplies();
+app.on('before-quit',()=>globalThis.canvasCompletedModelReplies.releaseAll());
 ipcMain.handle=(channel,listener)=>handle(channel,async(event,...args)=>{
  if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayPreview&&args[0]==='photo'&&args[1]?.action==='preview-graph'){
   globalThis.canvasDelayPreview=false;await new Promise(resolve=>{globalThis.canvasPreviewRelease=resolve;});
@@ -29,7 +31,7 @@ ipcMain.handle=(channel,listener)=>handle(channel,async(event,...args)=>{
  if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayChannelSave&&args[0]==='photo-draft'){
   globalThis.canvasDelayChannelSave=false;await new Promise(resolve=>{globalThis.canvasChannelSaveRelease=resolve;});
  }
- return listener(event,...args);
+ return globalThis.canvasCompletedModelReplies.deliver(channel,args,()=>listener(event,...args));
 });
 
 globalThis.canvasFixtureErrors=[];
