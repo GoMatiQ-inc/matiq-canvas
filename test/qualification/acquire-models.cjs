@@ -36,7 +36,7 @@ function referenceDiagnostic(actual,baseline){
   if(offset<baseline.length){compared++;const expected=baseline.readFloatLE(offset);if(value!==expected)different++;max=Math.max(max,Math.abs(value-expected));}
  }
  const complete=actual.length===pin.bytes;
- return {schema:1,diagnosticOnly:true,exactHashStillRequired:true,rawRead:true,baselineSha256:pin.sha256,
+ return {schema:1,referenceOnly:true,baselineHashRequired:true,rawRead:true,baselineSha256:pin.sha256,
   actualSha256:digest(actual),expectedBytes:pin.bytes,actualBytes:actual.length,
   expectedShape:[1,3,52,68],shapeMatches:complete,finite:actual.length%4===0&&nonFinite===0,
   nonFiniteSamples:nonFinite,differentFiniteSamples:different,
@@ -44,7 +44,7 @@ function referenceDiagnostic(actual,baseline){
   maxAbsoluteDifference:complete&&nonFinite===0?max:null,maxFiniteAbsoluteDifference:max,
   existingRuntimeTestBound:3e-5,
   withinReportedRuntimeBound:complete&&nonFinite===0&&max<3e-5,
-  note:'This is measurement only. Even one ULP with a different SHA-256 remains rejected; no CPU cause is inferred.'};
+  note:'Fresh reference output uses finite raw comparison strictly below the existing runtime-test bound; the fixed baseline hash remains exact. No CPU cause is inferred.'};
 }
 async function readBoundedReference(file,{exact=false}={}){
  const max=referenceFiles[1].bytes,named=await fs.lstat(file);
@@ -60,20 +60,27 @@ async function readBoundedReference(file,{exact=false}={}){
  }finally{await handle.close();}
 }
 async function verifyReference(output,root){
- try{await verify(output,[referenceFiles[1]]);}
- catch(original){
+ let diagnostic;
+ try{
+  const file=path.join(output,referenceFiles[1].path),stat=await fs.lstat(file);
+  if(!stat.isFile()||stat.size!==referenceFiles[1].bytes)throw Error('Pinned model size/type mismatch: reference-output.f32');
+  const baseline=await readBoundedReference(baselinePath,{exact:true}),actual=await readBoundedReference(file);
+  diagnostic=referenceDiagnostic(actual,baseline);
+  if(!diagnostic.shapeMatches||!diagnostic.finite||!diagnostic.withinReportedRuntimeBound)throw Error('Fresh PyTorch reference must be complete, finite and match the fixed baseline raw values within existing <3e-5.');
+  return {...diagnostic,accepted:true};
+ }catch(original){
   try{
-   const file=path.join(output,referenceFiles[1].path),stat=await fs.lstat(file);
-   let diagnostic;
-   if(!stat.isFile()||stat.size>referenceFiles[1].bytes){
-    diagnostic={schema:1,diagnosticOnly:true,exactHashStillRequired:true,rawRead:false,
-     actualBytes:stat.size,actualType:stat.isFile()?'regular':stat.isSymbolicLink()?'symlink':stat.isDirectory()?'directory':'nonregular',
-     expectedBytes:referenceFiles[1].bytes,actualSha256:null,maxAbsoluteDifference:null,
-     note:'Oversized or nonregular output was not read. Preserve the original integrity failure.'};
-   }else{
-    const baseline=await readBoundedReference(baselinePath,{exact:true});
-    const actual=await readBoundedReference(file);
-    diagnostic=referenceDiagnostic(actual,baseline);
+   if(!diagnostic){
+    const file=path.join(output,referenceFiles[1].path),stat=await fs.lstat(file);
+    if(!stat.isFile()||stat.size>referenceFiles[1].bytes){
+     diagnostic={schema:1,diagnosticOnly:true,rawRead:false,
+      actualBytes:stat.size,actualType:stat.isFile()?'regular':stat.isSymbolicLink()?'symlink':stat.isDirectory()?'directory':'nonregular',
+      expectedBytes:referenceFiles[1].bytes,actualSha256:null,maxAbsoluteDifference:null,
+      note:'Oversized or nonregular output was not read. Preserve the original integrity failure.'};
+    }else{
+     const baseline=await readBoundedReference(baselinePath,{exact:true}),actual=await readBoundedReference(file);
+     diagnostic=referenceDiagnostic(actual,baseline);
+    }
    }
    await fs.writeFile(path.join(root,'reference-diagnostic.json'),JSON.stringify(diagnostic,null,2)+'\n',{flag:'wx',mode:0o600});
   }catch(error){console.error('Reference diagnostic could not be retained: '+error.message);}
@@ -84,8 +91,8 @@ async function verifyExport(output,root){
  await verify(output,[...manifests.realesrgan.files,referenceFiles[0]]);
  const conversion=JSON.parse(await fs.readFile(path.join(output,'conversion.json'),'utf8'));
  for(const key of Object.keys(manifests.realesrgan.conversion))if(JSON.stringify(conversion[key])!==JSON.stringify(manifests.realesrgan.conversion[key]))throw Error('Pinned export provenance differs: '+key);
- await verifyReference(output,root);
- return conversion;
+ const referenceComparison=await verifyReference(output,root);
+ return {conversion,referenceComparison};
 }
 async function acquireFile(root,entry,fetcher=fetch){
  const target=path.join(root,entry.path),partial=target+'.partial';
@@ -137,9 +144,9 @@ async function acquire(consent,destination,python,{fetcher=fetch,convert=run}={}
  let logFailure;
  try{await fs.writeFile(path.join(root,'realesrgan-export.log'),exportLog(exported),{flag:'wx',mode:0o600});}
  catch(error){logFailure=error;console.error('Export log could not be retained: '+error.message);}
- const conversion=await verifyExport(output,root);
+ const {conversion,referenceComparison}=await verifyExport(output,root);
  if(logFailure)throw logFailure;
- const record={schema:1,qualificationOnly:true,packages:Object.fromEntries(Object.entries(manifests).map(([name,m])=>[name,{revision:m.revision,files:m.files.map(({path,bytes,sha256})=>({path,bytes,sha256}))}])),referenceFiles,conversion};
+ const record={schema:1,qualificationOnly:true,packages:Object.fromEntries(Object.entries(manifests).map(([name,m])=>[name,{revision:m.revision,files:m.files.map(({path,bytes,sha256})=>({path,bytes,sha256}))}])),referenceFiles:referenceFiles.map((file,index)=>index===1?{...file,sha256:referenceComparison.actualSha256}:file),referenceComparison,conversion};
  await fs.writeFile(path.join(root,'acquisition.json'),JSON.stringify(record,null,2)+'\n',{flag:'wx',mode:0o600});
  console.log('All four pinned optional qualification packages verified; no app model installed.');
  return root;

@@ -70,14 +70,27 @@ test('Exact pinned synthetic reference is accepted without a mismatch diagnostic
  await fs.writeFile(path.join(output,'reference-output.f32'),baseline);await verifyReference(output,root);
  await assert.rejects(fs.stat(path.join(root,'reference-diagnostic.json')),/ENOENT/);
 }));
-test('One ULP is measured within the existing numeric bound but is still rejected by exact SHA',async()=>referenceCase(async({root,output,baseline})=>{
+test('One ULP is accepted only by the unchanged raw numeric bound, retaining the fresh bytes',async()=>referenceCase(async({root,output,baseline})=>{
  const changed=Buffer.from(baseline);changed.writeUInt32LE(changed.readUInt32LE(0)+1,0);
  await fs.writeFile(path.join(output,'reference-output.f32'),changed);
- await assert.rejects(verifyReference(output,root),/Pinned model SHA-256 mismatch: reference-output.f32/);
- const result=JSON.parse(await fs.readFile(path.join(root,'reference-diagnostic.json'),'utf8'));
+ const result=await verifyReference(output,root);
  assert(result.maxAbsoluteDifference>0&&result.maxAbsoluteDifference<3e-5);assert.equal(result.differentFiniteSamples,1);
- assert.equal(result.exactHashStillRequired,true);assert.equal(result.diagnosticOnly,true);assert.equal(result.withinReportedRuntimeBound,true);
+ assert.equal(result.accepted,true);assert.equal(result.baselineHashRequired,true);assert.equal(result.withinReportedRuntimeBound,true);
  assert.notEqual(result.actualSha256,result.baselineSha256);
+ assert.deepEqual(await fs.readFile(path.join(output,'reference-output.f32')),changed);
+ assert.deepEqual(await fs.readFile(baselinePath),baseline);
+}));
+test('Actual captured CI tensor passes the existing raw bound with its own SHA and measured delta',async()=>referenceCase(async({root,output,baseline})=>{
+ const file=path.join(__dirname,'reference/realesrgan-output-ci-48050205014.f32'),actual=await fs.readFile(file);
+ assert.equal(createHash('sha256').update(actual).digest('hex'),'2b1d224c5e6a268eca15c8ba7a7a6d587f64d9e655408a2b146eaf7f1052741a');
+ await fs.writeFile(path.join(output,'reference-output.f32'),actual);
+ const result=await verifyReference(output,root);
+ assert.equal(result.accepted,true);assert.equal(result.shapeMatches,true);assert.equal(result.finite,true);
+ assert.equal(result.maxAbsoluteDifference,2.0265579223632812e-6);assert.equal(result.differentFiniteSamples,9967);assert.equal(result.comparedSamples,10608);
+ assert.equal(result.actualSha256,'2b1d224c5e6a268eca15c8ba7a7a6d587f64d9e655408a2b146eaf7f1052741a');
+ assert.equal(result.baselineSha256,referenceFiles[1].sha256);
+ assert.deepEqual(await fs.readFile(path.join(output,'reference-output.f32')),actual);
+ assert.deepEqual(await fs.readFile(baselinePath),baseline);
 }));
 test('Meaningful corruption, NaN and short references are diagnosed and remain rejected',async()=>{
  for(const mutate of [
@@ -86,7 +99,7 @@ test('Meaningful corruption, NaN and short references are diagnosed and remain r
   b=>b.subarray(0,b.length-4)
  ])await referenceCase(async({root,output,baseline})=>{
   const changed=mutate(Buffer.from(baseline));await fs.writeFile(path.join(output,'reference-output.f32'),changed);
-  await assert.rejects(verifyReference(output,root),/Pinned model (SHA-256|size\/type) mismatch/);
+  await assert.rejects(verifyReference(output,root),/existing <3e-5|Pinned model size\/type mismatch/);
   const result=JSON.parse(await fs.readFile(path.join(root,'reference-diagnostic.json'),'utf8'));
   assert.equal(result.withinReportedRuntimeBound,false);
   if(changed.length!==baseline.length){assert.equal(result.shapeMatches,false);assert.equal(result.maxAbsoluteDifference,null);}
@@ -95,7 +108,7 @@ test('Meaningful corruption, NaN and short references are diagnosed and remain r
  });
 });
 test('Corrupted baseline and diagnostic-write failure cannot mask the original integrity failure',async t=>referenceCase(async({root,output,baseline})=>{
- const changed=Buffer.from(baseline);changed.writeUInt32LE(changed.readUInt32LE(0)+1,0);
+ const changed=Buffer.from(baseline);changed.writeFloatLE(changed.readFloatLE(0)+.01,0);
  const corrupted=Buffer.from(baseline);corrupted[0]^=1;
  assert.throws(()=>referenceDiagnostic(changed,corrupted),/exact pinned synthetic reference baseline/);
  await fs.writeFile(path.join(output,'reference-output.f32'),changed);
@@ -106,11 +119,11 @@ test('Corrupted baseline and diagnostic-write failure cannot mask the original i
   return handle;
  });
  t.mock.method(console,'error',message=>messages.push(message));
- await assert.rejects(verifyReference(output,root),/Pinned model SHA-256 mismatch: reference-output.f32/);
+ await assert.rejects(verifyReference(output,root),/exact pinned synthetic reference baseline/);
  assert(messages.some(message=>message.includes('exact pinned synthetic reference baseline')));
  mock.mock.restore();
  await fs.writeFile(path.join(root,'reference-diagnostic.json'),'FOREIGN-DIAGNOSTIC');
- await assert.rejects(verifyReference(output,root),/Pinned model SHA-256 mismatch: reference-output.f32/);
+ await assert.rejects(verifyReference(output,root),/existing <3e-5/);
  assert.equal(await fs.readFile(path.join(root,'reference-diagnostic.json'),'utf8'),'FOREIGN-DIAGNOSTIC');
 }));
 test('Diagnostic path does not bypass the original model-source gate',async()=>referenceCase(async({root,output,baseline})=>{
@@ -154,7 +167,7 @@ test('Baseline type and exact size are checked before any diagnostic baseline re
   const readMock=t.mock.method(fs,'readFile',async(name,...args)=>{if(name===baselinePath){reads++;assert.fail('Refuse the malformed baseline before reading.');}return read(name,...args);});
   const messages=[],errorMock=t.mock.method(console,'error',message=>messages.push(message));
   try{
-   await assert.rejects(verifyReference(output,root),/Pinned model SHA-256 mismatch: reference-output.f32/);
+   await assert.rejects(verifyReference(output,root),/regular bounded synthetic reference/);
    assert.equal(opens,0);assert.equal(reads,0);assert(messages.some(message=>message.includes('regular bounded synthetic reference')));
   }finally{statMock.mock.restore();openMock.mock.restore();readMock.mock.restore();errorMock.mock.restore();}
  });

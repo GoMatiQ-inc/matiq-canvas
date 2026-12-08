@@ -49,8 +49,9 @@ bytes; their source and candidate limitations are recorded in each notice.
 Real-ESRGAN uses the existing pinned upstream release checkpoint and vendored
 architecture, then runs `scripts/models/export-realesrgan.py` in an isolated
 CPU-only development environment from `realesrgan-export-requirements.txt`.
-The generated ONNX model, independent float reference files and conversion
-metadata must match the retained pinned conversion. Weights and export runtimes
+The generated ONNX model, reference input and conversion metadata must match the
+retained pinned conversion. The independent reference output uses the bounded
+raw float comparison described below. Weights and export runtimes
 are neither committed nor bundled with Canvas.
 
 CI retains the 150-second SAM inference check, then runs the complete
@@ -61,29 +62,36 @@ integrity, cancellation or pixel checks. All four model roots and the current
 native worker are also passed to both actual desktop journeys. Models remain
 optional user imports; this CI acquisition does not install them into an app.
 
-### Reference-output mismatch diagnostics
+### Bounded independent reference-output qualification
 
-Acquisition still rejects any different SHA-256 for the synthetic PyTorch
-reference output, including a one-ULP difference. On that failure only, it writes
-`reference-diagnostic.json` beside the bounded `realesrgan-export.log`, preserving
-the generated reference/input/conversion files for the existing failure-only CI
-artifact. The diagnostic records actual SHA, byte count, shape/finite checks and
-maximum absolute difference against `reference/realesrgan-output.f32`.
-That 42,432-byte synthetic tensor is copied unchanged from the retained verified
-baseline, SHA-256
-`0f77908fc1b03f295acf85dcdf22bdf92dfc9736e7a2190b046e1717ed1f2df0`;
-it contains no model weights or user image data.
+The ONNX model, reference input, license, notice, weights and conversion metadata
+retain their existing exact checks. The fixed synthetic baseline
+`reference/realesrgan-output.f32` also remains byte-pinned at 42,432 bytes and
+SHA-256 `0f77908fc1b03f295acf85dcdf22bdf92dfc9736e7a2190b046e1717ed1f2df0`.
+Only the freshly generated PyTorch output is compared numerically: its exact
+shape/size must be `[1,3,52,68]` / 42,432 bytes, all values must be finite, and
+the maximum absolute difference of RAW float32 values must be strictly less than
+the existing runtime test bound `3e-5`. No values are clamped for this check.
+Acquisition records the actual fresh output SHA, fixed baseline SHA and measured
+delta. It retains that fresh file for the unchanged independent ONNX/seam tests;
+the baseline is never substituted or overwritten.
 
-The existing runtime comparison bound `<3e-5` is reported as diagnostic context
-only; it is not an acquisition acceptance criterion. Model, input, license,
-notice and conversion provenance checks remain exact. Local AVX512, AVX2 and
-fallback controls did not reproduce the failed CI hash; no specific CPU/kernel
-cause or CI numerical difference is established without the actual failed output.
-A missing/corrupt baseline or failed diagnostic write never replaces the original
-integrity failure.
+CI run [48050205014](https://github.com/GoMatiQ-inc/matiq-canvas/actions/runs/48050205014)
+provided the regression witness: the same exact input/model/provenance produced
+10,608 finite values, with 9,967 values differing and raw max difference
+`2.0265579223632812e-6`. Its SHA is
+`2b1d224c5e6a268eca15c8ba7a7a6d587f64d9e655408a2b146eaf7f1052741a`.
+The captured 42,432-byte synthetic tensor and source/hash provenance are retained
+beside the baseline. Neither contains model weights or user image data. The old
+hash-only checker rejected this tensor. Local CPU-dispatch controls did not
+reproduce the difference; the exact CI CPU/kernel cause remains unproven.
 
-Diagnostic reads use a regular-file check and a bounded, no-follow descriptor
-read of at most 42,433 bytes (one overflow byte). The canonical baseline must be
-a regular file of exactly 42,432 bytes before it is opened. Oversized or
-nonregular generated output produces metadata only (`rawRead:false`, size/type,
-no SHA or numeric difference); its raw bytes are not read or deleted.
+Rejected references still produce `reference-diagnostic.json` beside bounded
+`realesrgan-export.log` for the existing failure-only CI artifact. Diagnostic
+reads check regular-file type and use no-follow, nonblocking descriptors with a
+42,433-byte buffer (including one overflow byte). The fixed baseline must have
+exact type/size/hash. Oversized or nonregular output produces metadata only
+(`rawRead:false`, size/type, no raw SHA or numeric difference); its raw bytes
+are not read or deleted. A missing/corrupt baseline or diagnostic-write failure
+does not mask the original failure. Nonfinite, short, long or out-of-bound
+reference output remains rejected.
