@@ -7,10 +7,12 @@ test('Desktop restart captures all retained Photo sources after portable import 
  assert.deepEqual(JSON.parse(JSON.stringify(snapshot)),{title:'Portable design',photos:restored.pages.flatMap(page=>page.objects).map(node=>({id:node.id,photo:node.canvasPhoto}))});assert.equal(snapshot.photos.length,2);
 });
 test('Reopened transformed path must rebuild at the original native depth',async()=>{
- const source=fs.readFileSync(require.resolve('./fixtures/transformed-paths.cjs'),'utf8'),start=source.indexOf('if(nativeDepth!==undefined)'),end=source.indexOf('const resumed=',start);assert(start>=0&&end>start);
+ const source=fs.readFileSync(process.env.CANVAS_TRANSFORMED_REOPEN_SOURCE||require.resolve('./fixtures/transformed-paths.cjs'),'utf8'),start=source.indexOf('if(nativeDepth!==undefined)'),end=source.indexOf('const resumed=',start);assert(start>=0&&end>start);
  const verify=Function('page','assert','nativeDepth','return (async()=>{'+source.slice(start,end)+'})()');
- await verify({evaluate:async()=>32},assert,32);
- await assert.rejects(verify({evaluate:async()=>16},assert,32),/original native precision/);
+ const graph={id:'saved-image',operations:[{label:'Image color and depth',settings:{depth:'32-bit float'}}]},before=structuredClone(graph);let calls=0;
+ const page=depth=>({evaluate:async fn=>vm.runInNewContext('('+fn.toString()+')()', {window:{canvasDesktop:{photo:{state:{doc:{id:'saved-photo'},nativePreview:{graph:JSON.stringify(graph)}},editor:{activeImage:()=>graph}}},tool:{request:async(name,payload)=>{calls++;assert.equal(name,'photo');assert.equal(payload.action,'preview-graph');assert.equal(payload.id,'saved-photo:saved-image:restart-depth');assert.equal(payload.graph,graph);return {nativeProject:{depth}};}}}})});
+ await verify(page(32),assert,32);
+ await assert.rejects(verify(page(16),assert,32),/original native precision/);assert.equal(calls,2);assert.deepEqual(graph,before,'Depth proof must not mutate the retained source.');
 });
 
 test('Restart readiness rejects an unloaded renderer and the wrong project title',()=>{
