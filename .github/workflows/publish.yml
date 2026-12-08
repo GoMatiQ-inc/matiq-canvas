@@ -1,0 +1,30 @@
+name: Publish verified Canvas artifacts
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful exact-source Prepare verified Canvas release run
+        required: true
+permissions: {contents: read}
+concurrency:
+  group: canvas-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'GoMatiQ-inc/matiq-canvas' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {actions: read, contents: write}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22.23.4'}
+      - name: Require trusted successful producer, native checks and all five independent consumers
+        env: {GH_TOKEN: '${{ github.token }}', SOURCE_RUN: '${{ inputs.source_run }}'}
+        run: node scripts/publish-release.cjs verify
+      - name: Restore exact locked publisher verification code
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify all immutable signed bytes and publish without replacement
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: node scripts/publish-release.cjs publish

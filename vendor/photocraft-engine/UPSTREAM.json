@@ -1,0 +1,26 @@
+{
+  "repository": "https://github.com/storytold/photocraft",
+  "revision": "45066c48292e92229ada3459a83453439514c83d",
+  "path": "crates/engine",
+  "license": "MIT OR Apache-2.0",
+  "upstream_hashes": "UPSTREAM.sha256",
+  "changes": [
+    "Standalone manifest resolves unchanged pinned workspace dependencies and retains original lint settings.",
+    "Keep every glyph contour in a shared non-zero path component during text-to-shape/work-path conversion so folds retain native winding coverage.",
+    "Map type.caret through the renderer's native text deformation and return a bounded sampled path before document affine pose.",
+    "Resolve warped type.hitTest against shaped insertion boundaries in document space using the same bounded caret paths; retain ordinary hit testing for unwarped text.",
+    "Allow bounded read-only retained paint matrices/shared paragraph warp bounds in caret and named-layer hit queries, returning nearest-caret distance for line comparisons.",
+    "Expose bounded read-only type.geometry batches from the same native caret sampler, with explicit scalar offsets and closed warped selection bands. Include native band edge offsets for composition underlines.",
+    "Route explicit versioned smart-sharpen deblur settings to the single Canvas-owned native/engine/src/deblur.rs module; validate before replay and retain the legacy Gaussian path. The external module retains the root MatiQ No-Sale License; this upstream component retains MIT OR Apache-2.0.",
+    "Render editable shape pattern fill/stroke through bounded native coverage and the pinned compositor sampler; preserve pattern identity/placement and reject unavailable pattern assets.",
+    "Retain the document pattern library and original fill frame when rasterizing Fill content; pattern rasterization must not render an empty asset.",
+    "Validate, edit and retain optional run gradients and include stops in native profile conversion; solid color replacement explicitly clears gradient paint.",
+    "Provide explicit extended RGB float color conversion for Canvas linear-profile workflows, retain the default bounded policy, and include named-style gradient stops in color conversion.",
+    "Supply document patterns on every text-cache refresh and propagate failures through transforms, artboards, comps, clipboard and named styles; keep Type Mask coverage independent of paint alpha.",
+    "Expose the existing source_box Smart Object source-frame query without changing its native decoding, preview or rendering semantics; Canvas bounds admission and original-source privacy remain in its readonly bridge.",
+    "Reexport the unchanged pinned vector map_path callback for bounded readonly Smart source Warp plus placement geometry; retain its native document-pixel tolerance and subdivision bounds.",
+    "Assign a nonserialized process-local opening instance in DocState::new, preserved by transaction clones; session inspection and editContents return opaque string identities independently of persisted Document IDs.",
+    "Expose the unchanged document-only change_depth helper so Canvas can stage exact RGB conversions without retaining intermediate session histories.",
+    "Immutable generated source traversal, placement, bounded serialization and explicit scratch-maintenance startup."
+  ]
+}

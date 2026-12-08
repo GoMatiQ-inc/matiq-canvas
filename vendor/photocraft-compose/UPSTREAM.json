@@ -1,0 +1,16 @@
+{
+  "repository": "https://github.com/storytold/photocraft",
+  "revision": "45066c48292e92229ada3459a83453439514c83d",
+  "path": "crates/compose",
+  "license": "MIT OR Apache-2.0",
+  "upstream_hashes": "UPSTREAM.sha256",
+  "changes": [
+    "Standalone manifest resolves unchanged pinned runtime dependencies.",
+    "Expose one bounded-region fill visitor retaining one prepared-pattern cache and stable paint frame for editable shape patterns.",
+    "Retain the exact repository-level NOTICE and attribution list alongside both component licenses.",
+    "Prepare invariant frame/angle geometry once per gradient Fill/effect paint call, retaining existing pixel-centre/corner sampling, layout rounding and stop/dither behavior.",
+    "Expose existing prepared native-channel ramp and dither helpers for retained text paint without allocating a full gradient image.",
+    "Retain signed float Type channels by extending text-coverage encode/decode oddly around zero only inside HDR composition; preserve integer and nonnegative sample computations.",
+    "Keep the original light-altitude threshold after nonlinear bevel gloss transfer; preserve CPU/GPU parity and editable PSD pixels against pinned Photoshop controls."
+  ]
+}

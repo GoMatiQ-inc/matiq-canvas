@@ -1,0 +1,2212 @@
+//! Object storage (ZIP or directory), incremental writer and loader.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
+use std::time::SystemTime;
+
+use photocraft_color::{PixelFormat, SampleType};
+use photocraft_doc::Document;
+use photocraft_raster::{Rgba8Image, Tile};
+
+use crate::convert::{self, Fetch, Loader, Sink, is_valid_hash, swap_to_le};
+use crate::manifest::{ContentM, FORMAT_VERSION, Hash, LayerM, Manifest};
+use crate::zip::{ZipReader, ZipWriter};
+use crate::{FormatError, LoadOptions, Result, SaveOptions};
+
+use craft_pcraft_format::{BLOBS_DIR, COMPOSITE_DIR, TILES_DIR, blob_path, tile_path};
+// `SAVE_LOCK` is the file a directory save holds an exclusive lock on for its whole transaction (#4957).
+pub(crate) use craft_pcraft_format::{COMPOSITE, MANIFEST, SAVE_LOCK, THUMB};
+/// The flattened document at its canvas size, a PNG in [`COMPOSITE_DIR`], named by the manifest's
+/// `full_composite` member.
+pub(crate) const FULL_COMPOSITE: &str = "composite/full.png";
+/// The manifest member that names [`FULL_COMPOSITE`].
+const FULL_COMPOSITE_MEMBER: &str = "full_composite";
+/// Bytes a ZIP bundle may hold, central directory included, and entries it may hold: the
+/// format's 32-bit offsets and 16-bit counts ([`ZipWriter`] has no ZIP64).
+const ZIP_LIMIT: (u64, usize) = (u32::MAX as u64, u16::MAX as usize);
+/// How long a directory save waits for another save of the same bundle to finish.
+const SAVE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The bytes an [`Object`] stores, owned by (or shared with) the compressor's source so one
+/// [`Compressor`] can be reused for objects of any lifetime.
+enum Source {
+    Tile(Arc<Tile>),
+    Blob(Arc<Vec<u8>>),
+    /// A little-endian copy of a tile (big-endian hosts only).
+    Owned(Vec<u8>),
+}
+
+struct SourceReader {
+    source: Source,
+    pos: usize,
+}
+
+impl SourceReader {
+    fn len(&self) -> usize {
+        match &self.source {
+            Source::Tile(t) => t.len(),
+            Source::Blob(b) => b.len(),
+            Source::Owned(v) => v.len(),
+        }
+    }
+}
+
+/// Copies the source bytes from `pos` into `buf`, returning how many were copied.
+fn read_from(all: &[u8], pos: usize, buf: &mut [u8]) -> usize {
+    let rest = all.get(pos..).unwrap_or(&[]);
+    let n = rest.len().min(buf.len());
+    if let (Some(dst), Some(src)) = (buf.get_mut(..n), rest.get(..n)) {
+        dst.copy_from_slice(src);
+    }
+    n
+}
+
+impl Read for SourceReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // A tile's bytes are borrowed only for this call, so its scratch-disk backing may
+        // page out between reads (a later read reloads it).
+        let n = match &self.source {
+            Source::Tile(t) => read_from(&t.bytes(), self.pos, buf),
+            Source::Blob(b) => read_from(b, self.pos, buf),
+            Source::Owned(v) => read_from(v, self.pos, buf),
+        };
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+/// A reusable zstd compressor. `ruzstd` allocates a block buffer, a ~1 MiB suffix table and a
+/// block output buffer per frame; keeping the [`FrameCompressor`](ruzstd::encoding::FrameCompressor)
+/// between objects reuses the first two (its matcher resets itself on every `compress`).
+/// Output is byte-identical to `compress_to_vec` at the same level.
+struct Compressor {
+    inner: ruzstd::encoding::FrameCompressor<SourceReader, Vec<u8>, ruzstd::encoding::MatchGeneratorDriver>,
+}
+
+impl Compressor {
+    fn new() -> Self {
+        Self { inner: ruzstd::encoding::FrameCompressor::new(ruzstd::encoding::CompressionLevel::Fastest) }
+    }
+
+    fn run(&mut self, source: Source) -> Vec<u8> {
+        let reader = SourceReader { source, pos: 0 };
+        // Room for the worst case (raw blocks: 3 bytes per 128 KiB, plus frame header and
+        // checksum), so the output never regrows; shrunk afterwards to what it used. Untouched
+        // pages cost nothing.
+        let len = reader.len();
+        let mut drain = Vec::new();
+        if drain.try_reserve_exact(len.saturating_add(len / 16384).saturating_add(64)).is_err() {
+            drain = Vec::new();
+        }
+        self.inner.set_source(reader);
+        self.inner.set_drain(drain);
+        self.inner.compress();
+        self.inner.take_source();
+        let mut out = self.inner.take_drain().unwrap_or_default();
+        out.shrink_to_fit();
+        out
+    }
+
+    fn object(&mut self, obj: &Object) -> Vec<u8> {
+        let source = match obj {
+            Object::Tile(tile, _) if cfg!(target_endian = "little") => Source::Tile(Arc::clone(tile)),
+            Object::Tile(tile, sample) => Source::Owned(tile_le(tile, *sample).to_vec()),
+            Object::Blob(blob) => Source::Blob(Arc::clone(blob)),
+        };
+        self.run(source)
+    }
+}
+
+/// Smallest zstd window [`decompress_bounded`] accepts, whatever the object's size.
+const MAX_ZSTD_WINDOW_FLOOR: u64 = 8 << 20;
+
+/// Decodes a zstd frame of at most `max` bytes (`LimitExceeded` beyond). With `exact`, the
+/// decoded length must be exactly that (`Corrupt` otherwise).
+fn decompress_bounded(data: &[u8], max: usize, exact: Option<usize>, what: &str) -> Result<Vec<u8>> {
+    let zstd = |e: &dyn std::fmt::Display| FormatError::corrupt(format!("{what}: zstd: {e}"));
+    // The decoder allocates its window up front, before any output reaches the length check:
+    // hold it to what this object may decode to (our frames use a 128 KiB window; libzstd's
+    // defaults stay under 8 MiB), not ruzstd's 128 MiB default.
+    let window = u64::try_from(exact.unwrap_or(max)).unwrap_or(u64::MAX).max(MAX_ZSTD_WINDOW_FLOOR);
+    let mut dec = match ruzstd::decoding::StreamingDecoder::new_with_max_window_size(data, window) {
+        Ok(dec) => dec,
+        // A well-formed frame asking for more window than this object may decode to is over its limit.
+        Err(ruzstd::decoding::errors::FrameDecoderError::WindowSizeTooBig { requested, .. }) => {
+            return Err(FormatError::LimitExceeded(format!("{what}: zstd window of {requested} bytes exceeds {window}")));
+        }
+        Err(e) => return Err(zstd(&e)),
+    };
+    let mut out = Vec::with_capacity(exact.unwrap_or(0).min(max).min(64 << 20));
+    // `max` may be `usize::MAX`: one byte past it must not overflow.
+    let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
+    (&mut dec).take(limit).read_to_end(&mut out).map_err(|e| zstd(&e))?;
+    match exact {
+        Some(n) if out.len() != n => Err(FormatError::corrupt(format!("{what}: expected {n} bytes, got {}", out.len()))),
+        None if out.len() > max => Err(FormatError::LimitExceeded(format!("{what} exceeds {max} bytes"))),
+        _ => Ok(out),
+    }
+}
+
+/// Decode one existing zstd blob into its owned spool without a full decoded Vec.
+/// The window allowance is identical to the byte API and charged before decoder creation.
+pub fn decode_blob_stream(source:&mut dyn Read,max:usize,what:&str,out:&mut dyn Write)->Result<usize>{
+    let window=u64::try_from(max).unwrap_or(u64::MAX).max(MAX_ZSTD_WINDOW_FLOOR);
+    let zstd=|error:&dyn std::fmt::Display|FormatError::corrupt(format!("{what}: zstd: {error}"));
+    struct Header<'a>{source:&'a mut dyn Read,prefix:Vec<u8>}
+    impl Read for Header<'_>{
+        fn read(&mut self,out:&mut[u8])->std::io::Result<usize>{
+            let n=self.source.read(out)?;
+            if self.prefix.len().saturating_add(n)>18{return Err(std::io::Error::other("Keep the pinned zstd frame header within its bounded18bytes"))}
+            self.prefix.extend_from_slice(&out[..n]);Ok(n)
+        }
+    }
+    let mut header=Header{source,prefix:Vec::with_capacity(18)};
+    let(requested,_)=ruzstd::decoding::frame_window_size(&mut header).map_err(|e|zstd(&e))?;
+    if requested>window{return Err(FormatError::LimitExceeded(format!("{what}: zstd window of {requested} bytes exceeds {window}")))}
+    // Charge old and new ring allocations during growth, plus bounded block/literal/sequence scratch.
+    let working=requested.saturating_mul(4).saturating_add(4<<20);
+    let _working=photocraft_raster::memory::try_reserve_operation(working).map_err(FormatError::LimitExceeded)?;
+    let input=std::io::Cursor::new(header.prefix).chain(header.source);
+    let mut decoder=match ruzstd::decoding::StreamingDecoder::new_with_max_window_size(input,window){
+        Ok(decoder)=>decoder,
+        Err(ruzstd::decoding::errors::FrameDecoderError::WindowSizeTooBig{requested,..})=>return Err(FormatError::LimitExceeded(format!("{what}: zstd window of {requested} bytes exceeds {window}"))),
+        Err(error)=>return Err(zstd(&error)),
+    };
+    let mut total=0usize;let mut bytes=[0;65536];
+    loop{
+        let remaining=max.saturating_sub(total);let length=bytes.len().min(remaining.saturating_add(1));
+        let n=decoder.read(&mut bytes[..length]).map_err(|e|zstd(&e))?;
+        if n==0{break}
+        if n>remaining{return Err(FormatError::LimitExceeded(format!("{what} exceeds {max} bytes")))}
+        out.write_all(&bytes[..n])?;total+=n;
+    }
+    Ok(total)
+}
+
+fn decompress(data: &[u8], expected: usize, what: &str) -> Result<Vec<u8>> {
+    decompress_bounded(data, expected, Some(expected), what)
+}
+
+fn hash_bytes(b: &[u8]) -> Hash {
+    blake3::hash(b).to_hex().to_string()
+}
+
+fn png(img: &Rgba8Image) -> Result<Vec<u8>> {
+    png_tagged(img, None)
+}
+
+/// [`png`] with `icc` embedded.
+fn png_tagged(img: &Rgba8Image, icc: Option<&[u8]>) -> Result<Vec<u8>> {
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(img.pixels.len()).map_err(|_| FormatError::LimitExceeded("not enough memory for PNG pixels".into()))?;
+    pixels.extend_from_slice(&img.pixels);
+    let image = photocraft_codecs::Image::from_u8(img.width, img.height, photocraft_codecs::ChannelLayout::Rgba, pixels)
+        .map_err(|e| FormatError::Unsupported(format!("preview: {e}")))?
+        .with_icc(icc.map(<[u8]>::to_vec));
+    photocraft_codecs::encode(&image, photocraft_codecs::Format::Png, &Default::default()).map_err(|e| FormatError::Unsupported(format!("preview: {e}")))
+}
+
+fn previews(opts: &SaveOptions) -> Result<Vec<(&'static str, Vec<u8>)>> {
+    let (full, (composite, thumbnail)) = beside(
+        opts.full_composite.is_some() && (opts.thumbnail.is_some() || opts.composite.is_some()),
+        || opts.full_composite.as_ref().map(|img| png_tagged(img, opts.full_composite_icc.as_deref())).transpose(),
+        || {
+            beside(
+                opts.thumbnail.is_some() && opts.composite.is_some(),
+                || opts.composite.as_ref().map(png).transpose(),
+                || opts.thumbnail.as_ref().map(png).transpose(),
+            )
+        },
+    );
+    let mut out = Vec::new();
+    if let Some(t) = thumbnail? {
+        out.push((THUMB, t));
+    }
+    if let Some(t) = composite? {
+        out.push((COMPOSITE, t));
+    }
+    // A full-size composite that cannot be encoded is left out; the save goes on without it.
+    if let Ok(Some(t)) = full {
+        out.push((FULL_COMPOSITE, t));
+    }
+    Ok(out)
+}
+
+fn beside<A: Send, B>(parallel: bool, a: impl FnOnce() -> Result<A> + Send, b: impl FnOnce() -> B) -> (Result<A>, B) {
+    if !parallel || cfg!(target_arch = "wasm32") {
+        let a = a();
+        return (a, b());
+    }
+    std::thread::scope(|sc| {
+        let h = sc.spawn(a);
+        let b = b();
+        (h.join().unwrap_or_else(|_| Err(FormatError::Io(std::io::Error::other("preview worker panicked")))), b)
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Sources
+// ---------------------------------------------------------------------------
+
+pub trait ByteSource {
+    fn get(&self, path: &str, max: usize) -> Result<Vec<u8>>;
+    fn with_reader(&self,_path:&str,_max:usize,_consume:&mut dyn FnMut(&mut dyn Read)->std::io::Result<()>)->Result<()>{
+        Err(FormatError::Unsupported("Use a checked streaming source before deferring a large embedded Smart blob.".into()))
+    }
+}
+
+pub(crate) struct ZipSource<'a> {
+    zip: ZipReader<'a>,
+}
+
+impl<'a> ZipSource<'a> {
+    pub fn new(bytes: &'a [u8]) -> Result<Self> {
+        Ok(ZipSource { zip: ZipReader::new(bytes)? })
+    }
+
+    pub fn from_read_at(source: &'a dyn crate::zip::ReadAt) -> Result<Self> {
+        Ok(ZipSource { zip: ZipReader::from_read_at(source)? })
+    }
+}
+
+impl ByteSource for ZipSource<'_> {
+    fn get(&self, path: &str, max: usize) -> Result<Vec<u8>> {
+        self.zip.read_by_name(path, max)
+    }
+    fn with_reader(&self,path:&str,max:usize,consume:&mut dyn FnMut(&mut dyn Read)->std::io::Result<()>)->Result<()>{
+        self.zip.visit_by_name(path,max,consume)
+    }
+}
+
+pub(crate) struct DirSource {
+    pub root: PathBuf,
+}
+
+impl ByteSource for DirSource {
+    fn get(&self, path: &str, max: usize) -> Result<Vec<u8>> {
+        let p = self.root.join(path);
+        let metadata = std::fs::metadata(&p).map_err(|_| FormatError::corrupt(format!("missing `{path}`")))?;
+        if !metadata.is_file() {
+            return Err(FormatError::corrupt(format!("`{path}` is not a regular file")));
+        }
+        let mut file = std::fs::File::open(&p).map_err(|_| FormatError::corrupt(format!("missing `{path}`")))?;
+        read_entry(&mut file, metadata.len(), max, path)
+    }
+}
+
+/// Read one opened bundle entry under its `max` budget. The stat `len` is a buffer hint only
+/// (files can change while open, and a FIFO reports 0), so the bound is enforced on the read
+/// itself, never on the hint.
+pub fn read_entry(file: &mut impl std::io::Read, len: u64, max: usize, path: &str) -> Result<Vec<u8>> {
+    let mut limited = file.take((max as u64).saturating_add(1));
+    let hint = len.min((max as u64).saturating_add(1));
+    let bytes = crate::read::read_all(&mut limited, hint)?;
+    if bytes.len() > max {
+        return Err(FormatError::LimitExceeded(format!("`{path}` exceeds {max} bytes")));
+    }
+    Ok(bytes)
+}
+
+// ---------------------------------------------------------------------------
+// Loading
+// ---------------------------------------------------------------------------
+
+/// The limits a manifest is checked against: craft-pcraft-format's item limit, the JSON nesting
+/// of [`convert::MAX_GROUP_DEPTH`] nested groups ([`craft_pcraft_format::manifest_depth`]) and at
+/// most `max_manifest_bytes` bytes. The saver checks the same nesting and items, so every bundle
+/// it writes loads again.
+fn manifest_limits(max_manifest_bytes: usize) -> craft_pcraft_format::Limits {
+    let mut limits = craft_pcraft_format::Limits::default();
+    limits.max_manifest_bytes = max_manifest_bytes;
+    limits.max_depth = craft_pcraft_format::manifest_depth(convert::MAX_GROUP_DEPTH);
+    limits
+}
+
+/// The manifest as a save writes it: `manifest`, followed by a `full_composite` member naming
+/// [`FULL_COMPOSITE`] when `full_composite` is set. Without it the bytes are `manifest`'s own.
+fn manifest_json(manifest: &Manifest, full_composite: bool) -> Result<Vec<u8>> {
+    #[derive(serde::Serialize)]
+    struct WithFullComposite<'a> {
+        #[serde(flatten)]
+        manifest: &'a Manifest,
+        full_composite: &'static str,
+    }
+    // serde_json writes NaN and the infinities as `null`, which the manifest's float fields
+    // refuse on load (issue #1101): refuse the save instead, naming the value.
+    crate::finite::check(manifest).map_err(|e| match e {
+        crate::finite::Problem::NonFinite { path } => FormatError::NonFinite { path },
+        crate::finite::Problem::Other(m) => FormatError::Unsupported(format!("manifest: {m}")),
+    })?;
+    let json = if full_composite {
+        serde_json::to_vec_pretty(&WithFullComposite { manifest, full_composite: FULL_COMPOSITE })?
+    } else {
+        serde_json::to_vec_pretty(manifest)?
+    };
+    // The nesting and the items only: a save checks no manifest size.
+    craft_pcraft_format::check_manifest(&json, &manifest_limits(usize::MAX))?;
+    Ok(json)
+}
+
+/// The entry the manifest's `full_composite` member names: `None` when the member is missing or
+/// `null`. A member that names any entry other than [`FULL_COMPOSITE`] is refused.
+pub(crate) fn read_full_composite_entry(src: &dyn ByteSource, opts: &LoadOptions) -> Result<Option<&'static str>> {
+    let raw = src.get(MANIFEST, opts.max_manifest_bytes)?;
+    let manifest = craft_pcraft_format::parse_manifest(&raw, &manifest_limits(opts.max_manifest_bytes))?;
+    match manifest.get(FULL_COMPOSITE_MEMBER) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(entry)) if entry == FULL_COMPOSITE => Ok(Some(FULL_COMPOSITE)),
+        Some(other) => Err(FormatError::corrupt(format!("`{FULL_COMPOSITE_MEMBER}` names {other}, not {FULL_COMPOSITE:?}"))),
+    }
+}
+
+pub fn read_manifest(src: &dyn ByteSource, opts: &LoadOptions) -> Result<Manifest> {
+    let raw = src.get(MANIFEST, opts.max_manifest_bytes)?;
+    // serde_json stops at 128 levels (about 40 nested groups); `read_manifest_with` checks the
+    // nesting and the items in one pass, then parses without that limit.
+    let limits = manifest_limits(opts.max_manifest_bytes);
+    let mut layers = Vec::new();
+    let mut m: Manifest = craft_pcraft_format::read_manifest_with(&raw, &limits, crate::migrate::STEPS, FORMAT_VERSION, |mut document| {
+        layers = take_array(&mut document, "/layers");
+        Ok::<_, FormatError>(serde_json::from_value(document)?)
+    })?;
+    m.document.layers = layers_from_json(layers)?;
+    // A number past f32's range decodes as infinity, which no save could write back (#6862).
+    if let Err(crate::finite::Problem::NonFinite { path }) = crate::finite::check(&m) {
+        return Err(FormatError::corrupt(format!("`{path}` is out of range")));
+    }
+    Ok(m)
+}
+
+/// Decodes layers one at a time, group children first. Decoding the whole tree in one go costs
+/// kilobytes of stack per nesting level; here each level only holds a few pointers.
+fn layers_from_json(values: Vec<serde_json::Value>) -> Result<Vec<LayerM>> {
+    let mut out = Vec::with_capacity(values.len());
+    for mut v in values {
+        let children = layers_from_json(take_array(&mut v, "/content/children"))?;
+        out.push(layer_from_json(v, children)?);
+    }
+    Ok(out)
+}
+
+/// One layer without its children (kept out of line so its large locals stay off the recursion).
+#[inline(never)]
+fn layer_from_json(v: serde_json::Value, children: Vec<LayerM>) -> Result<LayerM> {
+    let mut layer: LayerM = serde_json::from_value(v)?;
+    if let ContentM::Group { children: c, .. } = &mut layer.content {
+        *c = children;
+    }
+    Ok(layer)
+}
+
+/// Takes the array at JSON `pointer` out of `v`, leaving an empty one (nothing if absent).
+fn take_array(v: &mut serde_json::Value, pointer: &str) -> Vec<serde_json::Value> {
+    match v.pointer_mut(pointer) {
+        Some(serde_json::Value::Array(a)) => std::mem::take(a),
+        _ => Vec::new(),
+    }
+}
+
+struct LoadFetch<'a> {
+    src: &'a dyn ByteSource,
+    opts: LoadOptions,
+    total: u64,
+    blobs: HashMap<String, Arc<Vec<u8>>>,
+    smart_documents:Option<&'a HashMap<String,Arc<photocraft_doc::GeneratedSmartSource>>>,
+    untiled_total:usize,
+    max_untiled:usize,
+}
+
+impl LoadFetch<'_> {
+    fn account(&mut self, n: usize) -> Result<()> {
+        self.total += n as u64;
+        if self.total > self.opts.max_total_bytes {
+            return Err(FormatError::LimitExceeded(format!("bundle expands beyond {} bytes", self.opts.max_total_bytes)));
+        }
+        Ok(())
+    }
+}
+
+impl Fetch for LoadFetch<'_> {
+    fn smart_source(&mut self,file_name:&str,hash:&str)->Result<photocraft_doc::SmartSource>{
+        if let Some(sources)=self.smart_documents
+            &&std::path::Path::new(file_name).extension().is_some_and(|ext|ext.eq_ignore_ascii_case(crate::EXTENSION)){
+            let source=sources.get(hash).ok_or_else(||FormatError::corrupt("Preload every retained native Smart source before constructing its parent"))?;
+            return Ok(photocraft_doc::SmartSource::Generated{file_name:file_name.to_owned(),source:source.clone()})
+        }
+        Ok(photocraft_doc::SmartSource::Embedded{file_name:file_name.to_owned(),bytes:self.blob(hash)?})
+    }
+    fn tile(&mut self, hash: &str, len: usize) -> Result<Vec<u8>> {
+        let Some(path) = tile_path(hash) else {
+            return Err(FormatError::corrupt(format!("invalid tile hash `{hash}`")));
+        };
+        self.account(len)?;
+        let z = self.src.get(&path, len + len / 8 + 4096)?;
+        let data = decompress(&z, len, &path)?;
+        if hash_bytes(&data) != hash {
+            return Err(FormatError::corrupt(format!("{path}: content does not match its hash")));
+        }
+        Ok(data)
+    }
+
+    /// Fetch a content-addressed blob under the load options' per-blob limit.
+    fn blob(&mut self, hash: &str) -> Result<Arc<Vec<u8>>> {
+        self.blob_bounded(hash, self.opts.max_blob_bytes)
+    }
+
+    /// A content-addressed blob of at most `limit` bytes (never more than `max_blob_bytes`):
+    /// read once, decompressed within the limit, counted against the load's memory budget and
+    /// checked against its hash, then shared. Optional vector previews pass a 16 MiB limit.
+    fn blob_bounded(&mut self, hash: &str, limit: usize) -> Result<Arc<Vec<u8>>> {
+        let limit = limit.min(self.opts.max_blob_bytes);
+        if let Some(b) = self.blobs.get(hash) {
+            return if b.len() <= limit { Ok(b.clone()) } else { Err(FormatError::LimitExceeded("optional preview blob exceeds its limit".into())) };
+        }
+        let Some(path) = blob_path(hash) else {
+            return Err(FormatError::corrupt(format!("invalid blob hash `{hash}`")));
+        };
+        // A new blob is retained beside every earlier one, so it may inflate to no more than
+        // what the load's total budget has left: checking the total only after decompressing
+        // would let each of several blobs allocate a full `max_blob_bytes` first.
+        let left = usize::try_from(self.opts.max_total_bytes.saturating_sub(self.total)).unwrap_or(usize::MAX);
+        let limit = limit.min(left);
+        // The stored zstd frame of incompressible data is a little larger than the data, so a
+        // blob right at `limit` must still be read; `decompress_bounded` enforces `limit`.
+        let data=if self.smart_documents.is_some(){
+            let limit=limit.min(self.max_untiled.saturating_sub(self.untiled_total));
+            let _working=photocraft_raster::memory::try_reserve_operation((limit as u64).saturating_mul(2)).map_err(FormatError::LimitExceeded)?;
+            struct Bounded{data:Vec<u8>,limit:usize}
+            impl Write for Bounded{
+                fn write(&mut self,bytes:&[u8])->std::io::Result<usize>{
+                    if bytes.len()>self.limit.saturating_sub(self.data.len()){return Err(std::io::Error::other("Keep plain metadata blobs within the finite untiled-byte allowance"))}
+                    self.data.try_reserve_exact(bytes.len()).map_err(|_|std::io::Error::other("Reserve the bounded metadata bytes before retaining them"))?;
+                    self.data.extend_from_slice(bytes);Ok(bytes.len())
+                }
+                fn flush(&mut self)->std::io::Result<()>{Ok(())}
+            }
+            let mut output=Bounded{data:Vec::new(),limit};
+            self.src.with_reader(&path,limit.saturating_add(limit/8).saturating_add(4096),&mut|input|{
+                decode_blob_stream(input,limit,&path,&mut output).map_err(std::io::Error::other)?;Ok(())
+            })?;
+            self.untiled_total=self.untiled_total.checked_add(output.data.capacity()).filter(|n|*n<=self.max_untiled)
+                .ok_or_else(||FormatError::LimitExceeded("Keep retained plain blobs within the finite untiled-byte allowance".into()))?;
+            output.data
+        }else{
+            let z = self.src.get(&path, limit.saturating_add(limit / 8).saturating_add(4096))?;
+            // The default byte path is unchanged; only the explicit retained-source route streams.
+            decompress_bounded(&z, limit, None, &path)?
+        };
+        self.account(data.len())?;
+        if hash_bytes(&data) != hash {
+            return Err(FormatError::corrupt(format!("{path}: content does not match its hash")));
+        }
+        let data = Arc::new(data);
+        self.blobs.insert(hash.to_owned(), data.clone());
+        Ok(data)
+    }
+}
+
+/// Refuses a declared canvas outside `opts`' budget before anything is decoded for it (#2935).
+pub fn admit_canvas(size: photocraft_geom::Size, opts: &LoadOptions) -> Result<()> {
+    let (w, h) = (size.width, size.height);
+    if w == 0 || h == 0 {
+        return Err(FormatError::corrupt(format!("canvas size {w}x{h} is empty")));
+    }
+    if w > opts.max_canvas_side || h > opts.max_canvas_side {
+        return Err(FormatError::LimitExceeded(format!("canvas {w}x{h} exceeds {} pixels per side", opts.max_canvas_side)));
+    }
+    if size.area() > opts.max_canvas_pixels {
+        return Err(FormatError::LimitExceeded(format!("canvas {w}x{h} exceeds {} pixels", opts.max_canvas_pixels)));
+    }
+    Ok(())
+}
+
+/// Load a checked native bundle while discarding the internal decoded-byte accounting result.
+pub(crate) fn load(src: &dyn ByteSource, opts: &LoadOptions) -> Result<Document> {
+    load_measured(src, opts).map(|(doc, _)| doc)
+}
+
+/// Admit native canvas dimensions and return both the reconstructed document and the bytes actually fetched for its
+/// content.
+pub(crate) fn load_measured(src: &dyn ByteSource, opts: &LoadOptions) -> Result<(Document, u64)> {
+    let m = read_manifest(src, opts)?;
+    admit_canvas(m.document.size, opts)?;
+    load_manifest_measured(src,opts,&m,None,usize::MAX).map(|(document,total,_)|(document,total))
+}
+
+/// Explicit retained-source reconstruction from already admitted native metadata.
+/// Missing native Smart sources refuse; they never fall back to complete byte buffers.
+pub fn load_manifest_retained(src:&dyn ByteSource,opts:&LoadOptions,m:&Manifest,sources:&HashMap<String,Arc<photocraft_doc::GeneratedSmartSource>>,max_untiled:usize)->Result<(Document,u64,usize)>{
+    admit_canvas(m.document.size,opts)?;
+    load_manifest_measured(src,opts,m,Some(sources),max_untiled)
+}
+fn load_manifest_measured<'a>(src:&'a dyn ByteSource,opts:&LoadOptions,m:&Manifest,sources:Option<&'a HashMap<String,Arc<photocraft_doc::GeneratedSmartSource>>>,max_untiled:usize)->Result<(Document,u64,usize)>{
+    let mut fetch = LoadFetch { src, opts: *opts, total: 0, blobs: HashMap::new(),smart_documents:sources,untiled_total:0,max_untiled };
+    let mut loader = Loader {
+        fetch: &mut fetch,
+        preserve_ids: opts.preserve_ids,
+        id_map: HashMap::new(),
+        contents_id_map: HashMap::new(),
+        legacy_linked_contents: HashMap::new(),
+        tiles: HashMap::new(),
+    };
+    let document = loader.document(&m.document)?;
+    Ok((document, fetch.total,fetch.untiled_total))
+}
+
+// ---------------------------------------------------------------------------
+// Saving
+// ---------------------------------------------------------------------------
+
+/// What a save did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SaveStats {
+    /// Distinct tiles referenced by the document.
+    pub tiles_total: usize,
+    /// Tiles that had to be compressed (ZIP) or written (directory).
+    pub tiles_written: usize,
+    /// Tiles reused from the previous save.
+    pub tiles_reused: usize,
+    pub blobs_total: usize,
+    pub blobs_written: usize,
+    /// Unreferenced objects removed (directory bundles).
+    pub objects_removed: usize,
+    /// Bytes of the manifest.
+    pub manifest_bytes: usize,
+}
+
+type BlobHashCache = HashMap<usize, (Weak<Vec<u8>>, Hash)>;
+type TileHashCache = HashMap<(usize, SampleType), (Weak<Tile>, Hash)>;
+
+#[derive(Default)]
+struct Collect<'c> {
+    tiles: BTreeMap<Hash, (Arc<Tile>, SampleType)>,
+    blobs: BTreeMap<Hash, Arc<Vec<u8>>>,
+    hash_cache: Option<&'c mut TileHashCache>,
+    blob_hash_cache: Option<&'c mut BlobHashCache>,
+    generated_sources:Option<&'c HashMap<u64,Arc<crate::sealed_source::SealedSource>>>,
+    sealed:BTreeMap<Hash,Arc<crate::sealed_source::SealedSource>>,
+    stream_sealed:bool,
+}
+
+impl Sink for Collect<'_> {
+    fn generated(&mut self,source:&Arc<photocraft_doc::GeneratedSmartSource>)->Result<Hash>{
+        if let Some(raw)=source.retained(){
+            if !self.stream_sealed{let bytes=Arc::new(crate::sealed_source::retained_bytes(raw.clone(),128<<20)?);return Ok(self.blob(&bytes))}
+            let sealed=Arc::new(crate::sealed_source::SealedSource::from_retained(raw.clone())?);
+            let hash=sealed.hash();self.sealed.entry(hash.clone()).or_insert(sealed);return Ok(hash)
+        }
+        if let Some(sealed)=self.generated_sources.and_then(|m|m.get(&source.runtime_id())){
+            let hash=sealed.hash();self.sealed.entry(hash.clone()).or_insert_with(||sealed.clone());return Ok(hash)
+        }
+        let bytes=convert::generated_blob(source)?;Ok(self.blob(&bytes))
+    }
+
+    /// Reuses hashes by allocation and sample byte order without upgrading weak references.
+    fn tile(&mut self, format: PixelFormat, tile: &Arc<Tile>) -> Hash {
+        let key = (Arc::as_ptr(tile) as usize, format.sample);
+        if let Some(cache) = self.hash_cache.as_deref_mut()
+            && let Some((w, h)) = cache.get(&key)
+            && std::ptr::eq(w.as_ptr(), Arc::as_ptr(tile))
+        {
+            let h = h.clone();
+            self.tiles.entry(h.clone()).or_insert_with(|| (tile.clone(), format.sample));
+            return h;
+        }
+        let h = hash_bytes(&tile_le(tile, format.sample));
+        if let Some(cache) = self.hash_cache.as_deref_mut() {
+            cache.insert(key, (Arc::downgrade(tile), h.clone()));
+        }
+        self.tiles.entry(h.clone()).or_insert_with(|| (tile.clone(), format.sample));
+        h
+    }
+
+    /// Reuses hashes for the same allocation without upgrading weak references.
+    fn blob(&mut self, data: &Arc<Vec<u8>>) -> Hash {
+        let key = Arc::as_ptr(data) as usize;
+        if let Some(cache) = self.blob_hash_cache.as_deref_mut()
+            && let Some((w, h)) = cache.get(&key)
+            && std::ptr::eq(w.as_ptr(), Arc::as_ptr(data))
+        {
+            let h = h.clone();
+            self.blobs.entry(h.clone()).or_insert_with(|| data.clone());
+            return h;
+        }
+        let h = hash_bytes(data);
+        if let Some(cache) = self.blob_hash_cache.as_deref_mut() {
+            cache.insert(key, (Arc::downgrade(data), h.clone()));
+        }
+        self.blobs.entry(h.clone()).or_insert_with(|| data.clone());
+        h
+    }
+}
+
+/// A tile's bytes in little-endian order: the tile itself (kept in memory while this lives), or
+/// a byte-swapped copy on big-endian machines.
+enum LeBytes<'a> {
+    Native(photocraft_raster::TileBytes<'a>),
+    Swapped(Vec<u8>),
+    Borrowed(&'a [u8]),
+}
+
+impl std::ops::Deref for LeBytes<'_> {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            LeBytes::Native(b) => b,
+            LeBytes::Swapped(b) => b,
+            LeBytes::Borrowed(b) => b,
+        }
+    }
+}
+
+fn tile_le(t: &Tile, sample: SampleType) -> LeBytes<'_> {
+    if cfg!(target_endian = "big") {
+        let mut b = t.bytes().to_vec();
+        swap_to_le(&mut b, sample);
+        LeBytes::Swapped(b)
+    } else {
+        LeBytes::Native(t.bytes())
+    }
+}
+
+/// Default for [`PcraftWriter::set_reverify_budget`]: compressed bytes of already-verified
+/// objects re-read per directory save.
+pub const DEFAULT_REVERIFY_BUDGET: u64 = 16 * 1024 * 1024;
+
+/// Incremental `.pcraft` writer. Keep one per open document: it remembers
+/// tile hashes (by `Arc` identity), compressed objects, and objects it has
+/// verified in the current directory, so repeated saves stay cheap.
+///
+/// **What the directory cache trusts.** A directory save reuses an existing object file only
+/// after decompressing it and checking its content hash. After that, the writer remembers the
+/// file's signature (length and modification time, plus inode, device and change time on Unix)
+/// and skips the full check on later saves while the signature is unchanged. A file damaged in
+/// place without changing its signature (bit rot, or a tool that restores timestamps where
+/// there is no change time) would be trusted, so each save also re-verifies a rolling share of
+/// the cached objects, oldest-checked first, up to [`DEFAULT_REVERIFY_BUDGET`] bytes (see
+/// [`Self::set_reverify_budget`]). Over enough saves every object is read again, and a damaged
+/// one is rewritten.
+pub struct PcraftWriter {
+    hash_cache: TileHashCache,
+    blob_hash_cache: BlobHashCache,
+    generated_sources:HashMap<u64,Arc<crate::sealed_source::SealedSource>>,
+    /// Compressed objects by bundle path (ZIP mode).
+    compressed: HashMap<String, Arc<Vec<u8>>>,
+    compressed_budget: usize,
+    verified_directory: Option<DirectoryVerificationCache>,
+    reverify_budget: u64,
+    /// How long [`Self::save_dir`] waits for another save of the bundle ([`SAVE_LOCK_WAIT`]).
+    lock_wait: std::time::Duration,
+}
+
+impl Default for PcraftWriter {
+    fn default() -> Self {
+        Self {
+            hash_cache: HashMap::new(),
+            blob_hash_cache: HashMap::new(),
+            generated_sources:HashMap::new(),
+            compressed: HashMap::new(),
+            compressed_budget: usize::MAX,
+            verified_directory: None,
+            reverify_budget: DEFAULT_REVERIFY_BUDGET,
+            lock_wait: SAVE_LOCK_WAIT,
+        }
+    }
+}
+
+/// Hold `dir`'s [`SAVE_LOCK`] for a directory save, so two writers (two stores, or two
+/// processes) can't interleave: each lists the existing objects, writes its own, publishes its
+/// manifest and removes what that manifest doesn't reference. Interleaved, one writer's cleanup
+/// could remove an object the other's winning manifest needs (#4957). The lock is the OS's
+/// advisory file lock, released when the returned file is dropped or the process ends, so a
+/// crash leaves no stale lock. Another save holding it is waited for up to `wait`; after that the
+/// save fails without writing anything. A file system without file locks (some network shares)
+/// saves unlocked, as before.
+fn lock_bundle(dir: &Path, wait: std::time::Duration) -> Result<Option<std::fs::File>> {
+    let path = dir.join(SAVE_LOCK);
+    validate_bundle_file(dir, &path)?;
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path)?;
+    let start = std::time::Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) if start.elapsed() < wait => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(FormatError::Io(std::io::Error::new(
+                    std::io::ErrorKind::WouldBlock,
+                    format!("another save of {} is in progress; nothing was written", dir.display()),
+                )));
+            }
+            Err(std::fs::TryLockError::Error(_)) => return Ok(None),
+        }
+    }
+}
+
+#[derive(Default)]
+struct DirectoryVerificationCache {
+    directory: PathBuf,
+    /// Directory saves so far; an object's `checked_at` is the save that last read it fully.
+    generation: u64,
+    objects: HashMap<String, Verified>,
+}
+
+#[derive(Clone, Copy)]
+struct Verified {
+    signature: FileSignature,
+    checked_at: u64,
+}
+
+/// What a file looked like when it was verified. Any change means "verify again".
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileSignature {
+    len: u64,
+    modified: SystemTime,
+    /// Inode, device and status-change time (s, ns): an in-place rewrite changes the change
+    /// time even when a tool restores the modification time.
+    #[cfg(unix)]
+    unix: (u64, u64, i64, i64),
+}
+
+struct Prepared {
+    manifest: Vec<u8>,
+    /// What `manifest` encodes, for a ZIP save that has to leave the full-size composite out.
+    model: Manifest,
+    /// Whether `manifest` names the full-size composite.
+    full_composite: bool,
+    objects: BTreeMap<String, Object>,
+    sealed:BTreeMap<String,Arc<crate::sealed_source::SealedSource>>,
+    stats: SaveStats,
+}
+
+/// Refuse to write pixels of `doc` that are unreadable now, or that may have been read as a
+/// placeholder because some tile failed or recovered since `generation` (the save's start).
+/// Other documents' scratch failures do not block this save.
+fn scratch_ok(doc: &Document, generation: u64) -> Result<()> {
+    doc.scratch_health().map_err(FormatError::corrupt)?;
+    photocraft_raster::spill::check_since(generation).map_err(FormatError::corrupt)
+}
+
+impl Prepared {
+    /// Takes the full-size composite out of the manifest when `previews` does not hold it.
+    fn match_previews(&mut self, previews: &[(&str, Vec<u8>)]) -> Result<()> {
+        if self.full_composite && !previews.iter().any(|(name, _)| *name == FULL_COMPOSITE) {
+            self.full_composite = false;
+            self.manifest = manifest_json(&self.model, false)?;
+            self.stats.manifest_bytes = self.manifest.len();
+        }
+        Ok(())
+    }
+}
+
+enum Object {
+    Tile(Arc<Tile>, SampleType),
+    Blob(Arc<Vec<u8>>),
+}
+
+impl Object {
+    fn stream_large_blob(&self,path:&str,zip:&mut crate::zip::ZipStreamWriter<'_>)->Result<bool>{
+        let Self::Blob(blob)=self else{return Ok(false)};
+        if blob.len()<=4<<20||!zip.can_stream(){return Ok(false)}
+        let _scratch=photocraft_raster::memory::try_reserve_operation(COMPRESSOR_SCRATCH_BYTES).map_err(FormatError::LimitExceeded)?;
+        zip.add_streamed(path,&mut|sink|{
+            let mut encoder=ruzstd::encoding::FrameCompressor::new(ruzstd::encoding::CompressionLevel::Fastest);
+            encoder.set_source(SourceReader{source:Source::Blob(Arc::clone(blob)),pos:0});
+            encoder.set_drain(sink);encoder.try_compress()
+        })?;
+        Ok(true)
+    }
+
+    fn compressed(&self, compressor: &mut Compressor) -> Vec<u8> {
+        compressor.object(self)
+    }
+
+    fn compression_working_bytes(&self) -> u64 {
+        let length = match self { Self::Tile(tile, _) => tile.len(), Self::Blob(blob) => blob.len() } as u64;
+        // Shrinking may temporarily retain both old and new encoded allocations.
+        length.saturating_add(length / 16384).saturating_add(64).saturating_mul(2)
+            .saturating_add(if cfg!(target_endian = "big") { length } else { 0 })
+    }
+
+    fn compressed_bounded(&self, compressor: &mut Compressor) -> Result<(Vec<u8>, photocraft_raster::memory::Reservation)> {
+        let reserved = photocraft_raster::memory::try_reserve_operation(self.compression_working_bytes()).map_err(FormatError::LimitExceeded)?;
+        Ok((self.compressed(compressor), reserved))
+    }
+
+    /// The bytes this object stores (tiles little-endian).
+    fn content(&self) -> LeBytes<'_> {
+        match self {
+            Object::Tile(tile, sample) => tile_le(tile, *sample),
+            Object::Blob(blob) => LeBytes::Borrowed(blob.as_slice()),
+        }
+    }
+}
+
+/// Whether `compressed` decodes to exactly `expected`.
+fn content_matches(expected: &[u8], compressed: &[u8], what: &str) -> bool {
+    decompress(compressed, expected.len(), what).is_ok_and(|actual| hash_bytes(&actual) == hash_bytes(expected))
+}
+
+fn file_signature(metadata: &std::fs::Metadata) -> Option<FileSignature> {
+    #[cfg(unix)]
+    let unix = {
+        use std::os::unix::fs::MetadataExt;
+        (metadata.ino(), metadata.dev(), metadata.ctime(), metadata.ctime_nsec())
+    };
+    Some(FileSignature {
+        len: metadata.len(),
+        modified: metadata.modified().ok()?,
+        #[cfg(unix)]
+        unix,
+    })
+}
+
+fn path_signature(path: &Path) -> Result<Option<FileSignature>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => Ok(file_signature(&metadata)),
+        Ok(_) => Err(unsafe_bundle_entry(path)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn unsafe_bundle_entry(path: &Path) -> FormatError {
+    FormatError::Io(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!("refusing directory bundle save: {} is a symlink or not a regular file", path.display()),
+    ))
+}
+
+/// The generic atomic writer intentionally follows a destination symlink. Directory bundles
+/// must reject one instead: all of their managed entries stay below the bundle root.
+fn plain_file_or_missing(path: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => Ok(()),
+        Ok(_) => Err(unsafe_bundle_entry(path)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn plain_directory_or_missing(path: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Ok(_) => Err(FormatError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("refusing directory bundle save: {} is a symlink or not a directory", path.display()),
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Use the canonical root after creation so a later replacement of the caller's path cannot
+/// redirect subsequent bundle operations. The caller may choose a symlinked root, but managed
+/// subdirectories and files below its resolved target must not be symlinks.
+fn bundle_root(dir: &Path) -> Result<PathBuf> {
+    let dir: PathBuf = dir.components().collect();
+    std::fs::create_dir_all(&dir)?;
+    let root = std::fs::canonicalize(&dir)?;
+    plain_directory_or_missing(&root)?;
+    for sub in [TILES_DIR, BLOBS_DIR, COMPOSITE_DIR] {
+        let path = root.join(sub);
+        plain_directory_or_missing(&path)?;
+        if !path.exists() {
+            match std::fs::create_dir(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        plain_directory_or_missing(&path)?;
+        if std::fs::canonicalize(&path)? != path {
+            return Err(unsafe_bundle_entry(&path));
+        }
+    }
+    Ok(root)
+}
+
+fn validate_bundle_file(root: &Path, path: &Path) -> Result<()> {
+    let parent = path.parent().ok_or_else(|| unsafe_bundle_entry(path))?;
+    if parent != root && parent != root.join(TILES_DIR) && parent != root.join(BLOBS_DIR) && parent != root.join(COMPOSITE_DIR) {
+        return Err(unsafe_bundle_entry(path));
+    }
+    plain_directory_or_missing(parent)?;
+    if std::fs::canonicalize(parent)? != parent {
+        return Err(unsafe_bundle_entry(parent));
+    }
+    plain_file_or_missing(path)
+}
+
+/// Flush `dir`, the folder `written` was just renamed into, as `atomic_write` does (with the
+/// full-flush fallback of `sync_file`, #1336). Windows flushes through the injected `AtomicFs`
+/// and fails on any error (#7858).
+#[cfg(not(windows))]
+fn flush_bundle_dir(dir: &Path, written: &Path) -> std::io::Result<()> {
+    use crate::atomic::AtomicFs;
+    #[cfg(test)]
+    {
+        FLUSHED.with(|f| f.borrow_mut().push(dir.to_path_buf()));
+        let named = |p: Option<&Path>, name: &str| p.and_then(Path::file_name).is_some_and(|n| n == name);
+        if FAIL_DIR_FLUSH.with(|f| {
+            let hit = f.get().is_some_and(|name| named(Some(written), name) || named(written.parent(), name));
+            if hit {
+                f.set(None);
+            }
+            hit
+        }) {
+            return Err(std::io::Error::other("injected folder flush failure"));
+        }
+    }
+    let _ = written;
+    crate::atomic::RealFs.sync_dir(dir)
+}
+
+/// [`flush_bundle_dir`], as the save's error when the flush was attempted and failed: `written`
+/// is in place, but may not survive a power loss or crash (#4968).
+#[cfg(not(windows))]
+fn confirm_flushed(dir: &Path, written: &Path) -> Result<()> {
+    crate::atomic::dir_synced(flush_bundle_dir(dir, written)).map_err(|e| {
+        FormatError::Io(std::io::Error::new(
+            e.kind(),
+            format!("{} was written, but its folder could not be flushed to disk, so the save may not survive a power loss or crash: {e}", written.display()),
+        ))
+    })
+}
+
+#[cfg(all(test, not(windows)))]
+thread_local! {
+    /// Tests: the bundle file, or folder, whose next folder flush fails, once, on this thread.
+    static FAIL_DIR_FLUSH: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    /// Tests: the folders flushed on this thread, in order.
+    static FLUSHED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Publish a validated bundle entry through a flushed temporary file and replacing rename.
+/// On Windows, propagate a failed directory barrier even though the new entry is already visible.
+fn write_bundle_file(root: &Path, path: &Path, data: &[u8], fs: &dyn crate::atomic::AtomicFs) -> Result<()> {
+    #[cfg(not(windows))]
+    let _ = fs;
+    validate_bundle_file(root, path)?;
+    let parent = path.parent().ok_or_else(|| unsafe_bundle_entry(path))?;
+    let name = path.file_name().ok_or_else(|| unsafe_bundle_entry(path))?;
+    let mut temporary = None;
+    for _ in 0..8 {
+        let candidate = parent.join(crate::atomic::temp_name(&name.to_string_lossy()));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&candidate) {
+            Ok(file) => {
+                temporary = Some((candidate, file));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let (tmp, mut file) = temporary.ok_or_else(|| {
+        FormatError::Io(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("could not create a temporary file beside {}", path.display())))
+    })?;
+    let result = (|| -> Result<()> {
+        // The parent may have changed between validation and create_new. Check the new file's
+        // resolved location before putting document bytes into it.
+        if std::fs::canonicalize(&tmp)? != tmp {
+            return Err(unsafe_bundle_entry(&tmp));
+        }
+        validate_bundle_file(root, path)?;
+        file.write_all(data)?;
+        file.sync_all()?;
+        // Preserve the existing mode where possible, as the generic atomic writer does: through
+        // the open handle, so a staging entry swapped meanwhile is not what gets the mode.
+        if let Ok(permissions) = std::fs::metadata(path).map(|m| m.permissions()) {
+            let _ = file.set_permissions(permissions);
+        }
+        drop(file);
+        // Recheck the parent and target just before publishing. rename replaces a symlink
+        // itself, never its referent, even if one appears after this check.
+        validate_bundle_file(root, path)?;
+        crate::atomic::retry_rename(crate::atomic::RenameRetry::platform(), || std::fs::rename(&tmp, path))?;
+        #[cfg(windows)]
+        {
+            crate::atomic::dir_synced(fs.sync_dir(parent)).map_err(|e| crate::atomic::publication_error(e, path))?;
+        }
+        // Elsewhere a failed flush is reported too (#4968), but a file system that can't flush a
+        // directory at all still saves, as in `atomic_write`.
+        #[cfg(not(windows))]
+        confirm_flushed(parent, path)?;
+        Ok(())
+    })();
+    if result.is_err() && validate_bundle_file(root, &tmp).is_ok() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Keep the existing leaf/path validation and pin the actual unlink to opened
+/// directory handles on Unix. This closes the check-then-remove path-swap gap.
+fn remove_bundle_file(root: &Path, path: &Path, gc: &BundleGc) -> Result<()> {
+    validate_bundle_file(root, path)?;
+    let relative = path.strip_prefix(root).map_err(|_| unsafe_bundle_entry(path))?;
+    gc.remove(relative)
+}
+
+#[cfg(unix)]
+struct BundleGc {
+    root: rustix::fd::OwnedFd,
+    tiles: rustix::fd::OwnedFd,
+    blobs: rustix::fd::OwnedFd,
+    composite: rustix::fd::OwnedFd,
+}
+
+#[cfg(unix)]
+fn gc_directory_flags() -> rustix::fs::OFlags {
+    use rustix::fs::OFlags;
+
+    // GC needs directory traversal, not permission to read a directory listing.
+    // Both modes retain a descriptor for the directory opened here, so a later
+    // pathname replacement cannot redirect descriptor-relative cleanup.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let access = OFlags::PATH;
+    #[cfg(target_vendor = "apple")]
+    let access = OFlags::from_bits_retain(libc::O_SEARCH.cast_unsigned());
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    let access = OFlags::RDONLY;
+    access | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+}
+
+#[cfg(unix)]
+impl BundleGc {
+    fn new(root: &Path) -> Result<Self> {
+        use rustix::fs::{Mode, open, openat};
+
+        let flags = gc_directory_flags();
+        let root = open(root, flags, Mode::empty()).map_err(std::io::Error::from)?;
+        let tiles = openat(&root, TILES_DIR, flags, Mode::empty()).map_err(std::io::Error::from)?;
+        let blobs = openat(&root, BLOBS_DIR, flags, Mode::empty()).map_err(std::io::Error::from)?;
+        let composite = openat(&root, COMPOSITE_DIR, flags, Mode::empty()).map_err(std::io::Error::from)?;
+        Ok(Self { root, tiles, blobs, composite })
+    }
+
+    fn remove(&self, relative: &Path) -> Result<()> {
+        let relative = relative.to_str().ok_or_else(|| unsafe_bundle_entry(relative))?;
+        let (handle, name) = match relative {
+            THUMB => (&self.root, THUMB),
+            COMPOSITE => (&self.composite, "preview.png"),
+            FULL_COMPOSITE => (&self.composite, "full.png"),
+            _ => match relative.split_once('/') {
+                Some((TILES_DIR, name)) if name.strip_suffix(craft_pcraft_format::OBJECT_SUFFIX).is_some_and(is_valid_hash) => (&self.tiles, name),
+                Some((BLOBS_DIR, name)) if name.strip_suffix(craft_pcraft_format::OBJECT_SUFFIX).is_some_and(is_valid_hash) => (&self.blobs, name),
+                _ => return Err(FormatError::Unsupported(format!("invalid bundle cleanup target: {relative}"))),
+            },
+        };
+        rustix::fs::unlinkat(handle, name, rustix::fs::AtFlags::empty()).map_err(std::io::Error::from)?;
+        Ok(())
+    }
+}
+
+#[cfg(not(unix))]
+struct BundleGc {
+    root: PathBuf,
+}
+
+#[cfg(not(unix))]
+impl BundleGc {
+    fn new(root: &Path) -> Result<Self> {
+        Ok(Self { root: root.to_path_buf() })
+    }
+
+    fn remove(&self, relative: &Path) -> Result<()> {
+        std::fs::remove_file(self.root.join(relative))?;
+        Ok(())
+    }
+}
+
+fn existing_object_is_valid(path: &Path, object: &Object, what: &str) -> Result<(bool, Option<FileSignature>)> {
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((false, None)),
+        Err(e) => return Err(e.into()),
+    };
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Ok((false, None));
+    }
+    let signature = file_signature(&metadata);
+
+    let expected = object.content();
+    let expected_len = expected.len();
+    // This is the same bound used by the tile loader. It comfortably includes
+    // zstd framing overhead while keeping damaged files bounded when inspected.
+    let max_compressed_len = expected_len.saturating_add(expected_len / 8).saturating_add(4096);
+    let max_compressed_len_u64 = u64::try_from(max_compressed_len).unwrap_or(u64::MAX);
+    if metadata.len() > max_compressed_len_u64 {
+        return Ok((false, None));
+    }
+
+    let mut compressed = Vec::new();
+    (&mut file).take(max_compressed_len_u64.saturating_add(1)).read_to_end(&mut compressed)?;
+    if compressed.len() > max_compressed_len {
+        return Ok((false, None));
+    }
+    Ok((content_matches(&expected, &compressed, what), signature))
+}
+
+/// A bundle path and its compressed bytes.
+type Compressed<'a> = (&'a String, Arc<Vec<u8>>);
+
+/// Compresses `objects` on scoped worker threads (sequentially on wasm).
+fn par_compress<'a>(objects: &[(&'a String, &'a Object)]) -> Result<Vec<Compressed<'a>>> {
+    let threads = if cfg!(target_arch = "wasm32") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 32) };
+    if threads < 2 || objects.len() < 2 {
+        let mut compressor = Compressor::new();
+        return Ok(objects.iter().map(|(p, o)| (*p, Arc::new(o.compressed(&mut compressor)))).collect());
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..threads.min(objects.len()))
+            .map(|_| {
+                sc.spawn(|| {
+                    let mut out = Vec::new();
+                    let mut compressor = Compressor::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some((p, o)) = objects.get(i) else { break };
+                        out.push((*p, Arc::new(o.compressed(&mut compressor))));
+                    }
+                    out
+                })
+            })
+            .collect();
+        // Join every worker before looking at the results, so one failure can't leave
+        // another worker unjoined (the scope would then panic).
+        let joined: Vec<_> = hs.into_iter().map(|h| h.join()).collect();
+        let mut out = Vec::with_capacity(objects.len());
+        for r in joined {
+            out.extend(r.map_err(|_| FormatError::Io(std::io::Error::other("compression worker panicked")))?);
+        }
+        Ok(out)
+    })
+}
+
+// At most two queued/computing outputs, including temporary shrink allocations.
+// A larger object drains the pipeline and runs alone under the existing operation budget.
+const STREAM_SLOTS: usize = 2;
+const STREAM_WORKING_BYTES: u64 = 8 << 20;
+const COMPRESSOR_SCRATCH_BYTES: u64 = 4 << 20;
+
+fn stream_objects(objects: &BTreeMap<String, Object>, zip: &mut crate::zip::ZipStreamWriter<'_>) -> Result<(usize, usize)> {
+    stream_entries(objects.iter(),objects.len(),zip)
+}
+fn stream_entries<'a>(entries:impl Iterator<Item=(&'a String,&'a Object)>,length:usize,zip:&mut crate::zip::ZipStreamWriter<'_>)->Result<(usize,usize)>{
+    if length==0{return Ok((0,0))}
+    let count = if length < 2 || std::thread::available_parallelism().map_or(true, |n| n.get() < 2) { 1 } else { STREAM_SLOTS };
+    let _scratch = photocraft_raster::memory::try_reserve_operation(COMPRESSOR_SCRATCH_BYTES * count as u64).map_err(FormatError::LimitExceeded)?;
+    if count == 1 {
+        let mut compressor = Compressor::new();
+        let mut stats = (0, 0);
+        for (path, object) in entries {
+            if object.stream_large_blob(path,zip)?{stats.1+=1;continue}
+            let (data, _working) = object.compressed_bounded(&mut compressor)?;
+            zip.add(path, &data)?;
+            match object { Object::Tile(..) => stats.0 += 1, Object::Blob(_) => stats.1 += 1 }
+        }
+        return Ok(stats);
+    }
+    // This reservation lives outside the scope: even an early sink/error return
+    // keeps the active byte allowance until every scoped compressor has joined.
+    let mut active_working = None;
+    let result = std::thread::scope(|scope| {
+        let workers = (0..count).map(|_| {
+            let (send, receive) = std::sync::mpsc::sync_channel::<&Object>(0);
+            let (finished, result) = std::sync::mpsc::sync_channel::<Result<Vec<u8>>>(1);
+            scope.spawn(move || {
+                let mut compressor = Compressor::new();
+                while let Ok(object) = receive.recv() {
+                    let encoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| object.compressed(&mut compressor)))
+                        .map_err(|_| FormatError::Io(std::io::Error::other("native compression worker panicked; keep the previous checkpoint and retry the owned save")));
+                    let failed = encoded.is_err();
+                    if finished.send(encoded).is_err() || failed { break; }
+                }
+            });
+            (send, result)
+        }).collect::<Vec<_>>();
+        let mut entries = entries.peekable();
+        let mut stats = (0, 0);
+        while let Some(first) = entries.next() {
+            if first.1.stream_large_blob(first.0,zip)?{stats.1+=1;continue}
+            let mut bytes = first.1.compression_working_bytes();
+            let mut jobs = Vec::with_capacity(STREAM_SLOTS);
+            jobs.push(first);
+            if bytes <= STREAM_WORKING_BYTES
+                && let Some(next) = entries.peek()
+                && bytes.saturating_add(next.1.compression_working_bytes()) <= STREAM_WORKING_BYTES
+                && let Some(next) = entries.next()
+            {
+                bytes += next.1.compression_working_bytes();
+                jobs.push(next);
+            }
+            active_working = Some(photocraft_raster::memory::try_reserve_operation(bytes).map_err(FormatError::LimitExceeded)?);
+            for ((_, object), (send, _)) in jobs.iter().zip(&workers) {
+                send.send(*object).map_err(|_| FormatError::Io(std::io::Error::other("native compression worker stopped; preserve the previous checkpoint")))?;
+            }
+            // Fixed worker assignment preserves the original BTree/ZIP entry order.
+            for ((path, object), (_, result)) in jobs.iter().zip(&workers) {
+                let data = result.recv().map_err(|_| FormatError::Io(std::io::Error::other("native compression reply was lost; preserve the previous checkpoint")))??;
+                zip.add(path, &data)?;
+                match object { Object::Tile(..) => stats.0 += 1, Object::Blob(_) => stats.1 += 1 }
+            }
+            drop(active_working.take());
+        }
+        Ok(stats)
+    });
+    drop(active_working);
+    result
+}
+
+fn stream_prepared_objects(p:&Prepared,zip:&mut crate::zip::ZipStreamWriter<'_>)->Result<(usize,usize)>{
+    use std::ops::Bound::{Excluded,Unbounded};
+    if p.sealed.is_empty(){return stream_objects(&p.objects,zip)}
+    let mut last=None;let mut stats=(0,0);
+    for(path,source)in &p.sealed{
+        let range=p.objects.range::<String,_>((last.map_or(Unbounded,Excluded),Excluded(path)));
+        let length=range.clone().count();let written=stream_entries(range,length,zip)?;
+        stats.0+=written.0;stats.1+=written.1;
+        zip.add_streamed(path,&mut|sink|source.encode_into(sink).map_err(std::io::Error::other))?;stats.1+=1;last=Some(path);
+    }
+    let range=p.objects.range::<String,_>((last.map_or(Unbounded,Excluded),Unbounded));
+    let length=range.clone().count();let written=stream_entries(range,length,zip)?;
+    stats.0+=written.0;stats.1+=written.1;Ok(stats)
+}
+
+impl PcraftWriter {
+    /// Private experiment: bind already-sealed sources to the immutable runtime source token.
+    /// The caller owns sealing and descriptor teardown before this writer is dropped.
+    pub fn set_generated_sources(&mut self,sources:HashMap<u64,Arc<crate::sealed_source::SealedSource>>){self.generated_sources=sources;}
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// How many compressed bytes of already-verified objects each directory save re-reads and
+    /// re-checks (oldest-checked first; at least one object when the budget is non-zero). `0`
+    /// trusts unchanged signatures entirely; `u64::MAX` re-verifies everything on every save.
+    pub fn set_reverify_budget(&mut self, bytes: u64) {
+        self.reverify_budget = bytes;
+    }
+
+    /// Cap compressed payload capacity retained between ZIP saves. Clears the previous payload
+    /// cache; tile hashes remain reusable. The default is unbounded; `0` retains no payloads.
+    pub fn set_compressed_cache_budget(&mut self, bytes: usize) {
+        self.compressed_budget = bytes;
+        self.compressed.clear();
+    }
+
+    /// How long a directory save waits for another save of the same bundle to finish before
+    /// failing without writing anything (10 s by default; see [`Self::save_dir`]).
+    pub fn set_lock_wait(&mut self, wait: std::time::Duration) {
+        self.lock_wait = wait;
+    }
+
+    /// Validate nesting, bounded conversion reports and finite manifest data, then collect content-addressed objects
+    /// while pruning expired hash-cache entries. Preview encoding is scheduled separately by the save path.
+    fn prepare(&mut self, doc: &Document, opts: &SaveOptions,stream_sealed:bool) -> Result<Prepared> {
+        doc.scratch_health().map_err(FormatError::corrupt)?;
+        let generation = photocraft_raster::spill::read_error_generation();
+        let prepared = self.prepare_inner(doc, opts,stream_sealed);
+        if let Err(error) = photocraft_raster::spill::check_since(generation) {
+            // Failed reads may have hashed display placeholders. Never reuse those hashes
+            // when the original backing becomes readable and the same writer retries.
+            self.hash_cache.clear();
+            return Err(FormatError::corrupt(error));
+        }
+        prepared
+    }
+
+    fn prepare_inner(&mut self, doc: &Document, opts: &SaveOptions,stream_sealed:bool) -> Result<Prepared> {
+        self.hash_cache.retain(|_, (w, _)| w.strong_count() > 0);
+        self.blob_hash_cache.retain(|_, (w, _)| w.strong_count() > 0);
+        convert::check_nesting(&doc.layers)?;
+        let mut c = Collect { hash_cache: Some(&mut self.hash_cache), blob_hash_cache: Some(&mut self.blob_hash_cache), generated_sources:Some(&self.generated_sources), stream_sealed, ..Default::default() };
+        let document = convert::doc_m(doc, &mut c)?;
+        let mut model = Manifest::new(format!("photocraft-format {}", env!("CARGO_PKG_VERSION")), document);
+        model.thumbnail = opts.thumbnail.as_ref().map(|_| THUMB.to_owned());
+        model.composite = opts.composite.as_ref().map(|_| COMPOSITE.to_owned());
+        let full_composite = opts.full_composite.is_some();
+        let manifest = manifest_json(&model, full_composite)?;
+        let stats = SaveStats { tiles_total: c.tiles.len(), blobs_total: c.blobs.len()+c.sealed.keys().filter(|h|!c.blobs.contains_key(*h)).count(), manifest_bytes: manifest.len(), ..Default::default() };
+        let invalid = |h: &str| FormatError::corrupt(format!("invalid object hash `{h}`"));
+        let mut objects = BTreeMap::new();
+        for (h, (t, s)) in c.tiles {
+            objects.insert(tile_path(&h).ok_or_else(|| invalid(&h))?, Object::Tile(t, s));
+        }
+        for (h, b) in c.blobs {
+            objects.insert(blob_path(&h).ok_or_else(|| invalid(&h))?, Object::Blob(b));
+        }
+        let mut sealed=BTreeMap::new();
+        for(h,source)in c.sealed{
+            let path=blob_path(&h).ok_or_else(||invalid(&h))?;
+            if !objects.contains_key(&path){sealed.insert(path,source);}
+        }
+        doc.scratch_health().map_err(FormatError::corrupt)?;
+        Ok(Prepared { manifest, model, full_composite, objects, sealed, stats })
+    }
+
+    /// Save as a ZIP bundle in memory.
+    pub fn save_zip(&mut self, doc: &Document, opts: &SaveOptions) -> Result<(Vec<u8>, SaveStats)> {
+        self.save_zip_within(doc, opts, ZIP_LIMIT)
+    }
+
+    /// [`Self::save_zip`] with `limit` (bytes, entries) in place of [`ZIP_LIMIT`]: an archive that
+    /// the full-size composite would take past either is saved without that composite.
+    fn save_zip_within(&mut self, doc: &Document, opts: &SaveOptions, limit: (u64, usize)) -> Result<(Vec<u8>, SaveStats)> {
+        if !self.generated_sources.is_empty(){return Err(FormatError::Unsupported("Use the owned seekable stream writer for sealed generated sources.".into()))}
+        let generation = photocraft_raster::spill::read_error_generation();
+        // Another thread encodes the previews while the document is collected and its new
+        // objects are compressed on all cores (zstd dominates a full save).
+        let (previews, prepared) = beside(
+            opts.thumbnail.is_some() || opts.composite.is_some() || opts.full_composite.is_some(),
+            || previews(opts),
+            || -> Result<_> {
+                let p = self.prepare(doc, opts,false)?;
+                let todo: Vec<(&String, &Object)> = p.objects.iter().filter(|(path, _)| !self.compressed.contains_key(*path)).collect();
+                let fresh: HashMap<String, Arc<Vec<u8>>> = par_compress(&todo)?.into_iter().map(|(path, data)| (path.clone(), data)).collect();
+                Ok((p, fresh))
+            },
+        );
+        let (mut p, mut fresh) = prepared?;
+        let mut previews = previews?;
+        p.match_previews(&previews)?;
+        let mut stats = p.stats;
+        let mut entries = Vec::with_capacity(p.objects.len());
+        let mut compressor: Option<Compressor> = None;
+        for (path, obj) in &p.objects {
+            let (key, data) = match self.compressed.remove_entry(path) {
+                Some((key, data)) => {
+                    if matches!(obj, Object::Tile(..)) {
+                        stats.tiles_reused += 1;
+                    }
+                    (Some(key), data)
+                }
+                None => {
+                    match obj {
+                        Object::Tile(..) => stats.tiles_written += 1,
+                        Object::Blob(_) => stats.blobs_written += 1,
+                    }
+                    (None, fresh.remove(path).unwrap_or_else(|| Arc::new(obj.compressed(compressor.get_or_insert_with(Compressor::new)))))
+                }
+            };
+            entries.push((path, key, data));
+        }
+        // A STORE entry takes a 30-byte local header plus its name and data, and a 46-byte central
+        // directory record plus its name again; the archive ends with a 22-byte end record. The
+        // full-size composite is left out rather than fail a save that fits without it.
+        let stored = |name: &str, len: usize| 76 + 2 * name.len() as u64 + len as u64;
+        let total = 22
+            + stored(MANIFEST, p.manifest.len())
+            + previews.iter().map(|(name, data)| stored(name, data.len())).sum::<u64>()
+            + entries.iter().map(|(path, _, data)| stored(path, data.len())).sum::<u64>();
+        let mut manifest = p.manifest;
+        if (total > limit.0 || 1 + previews.len() + entries.len() > limit.1)
+            && let Some(at) = previews.iter().position(|(name, _)| *name == FULL_COMPOSITE)
+        {
+            previews.remove(at);
+            manifest = manifest_json(&p.model, false)?;
+            stats.manifest_bytes = manifest.len();
+        }
+        // The archive is sized for every entry up front (#7689): previews, then reused and fresh
+        // objects at their compressed sizes.
+        let sizes = std::iter::once((MANIFEST, manifest.len()))
+            .chain(previews.iter().map(|(name, data)| (*name, data.len())))
+            .chain(entries.iter().map(|(path, _, data)| (path.as_str(), data.len())));
+        let mut z = match ZipWriter::with_entries(sizes) {
+            Ok(z) => z,
+            Err(FormatError::LimitExceeded(_)) if previews.iter().any(|(name, _)| *name == FULL_COMPOSITE) => {
+                previews.retain(|(name, _)| *name != FULL_COMPOSITE);
+                manifest = manifest_json(&p.model, false)?;
+                stats.manifest_bytes = manifest.len();
+                let sizes = std::iter::once((MANIFEST, manifest.len()))
+                    .chain(previews.iter().map(|(name, data)| (*name, data.len())))
+                    .chain(entries.iter().map(|(path, _, data)| (path.as_str(), data.len())));
+                ZipWriter::with_entries(sizes)?
+            }
+            Err(e) => return Err(e),
+        };
+        z.add(MANIFEST, &manifest)?;
+        for (name, data) in &previews {
+            z.add(name, data)?;
+        }
+        let mut next = HashMap::with_capacity(entries.len());
+        let mut cached_bytes = 0usize;
+        for (path, key, data) in entries {
+            z.add(path, &data)?;
+            if data.capacity() <= self.compressed_budget.saturating_sub(cached_bytes) {
+                cached_bytes += data.capacity();
+                next.insert(key.unwrap_or_else(|| path.clone()), data);
+            }
+        }
+        scratch_ok(doc, generation)?;
+        self.compressed = next;
+        Ok((z.finish()?, stats))
+    }
+
+    /// Write the same ZIP bytes directly to a fresh caller-owned sink. Hash caches remain
+    /// reusable; at most two bounded compressed payloads are consumed instead of retained.
+    /// An optional full composite needs a size-only compression pass to preserve its exact
+    /// ZIP-limit omission decision; ordinary checkpoints compress each object only once.
+    pub fn save_zip_stream(&mut self, doc: &Document, opts: &SaveOptions, output: &mut dyn crate::atomic::WriteSeek) -> Result<SaveStats> {
+        self.save_zip_stream_within(doc, opts, output, ZIP_LIMIT)
+    }
+
+    fn save_zip_stream_within(&mut self, doc: &Document, opts: &SaveOptions, output: &mut dyn crate::atomic::WriteSeek, limit: (u64, usize)) -> Result<SaveStats> {
+        if output.stream_position()? != 0 { return Err(FormatError::corrupt("start the native ZIP sink at byte zero")); }
+        let generation = photocraft_raster::spill::read_error_generation();
+        let (encoded, prepared) = beside(
+            opts.thumbnail.is_some() || opts.composite.is_some() || opts.full_composite.is_some(),
+            || previews(opts),
+            || self.prepare(doc, opts,true),
+        );
+        let mut p = prepared?;
+        let mut previews = encoded?;
+        p.match_previews(&previews)?;
+        self.compressed.clear();
+        let stored = |name: &str, length: usize| 76 + 2 * name.len() as u64 + length as u64;
+        if previews.iter().any(|(name, _)| *name == FULL_COMPOSITE) {
+            let _scratch = photocraft_raster::memory::try_reserve_operation(COMPRESSOR_SCRATCH_BYTES).map_err(FormatError::LimitExceeded)?;
+            let mut compressor = Compressor::new();
+            let mut total = 22 + stored(MANIFEST, p.manifest.len()) + previews.iter().map(|(name, data)| stored(name, data.len())).sum::<u64>();
+            for (path, object) in &p.objects {
+                let (data, _reserved) = object.compressed_bounded(&mut compressor)?;
+                total = total.checked_add(stored(path, data.len())).ok_or_else(|| FormatError::Unsupported("zip size overflow".into()))?;
+            }
+            struct Count(u64);
+            impl Write for Count{
+                fn write(&mut self,b:&[u8])->std::io::Result<usize>{self.0=self.0.checked_add(b.len()as u64).ok_or_else(||std::io::Error::other("Refuse sealed source size overflow"))?;Ok(b.len())}
+                fn flush(&mut self)->std::io::Result<()>{Ok(())}
+            }
+            for(path,source)in &p.sealed{let mut count=Count(0);source.encode_into(&mut count)?;total=total.checked_add(stored(path,count.0 as usize)).ok_or_else(||FormatError::Unsupported("zip size overflow".into()))?;}
+            if total > limit.0 || 1 + previews.len() + p.objects.len()+p.sealed.len() > limit.1 {
+                previews.retain(|(name, _)| *name != FULL_COMPOSITE);
+                p.manifest = manifest_json(&p.model, false)?;
+                p.stats.manifest_bytes = p.manifest.len();
+            }
+        }
+        let names = std::iter::once(MANIFEST).chain(previews.iter().map(|(name, _)| *name)).chain(p.objects.keys().map(String::as_str)).chain(p.sealed.keys().map(String::as_str));
+        let mut zip = crate::zip::ZipStreamWriter::with_seek_names(output, names)?;
+        zip.add(MANIFEST, &p.manifest)?;
+        for (name, data) in &previews { zip.add(name, data)?; }
+        let (tiles, blobs) = stream_prepared_objects(&p, &mut zip)?;
+        p.stats.tiles_written += tiles;
+        p.stats.blobs_written += blobs;
+        scratch_ok(doc, generation)?;
+        zip.finish()?;
+        Ok(p.stats)
+    }
+
+    /// Save into a directory bundle: reuses only valid existing objects,
+    /// rewrites missing or damaged objects, then writes the manifest
+    /// atomically and removes unreferenced objects. The whole save holds the bundle's
+    /// `save.lock`, so saves of one bundle from other writers or processes wait their turn.
+    pub fn save_dir(&mut self, doc: &Document, dir: &Path, opts: &SaveOptions) -> Result<SaveStats> {
+        self.save_dir_with(doc, dir, opts, &crate::atomic::RealFs)
+    }
+
+    /// The same save path with an injectable publication barrier, for failure/GC ordering tests.
+    fn save_dir_with(&mut self, doc: &Document, dir: &Path, opts: &SaveOptions, fs: &dyn crate::atomic::AtomicFs) -> Result<SaveStats> {
+        if !self.generated_sources.is_empty(){return Err(FormatError::Unsupported("Use the owned seekable stream writer for sealed generated sources.".into()))}
+        let scratch_generation = photocraft_raster::spill::read_error_generation();
+        let canonical_dir = bundle_root(dir)?;
+        let dir = canonical_dir.as_path();
+        // Held until the end of the save: listing, writing, publishing and cleanup (#4957).
+        let _lock = lock_bundle(dir, self.lock_wait)?;
+        let existing = list_objects(dir)?;
+        // Reject a hostile existing entry before writing any object or manifest. This also
+        // covers entries that this save would otherwise leave untouched or garbage-collect.
+        for path in [MANIFEST, THUMB, COMPOSITE, FULL_COMPOSITE] {
+            validate_bundle_file(dir, &dir.join(path))?;
+        }
+        let mut p = self.prepare(doc, opts,false)?;
+        let previews = previews(opts)?;
+        p.match_previews(&previews)?;
+        let mut stats = p.stats;
+        if self.verified_directory.as_ref().is_none_or(|cache| cache.directory != canonical_dir) {
+            self.verified_directory = Some(DirectoryVerificationCache { directory: canonical_dir.clone(), ..Default::default() });
+        }
+        let generation = match &mut self.verified_directory {
+            Some(cache) => {
+                cache.generation = cache.generation.saturating_add(1);
+                cache.generation
+            }
+            None => 0,
+        };
+        let recheck = self.rolling_recheck(&p.objects);
+        let mut compressor: Option<Compressor> = None;
+        for (path, obj) in &p.objects {
+            let object_path = dir.join(path);
+            // bundle_root and list_objects validated the fixed parent directories once. Check
+            // each leaf here; write_bundle_file rechecks its parent around every mutation.
+            plain_file_or_missing(&object_path)?;
+            let signature = path_signature(&object_path)?;
+            let already_verified = !recheck.contains(path)
+                && signature.is_some_and(|signature| {
+                    self.verified_directory.as_ref().is_some_and(|cache| cache.objects.get(path).is_some_and(|v| v.signature == signature))
+                });
+            if existing.contains(path) && already_verified {
+                if matches!(obj, Object::Tile(..)) {
+                    stats.tiles_reused += 1;
+                }
+                continue;
+            }
+            if existing.contains(path) {
+                let (valid, signature) = existing_object_is_valid(&object_path, obj, path)?;
+                if valid {
+                    if let Some(signature) = signature
+                        && let Some(cache) = &mut self.verified_directory
+                    {
+                        cache.objects.insert(path.clone(), Verified { signature, checked_at: generation });
+                    }
+                    if matches!(obj, Object::Tile(..)) {
+                        stats.tiles_reused += 1;
+                    }
+                    continue;
+                }
+            }
+            match obj {
+                Object::Tile(..) => stats.tiles_written += 1,
+                Object::Blob(_) => stats.blobs_written += 1,
+            }
+            let compressed = obj.compressed(compressor.get_or_insert_with(Compressor::new));
+            scratch_ok(doc, scratch_generation)?;
+            write_bundle_file(dir, &object_path, &compressed, fs)?;
+            let written = path_signature(&object_path)?;
+            if let Some(cache) = &mut self.verified_directory {
+                match written {
+                    Some(signature) => {
+                        cache.objects.insert(path.clone(), Verified { signature, checked_at: generation });
+                    }
+                    None => {
+                        cache.objects.remove(path);
+                    }
+                }
+            }
+        }
+        for (name, data) in &previews {
+            write_bundle_file(dir, &dir.join(name), data, fs)?;
+        }
+        // Pin all GC directories before removing stale previews or objects.
+        // Unix cleanup then stays within these directories even if a pathname is swapped.
+        let gc = BundleGc::new(dir)?;
+        #[cfg(windows)]
+        {
+            // A previous attempt may have published an object and then failed its directory
+            // flush. The retry can reuse those valid bytes (including cached ones), so flush
+            // both object directories again before publishing a manifest that references them.
+            // This also persists the fixed subdirectories of a newly created bundle.
+            for sub in [TILES_DIR, BLOBS_DIR] {
+                crate::atomic::dir_synced(fs.sync_dir(&dir.join(sub))).map_err(|e| crate::atomic::publication_error(e, &dir.join(sub)))?;
+            }
+        }
+        #[cfg(not(windows))]
+        for sub in [TILES_DIR, BLOBS_DIR] {
+            let folder = dir.join(sub);
+            if folder.is_dir() {
+                confirm_flushed(&folder, &folder)?;
+            }
+        }
+        scratch_ok(doc, scratch_generation)?;
+        write_bundle_file(dir, &dir.join(MANIFEST), &p.manifest, fs)?;
+        // Omitted previews belong to the previous manifest until the new one commits.
+        // After commit, a locked leftover is only housekeeping, just like unused objects.
+        for stale in [THUMB, COMPOSITE, FULL_COMPOSITE] {
+            if !previews.iter().any(|(n, _)| *n == stale) {
+                let _ = remove_bundle_file(dir, &dir.join(stale), &gc);
+            }
+        }
+        // The manifest is committed: the save has succeeded. Removing objects it no longer
+        // references is best-effort housekeeping (a vanished or locked file must not turn a
+        // complete save into a reported failure); a leftover is retried on the next save.
+        for path in existing {
+            if !p.objects.contains_key(&path) {
+                if remove_bundle_file(dir, &dir.join(&path), &gc).is_ok() {
+                    stats.objects_removed += 1;
+                }
+                if let Some(cache) = &mut self.verified_directory {
+                    cache.objects.remove(&path);
+                }
+            }
+        }
+        Ok(stats)
+    }
+
+    /// The cached objects this save re-verifies even though their signature is unchanged:
+    /// oldest-checked first, until their recorded sizes reach the re-verify budget (always at
+    /// least one, so an object larger than the budget is still reached in turn).
+    fn rolling_recheck(&self, objects: &BTreeMap<String, Object>) -> HashSet<String> {
+        let mut out = HashSet::new();
+        let Some(cache) = &self.verified_directory else { return out };
+        if self.reverify_budget == 0 {
+            return out;
+        }
+        let mut candidates: Vec<(&String, &Verified)> = cache.objects.iter().filter(|(path, _)| objects.contains_key(*path)).collect();
+        candidates.sort_by(|a, b| a.1.checked_at.cmp(&b.1.checked_at).then_with(|| a.0.cmp(b.0)));
+        let mut spent = 0u64;
+        for (path, verified) in candidates {
+            let next = spent.saturating_add(verified.signature.len);
+            if !out.is_empty() && next > self.reverify_budget {
+                break;
+            }
+            spent = next;
+            out.insert(path.clone());
+        }
+        out
+    }
+
+    /// Save to `path`: a directory bundle if `path` is an existing directory
+    /// or ends with a path separator, otherwise a ZIP file (written atomically).
+    pub fn save_path(&mut self, doc: &Document, path: &Path, opts: &SaveOptions) -> Result<SaveStats> {
+        let s = path.to_string_lossy();
+        if path.is_dir() || s.ends_with('/') || s.ends_with('\\') {
+            self.save_dir(doc, path, opts)
+        } else {
+            let mut stats = None;
+            crate::atomic::atomic_write_stream(path, &mut |output| {
+                stats = Some(self.save_zip_stream(doc, opts, output).map_err(std::io::Error::other)?);
+                Ok(())
+            })?;
+            stats.ok_or_else(|| FormatError::corrupt("finish the native ZIP before publication"))
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn streamed_zip_matches_byte_api_and_optional_composite_omission_without_payload_cache() {
+    use photocraft_doc::{Layer, LayerContent};
+    use photocraft_geom::Size;
+    use photocraft_raster::Surface;
+    for sample in [SampleType::U8, SampleType::U16, SampleType::F32] {
+        let mut doc = Document::new("stream", Size::new(257, 3), photocraft_color::ColorMode::Rgb, sample);
+        let mut surface = Surface::new(doc.pixel_format());
+        surface.write_pixel(0, 0, &[0.2, 0.4, 0.6, 0.375]);
+        surface.write_pixel(256, 2, &[1.25, 0.4, 0.2, 1.0]);
+        doc.layers.push(Layer::new("pixels", LayerContent::Raster(surface)));
+        let image = Rgba8Image { width: 2, height: 1, pixels: vec![10,20,30,100,40,50,60,255] };
+        for full in [false, true] {
+            let opts = SaveOptions { thumbnail: Some(image.clone()), composite: Some(image.clone()), full_composite: full.then_some(image.clone()), ..Default::default() };
+            let full_bytes = PcraftWriter::new().save_zip(&doc, &opts).unwrap().0;
+            for limit in [ZIP_LIMIT, (full_bytes.len().saturating_sub(1) as u64, usize::MAX), (u64::MAX, 1)] {
+                let mut writer = PcraftWriter::new();
+                let expected = writer.save_zip_within(&doc, &opts, limit).unwrap().0;
+                assert!(!writer.compressed.is_empty());
+                let mut output = std::io::Cursor::new(Vec::new());
+                writer.save_zip_stream_within(&doc, &opts, &mut output, limit).unwrap();
+                assert_eq!(output.into_inner(), expected, "Keep headers, entry order, compressed bytes and full-composite omission exact");
+                assert!(writer.compressed.is_empty(), "Do not retain compressed payloads after a file save");
+                assert!(crate::load_from_bytes(&expected).is_ok());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn streaming_zip_refuses_partial_sink_without_mutating_the_document() {
+    struct Broken { position: u64, remaining: usize }
+    impl std::io::Write for Broken {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.remaining == 0 { return Err(std::io::Error::other("owned stream write failed")); }
+            let count = bytes.len().min(self.remaining); self.remaining -= count; self.position += count as u64; Ok(count)
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    impl std::io::Seek for Broken {
+        fn seek(&mut self, at: std::io::SeekFrom) -> std::io::Result<u64> {
+            if matches!(at, std::io::SeekFrom::Current(0)) { Ok(self.position) } else { Err(std::io::Error::other("Do not seek a streaming STORE payload")) }
+        }
+    }
+    let doc = Document::new("unchanged", photocraft_geom::Size::new(2, 1), photocraft_color::ColorMode::Rgb, SampleType::U8);
+    let original = doc.clone();
+    for remaining in [0, 1, 30, 128] {
+        let mut sink = Broken { position: 0, remaining };
+        let error = PcraftWriter::new().save_zip_stream(&doc, &Default::default(), &mut sink).unwrap_err();
+        assert!(error.to_string().contains("owned stream write failed"));
+        assert!(doc == original);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn bounded_stream_workers_preserve_order_large_objects_and_release_sources_on_sink_error() {
+    use crate::zip::ZipStreamWriter;
+    let objects = BTreeMap::from([
+        ("blobs/a".to_owned(), Object::Blob(Arc::new(vec![11; 256 << 10]))),
+        ("blobs/b".to_owned(), Object::Blob(Arc::new(vec![22; 512 << 10]))),
+        ("blobs/c".to_owned(), Object::Blob(Arc::new(vec![33; 5 << 20]))),
+        ("blobs/d".to_owned(), Object::Blob(Arc::new(vec![44; 128 << 10]))),
+    ]);
+    assert!(objects["blobs/c"].compression_working_bytes() > STREAM_WORKING_BYTES, "A large embedded blob must run alone");
+    let counts = || objects.values().map(|object| match object { Object::Blob(data) => Arc::strong_count(data), _ => 0 }).collect::<Vec<_>>();
+    let before = counts();
+    let mut expected = ZipWriter::new();
+    let mut compressor = Compressor::new();
+    for (path, object) in &objects { expected.add(path, &object.compressed(&mut compressor)).unwrap(); }
+    let expected = expected.finish().unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    let mut zip = ZipStreamWriter::with_names(&mut output, objects.keys().map(String::as_str)).unwrap();
+    assert_eq!(stream_objects(&objects, &mut zip).unwrap(), (0, 4));
+    zip.finish().unwrap();
+    assert_eq!(output.into_inner(), expected);
+    assert_eq!(counts(), before);
+    let mut seek=std::io::Cursor::new(Vec::new());
+    let mut zip=ZipStreamWriter::with_seek_names(&mut seek,objects.keys().map(String::as_str)).unwrap();
+    assert_eq!(stream_objects(&objects,&mut zip).unwrap(),(0,4));zip.finish().unwrap();
+    assert_eq!(seek.into_inner(),expected);
+    assert_eq!(counts(),before,"Release every streamed blob source before returning");
+
+    struct Broken { position: u64 }
+    impl std::io::Write for Broken {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let remaining = 38u64.saturating_sub(self.position) as usize;
+            if remaining == 0 { return Err(std::io::Error::other("owned sink stopped during a bounded worker output")); }
+            let count = remaining.min(bytes.len()); self.position += count as u64; Ok(count)
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let mut broken = Broken { position: 0 };
+    let mut zip = ZipStreamWriter::with_names(&mut broken, objects.keys().map(String::as_str)).unwrap();
+    assert!(stream_objects(&objects, &mut zip).unwrap_err().to_string().contains("owned sink stopped"));
+    drop(zip);
+    assert_eq!(counts(), before, "Join and release every scoped compressor before returning a sink error");
+    let mut retry = std::io::Cursor::new(Vec::new());
+    let mut zip = ZipStreamWriter::with_names(&mut retry, objects.keys().map(String::as_str)).unwrap();
+    stream_objects(&objects, &mut zip).unwrap(); zip.finish().unwrap();
+    assert_eq!(retry.into_inner(), expected);
+}
+
+#[cfg(test)]
+#[test]
+fn tile_hash_cache_keeps_sample_byte_order_in_its_identity() {
+    let mut cache = HashMap::new();
+    let mut surface = photocraft_raster::Surface::new(PixelFormat::RGBA8);
+    surface.write_pixel(0, 0, &[0.1, 0.2, 0.3, 1.0]);
+    let tile = surface.tile(photocraft_geom::TileCoord::new(0, 0)).unwrap();
+    let mut collect = Collect { hash_cache: Some(&mut cache), ..Default::default() };
+    for sample in [SampleType::U8, SampleType::U16] {
+        let format = if sample == SampleType::U8 { PixelFormat::RGBA8 } else { PixelFormat::new(photocraft_color::ColorMode::Grayscale, sample, true) };
+        assert_eq!(collect.tile(format, tile), hash_bytes(&tile_le(tile, sample)));
+    }
+    drop(collect);
+    assert_eq!(cache.len(), 2);
+}
+
+#[cfg(test)]
+#[test]
+fn blob_hash_cache_tracks_arc_identity_without_retaining_payloads() {
+    let mut cache = HashMap::new();
+    let original = Arc::new(vec![1, 2, 3]);
+    let weak = Arc::downgrade(&original);
+    let mut collect = Collect { blob_hash_cache: Some(&mut cache), ..Default::default() };
+    let hash = collect.blob(&original);
+    assert_eq!(collect.blob(&original), hash);
+    let mut edited = original.clone();
+    Arc::make_mut(&mut edited)[0] = 7;
+    assert_eq!(collect.blob(&edited), hash_bytes(&[7, 2, 3]));
+    assert_ne!(collect.blob(&edited), hash);
+    drop(collect);
+    assert_eq!(cache.len(), 2);
+    drop(original);
+    assert!(weak.upgrade().is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn compressed_cache_budget_limits_retained_capacity_without_changing_bytes() {
+    use photocraft_doc::{Layer, LayerContent};
+    use photocraft_geom::Size;
+    use photocraft_raster::Surface;
+
+    let mut doc = Document::new("cache", Size::new(257, 1), photocraft_color::ColorMode::Rgb, SampleType::U8);
+    let mut surface = Surface::new(doc.pixel_format());
+    surface.write_pixel(0, 0, &[0.2, 0.4, 0.6, 1.0]);
+    surface.write_pixel(256, 0, &[0.6, 0.4, 0.2, 1.0]);
+    doc.layers.push(Layer::new("pixels", LayerContent::Raster(surface)));
+    let mut writer = PcraftWriter::new();
+    let (expected, _) = writer.save_zip(&doc, &SaveOptions::default()).unwrap();
+    let key = writer.compressed.keys().next().unwrap().clone();
+    let key_allocation = writer.compressed.get_key_value(&key).unwrap().0.as_ptr();
+    assert_eq!(writer.save_zip(&doc, &SaveOptions::default()).unwrap().0, expected);
+    assert_eq!(writer.compressed.get_key_value(&key).unwrap().0.as_ptr(), key_allocation);
+    let budget = writer.compressed.values().map(|v| v.capacity()).min().unwrap();
+    writer.set_compressed_cache_budget(budget);
+    assert!(writer.compressed.is_empty());
+    let (bytes, _) = writer.save_zip(&doc, &SaveOptions::default()).unwrap();
+    assert_eq!(bytes, expected);
+    assert!(writer.compressed.values().map(|v| v.capacity()).sum::<usize>() <= budget);
+    assert!(!writer.compressed.is_empty());
+    let retained = writer.compressed.len();
+    let (bytes, stats) = writer.save_zip(&doc, &SaveOptions::default()).unwrap();
+    assert_eq!(bytes, expected);
+    assert_eq!(stats.tiles_reused, retained);
+    writer.set_compressed_cache_budget(0);
+    let (bytes, stats) = writer.save_zip(&doc, &SaveOptions::default()).unwrap();
+    assert_eq!(bytes, expected);
+    assert_eq!(stats.tiles_reused, 0);
+    assert!(writer.compressed.is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn previews_follow_the_manifest_with_the_bytes_of_a_serial_encode() {
+    use photocraft_doc::{Layer, LayerContent};
+    use photocraft_geom::Size;
+    use photocraft_raster::Surface;
+
+    let mut doc = Document::new("previews", Size::new(600, 3), photocraft_color::ColorMode::Rgb, SampleType::U8);
+    let mut surface = Surface::new(doc.pixel_format());
+    for x in 0..600 {
+        surface.write_pixel(x, 1, &[x as f32 / 600.0, 0.5, 0.25, 1.0]);
+    }
+    doc.layers.push(Layer::new("pixels", LayerContent::Raster(surface)));
+    let image = |w: u32, h: u32, k: u8| {
+        let mut i = Rgba8Image::new(w, h);
+        i.pixels.iter_mut().enumerate().for_each(|(j, p)| *p = (j as u8).wrapping_mul(k));
+        i
+    };
+    let (thumb, composite, full) = (image(4, 3, 7), image(9, 5, 13), image(600, 3, 5));
+    for mask in 0..8u8 {
+        let (t, c, f) = (mask & 1 != 0, mask & 2 != 0, mask & 4 != 0);
+        let opts = SaveOptions {
+            thumbnail: t.then(|| thumb.clone()),
+            composite: c.then(|| composite.clone()),
+            full_composite: f.then(|| full.clone()),
+            ..Default::default()
+        };
+        let (bytes, _) = PcraftWriter::new().save_zip(&doc, &opts).unwrap();
+        let zip = ZipReader::new(&bytes).unwrap();
+        let names: Vec<&str> = zip.entries.iter().map(|e| e.name.as_str()).collect();
+        let mut want = vec![MANIFEST];
+        want.extend(t.then_some(THUMB));
+        want.extend(c.then_some(COMPOSITE));
+        want.extend(f.then_some(FULL_COMPOSITE));
+        assert_eq!(names[..want.len()], want[..]);
+        assert!(names[want.len()..].iter().all(|n| n.starts_with("tiles/") || n.starts_with("blobs/")), "{names:?}");
+        for (name, img) in [(THUMB, opts.thumbnail.as_ref()), (COMPOSITE, opts.composite.as_ref()), (FULL_COMPOSITE, opts.full_composite.as_ref())] {
+            assert_eq!(zip.read_by_name(name, usize::MAX).ok(), img.map(|i| png(i).unwrap()), "{name}");
+        }
+        assert_eq!(crate::read_full_composite(&bytes).unwrap(), opts.full_composite.as_ref().map(|i| png(i).unwrap()));
+    }
+    let bad = SaveOptions { thumbnail: Some(Rgba8Image { width: 4, height: 3, pixels: vec![0; 5] }), composite: Some(composite.clone()), ..Default::default() };
+    assert!(matches!(PcraftWriter::new().save_zip(&doc, &bad), Err(FormatError::Unsupported(m)) if m.starts_with("preview")));
+    let bad = SaveOptions { thumbnail: Some(thumb.clone()), composite: Some(Rgba8Image { width: 9, height: 5, pixels: vec![0; 5] }), ..Default::default() };
+    assert!(matches!(PcraftWriter::new().save_zip(&doc, &bad), Err(FormatError::Unsupported(m)) if m.starts_with("preview")));
+    // A full-size composite that cannot be encoded is left out, and the save goes on without it.
+    let bad =
+        SaveOptions { thumbnail: Some(thumb.clone()), full_composite: Some(Rgba8Image { width: 600, height: 3, pixels: vec![0; 5] }), ..Default::default() };
+    let (bytes, stats) = PcraftWriter::new().save_zip(&doc, &bad).unwrap();
+    let zip = ZipReader::new(&bytes).unwrap();
+    assert!(zip.read_by_name(FULL_COMPOSITE, usize::MAX).is_err());
+    assert_eq!(zip.read_by_name(THUMB, usize::MAX).unwrap(), png(&thumb).unwrap());
+    assert_eq!(crate::read_full_composite(&bytes).unwrap(), None);
+    assert_eq!(stats.manifest_bytes, zip.read_by_name(MANIFEST, usize::MAX).unwrap().len());
+    let dir = std::env::temp_dir().join(format!("pcraft-bad-full-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    PcraftWriter::new().save_dir(&doc, &dir, &bad).unwrap();
+    assert!(!dir.join(FULL_COMPOSITE).exists());
+    assert!(!std::fs::read_to_string(dir.join(MANIFEST)).unwrap().contains("full_composite"));
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let dir = std::env::temp_dir().join(format!("pcraft-previews-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let opts = SaveOptions { thumbnail: Some(thumb.clone()), composite: Some(composite.clone()), full_composite: Some(full.clone()), ..Default::default() };
+    PcraftWriter::new().save_dir(&doc, &dir, &opts).unwrap();
+    assert_eq!(std::fs::read(dir.join(THUMB)).unwrap(), png(&thumb).unwrap());
+    assert_eq!(std::fs::read(dir.join(COMPOSITE)).unwrap(), png(&composite).unwrap());
+    assert_eq!(std::fs::read(dir.join(FULL_COMPOSITE)).unwrap(), png(&full).unwrap());
+    // A later save without it removes the file once the new manifest is in place.
+    PcraftWriter::new().save_dir(&doc, &dir, &SaveOptions { full_composite: None, ..opts }).unwrap();
+    assert!(!dir.join(FULL_COMPOSITE).exists());
+    assert!(dir.join(COMPOSITE).exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Keep bounded report blobs and their validation on the parallel-preview ZIP path, independently checking serialized preview bytes.
+#[cfg(test)]
+#[test]
+fn parallel_previews_preserve_conversion_blobs_and_propagate_report_limits() {
+    use photocraft_doc::import_conversion::{ImportConversion, MAX_CONVERSION_ATTACHMENTS};
+    let mut doc = Document::new("Report with previews", photocraft_geom::Size::new(3, 2), photocraft_color::ColorMode::Rgb, SampleType::U16);
+    let record = Arc::new(b"future inert report".to_vec());
+    let attachment = Arc::new(vec![7, 19, 31]);
+    let report = Arc::new(ImportConversion::Opaque { schema_version: 2, record: record.clone(), attachments: vec![attachment.clone()] });
+    doc.metadata.import_conversion = Some(report.clone());
+    let opts = SaveOptions { thumbnail: Some(Rgba8Image::new(2, 1)), composite: Some(Rgba8Image::new(3, 2)), ..Default::default() };
+    let mut writer = PcraftWriter::new();
+    let (bytes, stats) = writer.save_zip(&doc, &opts).unwrap();
+    assert_eq!(stats.blobs_total, 2, "the inert record and attachment remain content-addressed blobs");
+    let archive = ZipReader::new(&bytes).unwrap();
+    assert_eq!(archive.read_by_name(THUMB, usize::MAX).unwrap(), png(opts.thumbnail.as_ref().unwrap()).unwrap());
+    assert_eq!(archive.read_by_name(COMPOSITE, usize::MAX).unwrap(), png(opts.composite.as_ref().unwrap()).unwrap());
+    let (reopened, decoded) = crate::load_from_bytes_measured(&bytes, &LoadOptions::default()).unwrap();
+    assert_eq!(reopened.metadata.import_conversion, Some(report.clone()));
+    assert!(decoded >= (record.len() + attachment.len()) as u64, "report blobs remain included in measured decode admission");
+    doc.metadata.import_conversion =
+        Some(Arc::new(ImportConversion::Opaque { schema_version: 2, record, attachments: vec![attachment; MAX_CONVERSION_ATTACHMENTS + 1] }));
+    assert!(matches!(writer.save_zip(&doc, &opts), Err(FormatError::LimitExceeded(_))), "fallible manifest collection must not discard report limits");
+    doc.metadata.import_conversion = Some(report);
+    let recovered = writer.save_zip(&doc, &opts).unwrap().0;
+    assert_eq!(crate::load_from_bytes(&recovered).unwrap().metadata.import_conversion, doc.metadata.import_conversion);
+}
+
+#[cfg(test)]
+#[test]
+fn zip_save_leaves_the_full_composite_out_past_the_zip_limit() {
+    use photocraft_doc::{Layer, LayerContent};
+    use photocraft_geom::Size;
+    use photocraft_raster::Surface;
+
+    let mut doc = Document::new("limit", Size::new(300, 200), photocraft_color::ColorMode::Rgb, SampleType::U8);
+    let mut surface = Surface::new(doc.pixel_format());
+    surface.write_pixel(7, 9, &[0.2, 0.4, 0.6, 1.0]);
+    doc.layers.push(Layer::new("pixels", LayerContent::Raster(surface)));
+    let mut full = Rgba8Image::new(300, 200);
+    full.pixels.iter_mut().enumerate().for_each(|(i, p)| *p = (i % 251) as u8);
+    let opts = SaveOptions {
+        thumbnail: Some(Rgba8Image::new(4, 3)),
+        composite: Some(Rgba8Image::new(9, 6)),
+        full_composite: Some(full.clone()),
+        ..Default::default()
+    };
+    let (whole, _) = PcraftWriter::new().save_zip(&doc, &opts).unwrap();
+    // The whole archive, central directory included, and how many entries it holds: what the
+    // limit compares.
+    let bytes = whole.len() as u64;
+    let count = ZipReader::new(&whole).unwrap().entries.len();
+    let (fits, _) = PcraftWriter::new().save_zip_within(&doc, &opts, (bytes, count)).unwrap();
+    assert_eq!(fits, whole, "an archive at the limit keeps the composite");
+    for limit in [(bytes - 1, count), (bytes, count - 1)] {
+        let (saved, stats) = PcraftWriter::new().save_zip_within(&doc, &opts, limit).unwrap();
+        let zip = ZipReader::new(&saved).unwrap();
+        let names: Vec<&str> = zip.entries.iter().map(|e| e.name.as_str()).collect();
+        assert!(!names.contains(&FULL_COMPOSITE), "{limit:?}: {names:?}");
+        assert!(names.contains(&THUMB) && names.contains(&COMPOSITE), "{limit:?}: {names:?}");
+        let manifest = zip.read_by_name(MANIFEST, usize::MAX).unwrap();
+        assert_eq!(stats.manifest_bytes, manifest.len());
+        assert!(!String::from_utf8(manifest).unwrap().contains("full_composite"));
+        assert_eq!(crate::load_from_bytes(&saved).unwrap(), doc);
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn gc_pinned_directory_handles_resist_subdirectory_swap() {
+    use std::os::unix::fs::symlink;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let root = std::env::temp_dir().join(format!("pcraft-gc-swap-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let bundle = root.join("project.pcraft");
+    let outside = root.join("outside");
+    for sub in ["tiles", "blobs", "composite"] {
+        std::fs::create_dir_all(bundle.join(sub)).unwrap();
+    }
+    std::fs::create_dir(&outside).unwrap();
+    let filename = format!("{}.zst", "c".repeat(64));
+    std::fs::write(bundle.join("tiles").join(&filename), b"stale bundle file").unwrap();
+    std::fs::write(outside.join(&filename), b"outside file must survive").unwrap();
+
+    let gc = BundleGc::new(&bundle).unwrap();
+    std::fs::rename(bundle.join("tiles"), bundle.join("old-tiles")).unwrap();
+    symlink(&outside, bundle.join("tiles")).unwrap();
+
+    // Exercise the descriptor-relative unlink directly: the public save path
+    // also validates the leaf, but that check itself cannot prevent a later swap.
+    gc.remove(Path::new(&format!("tiles/{filename}"))).unwrap();
+    assert!(!bundle.join("old-tiles").join(&filename).exists());
+    assert_eq!(std::fs::read(outside.join(&filename)).unwrap(), b"outside file must survive");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// #4968: a manifest whose folder can't be flushed fails the save, and the objects the previous
+/// manifest references stay in place; the next save that flushes removes what is unreferenced.
+#[cfg(all(test, not(windows)))]
+#[test]
+fn a_failed_manifest_flush_keeps_the_previous_objects() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!("pcraft-flush-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(dir).unwrap();
+    let mut doc = Document::new("flush", photocraft_doc::Size::new(64, 64), photocraft_color::ColorMode::Rgb, SampleType::U8);
+    let id = doc.insert_above(None, photocraft_doc::Layer::raster("paint", doc.pixel_format()));
+    let paint = |doc: &mut Document, red: f32| {
+        doc.layer_mut(id).unwrap().surface_mut().unwrap().fill_rect(photocraft_geom::Rect::new(0, 0, 64, 64), &[red, 0.5, 0.25, 1.0]);
+    };
+    paint(&mut doc, 1.0);
+    let mut w = PcraftWriter::new();
+    w.save_dir(&doc, &dir, &SaveOptions::default()).unwrap();
+    let old = list_objects(&dir).unwrap();
+    paint(&mut doc, 0.0);
+    FAIL_DIR_FLUSH.with(|f| f.set(Some(MANIFEST)));
+    let e = w.save_dir(&doc, &dir, &SaveOptions::default()).unwrap_err();
+    assert!(e.to_string().contains("could not be flushed"), "{e}");
+    let now = list_objects(&dir).unwrap();
+    assert!(old.is_subset(&now), "the previous manifest's objects are kept");
+    assert!(now.len() > old.len(), "the new objects were written");
+    let stats = w.save_dir(&doc, &dir, &SaveOptions::default()).unwrap();
+    assert!(stats.objects_removed > 0, "the next save removes the unreferenced objects");
+    assert_eq!(crate::load_path(&dir).unwrap(), doc);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// An object whose folder flush failed is reused by the retried save, which writes no new object
+/// there: that save still flushes the object folder before committing a manifest that names it.
+#[cfg(all(test, not(windows)))]
+#[test]
+fn a_retried_save_flushes_the_folder_of_a_reused_object() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!("pcraft-retry-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(dir).unwrap();
+    // One layer of one tile: the retry finds its only object already written.
+    let mut doc = Document::new("retry", photocraft_doc::Size::new(16, 16), photocraft_color::ColorMode::Rgb, SampleType::U8);
+    let id = doc.insert_above(None, photocraft_doc::Layer::raster("paint", doc.pixel_format()));
+    doc.layer_mut(id).unwrap().surface_mut().unwrap().fill_rect(photocraft_geom::Rect::new(0, 0, 16, 16), &[1.0, 0.5, 0.25, 1.0]);
+    let mut w = PcraftWriter::new();
+    FAIL_DIR_FLUSH.with(|f| f.set(Some("tiles")));
+    let e = w.save_dir(&doc, &dir, &SaveOptions::default()).unwrap_err();
+    assert!(e.to_string().contains("could not be flushed"), "{e}");
+    assert!(!dir.join(MANIFEST).exists(), "nothing committed");
+    let written = list_objects(&dir).unwrap();
+    assert_eq!(written.iter().filter(|o| o.starts_with("tiles/")).count(), 1, "{written:?}");
+    FLUSHED.with(|f| f.borrow_mut().clear());
+    let stats = w.save_dir(&doc, &dir, &SaveOptions::default()).unwrap();
+    assert_eq!(stats.tiles_written, 0, "the tile is reused");
+    let flushed = FLUSHED.with(|f| f.borrow().clone());
+    let tiles = flushed.iter().position(|d| *d == dir.join("tiles"));
+    let manifest = flushed.iter().rposition(|d| *d == dir);
+    assert!(tiles.is_some() && tiles < manifest, "tiles flushed before the manifest: {flushed:?}");
+    assert_eq!(crate::load_path(&dir).unwrap(), doc);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn list_objects(dir: &Path) -> Result<HashSet<String>> {
+    let mut out = HashSet::new();
+    for sub in ["tiles", "blobs"] {
+        let object_dir = dir.join(sub);
+        plain_directory_or_missing(&object_dir)?;
+        if std::fs::canonicalize(&object_dir)? != object_dir {
+            return Err(unsafe_bundle_entry(&object_dir));
+        }
+        let rd = std::fs::read_dir(&object_dir)?;
+        for e in rd {
+            let e = e?;
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.strip_suffix(".zst").is_some_and(is_valid_hash) {
+                let path = e.path();
+                match std::fs::symlink_metadata(&path) {
+                    Ok(metadata) if metadata.file_type().is_symlink() => return Err(unsafe_bundle_entry(&path)),
+                    Ok(metadata) if metadata.is_file() => {
+                        out.insert(format!("{sub}/{name}"));
+                    }
+                    // Stale directories cannot be removed with remove_file; leave them for later
+                    // cleanup without failing a save of otherwise valid content.
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(all(test, windows))]
+mod durability_tests;
+
+#[cfg(test)]
+#[test]
+fn reused_compressor_matches_compress_to_vec_and_round_trips() {
+    let mut state = 0x9e37_79b9_u32;
+    let mut noise = |n: usize| -> Vec<u8> {
+        (0..n)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (state >> 24) as u8
+            })
+            .collect()
+    };
+    let inputs: Vec<Vec<u8>> = vec![
+        Vec::new(),
+        vec![7],
+        b"hello hello hello hello hello".to_vec(),
+        noise(1000),
+        (0..300_000u32).map(|i| (i / 7 % 251) as u8).collect(),
+        noise(300_000),
+        vec![0; 262_144],
+        // A repeat after a big one proves the matcher state is reset between objects.
+        b"hello hello hello hello hello".to_vec(),
+    ];
+    let mut compressor = Compressor::new();
+    for data in inputs {
+        let expected = ruzstd::encoding::compress_to_vec(data.as_slice(), ruzstd::encoding::CompressionLevel::Fastest);
+        let got = compressor.object(&Object::Blob(Arc::new(data.clone())));
+        assert_eq!(got, expected, "len {}", data.len());
+        assert_eq!(decompress(&got, data.len(), "test").unwrap(), data);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn an_incompressible_blob_at_its_limit_still_loads() {
+    struct One(String, Vec<u8>);
+    impl ByteSource for One {
+        fn get(&self, path: &str, max: usize) -> Result<Vec<u8>> {
+            if path != self.0 || self.1.len() > max {
+                return Err(FormatError::LimitExceeded(format!("{path} over {max}")));
+            }
+            Ok(self.1.clone())
+        }
+    }
+    let mut x = 0x9e37_79b9_u32;
+    let data: Vec<u8> = (0..64 * 1024)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect();
+    let z = Compressor::new().object(&Object::Blob(Arc::new(data.clone())));
+    assert!(z.len() > data.len(), "the fixture must not compress");
+    let hash = hash_bytes(&data);
+    let src = One(blob_path(&hash).unwrap(), z);
+    let mut fetch = LoadFetch { src: &src, opts: crate::LoadOptions::default(), total: 0, blobs: HashMap::new(),smart_documents:None,untiled_total:0,max_untiled:usize::MAX };
+    assert_eq!(fetch.blob_bounded(&hash, data.len()).unwrap().as_slice(), data.as_slice());
+    assert!(LoadFetch { src: &src, opts: crate::LoadOptions::default(), total: 0, blobs: HashMap::new(),smart_documents:None,untiled_total:0,max_untiled:usize::MAX }.blob_bounded(&hash, data.len() - 1).is_err());
+    // What the load's total budget has left bounds the decompression too.
+    let opts = crate::LoadOptions { max_total_bytes: 10 * data.len() as u64, ..Default::default() };
+    let spent = |total: u64| LoadFetch { src: &src, opts, total, blobs: HashMap::new(),smart_documents:None,untiled_total:0,max_untiled:usize::MAX };
+    assert!(spent(9 * data.len() as u64).blob_bounded(&hash, usize::MAX).is_ok());
+    let e = spent(9 * data.len() as u64 + 1).blob_bounded(&hash, usize::MAX).unwrap_err();
+    assert!(matches!(e, FormatError::LimitExceeded(ref m) if m.contains(&format!("exceeds {} bytes", data.len() - 1))), "{e}");
+}
+
+/// A well-formed zstd frame that asks for a larger window than the object may decode to is over
+/// its limit, not damaged; one within the window decodes.
+#[test]
+fn a_zstd_window_past_the_limit_is_a_limit_not_corruption() {
+    // Magic, a header with a window descriptor only (exponent 15: a 32 MiB window), then one empty last raw block.
+    let frame = |window_descriptor: u8| [0x28, 0xB5, 0x2F, 0xFD, 0x00, window_descriptor, 0x01, 0x00, 0x00];
+    let e = decompress_bounded(&frame(15 << 3), 100, None, "tile").unwrap_err();
+    assert!(matches!(e, FormatError::LimitExceeded(_)), "{e}");
+    assert_eq!(decompress_bounded(&frame(0), 100, None, "tile").unwrap(), Vec::<u8>::new());
+    assert!(matches!(decode_blob_stream(&mut frame(15<<3).as_slice(),100,"owned blob",&mut Vec::new()),Err(FormatError::LimitExceeded(_))));
+    assert_eq!(decode_blob_stream(&mut frame(0).as_slice(),100,"owned blob",&mut Vec::new()).unwrap(),0);
+}

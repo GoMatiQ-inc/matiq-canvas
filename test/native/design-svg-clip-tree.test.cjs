@@ -1,0 +1,35 @@
+const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict'),{randomUUID,webcrypto}=require('node:crypto'),{test}=require('node:test'),ts=require('typescript'),{decode}=require('fast-png'),{chromium}=require('playwright/test');
+const {PhotoEngine}=require('../../src/native/photo.cjs'),{GraphRenderer}=require('../../src/native/graph.cjs'),{DesignRaster}=require('../../src/native/design-raster.cjs'),{createStore}=require('../../src/native/store.cjs'),{nativePathD}=require('../../src/photo-path-data.mjs'),{nativeSvgHitScene,nativeSvgHitRegions}=require('../../src/design-svg-hit-scene.mjs'),W=path.resolve(__dirname,'../..');
+const box=(x,y,w,h)=>({subpaths:[{closed:true,knots:[[x,y],[x+w,y],[x+w,y+h],[x,y+h]].map(anchor=>({anchor}))}],fillRule:'nonzero'});
+const curve={subpaths:[{closed:true,knots:[{anchor:[16,24],in:[16,8],out:[16,40]},{anchor:[48,24],in:[48,40],out:[48,8]}]}],fillRule:'nonzero'};
+test('Original native clip trees preserve inverted paths/text, overlapping unions and nested intersections in SVG paint and links',{timeout:60000},async()=>{
+ const binary=process.env.CANVAS_NATIVE_ENGINE;if(!binary)throw Error('Set CANVAS_NATIVE_ENGINE to the immutable current worker.');
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-svg-clip-tree-')),engine=new PhotoEngine({binary,root}),proofEngine=new PhotoEngine({binary,root}),store=createStore(path.join(root,'records')),renderer=new GraphRenderer({engine,root,store}),service=new DesignRaster({binary,root:path.join(root,'jobs'),renderer,store});let browser;
+ const pids=new Set(),start=PhotoEngine.prototype.start;PhotoEngine.prototype.start=async function(){const result=await start.call(this);if(this.child?.pid)pids.add(this.child.pid);return result;};
+ try{
+  const text=await fs.readFile(path.join(W,'src/native-design.ts'),'utf8'),snippet='export '+text.slice(text.indexOf('function vectorClipWrapper('),text.indexOf('\nfunction hasNativePathPaints(')),api={};
+  new Function('exports','nativePathD','crypto',ts.transpileModule(snippet,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(api,nativePathD,webcrypto);
+  const font=await fs.readFile(path.join(W,'node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')),mask={kind:'text',textId:'mask-text',font:'exact',size:30,weight:400,italic:false,fill:'#ffffffff',matrix:[1,0,0,1,0,0],lines:[{text:'OO',x:10,y:34}]},prior=await engine.request('session.list');
+  browser=await chromium.launchPersistentContext(path.join(root,'browser'),{headless:true,executablePath:process.env.CANVAS_CHROMIUM});const page=await browser.newPage();
+  const cases=[
+   ['inverted-path',{...box(17,11,29,27),inverted:true}],
+   ['inverted-curve',{...curve,inverted:true}],
+   ['inverted-text',{source:0,inverted:true}],
+   ['inverted-warped-text',{source:0,inverted:true}],
+   ['overlap-union',{children:[box(9,10,29,26),curve,{source:0}]}],
+   ['inverted-compound',{children:[box(9,10,29,26),curve,{source:0}],inverted:true}],
+   ['nested-inversion',{source:0,inverted:true,clip:{...curve,inverted:true}}],
+   ['nested-compound',{children:[{...box(9,10,29,26),inverted:true},{source:0,clip:curve}],clip:box(5,4,54,40),inverted:true}]
+  ];
+  for(const [kind,clip]of cases){
+   const scene={width:64,height:48,background:null,fonts:[{id:'exact',family:'Exact Inter',base64:font.toString('base64')}],groups:[],masks:[kind==='inverted-warped-text'?{...mask,warp:{warpStyle:'arc',bend:30}}:mask],objects:[{kind:'rect',objectId:'target',hitIds:['target'],width:64,height:48,matrix:[1,0,0,1,32,24],fill:'#80c040',opacity:.65,blend:'normal',clips:[clip]}]},before=structuredClone(scene),paint=await service.render(randomUUID(),scene,{outlineTargets:['mask-text']}),retained=await service.render(randomUUID(),scene,{retain:true}),entry=service.retained,sources=new Map([[0,paint.outlines[0].paths]]),wrapper=api.vectorClipWrapper([clip],{x:0,y:0,width:64,height:48},sources);
+   const request=nativeSvgHitScene(scene,[0],{x:0,y:0,width:64,height:48},{work:0}),hit=await service.render(randomUUID(),request.scene,{linkHitSources:[0]}),record=nativeSvgHitRegions(hit.linkHitRegions,request,{}).get('target'),svg='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48">'+wrapper.before+'<rect width="64" height="48" fill="#80c040" opacity=".65"/>'+wrapper.after+'<a href="https://clip.example/'+kind+'"><g opacity="0" pointer-events="visiblePainted">'+record.body+'</g></a></svg>';
+   const file=path.join(root,'proof.svg');await fs.writeFile(file,svg);const opened=await proofEngine.request('doc.open',{path:file});let independent;try{independent=await proofEngine.request('canvas.render',{maxSide:4096});}finally{await proofEngine.request('doc.close',{index:opened.index});}
+   const dom=await page.evaluate(async({svg,spans})=>{document.body.style.margin='0';document.body.innerHTML=svg;const expected=new Set();for(const[y,a,b]of spans)for(let x=a;x<b;x++)expected.add(y*64+x);let matched=0,hits=0;for(let y=0;y<48;y++)for(let x=0;x<64;x++){const hit=!!document.elementFromPoint(x+.5,y+.5)?.closest('a');if(hit===expected.has(y*64+x))matched++;if(hit)hits++;}const image=new Image();image.src='data:image/svg+xml;base64,'+btoa(svg);await image.decode();const canvas=document.createElement('canvas');canvas.width=64;canvas.height=48;canvas.getContext('2d').drawImage(image,0,0);return{matched,hits,pixels:[...canvas.getContext('2d').getImageData(0,0,64,48).data]};},{svg,spans:hit.linkHitRegions[0].spans});
+   assert.equal(dom.matched,3072);assert(dom.hits>0&&dom.hits<3072);const expected=decode(Buffer.from(paint.base64,'base64')).data;
+   for(const[renderer,actual]of [['resvg',decode(Buffer.from(independent.base64,'base64')).data],['chromium',dom.pixels]]){let peak=0,alpha=0,sum=0;for(let i=0;i<actual.length;i+=4){alpha=Math.max(alpha,Math.abs(actual[i+3]-expected[i+3]));for(let c=0;c<3;c++){const delta=Math.abs(actual[i+c]*actual[i+3]/255-expected[i+c]*expected[i+3]/255);peak=Math.max(peak,delta);sum+=delta;}}const metric={kind,renderer,peak,alpha,mean:sum/(3072*3),domMatched:dom.matched,domHits:dom.hits};console.log(JSON.stringify(metric));assert(peak<40&&alpha<60&&metric.mean<3);}
+   assert.deepEqual(retained.base64,paint.base64);assert.equal(service.retained,entry);assert.deepEqual(entry.scene,before);assert.deepEqual(scene,before);assert.deepEqual(await engine.request('session.list'),prior);await service.closePreview();
+  }
+  const bad={...box(1,1,2,2)};let nested=bad;for(let i=0;i<18;i++)nested={children:[nested]};await assert.rejects(service.render(randomUUID(),{width:64,height:48,background:null,fonts:[],objects:[{kind:'rect',width:64,height:48,matrix:[1,0,0,1,32,24],fill:'#ffffff',clips:[nested]}]}),/clip|sixteen|depth/i);
+ }finally{await browser?.close();await service.dispose();await engine.dispose();await proofEngine.dispose();PhotoEngine.prototype.start=start;for(const pid of pids)assert.throws(()=>process.kill(pid,0),e=>e.code==='ESRCH');await fs.rm(root,{recursive:true,force:true});await assert.rejects(fs.stat(root),{code:'ENOENT'});}
+});

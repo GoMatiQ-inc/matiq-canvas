@@ -1,0 +1,10 @@
+export const localFontId=hash=>'local:'+hash;
+export function localTypeFaces(graph){
+ const faces=graph.localTypeFaces??[];if(!Array.isArray(faces)||faces.length>4)throw Error('Keep at most four local font faces in one Photo graph.');
+ const ids=new Set();for(const face of faces){if(!face||Object.keys(face).some(k=>!['hash','base64','name'].includes(k))||typeof face.hash!=='string'||!/^([a-f0-9]{64})$/.test(face.hash)||ids.has(face.hash)||typeof face.name!=='string'||!face.name.trim()||face.name.length>160||/[\u0000-\u001f]/.test(face.name)||typeof face.base64!=='string'||!face.base64.length||face.base64.length>Math.ceil(8*1024*1024/3)*4||!/^[A-Za-z0-9+/]*={0,2}$/.test(face.base64))throw Error('Restore unique local font files below eight MiB with their exact hashes and names.');ids.add(face.hash);}return faces;
+}
+export function retainTypeFace(graph,face){const faces=localTypeFaces(graph);if(faces.some(f=>f.hash===face.hash)){localTypeFaces({localTypeFaces:[face]});return;}const next=[...faces,structuredClone(face)];localTypeFaces({localTypeFaces:next});graph.localTypeFaces=next;}
+export function requireTypeFace(graph,font){if(typeof font==='string'&&font.startsWith('local:')&&!localTypeFaces(graph).some(face=>localFontId(face.hash)===font))throw Error('Restore the chosen local font file before replaying this text.');}
+export function photoFontAssets(document){
+ const assets=new Map(),seen=new Set();const visit=value=>{if(!value||typeof value!=='object'||seen.has(value))return;seen.add(value);if(Object.hasOwn(value,'localTypeFaces'))for(const face of localTypeFaces(value)){const previous=assets.get(face.hash);if(previous&&previous.base64!==face.base64)throw Error('Restore consistent bytes for each retained font identity.');assets.set(face.hash,face);if(assets.size>64)throw Error('Keep portable Photo fonts within sixty-four faces.');}for(const child of Object.values(value))if(child&&typeof child==='object')visit(child);};visit(document);return [...assets.values()];
+}

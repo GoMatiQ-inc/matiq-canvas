@@ -1,0 +1,4 @@
+Real-ESRGAN SRVGGNetCompact architecture
+Copyright (c) 2021, Xintao Wang. BSD-3-Clause.
+https://github.com/xinntao/Real-ESRGAN/tree/a4abfb2979a7bbff3f69f58f58ae324608821e27
+Only the BasicSR registry import and decorator were removed. Used by offline model export, not imported by the desktop runtime.

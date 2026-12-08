@@ -1,0 +1,215 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,0 +2,3 @@
++rust-version = "1.95"
++publish = false
++repository = "https://github.com/storytold/photocraft"
+@@ -3,3 +6,3 @@
+-version.workspace = true
+-edition.workspace = true
+-license.workspace = true
++version = "0.23.1"
++edition = "2024"
++license = "MIT OR Apache-2.0"
+@@ -15,2 +18,8 @@
+-[lints]
+-workspace = true
++[lints.rust]
++unsafe_code = "forbid"
++[lints.clippy]
++cognitive_complexity = "deny"
++too_many_arguments = "deny"
++wildcard_imports = "deny"
++dbg_macro = "warn"
++todo = "warn"
+@@ -20,6 +29,6 @@
+-thiserror = { workspace = true }
+-photocraft-geom = { workspace = true }
+-photocraft-color = { workspace = true }
+-photocraft-raster = { workspace = true }
+-photocraft-doc = { workspace = true }
+-photocraft-compose = { workspace = true }
++thiserror = "2"
++photocraft-geom = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
++photocraft-color = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
++photocraft-raster = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
++photocraft-doc = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
++photocraft-compose = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
+@@ -27,2 +36,2 @@
+-photocraft-algo = { workspace = true }
+-bytemuck = { workspace = true }
++photocraft-algo = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
++bytemuck = {version = "1", features = ["derive"]}
+@@ -31 +40 @@
+-log = { workspace = true }
++log = "0.4"
+@@ -35 +44 @@
+-rayon = { workspace = true }
++rayon = "1"
+@@ -42 +51 @@
+-photocraft-vector = { workspace = true }
++photocraft-vector = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
+@@ -44 +53,13 @@
+-photocraft-cms = { workspace = true }
++photocraft-cms = {git = "https://github.com/storytold/photocraft", rev = "45066c48292e92229ada3459a83453439514c83d"}
++
++[workspace]
++
++[profile.dev]
++debug = 0
++incremental = false
++
++[patch.crates-io]
++hayro = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
++hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
++hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
++hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
+--- a/src/convert.rs
++++ b/src/convert.rs
+@@ -157 +157 @@
+-    matches!(kind, TexKind::Rgba8 | TexKind::Rgba16F) && matches!(fmt.mode, ColorMode::Cmyk | ColorMode::Lab)
++    matches!(kind, TexKind::Rgba8 | TexKind::Rgba16F | TexKind::Rgba32F) && matches!(fmt.mode, ColorMode::Cmyk | ColorMode::Lab)
+@@ -211,0 +212 @@
++            TexKind::Rgba32F => { for x in rgba() { out.extend(x.to_le_bytes()); } }
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -190,0 +191,29 @@
++
++
++#[cfg(test)]
++mod canvas_precision {
++    use super::{PixelFormat, Role, SampleType, Surface, TileCoord};
++    use super::textures::TexKind;
++    use super::convert::convert_tile;
++
++    #[test]
++    fn canvas_float_upload_preserves_hdr_and_low_bits() {
++        let rgba = [70000.125_f32, -0.1234567, 0.5001001, 0.99999994];
++        let surface = Surface::with_default(PixelFormat::RGBA32F, &rgba);
++        let kind = TexKind::for_surface(Role::Content, surface.format());
++        let bytes = convert_tile(&surface, None, kind, TileCoord::new(0, 0));
++        let expected: Vec<u8> = rgba.into_iter().flat_map(f32::to_le_bytes).collect();
++        assert_eq!(&bytes[..16], expected.as_slice(), "Keep every F32 source bit, including HDR values beyond half-float range.");
++        assert_eq!(kind.bytes_per_pixel(), 16);
++    }
++
++    #[test]
++    fn canvas_float_upload_preserves_u16_mask_low_bits() {
++        let format = PixelFormat { sample: SampleType::U16, ..PixelFormat::GRAY8 };
++        let surface = Surface::with_default(format, &[32769.0 / 65535.0]);
++        let kind = TexKind::for_surface(Role::Mask, format);
++        let bytes = convert_tile(&surface, None, kind, TileCoord::new(0, 0));
++        assert_eq!(&bytes[..4], surface.default_pixel()[0].to_le_bytes().as_slice(), "Keep mask coverage beyond half-float precision.");
++        assert_eq!(kind.bytes_per_pixel(), 4);
++    }
++}
+--- a/src/plan.rs
++++ b/src/plan.rs
+@@ -60,0 +61,12 @@
++    // Check nesting iteratively before recursive bounds/planning can exhaust the host stack.
++    let mut pending = vec![(doc.layers.as_slice(), 0_u32)];
++    while let Some((layers, depth)) = pending.pop() {
++        if depth > planner::MAX_PLAN_SLOTS {
++            return Err(Unsupported("layer nesting exceeds the bounded GPU planner; composite on the CPU".into()));
++        }
++        for layer in layers {
++            if let Some(children) = layer.children() {
++                pending.push((children, depth + 1));
++            }
++        }
++    }
+--- a/src/plan/tests.rs
++++ b/src/plan/tests.rs
+@@ -402 +402 @@
+-    assert!(e.contains("accumulator slots"), "{e}");
++    assert!(e.contains("layer nesting"), "{e}");
+--- a/src/readback.rs
++++ b/src/readback.rs
+@@ -162,6 +162,3 @@
+-    // Layer content is uploaded as half-precision textures on every adapter. Values above 65504
+-    // become infinity, and the rest lose mantissa bits: 16-bit samples near 1.0 already merge
+-    // before compositing, so only 8-bit output can be read back losslessly. Keep U16 and F32
+-    // exports on the CPU compositor, which composites and writes in 32-bit float.
+-    if matches!(doc.depth, SampleType::U16 | SampleType::F32) {
+-        return Err(ReadbackError::Unsupported("16-bit and 32-bit float documents need the CPU compositor".into()));
++    // High-depth source textures retain F32; reject adapters that would narrow the accumulator.
++    if matches!(doc.depth, SampleType::U16 | SampleType::F32) && comp.acc_format() != wgpu::TextureFormat::Rgba32Float {
++        return Err(ReadbackError::Unsupported("16-bit and float GPU export requires RGBA32Float accumulation; use the CPU compositor on this adapter".into()));
+--- a/src/tests.rs
++++ b/src/tests.rs
+@@ -246,4 +246,3 @@
+-/// #6534: a 16-bit mask (16-bit documents, feathered or vector combined masks) costs two
+-/// bytes per pixel on the GPU, twice an 8-bit mask, not four; 32-bit masks stay R32Float.
+-#[test]
+-fn sixteen_bit_masks_upload_at_two_bytes_per_pixel() {
++/// High-depth masks retain all coverage bits; account for four bytes per pixel.
++#[test]
++fn sixteen_bit_masks_upload_without_half_precision_loss() {
+@@ -252,14 +251,13 @@
+-    let k16 = TexKind::for_surface(Role::Mask, gray(SampleType::U16));
+-    assert_eq!(k16.bytes_per_pixel(), 2, "{k16:?}");
+-    assert_eq!(k16.format().block_copy_size(None), Some(2), "{k16:?}");
+-    let k32 = TexKind::for_surface(Role::Mask, gray(SampleType::F32));
+-    assert_eq!(k32.format(), wgpu::TextureFormat::R32Float);
+-    // The texels hold the mask values (a half each), the default pixel included.
+-    let mut s = Surface::with_default(gray(SampleType::U16), &[1.0]);
+-    s.fill_rect(Rect::new(0, 0, 4, 1), &[0.25]);
+-    let c = TileCoord::new(0, 0);
+-    let bytes = convert_tile(&s, s.tile(c), k16, c);
+-    assert_eq!(bytes.len(), (TILE_SIZE * TILE_SIZE) as usize * 2);
+-    assert_eq!(bytes.get(..2), Some(f32_to_f16(0.25).to_le_bytes().as_slice()));
+-    assert_eq!(bytes.get(8..10), Some(f32_to_f16(1.0).to_le_bytes().as_slice()));
+-    assert_eq!(convert_tile(&s, None, k16, c).get(..2), Some(f32_to_f16(1.0).to_le_bytes().as_slice()));
++    let kind = TexKind::for_surface(Role::Mask, gray(SampleType::U16));
++    assert_eq!(kind.bytes_per_pixel(), 4);
++    assert_eq!(kind.format(), wgpu::TextureFormat::R32Float);
++    assert_eq!(TexKind::for_surface(Role::Mask, gray(SampleType::F32)).format(), wgpu::TextureFormat::R32Float);
++    let mut surface = Surface::with_default(gray(SampleType::U16), &[1.0]);
++    surface.fill_rect(Rect::new(0, 0, 4, 1), &[0.25]);
++    let coord = TileCoord::new(0, 0);
++    let bytes = convert_tile(&surface, surface.tile(coord), kind, coord);
++    assert_eq!(bytes.len(), (TILE_SIZE * TILE_SIZE) as usize * 4);
++    let actual = surface.read_region(Rect::new(0, 0, 1, 1))[0];
++    assert_eq!(bytes.get(..4), Some(actual.to_le_bytes().as_slice()));
++    assert_eq!(bytes.get(16..20), Some(1.0_f32.to_le_bytes().as_slice()));
++    assert_eq!(convert_tile(&surface, None, kind, coord).get(..4), Some(1.0_f32.to_le_bytes().as_slice()));
+@@ -410,0 +409 @@
++                                TexKind::Rgba32F => v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>(),
+--- a/src/textures.rs
++++ b/src/textures.rs
+@@ -56 +56 @@
+-    /// 16/32-bit formats converted to RGBA16F.
++    /// Explicit half-float conversion retained for legacy conversion tests.
+@@ -57,0 +58,2 @@
++    /// High-depth color samples retain their full precision in RGBA32F.
++    Rgba32F,
+@@ -71 +73 @@
+-            Role::Content | Role::Stroke => TexKind::Rgba16F,
++            Role::Content | Role::Stroke => TexKind::Rgba32F,
+@@ -73,2 +75 @@
+-            Role::Mask if f.sample == SampleType::F32 => TexKind::R32F,
+-            Role::Mask => TexKind::R16F,
++            Role::Mask => TexKind::R32F,
+@@ -80,0 +82 @@
++            TexKind::Rgba32F => wgpu::TextureFormat::Rgba32Float,
+@@ -89,0 +92 @@
++            TexKind::Rgba32F => 16,
+--- a/tests/it/bounded_readback.rs
++++ b/tests/it/bounded_readback.rs
+@@ -271,3 +271,3 @@
+-fn high_depth_documents_are_rejected_before_readback() {
+-    let Some((ctx, mut comp, _lock)) = test_gpu() else { return };
+-    // Half-precision uploads cannot preserve 16-bit samples, so U16 joins F32 on the CPU path.
++fn high_depth_documents_require_float_accumulation() {
++    let Some((ctx, mut comp, _lock)) = test_gpu() else { return };
++    // Source precision is retained; high-depth readback also requires float accumulators.
+@@ -281,2 +281,7 @@
+-        assert!(matches!(res, Err(ReadbackError::Unsupported(_))), "{depth:?} must be rejected before readback: {res:?}");
+-        assert!(!called, "no band may be read for a {depth:?} document");
++        if comp.acc_format() == wgpu::TextureFormat::Rgba32Float {
++            assert!(res.is_ok(), "{depth:?} must retain precision through float readback: {res:?}");
++            assert!(called);
++        } else {
++            assert!(matches!(res, Err(ReadbackError::Unsupported(_))), "{depth:?} needs a float accumulator: {res:?}");
++            assert!(!called);
++        }

@@ -1,0 +1,13 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),{fillPatch,fillAppearanceChanges,editImportedFill}=require('../src/photo-fill.mjs'),{shapeAppearanceDraft}=require('../src/photo-shape.mjs');
+test('Fill appearance emits changed fields only and rejects subtype replacement or malformed paint',()=>{
+ const solid={fillLayer:'solid',fill:'#4080bf80',stroke:null},draft=shapeAppearanceDraft(solid);assert.deepEqual(fillAppearanceChanges(solid,draft),{});draft.fillMode='solid';assert.deepEqual(fillAppearanceChanges(solid,draft),{});draft.fillOpacity=30;assert.deepEqual(fillAppearanceChanges(solid,draft),{solid:{opacity:30}});
+ const gradient={fillLayer:'gradient',fill:{gradient:{stops:[[0,'#000000'],[.5,'#4080bf'],[1,'#ffffff']],opacityStops:[[0,.2],[1,.8]],midpoints:[.3,.7],style:'linear',angle:37.1234567,scale:83.231,offset:[.13,-.22],reverse:false,dither:true,align:false}},stroke:null},g=shapeAppearanceDraft(gradient);g.fillMode='gradient';assert.deepEqual(fillAppearanceChanges(gradient,g),{});g.fillGradient.angle=45;assert.deepEqual(fillAppearanceChanges(gradient,g),{gradient:{angle:45}});g.fillGradient.midpoints='40 60';assert.deepEqual(fillAppearanceChanges(gradient,g),{gradient:{angle:45,midpoints:[.4,.6]}});
+ for(const value of [null,{},{solid:{}},{solid:{color:'#ffffff80'}},{solid:{opacity:'30'}},{solid:{opacity:-1}},{solid:{color:'#ffffff'},gradient:{angle:45}},{gradient:{angle:Infinity}},{gradient:{offset:[1]}},{gradient:{unknown:true}}])assert.throws(()=>fillPatch(value));
+});
+test('Fill edits retain identities and fail before mutation under current ancestor locks',()=>{
+ const n={importedLayers:[{id:1,kind:'Group',name:'Parent'},{id:2,kind:'Fill',parent:1,name:'Fill'}]};assert.equal(editImportedFill(n,2,{}),false);editImportedFill(n,2,{gradient:{angle:45}});assert.deepEqual(n.nativeEdits,[{kind:'fill',layer:2,patch:{gradient:{angle:45}}}]);n.nativeEdits.push({kind:'props',layer:1,patch:{locked:true}});const before=structuredClone(n);assert.throws(()=>editImportedFill(n,2,{solid:{opacity:30}}),/Unlock/);assert.deepEqual(n,before);
+});
+
+test('Shared gradient percent controls round-trip native fractional offsets without changing placement',()=>{
+ const {shapeGradientDraft,shapeGradientPaint}=require('../src/photo-shape-gradient.mjs'),paint={gradient:{stops:[[0,'#000000'],[1,'#ffffff']],offset:[.12,-.18]}};const draft=shapeGradientDraft(paint);assert.equal(draft.offsetX,12);assert.equal(draft.offsetY,-18);assert.deepEqual(shapeGradientPaint(draft).gradient.offset,[.12,-.18]);draft.offsetX=25;assert.deepEqual(shapeGradientPaint(draft).gradient.offset,[.25,-.18]);
+});

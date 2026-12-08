@@ -1,0 +1,82 @@
+--- a/crates/pdf/src/print_tests.rs
++++ b/crates/pdf/src/print_tests.rs
+@@ -303,9 +303,9 @@
+     Some((id, n, decoded))
+ }
+ 
+-/// Plain print exports, PDF/X-4 and Print Booklet attach the working CMYK profile as `/DefaultCMYK`
++/// Plain print exports and Print Booklet attach the working CMYK profile as `/DefaultCMYK`
+ /// on every page and form XObject without adding `/OutputIntents` outside PDF/X; PDF/X-1a and
+-/// PDF/A-2b leave `/DefaultCMYK` out.
++/// PDF/A-2b and PDF/X-4 leave `/DefaultCMYK` out.
+ #[test]
+ fn default_cmyk_profile_is_written_where_appropriate() {
+     use designcraft_color::swatch::{ColorType, SwatchValue};
+@@ -353,7 +353,7 @@
+     }
+     assert!(forms > 0, "transparent box must produce a Form XObject");
+ 
+-    // 2. PDF/X-4: passes check_pdfx4, keeps OutputIntents, and reuses DestOutputProfile for DefaultCMYK.
++    // 2. PDF/X-4: retains its CMYK output intent without an identical ICCBased resource.
+     let x4_report =
+         crate::export_pdf_with_report(&d, &Cache::new(), &PdfOptions { standard: crate::Standard::PdfX4, ..PdfOptions::default() }).unwrap();
+     assert!(x4_report.warnings.is_empty(), "{:?}", x4_report.warnings);
+@@ -362,11 +362,19 @@
+     let catalog = x4_pdf.xref().get::<Dict>(x4_pdf.xref().root_id()).unwrap();
+     let intents = catalog.get::<Array>(b"OutputIntents").unwrap();
+     let oi = intents.iter::<Dict>().next().unwrap();
+-    let dest_ref = oi.get_ref(b"DestOutputProfile").expect("DestOutputProfile ref");
+-    let (x4_icc_id, x4_n, x4_prof) = default_cmyk_profile(x4_pdf.pages()[0].resources()).expect("page /DefaultCMYK in PDF/X-4");
+-    assert_eq!(x4_n, 4);
+-    assert_eq!(x4_icc_id, dest_ref.obj_number, "PDF/X-4 DefaultCMYK must reuse DestOutputProfile");
+-    assert_eq!(x4_prof, expected);
++    let profile = oi.get::<craft_pdf::syntax::object::Stream>(b"DestOutputProfile").expect("embedded output profile");
++    assert_eq!(profile.dict().get::<i32>(b"N"), Some(4));
++    assert_eq!(profile.decoded().unwrap().as_ref(), expected);
++    let x4_resources = x4_pdf.pages()[0].resources();
++    assert!(default_cmyk_profile(x4_resources).is_none(), "PDF/X-4 must not reuse its output intent as DefaultCMYK");
++    for name in x4_resources.x_objects.keys() {
++        if let Some(xo) = x4_resources.get_x_object(&name)
++            && xo.dict().get::<Name>(b"Subtype").as_deref() == Some(b"Form")
++        {
++            let resources = craft_pdf::syntax::page::Resources::from_scope(xo.dict().get::<Dict>(b"Resources"), x4_resources.clone());
++            assert!(default_cmyk_profile(&resources).is_none(), "nested PDF/X-4 resources must not reuse the output intent");
++        }
++    }
+ 
+     // 3. Booklet export also includes /DefaultCMYK.
+     let booklet = crate::export_booklet(&d, &Cache::new(), &crate::BookletOptions::default()).unwrap();
+@@ -430,7 +438,7 @@
+ }
+ 
+ /// With `/DefaultCMYK`, hayro-interpret maps `DeviceCMYK(0.425, 0.175, 0.16, 0.071)` through the
+-/// Coated FOGRA39 ICC profile (`~[152, 179, 195]`) identically in plain export and PDF/X-4, instead
++/// Coated FOGRA39 ICC profile (`~[152, 179, 195]`) in plain export and an output-intent-aware PDF/X-4 proof, instead
+ /// of falling back to naive untagged `1 - c` (`[136, 195, 199]`).
+ #[test]
+ fn default_cmyk_resolves_cmyk_colors_through_icc_profile() {
+@@ -444,9 +452,22 @@
+     let x4 = export_pdf(&d, &Cache::new(), &PdfOptions { standard: crate::Standard::PdfX4, ..PdfOptions::default() }).unwrap();
+ 
+     let plain_fills = interpreted_fill_rgba(&plain);
+-    let x4_fills = interpreted_fill_rgba(&x4);
++    // Hayro's screen interpreter does not apply PDF/X output intents. Build a
++    // test-only soft proof from the actual embedded profile; never deliver this
++    // derivative as PDF/X, where that identical ICCBased resource is prohibited.
++    let x4_pdf = Pdf::new(x4.clone()).unwrap();
++    let catalog = x4_pdf.xref().get::<Dict>(x4_pdf.xref().root_id()).unwrap();
++    let intents = catalog.get::<Array>(b"OutputIntents").unwrap();
++    let intent = intents.iter::<Dict>().next().unwrap();
++    let profile = intent.get::<craft_pdf::syntax::object::Stream>(b"DestOutputProfile").unwrap();
++    let profile_bytes = profile.decoded().unwrap();
++    assert_eq!(profile_bytes.as_ref(), craft_cms::builtin::COATED_FOGRA39_ICC);
++    assert!(default_cmyk_profile(x4_pdf.pages()[0].resources()).is_none());
++    let proof = crate::default_cmyk::apply(&x4, profile_bytes.as_ref(), false).unwrap();
++    let x4_fills = interpreted_fill_rgba(&proof);
++    assert!(crate::check_pdfx4(&x4).is_empty(), "the unmodified export must retain its PDF/X structure");
+     assert_eq!(plain_fills.len(), 1);
+-    assert_eq!(plain_fills, x4_fills, "plain export and PDF/X-4 must resolve CMYK identically");
++    assert_eq!(plain_fills, x4_fills, "the embedded output profile must proof the original CMYK inks identically");
+     let [r, g, b, a] = plain_fills[0];
+     assert_eq!(a, 255);
+     assert!(

@@ -1,0 +1,31 @@
+--- a/crates/pdf/src/svg_options.rs
++++ b/crates/pdf/src/svg_options.rs
+@@ -25,9 +25,26 @@
+ 
+ /// SVG options with DesignCraft's font database and family/PostScript fallback policy.
+ /// The PDF adapter uses these same font choices while owning its separate parser.
+-pub(crate) fn svg_options_for_pdf() -> usvg::Options<'static> {
++pub(crate) fn svg_options_for_pdf(fonts: &[Vec<u8>], names: &[String]) -> usvg::Options<'static> {
++    let mut db = (*svg_fontdb()).clone();
++    for (index, font) in fonts.iter().enumerate() {
++        let existing: std::collections::HashSet<_> = db.faces().map(|face|face.id).collect();
++        db.load_font_data(font.clone());
++        if let Some(name) = names.get(index) {
++            let added: Vec<_> = db.faces().filter(|face|!existing.contains(&face.id)).map(|face|face.id).collect();
++            for id in added {
++                if let Some(mut face) = db.face(id).cloned()
++                    && let Some((_,language)) = face.families.first().cloned()
++                {
++                    face.families.insert(0,(name.clone(),language));
++                    db.remove_face(id);
++                    db.push_face_info(face);
++                }
++            }
++        }
++    }
+     usvg::Options {
+-        fontdb: svg_fontdb(),
++        fontdb: Arc::new(db),
+         font_family: "Source Sans 3".into(),
+         font_resolver: usvg::FontResolver { select_font: select_font(), select_fallback: select_fallback() },
+         ..Default::default()

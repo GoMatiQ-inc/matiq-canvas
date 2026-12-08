@@ -1,0 +1,16 @@
+import {el,input,button,run,message} from './ui.mjs';
+export function patternPresetControls(root,{current,choose,label='Pattern',alive=()=>root.isConnected}){
+ const pane=el('details');pane.append(el('summary',label+' pattern presets'));pane.style.gridColumn='1/-1';root.append(pane);const owns=()=>pane.isConnected&&alive();let items=[],busy=false,loading=false;
+ const choices=input(label+' saved pattern','',async id=>{if(!id||!owns())return;const tile=items.find(item=>item.id===id);if(!tile)throw Error('Refresh saved patterns before choosing this preset.');await operate(async()=>{await choose(structuredClone(tile));});},'select',[['','Choose a saved pattern…']]),select=choices.querySelector('select');
+ const name=input(label+' preset name','',()=>{}),text=name.querySelector('input');text.maxLength=240;
+ const request=value=>window.tool.request('pattern-presets',value),selected=()=>items.find(item=>item.id===select.value);
+ const sync=()=>{select.disabled=busy||loading;text.disabled=busy;save.disabled=busy||loading||!current()?.source;rename.disabled=remove.disabled=busy||loading||!selected();refresh.disabled=busy||loading;};
+ const reload=async id=>{loading=true;sync();try{const result=await request({action:'list'});if(!owns())return;items=result.items;select.replaceChildren();for(const [value,title]of [['','Choose a saved pattern…'],...items.map(item=>[item.id,item.name+' · '+item.width+' × '+item.height+' · '+item.depth+'-bit'])]){const option=el('option',title);option.value=value;select.append(option);}select.value=items.some(item=>item.id===id)?id:items.find(item=>item.source===current()?.source)?.id||'';if(!text.value&&selected())text.value=selected().name;}finally{loading=false;sync();}};
+ const operate=async action=>{if(busy||!owns())return;busy=true;sync();try{await action();}finally{busy=false;sync();}};
+ const save=button('Save pattern preset',()=>operate(async()=>{const tile=current();if(!tile?.source)throw Error('Choose a local pattern tile before saving a preset.');const result=await request({action:'save',source:tile.source,name:text.value||tile.name});if(!owns())return;await reload(result.item.id);text.value=result.item.name;message(result.existing?'This exact tile is already saved. Rename it to change its preset name.':'Pattern preset saved on this device.');}));
+ const rename=button('Rename pattern preset',()=>operate(async()=>{const item=selected();if(!item)throw Error('Choose a saved pattern to rename.');await request({action:'rename',id:item.id,name:text.value});if(owns())await reload(item.id);}));
+ const remove=button('Remove pattern preset',()=>operate(async()=>{const item=selected();if(!item)throw Error('Choose a saved pattern to remove.');await request({action:'remove',id:item.id});if(owns()){await reload();message('Preset removed. Existing documents keep their own pattern tiles.');}}));
+ const refresh=button('Refresh saved patterns',()=>reload(select.value));select.addEventListener('change',()=>{const item=selected();if(item)text.value=item.name;sync();});
+ pane.append(el('p','Saved patterns stay on this device. Existing documents keep their own copies.'),choices,name,save,rename,remove,refresh);sync();run(()=>reload());
+ return {sync,pending:()=>busy,clear:()=>{select.value='';sync();}};
+}

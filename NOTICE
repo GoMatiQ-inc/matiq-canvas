@@ -1,3 +1,62 @@
 MatiQ Solutions is published by MatiQ Inc. MatiQ names and wordmarks remain MatiQ Inc trademarks. Third-party dependencies retain their own licenses.
 
-Canvas is published by MatiQ Inc. This repository contains the Canvas Phase 0 research and design proposal. The approved MatiQ Solutions license and attribution are retained unchanged above. Third-party specifications, algorithms, libraries, models, fonts and assets remain subject to their respective licenses.
+Canvas is published by MatiQ Inc. This repository contains the shared Canvas renderer, approved prototype and production integration in development. The approved MatiQ Solutions license and attribution are retained unchanged above. Third-party specifications, algorithms, libraries, models, fonts and assets remain subject to their respective licenses.
+
+Renderer geometry includes adaptations of VectorCraft snapping and PhotoCraft selection combination by the ArtCraft Team and contributors, under their MIT licenses. Exact revisions and source paths are documented in docs/reuse.md; original license texts are retained in licenses/. These components retain their MIT license.
+
+The design renderer incorporates Doory by Siam, creator and maintainer of Doory, https://github.com/shaongitbd/doory, revision a05f1a86ecf8b7769b6329387f071b3ca988e126. Doory retains its signed Attribution Assurance License and notices in licenses/doory/. The original CC0 graphics and templates, font notices and dependency notices are retained there. Prototype exports simulate PhotoCraft operations. The production native worker reuses PhotoCraft automation, color, compositor and codec crates at revision 45066c48292e92229ada3459a83453439514c83d under their original MIT OR Apache-2.0 terms. Native integration and dependency-notice qualification remain in development; see native/README.md.
+
+Native dependency license texts and exact component/source associations are retained in licenses/native/. License files omitted by crate archives are retained from their recorded upstream revisions in licenses/native-supplements/. The component index states the collected target; remaining targets require their own redistribution review.
+
+Native print libraries incorporate DesignCraft by the ArtCraft Team and contributors, revision f038b2c0c31f5f0e8532f8d70d6b4ad8ca3d0911, under their original MIT OR Apache-2.0 terms. Selected libraries and scoped PDF/X-4 corrections are retained in vendor/designcraft; original notices and bundled font licenses are retained in licenses/designcraft. Canvas-owned integration remains under the MatiQ No-Sale License. Kura is independent development validation tooling only, never bundled or required to run Canvas.
+
+The bundled Canvas print worker uses the selected DesignCraft libraries and the MIT-licensed Wuff font decoder. Exact print dependency sources, lock identity and original notice texts are retained in licenses/native-print and the pinned supplements. Local font programs retain their own embedding rights. Python PDF proof tools and Kura are development-only and are not redistributed with Canvas.
+
+Local model mask encoding uses fast-png by Michaël Zasso and its original dependency licenses, retained in licenses/local-model-runtime. The bundled ONNX Runtime Web components retain Microsoft's MIT terms; complete runtime supplemental notice/source association remains part of release qualification. Optional SAM model files are not bundled or relicensed; the pinned conversion remains a qualification candidate.
+
+Real-ESRGAN SRVGGNetCompact export architecture: Copyright (c) 2021, Xintao Wang; BSD-3-Clause. Source and modification notice: vendor/realesrgan/NOTICE. License: licenses/real-esrgan-LICENSE. Model weights remain separate optional installations.
+
+Optional Depth Anything V2 Small model support: https://github.com/DepthAnything/Depth-Anything-V2
+Small model authors declare Apache-2.0; upstream license retained at licenses/depth-anything-v2-LICENSE.
+Pinned ONNX conversion and candidate provenance limits are recorded in models/depth-anything-v2-small.json. No weights are bundled.
+
+Optional LaMa removal support: https://github.com/advimman/lama
+Pinned third-party ONNX conversion: https://huggingface.co/Carve/LaMa-ONNX
+Declared upstream Apache-2.0 license retained at licenses/lama-LICENSE; candidate provenance limits and exact hashes are recorded in models/lama-fp32.json. No weights are bundled.
+
+DejaVu Sans test fixture: Copyright (c) 2003 Bitstream, Inc.; DejaVu changes are public domain. The unchanged test font retains its Bitstream Vera permission notice at test/fixtures/fonts/LICENSE-DejaVu.txt. Source: https://dejavu-fonts.github.io/. It is not an installed application font.
+
+The native text renderer includes the pinned PhotoCraft text crate in vendor/photocraft-text, with scoped nonzero font-contour coverage, native text geometry and decoration contour integration and explicit PSD paragraph-direction preservation. Original MIT OR Apache-2.0 licenses and provenance are retained there. Canvas-owned integration remains under the MatiQ No-Sale License. Its bundled font input reuses the unchanged font files and licenses in vendor/designcraft/assets/fonts and licenses/designcraft.
+\nRGB conversion color-surface traversal in native/engine/src/color_profiles.rs follows PhotoCraft engine image_cmds at revision 45066c48292e92229ada3459a83453439514c83d. Original MIT OR Apache-2.0 terms and notices remain in licenses/native; Canvas-owned conversion integration remains under the MatiQ No-Sale License.\n
+
+The native worker includes the pinned PhotoCraft engine crate in vendor/photocraft-engine, with scoped text-to-shape/work-path contour winding corrections and native text editing-geometry queries. Original MIT OR Apache-2.0 licenses, dependency versions and complete upstream source hashes are retained there. The text crate reuses the same pinned vector path mapper for adaptive glyph deformation; Canvas-owned integration remains under the MatiQ No-Sale License.
+
+Layer-style contour preset data and its bounded point-selection procedure derive from PhotoCraft layer_style.rs and io/src/effects_map.rs at revision 45066c48292e92229ada3459a83453439514c83d, under the retained MIT OR Apache-2.0 terms in licenses/native. scripts/build-style-contours.py regenerates the attributed data; Canvas integration remains under the MatiQ No-Sale License.
+
+The vendored PhotoCraft engine also resolves and embeds bevel texture patterns through its existing pattern library path. This scoped modification retains the original MIT OR Apache-2.0 terms and upstream notices.
+
+The vendored PhotoCraft engine contains a scoped Lens Blur depth-snapshot extension so saved channel depth survives smart-filter replay. Original engine component terms remain MIT OR Apache-2.0; Canvas-owned IPC and graph integration remain under the MatiQ No-Sale License.
+
+Canvas extends the vendored PhotoCraft Perspective Warp command with bounded plane/mesh admission and fallible replay; the retained MIT OR Apache-2.0 terms continue to apply to that component.
+
+Canvas connects the retained PhotoCraft pattern stroke model/compositor/PSD support through scoped stroke-parameter adaptation and document pattern resolution/embedding; vendored component terms remain MIT OR Apache-2.0.
+
+Canvas adapts PhotoCraft Lens Correction parameter replay to retain bounded Auto Scale results above the manual control limit. The modified engine component retains its original MIT OR Apache-2.0 terms.
+
+Native stroke vector export reuses Linesweeper by Joe Neeman and contributors, under its original MIT OR Apache-2.0 terms, from the same pinned craft-libs revision 0be123b5f29cd203a2beba10277c8c539ce528b4 used by the print stack. Exact source and unchanged license texts are retained in licenses/native and licenses/native-print. Canvas-owned integration remains under the MatiQ No-Sale License.
+
+Lens and motion deblurring use a Canvas-owned Richardson–Lucy implementation in native/engine/src/deblur.rs under the root MatiQ No-Sale License. Its FFT operations reuse RustFFT 6.4.1 under the original MIT OR Apache-2.0 terms retained in licenses/native. No model weights or external program are required.
+
+Canvas includes the pinned PhotoCraft compositor in vendor/photocraft-compose with a bounded-region fill visitor reused for editable shape pattern sampling. The shape renderer and readback preserve retained pattern identity and placement. Original MIT OR Apache-2.0 terms, source hashes and attribution remain with these components; Canvas-owned integration remains under the MatiQ No-Sale License.
+
+The pinned PhotoCraft compositor also prepares invariant gradient geometry once per CPU Fill/effect paint call. Original MIT OR Apache-2.0 licenses and source provenance remain in vendor/photocraft-compose. Canvas integration retains the MatiQ No-Sale License.
+
+Canvas vendors the same pinned PhotoCraft document model for persistent per-run text gradient paint. The text renderer reuses compositor ramps and coverage; the engine validates edits and converts retained stop colors. Original MIT OR Apache-2.0 licenses, NOTICE and upstream hashes remain with each component. Canvas PSD run-paint metadata and desktop integration remain under the MatiQ No-Sale License.
+
+Canvas extends the pinned PhotoCraft text-coverage curve for signed float CPU composition and its matching GPU shader while retaining integer behavior. Original MIT OR Apache-2.0 licenses and source attribution remain in vendor/photocraft-compose.
+
+Canvas uses an explicit extended RGB float color-conversion policy in the pinned PhotoCraft engine, including retained text gradients and named-style paint. Original component MIT OR Apache-2.0 terms remain unchanged.
+
+Canvas vendors the unchanged pinned PhotoCraft IO, operations and raster sources at revision 45066c48292e92229ada3459a83453439514c83d with scoped held-file, immutable Smart source, streamed bundle and owned scratch adaptations. These components retain their MIT OR Apache-2.0 terms, original source hashes and license texts in their vendor directories. The local ruzstd 0.9.1 fallible streaming adaptation retains its original MIT license and exact registry archive provenance in vendor/ruzstd. Canvas-owned IPC and ownership integration retain the root license.
+
+The std-only canvas-owned-platform crate in native/platform contains Canvas-owned Windows held-handle integration under the root MatiQ No-Sale License. It is a first-party component, not an MIT/Apache relicensing of the pinned PhotoCraft crates. The PhotoCraft raster and format crates keep their original unsafe-code prohibitions and call this explicit platform boundary through safe APIs.

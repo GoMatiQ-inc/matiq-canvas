@@ -1,0 +1,108 @@
+[
+  {
+    "id": "storage",
+    "kind": "check",
+    "title": "Files and recovery",
+    "body": "Canvas keeps files and recovery data on this device. In this desktop prototype, preview the storage and CPU checks; {app} does not request or change OS permissions.",
+    "action": "Verify local prerequisites",
+    "help": "Prototype checks are simulated. Try the denied-storage scenario; setup remains locked until you resolve it."
+  },
+  {
+    "id": "rendering",
+    "kind": "choice",
+    "title": "Rendering",
+    "body": "Preview the rendering preference for the desktop tool. Hardware detection and native processing are simulated.",
+    "label": "Rendering mode",
+    "options": [
+      [
+        "auto",
+        "Prefer available GPU with CPU fallback"
+      ],
+      [
+        "cpu",
+        "CPU only"
+      ]
+    ]
+  },
+  {
+    "id": "color",
+    "kind": "choice",
+    "title": "Color and print",
+    "body": "Work in sRGB for screens. Print export requires a verified output profile. You can configure print later without blocking ordinary design work.",
+    "label": "Print profile",
+    "options": [
+      [
+        "later",
+        "Work in sRGB; configure print profiles later"
+      ],
+      [
+        "fogra39",
+        "Coated FOGRA39 CMYK for print"
+      ]
+    ]
+  },
+  {
+    "id": "fonts",
+    "kind": "review",
+    "title": "Fonts and assets",
+    "body": "Bundled fonts and original CC0 artwork are available offline. Import additional fonts only when you choose them and have the required rights.",
+    "label": "Review bundled fonts, artwork and font embedding rights."
+  },
+  {
+    "id": "models",
+    "kind": "choice",
+    "title": "Optional local models",
+    "body": "Background selection can use an optional local model. No account is needed. No model is bundled or downloaded automatically; the preview only simulates installation after another explicit action.",
+    "label": "Local model preference",
+    "options": [
+      [
+        "skip",
+        "Skip models \u2014 use manual masks"
+      ],
+      [
+        "ask",
+        "Ask me before installing a local selection model"
+      ]
+    ]
+  },
+  {
+    "id": "editing",
+    "kind": "choice",
+    "title": "Editing workspace",
+    "body": "Choose the starting canvas behavior. You can change tools, zoom and layer controls while you work. Brands and imported assets stay local.",
+    "label": "Canvas alignment",
+    "options": [
+      [
+        "snap",
+        "Snap moved objects to a 10 px grid"
+      ],
+      [
+        "free",
+        "Move objects freely"
+      ]
+    ]
+  },
+  {
+    "id": "privacy",
+    "kind": "choice",
+    "title": "Privacy and updates",
+    "body": "Design work stays local. No account, telemetry or cloud inference. Updates use the existing installed-tool mechanism and preserve projects and active work.",
+    "label": "Package and model acquisition",
+    "options": [
+      [
+        "offline",
+        "Only import verified local packages"
+      ],
+      [
+        "explicit",
+        "Allow downloads only when I explicitly choose Install"
+      ]
+    ]
+  },
+  {
+    "id": "ready",
+    "kind": "summary",
+    "title": "Ready to create",
+    "body": "Review your choices. This is a desktop prototype: native files, permissions, models and photo processing are simulated. No accounts or automatic downloads are required."
+  }
+]

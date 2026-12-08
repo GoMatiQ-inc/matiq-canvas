@@ -4,9 +4,26 @@ node_modules/
 dist/
 release/
 target/
-models/
+models/*
+!models/*.json
 .env
 .env.*
 *.mqt
 *.mqt.release.json
 .DS_Store
+prototype/registration.local.json
+prototype/last-build.local.json
+
+# Reproducible renderer bundles and local catalogues
+src/design-dist/
+.generated/
+src/catalog/
+
+__pycache__/
+*.py[cod]
+
+/native/engine/target/
+/native/bin/
+
+# Disposable CI SDK source
+.ci/
