@@ -163,7 +163,7 @@ jobs:
       - name: Verify explicit standalone update and shutdown rules
         run: |
           npm run test:updates
-          node --test test/updater-main-fixture.test.cjs
+          node --test test/updater-main-fixture.test.cjs test/desktop-qualification-workflow.test.cjs
       - name: Exercise the actual standalone update menu and SDK disposal
         run: timeout 90 xvfb-run -a node test/desktop/updater-smoke.cjs
       - name: Install pinned independent development PDF proof tools
@@ -201,6 +201,7 @@ jobs:
           timeout 150 node --test test/models/sam2.test.cjs
           timeout 1200 node --test --test-concurrency=1 test/models/*.test.cjs
       - name: Exercise the actual standalone SDK desktop shell
+        id: standalone
         env:
           CANVAS_GPU_REQUIRED: '1'
           CANVAS_DESKTOP_MODE: standalone
@@ -213,6 +214,7 @@ jobs:
           CANVAS_PDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/pdf-proof/bin/python
         run: timeout 660 xvfb-run -a npm run test:desktop
       - name: Exercise the actual hosted SDK desktop shell
+        if: ${{ !cancelled() && (success() || steps.standalone.outcome == 'failure') }}
         env:
           CANVAS_GPU_REQUIRED: '1'
           CANVAS_DESKTOP_MODE: hosted
