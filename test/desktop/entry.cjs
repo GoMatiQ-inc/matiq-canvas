@@ -5,6 +5,7 @@ app.setPath('appData',config.appData);
 // Delay one real preview in this owned fixture without changing the frozen preload API.
 const handle=ipcMain.handle.bind(ipcMain);
 globalThis.canvasCompletedModelReplies=require('./completed-model-replies.cjs').createCompletedModelReplies();
+globalThis.canvasFixtureNativeTransport=require('./native-transport.cjs').createNativeTransport();
 app.on('before-quit',()=>globalThis.canvasCompletedModelReplies.releaseAll());
 ipcMain.handle=(channel,listener)=>handle(channel,async(event,...args)=>{
  if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayPreview&&args[0]==='photo'&&args[1]?.action==='preview-graph'){
@@ -31,7 +32,8 @@ ipcMain.handle=(channel,listener)=>handle(channel,async(event,...args)=>{
  if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayChannelSave&&args[0]==='photo-draft'){
   globalThis.canvasDelayChannelSave=false;await new Promise(resolve=>{globalThis.canvasChannelSaveRelease=resolve;});
  }
- return globalThis.canvasCompletedModelReplies.deliver(channel,args,()=>listener(event,...args));
+ const invoke=(...next)=>globalThis.canvasCompletedModelReplies.deliver(channel,next,()=>listener(event,...next));
+ return channel==='com.matiq.canvas:request'?globalThis.canvasFixtureNativeTransport.deliver(args,invoke):invoke(...args);
 });
 
 globalThis.canvasFixtureErrors=[];
