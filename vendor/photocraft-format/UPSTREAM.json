@@ -11,6 +11,8 @@
     "File saves stream byte-identical STORE ZIP headers, ordered entries and CRCs through the existing atomic sink, using at most two persistent scoped compressors, two output slots and 8 MiB of encoded/shrink working allowance (plus 4 MiB scratch per worker); larger objects drain and run alone under the existing operation budget and retaining no unbounded compressed-payload cache. The optional full composite alone uses a bounded size-only pass to preserve the existing ZIP-limit omission decision; save_zip byte API remains intact.",
     "Preserve the original borrowed UTF-8 name index for byte-backed ZIPs; positional source names remain owned. Original unit assertions verify the allocation contract. Public dir_synced exposes the existing unsupported-filesystem policy to capability publication.",
     "Add bounded retained_footprint using the existing lossless document-to-manifest Sink traversal: unique Arc tile/blob allocations plus streaming serialized metadata count, without reading pixels, hashing/compressing payloads or changing save bytes.",
-    "Return a typed retained-footprint metadata-limit decline, while propagating unexpected conversion/JSON failures; retain source caches only after bounded metadata accounting."
+    "Return a typed retained-footprint metadata-limit decline, while propagating unexpected conversion/JSON failures; retain source caches only after bounded metadata accounting.",
+    "Bounded ReadAt deferred Smart sources and exact streamed ZIP/object compression with CRC and source/sink failure propagation.",
+    "Windows positional reader reuses the safe held-handle reopen boundary; the format crate retains its original forbid(unsafe_code) policy."
   ]
 }

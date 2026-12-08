@@ -1,0 +1,32 @@
+const {isDeepStrictEqual}=require('node:util');
+const {GeneratedSourceStage}=require('./generated-source-stage.cjs');
+const {persistStageJournal}=require('./generated-source-stage-journal.cjs');
+const policy=Object.freeze({version:1,processBytes:'2147483648',tileBytes:'1073741824',scratchBytes:'6442450944'});
+class OwnedScratchRuntime extends GeneratedSourceStage{
+ constructor(options){super(options);this.stageRole='tile-spill';this.nativeUsed=false;this.workerExited=false;this.configured=false;}
+ async stopped(){
+  if(!this.nativeUsed)return false;
+  if(!this.workerExited)throw Error('Stop this exact scratch worker before releasing its witnessed directory and journal.');
+  await this.workerExit;return true;
+ }
+ async configure(){
+  if(!this.jobs)throw Error('Configure bounded scratch only on an isolated Graph worker.');
+  this.checkWorker();this.jobs.check();if(this.configured)return this;
+  const before=await this.engine.request('session.list');if(!this.child)this.child=this.native.child;this.checkWorker();
+  if(!Array.isArray(before.documents)||before.documents.length!==0||before.active!==null)throw Error('Configure scratch on a fresh empty Graph worker before opening a document.');
+  if(!this.native.exited?.then)throw Error('Retain a precise worker exit owner before scratch configuration.');
+  this.workerExit=this.native.exited;this.workerExit.then(()=>{this.workerExited=true;},()=>{});this.expected={session:{documents:[],activeIdentity:null}};
+  this.jobs.track(this.retryCleanup,this.retryCleanup);let primary;
+  try{
+   await this.create([{slot:0,name:'tiles.scratch'}]);await persistStageJournal(this);this.checkWorker();this.jobs.check();
+   const current=await this.engine.request('session.list');if(current.documents?.length!==0||current.active!==null)throw Error('Preserve the scratch owner: its fresh native session changed before handoff.');
+   const slot=this.files[0],file={slot:0,name:slot.name,dev:String(slot.identity.dev),ino:String(slot.identity.ino),mtimeNs:String(slot.identity.mtimeNs),ctimeNs:String(slot.identity.ctimeNs),size:0};
+   this.nativeUsed=true;this.settled=false;let result;try{result=await this.engine.request('canvas.configureOwnedScratch',{session:this.expected.session,stageDirectory:this.directory,file,policy:{...policy}});}finally{this.settled=true;}
+   this.checkWorker();if(result?.configured!==true||result.anonymous!==true||!isDeepStrictEqual(result.policy,policy))throw Error('Retain the scratch owner until the exact anonymous-file and fixed-policy acknowledgement is available.');
+   const after=await this.engine.request('session.list');if(after.documents?.length!==0||after.active!==null)throw Error('Preserve this scratch worker: configuration changed its document session.');
+   this.configured=true;this.jobs.forget(this.retryCleanup);return this;
+  }catch(error){primary=error;throw error;}
+  finally{if(primary)try{await this.retryCleanup();}catch(cleanup){throw this.error(primary,cleanup);}}
+ }
+}
+module.exports={OwnedScratchRuntime,policy};

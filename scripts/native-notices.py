@@ -7,10 +7,15 @@ root=Path(__file__).resolve().parent.parent
 metadata=json.loads(args.metadata.read_text());selected={node['id'] for node in metadata['resolve']['nodes']}
 config=json.loads((root/'licenses/native-license-sources.json').read_text());supplements=config['sources'];encodings=config.get('encodings',[])
 license_name=re.compile(r'^(licen[cs]e|copying|notice|copyright)([._-]|$)',re.I)
-texts={};originals={};packages=[];missing=[]
+texts={};originals={};packages=[];missing=[];first_party=[]
 for package in sorted(metadata['packages'],key=lambda p:(p['name'],p['version'])):
  if package['id'] not in selected or package['name'] in ['canvas-engine','canvas-print-engine']:continue
  folder=Path(package['manifest_path']).parent
+ if package['name']=='canvas-owned-platform':
+  license_file=(folder/package['license_file']).resolve()
+  if package['source'] is not None or folder.resolve()!=(root/'native/platform').resolve() or license_file!=(root/'LICENSE').resolve():raise RuntimeError('Confirm the first-party platform crate and exact root license before collecting notices.')
+  first_party.append({'name':package['name'],'version':package['version'],'source':'path:native/platform','license':'LicenseRef-MatiQ-No-Sale','licenseFile':'LICENSE','sha256':hashlib.sha256(license_file.read_bytes()).hexdigest()})
+  continue
  candidates=[file for file in folder.rglob('*') if file.is_file() and (license_name.match(file.name) or file.name.lower() in ['readme.ijg','patents','authors'])]
  if not candidates:
   parent=folder.parent
@@ -43,7 +48,7 @@ for package in sorted(metadata['packages'],key=lambda p:(p['name'],p['version'])
  packages.append(entry)
 if missing:raise RuntimeError('Retrieve exact-source license texts before redistributing: '+', '.join(missing))
 output=root/('licenses/native-print' if args.engine=='print' else 'licenses/native');output.mkdir(exist_ok=True)
-index={'schema':1,'target':args.target,'cargoLockSha256':hashlib.sha256((root/('native/print-engine/Cargo.lock' if args.engine=='print' else 'native/engine/Cargo.lock')).read_bytes()).hexdigest(),'scope':'Cargo dependency closure from the explicitly filtered metadata; target qualification is separate','components':packages}
+index={'schema':1,'target':args.target,'cargoLockSha256':hashlib.sha256((root/('native/print-engine/Cargo.lock' if args.engine=='print' else 'native/engine/Cargo.lock')).read_bytes()).hexdigest(),'scope':'Cargo dependency closure from the explicitly filtered metadata; target qualification is separate','components':packages,'firstPartyComponents':first_party}
 if originals:
  (output/'originals').mkdir(exist_ok=True)
  for digest,content in originals.items():(output/'originals'/(digest+'.txt')).write_bytes(content)

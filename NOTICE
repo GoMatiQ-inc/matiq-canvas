@@ -56,3 +56,7 @@ Canvas vendors the same pinned PhotoCraft document model for persistent per-run 
 Canvas extends the pinned PhotoCraft text-coverage curve for signed float CPU composition and its matching GPU shader while retaining integer behavior. Original MIT OR Apache-2.0 licenses and source attribution remain in vendor/photocraft-compose.
 
 Canvas uses an explicit extended RGB float color-conversion policy in the pinned PhotoCraft engine, including retained text gradients and named-style paint. Original component MIT OR Apache-2.0 terms remain unchanged.
+
+Canvas vendors the unchanged pinned PhotoCraft IO, operations and raster sources at revision 45066c48292e92229ada3459a83453439514c83d with scoped held-file, immutable Smart source, streamed bundle and owned scratch adaptations. These components retain their MIT OR Apache-2.0 terms, original source hashes and license texts in their vendor directories. The local ruzstd 0.9.1 fallible streaming adaptation retains its original MIT license and exact registry archive provenance in vendor/ruzstd. Canvas-owned IPC and ownership integration retain the root license.
+
+The std-only canvas-owned-platform crate in native/platform contains Canvas-owned Windows held-handle integration under the root MatiQ No-Sale License. It is a first-party component, not an MIT/Apache relicensing of the pinned PhotoCraft crates. The PhotoCraft raster and format crates keep their original unsafe-code prohibitions and call this explicit platform boundary through safe APIs.

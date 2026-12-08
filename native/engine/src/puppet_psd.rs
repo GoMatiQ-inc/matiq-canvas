@@ -93,13 +93,22 @@ pub fn warp_state(engine:&Headless,params:&Value)->Result<Value,String>{
     let id=params["layer"].as_u64().map(photocraft_doc::LayerId).ok_or("Choose the exact retained Smart Object layer.")?;
     let LayerContent::Smart(sm)=&doc.layer(id).ok_or("Restore the retained Smart Object layer.")?.content else{return Err("Read a native Smart Object Warp source, keeping ordinary Shape paths on their native controls.".into())};
     if sm.vector_preview.is_some()||sm.stack_mode.is_some()||sm.smart_filters.len()>64{return Err("Keep linked Smart Warp on its original source without a display-preview substitute or stack mode, within sixty-four filters.".into());}
-    let bytes=match &sm.source{
+    let source=if let SmartSource::Generated{source,..}=&sm.source{
+        let size=photocraft_format::retained_footprint(source.document(),4<<20).map_err(|e|e.to_string())?;
+        if size.shared_bytes.saturating_add(size.metadata_bytes)>32<<20{return Err("Keep linked Smart Warp source within its existing thirty-two-MiB proof.".into());}
+        source.document().clone()
+    }else{
+        let bytes=match &sm.source{
+        SmartSource::Generated{..}=>unreachable!("Generated source is handled before the encoded source branch"),
         SmartSource::Embedded{bytes,..}=>bytes.as_slice(),
         SmartSource::Linked{path}=>photocraft_io::linked::embedded_payload(&doc.metadata,path).map(|(_,bytes)|bytes).ok_or("Embed and retain the actual Smart source before inspecting Warp; an ambient linked file is not a source frame.")?,
     };
     if bytes.len()>32*1024*1024{return Err("Keep the retained Smart Warp source within thirty-two MiB.".into());}
     let options=photocraft_format::LoadOptions{max_manifest_bytes:4<<20,max_blob_bytes:32<<20,max_total_bytes:32<<20,preserve_ids:true,max_canvas_side:100000,max_canvas_pixels:16_777_216};
-    let (source,_)=photocraft_format::load_from_bytes_measured(bytes,&options).map_err(|_|"Keep linked Warp on its bounded original native conversion source before reading geometry.".to_string())?;
+    let (decoded,_)=photocraft_format::load_from_bytes_measured(bytes,&options).map_err(|_|"Keep linked Warp on its bounded original native conversion source before reading geometry.".to_string())?;
+
+    decoded
+    };
     let layers=source.walk();
     if layers.len()>128||layers.iter().any(|(_,_,l)|!matches!(&l.content,LayerContent::Raster(_)|LayerContent::Shape(_)|LayerContent::Group(_))){return Err("Keep linked Smart Warp on native Shape/Raster contents without nested Smart, text, external or adjustment sources.".into());}
     drop(layers);drop(source);
@@ -238,12 +247,26 @@ fn item(doc: &Document, smart: &SmartObject, index: usize) -> Result<Value, Engi
 
 pub(crate) type Rewrite = fn(&mut Document,u32,&mut u64) -> Result<usize,EngineError>;
 
-pub(crate) fn rewrite_sources(doc: &mut Document, depth:u32, remaining:&mut u64, rewrite:Rewrite) -> Result<usize,EngineError> {
+pub(crate) fn rewrite_sources(doc: &mut Document, depth:u32, remaining:&mut u64, mut rewrite:Rewrite) -> Result<usize,EngineError> {
+    rewrite_sources_inner(doc,depth,remaining,&mut rewrite,false)
+}
+pub(crate) fn rewrite_encoded_sources(doc:&mut Document,depth:u32,remaining:&mut u64,rewrite:&mut dyn FnMut(&mut Document,u32,&mut u64)->Result<usize,EngineError>)->Result<usize,EngineError>{
+    rewrite_sources_inner(doc,depth,remaining,rewrite,true)
+}
+fn rewrite_sources_inner(doc:&mut Document,depth:u32,remaining:&mut u64,rewrite:&mut dyn FnMut(&mut Document,u32,&mut u64)->Result<usize,EngineError>,skip_generated:bool)->Result<usize,EngineError>{
     let snapshot=doc.clone();let mut updates=Vec::new();let mut count=0;
     for (_,_,layer) in snapshot.walk() {
         let LayerContent::Smart(smart)=&layer.content else {continue};
+        // Typed immutable bodies have already been visited by the read-only validator.
+        if skip_generated && matches!(&smart.source,SmartSource::Generated{..}){continue;}
         // Resolve only embedded bytes; a linked path never grants disk access.
         let source=match &smart.source {
+            SmartSource::Generated{file_name,source}=>{
+                let size=photocraft_format::retained_footprint(source.document(),4<<20).map_err(|e|bad(e.to_string()))?;
+                if size.shared_bytes.saturating_add(size.metadata_bytes)>128<<20{return Err(bad("Keep generated Puppet sources within the existing128MiB rewrite allowance."));}
+                let bytes=photocraft_format::save_to_bytes(source.document(),&Default::default()).map_err(|e|bad(e.to_string()))?;
+                Some((file_name.clone(),Arc::new(bytes)))
+            },
             SmartSource::Embedded{file_name,bytes}=>Some((file_name.clone(),bytes.clone())),
             SmartSource::Linked{path}=>photocraft_io::linked::find_linked_file(&snapshot.metadata,path).map(|file| (file.file_name,Arc::new(file.bytes)))
         };

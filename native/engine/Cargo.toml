@@ -48,12 +48,14 @@ lto = "thin"
 
 # craft-pdf requires the same patched Hayro sources as the pinned PhotoCraft workspace.
 [patch.crates-io]
+ruzstd = { path = "../../vendor/ruzstd" }
 hayro = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
 hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
 hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
 hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
 
 [patch."https://github.com/storytold/photocraft"]
+photocraft-raster = { path = "../../vendor/photocraft-raster" }
 photocraft-format = { path = "../../vendor/photocraft-format" }
 photocraft-automation = { path = "../../vendor/photocraft-automation" }
 photocraft-doc = { path = "../../vendor/photocraft-doc" }
@@ -62,3 +64,6 @@ photocraft-text = { path = "../../vendor/photocraft-text" }
 photocraft-engine = { path = "../../vendor/photocraft-engine" }
 
 photocraft-compose = { path = "../../vendor/photocraft-compose" }
+
+photocraft-io = { path = "../../vendor/photocraft-io" }
+photocraft-ops = { path = "../../vendor/photocraft-ops" }

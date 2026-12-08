@@ -30,6 +30,8 @@ pub use bridge::BridgeClient;
 pub use headless::Headless;
 pub use server::{Backend, PhotocraftMcp};
 pub use workspace::{AuthorizedWorkspace,OutputHooks,OutputStage};
+#[cfg(any(unix,windows))]
+pub use workspace::SourceStageIdentity;
 
 #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
 pub mod gpu;

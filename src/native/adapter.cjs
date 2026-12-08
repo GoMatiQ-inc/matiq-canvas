@@ -1,4 +1,6 @@
 const {PhotoGraphJobs}=require('./photo-graph-jobs.cjs');
+const {ScratchPhotoEngine}=require('./owned-scratch-photo.cjs');
+const {recoverGeneratedSourceStages}=require('./generated-source-stage-journal.cjs');
 const {photoGraphActions}=require('../photo-graph-request.mjs');
 const {inspectBrushFile}=require('./brush-assets.cjs');
 const {localLookup}=require('../photo-lookup.mjs');
@@ -44,9 +46,9 @@ async function activate(host,options={}){
  const models=new LocalModels(path.join(root,'models')),upscaleModels=new LocalModels(path.join(root,'models-upscale'),{manifest:upscaleManifest}),upscaler=new Upscale(upscaleModels),depthModels=new LocalModels(path.join(root,'models-depth'),{manifest:depthManifest}),lamaModels=new LocalModels(path.join(root,'models-lama'),{manifest:lamaManifest});
  const modelFor=value=>{if(value.model===undefined||value.model==='sam2')return models;if(value.model==='realesrgan')return upscaleModels;if(value.model==='depth')return depthModels;if(value.model==='lama')return lamaModels;throw Error('Choose SAM 2.1, Real-ESRGAN, Depth Anything V2 or LaMa from Local models.');};
  const resourceBase=path.basename(host.resourceDir)==='app.asar'?path.dirname(host.resourceDir):host.resourceDir,fontRoot=[path.join(resourceBase,'canvas-fonts'),path.join(host.resourceDir,'vendor/designcraft/assets/fonts')].find(exists);
- const graphJobs=new PhotoGraphJobs({createEngine:()=>new PhotoEngine({binary:options.engineBinary||enginePath(host),root:photoRoot,label:'photo graph'})});
- const nativeFiles=new NativeFiles({engine:photo,root:photoRoot,store,fontRoot,cleanupJobs:graphJobs});
- const projectArchive=new NativeProjectArchive({engine:photo,root:photoRoot,store,fontRoot});
+ const graphJobs=new PhotoGraphJobs({createEngine:()=>new ScratchPhotoEngine({jobs:graphJobs,binary:options.engineBinary||enginePath(host),root:photoRoot,label:'photo graph'})});
+ const nativeFiles=new NativeFiles({engine:photo,root:photoRoot,store,fontRoot,cleanupJobs:graphJobs,importSource:(file,options)=>nativeImportFiles.import(file,{...options,ownedCheckpoint:true})});
+ const projectArchive=new NativeProjectArchive({engine:graphJobs.engine,root:photoRoot,store,fontRoot,jobs:graphJobs});
  const projectImport=new (require('./project-import.cjs').NativeProjectImport)({root:photoRoot,archive:projectArchive});
  const projectExportRecovery=new Map();
  const graphRenderer=new GraphRenderer({engine:graphJobs.engine,root:photoRoot,store,fontRoot,upscaler,jobs:graphJobs});
@@ -55,15 +57,39 @@ async function activate(host,options={}){
  const inpainting=new Inpaint({engine:photo,root:photoRoot,store,renderer:graphRenderer,files:nativeFiles,models:lamaModels});
  const refinement=new Refinement({engine:photo,root:photoRoot,store,renderer:graphRenderer,files:nativeFiles});
  const print=new PrintService({binary:options.printBinary||enginePath(host,'canvas-print-engine'),root:path.join(root,'print-jobs')});
- let writes=0,dirty=false,nativeDirty=false,graphDirty=false,photoTail=Promise.resolve();
+ let writes=0,dirty=false,nativeDirty=false,graphDirty=false,photoTail=Promise.resolve(),sourceRecoveryChecked=false;
  const hostName=host.window.webContents===host.view.webContents?'Canvas':'MatiQ Solutions';
  let visible=hostName==='Canvas',navigationPending=false;
  function refreshNavigation(){if(visible&&navigationPending){navigationPending=false;host.show();}}
+ async function recoverSourceStages(verified=false){return write(()=>serializePhoto(async()=>{
+  if(sourceRecoveryChecked)return {requested:false};
+  if(!verified){const methods=await photo.request('methods');if(!methods)throw Error('Verify the native engine before recovering retained source stages.');}
+  const held=[],cleaned=[];
+  const canonical=async folder=>{const stat=await fs.lstat(folder);if(!stat.isDirectory()||stat.isSymbolicLink()||await fs.realpath(folder)!==folder)throw Error('Restore the original canonical plain recovery directory.');};
+  const scan=async folder=>{
+   try{
+    await canonical(folder);const stages=path.join(folder,'source-stages');try{await canonical(stages);}catch(error){if(error.code==='ENOENT')return;throw error;}
+    const result=await recoverGeneratedSourceStages(folder,{engine:photo});cleaned.push(...result.cleaned);held.push(...result.held);
+   }catch(error){if(atomicCleanupPending(error))throw error;held.push({directory:folder,reason:error.message});}
+  };
+  await scan(photoRoot);
+  const designRoot=path.join(root,'design-raster');let entries;
+  try{await canonical(designRoot);entries=await fs.readdir(designRoot,{withFileTypes:true});}catch(error){if(error.code!=='ENOENT')held.push({directory:designRoot,reason:error.message});}
+  for(const entry of entries||[]){
+   const directory=path.join(designRoot,entry.name);
+   if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(entry.name)||!entry.isDirectory()||entry.isSymbolicLink()){held.push({directory,reason:'Preserve this unknown or noncanonical Design recovery entry.'});continue;}
+   await scan(directory);
+  }
+  if(held.length)throw Error('Source-stage recovery is held for '+held.length+' entries: '+held.slice(0,4).map(item=>path.relative(root,item.directory)+': '+item.reason).join('; ')+'. Finish the original sessions or restore their exact ownership bindings, then retry Photo recovery or verify storage. Held files and Design job roots were not removed.');
+  sourceRecoveryChecked=true;
+  return {requested:cleaned.length>0};
+ }));}
  async function prerequisites(){
   await fs.mkdir(root,{recursive:true,mode:0o700});const probe=path.join(root,'.storage-check-'+randomUUID());let handle;
   try{handle=await fs.open(probe,'wx',0o600);await handle.writeFile('Canvas prerequisite check');await handle.sync();}finally{if(handle)await handle.close();await fs.rm(probe,{force:true});}
   await print.verify();
   const methods=await photo.request('methods');if(!methods)throw Error('The native engine returned no capability information. Reinstall the verified desktop package.');
+  await recoverSourceStages(true);
  }
  const setupSteps=steps.map(step=>({...step})),setup=createSetup({file:path.join(root,'setup.json'),steps:setupSteps,validate:prerequisites});
  const ready=(async()=>{await graphRenderer.pendingCoverageSources();if((await setup.read()).completed){try{await prerequisites();}catch(error){await setup.invalidate(['storage']);setupSteps.find(step=>step.id==='storage').help='The saved prerequisite check expired: '+error.message+' Restore the native engine or storage access, then verify again. Your other choices are retained.';}}})();
@@ -82,11 +108,11 @@ async function activate(host,options={}){
    case 'import-pattern-tile':{const chosen=await dialogs().showOpenDialog(host.window,{title:'Choose pattern tile — '+hostName,properties:['openFile'],filters:[{name:'Local PNG tile or PAT library',extensions:['png','pat']}]});if(chosen.canceled)return {canceled:true};const file=chosen.filePaths[0],stat=await fs.stat(file);if(!stat.isFile()||stat.size>8*1024*1024)throw Error('Choose a regular PNG tile or PAT library below 8 MiB.');const bytes=await fs.readFile(file);if(path.extname(file).toLowerCase()==='.pat')return inspectPatternLibrary({binary:options.engineBinary||enginePath(host),root:path.join(root,'pattern-inspection'),bytes});const source='data:image/png;base64,'+bytes.toString('base64'),tile=patternTile(source);return {source,name:path.basename(file),width:tile.width,height:tile.height};}
    case 'import-displacement-map':{const chosen=await dialogs().showOpenDialog(host.window,{title:'Choose displacement map — '+hostName,properties:['openFile'],filters:[{name:'Opaque 8-bit PNG map',extensions:['png']}]});if(chosen.canceled)return {canceled:true};const file=chosen.filePaths[0],stat=await fs.stat(file);if(!stat.isFile()||stat.size>8*1024*1024)throw Error('Choose a regular displacement-map PNG below 8 MiB.');const source='data:image/png;base64,'+(await fs.readFile(file)).toString('base64'),map=displacementMap(source);return {source,name:path.basename(file),width:map.width,height:map.height};}
    case 'import-file':case 'import-linked-source':{if(nativeDirty)throw Error('Save the open native session before importing another image.');const chosen=await dialogs().showOpenDialog(host.window,{title:(value.action==='import-linked-source'?'Link local smart-object source — ':'Import PSD or RAW — ')+hostName,properties:['openFile'],filters:[{name:'Local images and projects',extensions:value.pdfOnly===true?['pdf']:['pdf','svg','psd','psb','pcraft','ora','dng','cr2','cr3','nef','arw','raf','orf','rw2','tif','tiff','png','jpg','jpeg','webp','bmp']}]});if(chosen.canceled)return {canceled:true};return nativeImportFiles.import(chosen.filePaths[0],{linked:value.action==='import-linked-source',...(value.pdf!==undefined?{pdf:value.pdf}:{})});}
-   case 'refresh-smart-source':{if(nativeDirty)throw Error('Save the open native photo before refreshing a local source.');const result=await graphRenderer.render({id:value.id,graph:value.graph});return nativeFiles.linkedSource(result.nativeProject,value.target,{refresh:true});}
+   case 'refresh-smart-source':{if(nativeDirty)throw Error('Save the open native photo before refreshing a local source.');const result=await graphRenderer.render({id:value.id,graph:value.graph});return nativeImportFiles.linkedSource(result.nativeProject,value.target,{refresh:true});}
    case 'reimport-pdf':{if(nativeDirty)throw Error('Save the open native session before changing PDF page choices.');return nativeImportFiles.reimportPdf(value.id,value.pdf);}
    case 'redecode-raw':{if(nativeDirty)throw Error('Save the open native session before decoding RAW again.');return nativeImportFiles.redecode(value.id,value.demosaic);}
    case 'accept-import':return nativeFiles.accept(value.id);
-   case 'export-graph':{photoOutputOptions(value.format,value.output);if(nativeDirty)throw Error('Save the open native session before exporting this graph.');const result=await graphRenderer.render({id:value.id,graph:value.graph,channelView:value.channelView});return nativeFiles.export(result.nativeProject,value.format,value.output,async file=>{const chosen=await dialogs().showSaveDialog(host.window,{title:'Export editable photo — '+hostName,defaultPath:file.name});if(chosen.canceled)return {canceled:true};await copyAtomicFile(file.path,chosen.filePath);return {saved:true,...result};});}
+   case 'export-graph':{photoOutputOptions(value.format,value.output);if(nativeDirty)throw Error('Save the open native session before exporting this graph.');const result=await graphRenderer.render({id:value.id,graph:value.graph,channelView:value.channelView});return nativeImportFiles.export(result.nativeProject,value.format,value.output,async file=>{const chosen=await dialogs().showSaveDialog(host.window,{title:'Export editable photo — '+hostName,defaultPath:file.name});if(chosen.canceled)return {canceled:true};await copyAtomicFile(file.path,chosen.filePath);return {saved:true,...result};});}
    case 'prepare-smart-selection':if(!value.selection||typeof value.selection!=='object')throw Error('Choose a smart selection and its retained image before preparing coverage.');if(nativeDirty)throw Error('Save the open native photo session before preparing another selection.');return graphRenderer.render({id:value.id,graph:value.graph,preview:true,selectionSample:value.selection,retainCoverage:value.retainCoverage});
    case 'prepare-path':if(nativeDirty)throw Error('Save the open native photo before editing another work path.');return graphRenderer.preparePath(value);
    case 'sample-color':if(nativeDirty)throw Error('Save the open native session before sampling this edited photo.');return graphRenderer.render({id:value.id,graph:value.graph,preview:true,colorSample:value.sample});
@@ -107,8 +133,8 @@ async function activate(host,options={}){
    case 'inspect-type':if(nativeDirty)throw Error('Save the open native photo before reading another text layer.');return graphRenderer.render({id:value.id,graph:value.graph,typeInspect:value.layer});
    case 'inspect-adjustment':if(nativeDirty)throw Error('Save the open native photo before reading another Adjustment.');return graphRenderer.render({id:value.id,graph:value.graph,adjustmentInspect:value.layer});
    case 'inspect-shape':if(nativeDirty)throw Error('Save the open native photo before reading another shape.');return graphRenderer.render({id:value.id,graph:value.graph,shapeInspect:value.layer});
-   case 'open-smart-contents':{if(nativeDirty)throw Error('Save the open native photo before editing another smart object.');const result=await graphRenderer.render({id:value.id,graph:value.graph});return nativeFiles.openContents(result.nativeProject,value.target);}
-   case 'save-smart-contents':{if(nativeDirty)throw Error('Save the open native photo before applying contents.');const result=await graphRenderer.render({id:value.id,graph:value.graph});return nativeFiles.graphImport(result.nativeProject,'Edited smart-object contents');}
+   case 'open-smart-contents':{if(nativeDirty)throw Error('Save the open native photo before editing another smart object.');const result=await graphRenderer.render({id:value.id,graph:value.graph});return nativeImportFiles.openContents(result.nativeProject,value.target);}
+   case 'save-smart-contents':{if(nativeDirty)throw Error('Save the open native photo before applying contents.');const result=await graphRenderer.render({id:value.id,graph:value.graph});return nativeImportFiles.graphImport(result.nativeProject,'Edited smart-object contents');}
    case 'preview-graph':if(nativeDirty)throw Error('Save the open native photo session before previewing another image graph.');return graphRenderer.render({id:value.id,graph:value.graph,preview:true,selectionStroke:value.selectionStroke,channelView:value.channelView});
    case 'render-graph':if(nativeDirty)throw Error('Save the open native photo session before applying another image graph.');return graphRenderer.render({id:value.id,graph:value.graph,preview:false,channelView:value.channelView});
    case 'commands':return photo.request('engine.commands',{filter:value.filter});
@@ -141,7 +167,7 @@ async function activate(host,options={}){
  });}
  host.handle('com.matiq.canvas:request',async(name,value={})=>{
   if(name==='photo'&&value.action==='cancel-graph')return graphJobs.cancel(value.operationToken);
-  if(name==='photo'&&value.action==='recover-graph'){const atomic=await recoverAtomicWrites(),files=await serializePhoto(()=>nativeFiles.recover()),graph=await graphJobs.recover();return {...graph,requested:atomic.requested||files.requested||graph.requested};}
+  if(name==='photo'&&value.action==='recover-graph'){const atomic=await recoverAtomicWrites(),files=await serializePhoto(()=>nativeFiles.recover()),graph=await graphJobs.recover(),stages=await recoverSourceStages();return {...graph,requested:atomic.requested||files.requested||graph.requested||stages.requested};}
   if(name==='design-cancel'){const owned=value.operationToken?graphJobs.jobs.get(value.operationToken):null;if(value.operationToken&&(typeof value.id!=='string'||!owned||owned.designId!==value.id))return {canceled:false};const tokens=owned?[owned.token]:[...graphJobs.jobs.values()].filter(job=>job.designId===value.id).map(job=>job.token),cancelNative=!value.operationToken||owned===graphJobs.active,results=await Promise.allSettled([cancelNative?designRaster.cancel(value.id):Promise.resolve({canceled:false}),...tokens.map(token=>graphJobs.cancel(token))]),errors=results.filter(result=>result.status==='rejected').map(result=>result.reason);if(errors.length)throw new AggregateError(errors,'Design source cancellation needs recovery. Keep the design open.');return {canceled:results.some(result=>result.value?.canceled||result.value?.requested)};}
   const graphRequest=name==='photo'&&photoGraphActions.has(value.action)||['design-preview','design-raster'].includes(name),operationToken=graphRequest?graphJobs.register(value.operationToken,{designId:name.startsWith('design-')?value.id:undefined}):null;
   try{

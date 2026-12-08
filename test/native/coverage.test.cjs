@@ -6,6 +6,7 @@ async function fixture(run){
  try{await main.request('doc.new',{width:7,height:5,depth:32});const before=await main.request('session.list');await run({root,engine,store,coverage,execute});assert.deepEqual(await main.request('session.list'),before);}
  finally{for(const e of [engine,main]){const pid=e.child?.pid;await e.dispose();if(pid)assert.throws(()=>process.kill(pid,0),e=>e.code==='ESRCH');}await fs.rm(root,{recursive:true,force:true});await assert.rejects(fs.stat(root),e=>e.code==='ENOENT');}
 }
+function errorChain(error){return [error,...(error.errors||[]).flatMap(errorChain),...(error.cause?errorChain(error.cause):[])];}
 const sourceHash='a'.repeat(64);
 test('Immutable Gray8 coverage retains all 256 alpha values across native depths and cropped source frames',{timeout:30000},()=>fixture(async({root,engine,coverage,execute,store})=>{
  const width=256,height=3,data=new Uint8Array(width*height*4);for(let y=0;y<height;y++)for(let x=0;x<width;x++)data.set([255,255,255,x],(y*width+x)*4);
@@ -198,13 +199,20 @@ test('Pending coverage finish reconciles unknown committed drafts and refuses un
  io.open=async(file,...args)=>{const handle=await fs.open(file,...args);if(file===photoFolder){const sync=handle.sync.bind(handle);handle.sync=()=>{if(failSave)throw Error('Synthetic photo directory fsync failure after rename');return sync();};}return handle;};
  const store=createStore(recordRoot,{fs:io}),renderer=new GraphRenderer({engine,root,store}),width=24,height=16,bytes=Buffer.from(encode({width,height,channels:4,data:new Uint8Array(width*height*4).fill(255)})),source='data:image/png;base64,'+bytes.toString('base64'),sourceHash=createHash('sha256').update(bytes).digest('hex'),input={width,height,sourceHash,retainCoverage:true,shape:{kind:'rect',rect:{x:4,y:4,w:10,h:8}}};
  await renderer.render({id:'pending-source',graph:{source},preview:true});const result=await renderer.prepareSelection(input);assert(result.coverageToken);assert(renderer.pendingCoverage.has(result.coverageToken));
- failSave=true;await assert.rejects(store.write('photos','unknown-draft',{pages:[{objects:[{type:'image',coverageSource:result.coverageSource}]}]}),/Could not save/);
- const record=await store.read('history',result.coverageSource.id);await assert.rejects(renderer.finishCoverage(result.coverageToken,false),/cleanup needs recovery/);assert(renderer.pendingCoverage.has(result.coverageToken));await fs.access(record.checkpoint);
- failSave=false;assert.deepEqual((await store.read('photos','unknown-draft')).pages[0].objects[0].coverageSource,result.coverageSource);await renderer.finishCoverage(result.coverageToken,true);assert.equal(renderer.pendingCoverage.size,0);await fs.access(record.checkpoint);
- await store.remove('photos','unknown-draft');await renderer.coverage.discard(record);
- const retry=await renderer.prepareSelection(input),saved=await store.read('history',retry.coverageSource.id),folder=path.join(recordRoot,'state');await fs.mkdir(folder,{recursive:true});const fault=path.join(folder,'draft.json.'+randomUUID()+'.tmp');await fs.writeFile(fault,'{"pages":');
- await assert.rejects(renderer.finishCoverage(retry.coverageToken,false),/cleanup needs recovery/);assert(renderer.pendingCoverage.has(retry.coverageToken));await fs.access(saved.checkpoint);
- await fs.unlink(fault);await renderer.finishCoverage(retry.coverageToken,false);assert.equal(renderer.pendingCoverage.size,0);await assert.rejects(fs.access(saved.checkpoint),e=>e.code==='ENOENT');
+ const record=await store.read('history',result.coverageSource.id);let writeFailure,fault;
+ try{
+  failSave=true;await assert.rejects(store.write('photos','unknown-draft',{pages:[{objects:[{type:'image',coverageSource:result.coverageSource}]}]}),error=>{writeFailure=error;return errorChain(error).some(value=>value.message==='Synthetic photo directory fsync failure after rename')&&error.atomicFile?.published===true&&error.atomicFile?.cleanupPending===true;});
+  await assert.rejects(store.read('history',result.coverageSource.id),/Atomic file cleanup is still pending/);await assert.rejects(renderer.finishCoverage(result.coverageToken,false),error=>/Atomic file cleanup is still pending/.test(error.message)&&errorChain(error).some(value=>value.message==='Synthetic photo directory fsync failure after rename'));assert(renderer.pendingCoverage.has(result.coverageToken));await fs.access(record.checkpoint);
+  failSave=false;assert.deepEqual((await store.read('photos','unknown-draft')).pages[0].objects[0].coverageSource,result.coverageSource);await renderer.finishCoverage(result.coverageToken,true);assert.equal(renderer.pendingCoverage.size,0);await fs.access(record.checkpoint);
+  await store.remove('photos','unknown-draft');await renderer.coverage.discard(record);
+  const retry=await renderer.prepareSelection(input),saved=await store.read('history',retry.coverageSource.id),folder=path.join(recordRoot,'state');await fs.mkdir(folder,{recursive:true});fault=path.join(folder,'draft.json.'+randomUUID()+'.tmp');await fs.writeFile(fault,'{"pages":');
+  await assert.rejects(renderer.finishCoverage(retry.coverageToken,false),/cleanup needs recovery/);assert(renderer.pendingCoverage.has(retry.coverageToken));await fs.access(saved.checkpoint);
+  await fs.unlink(fault);fault=null;await renderer.finishCoverage(retry.coverageToken,false);assert.equal(renderer.pendingCoverage.size,0);await assert.rejects(fs.access(saved.checkpoint),e=>e.code==='ENOENT');
+ }finally{
+  failSave=false;if(writeFailure)await require('../../src/native/atomic-file.cjs').recoverAtomicCleanup(writeFailure);
+  if(fault)await fs.unlink(fault);await store.remove('photos','unknown-draft');for(const token of [...renderer.pendingCoverage.keys()])await renderer.finishCoverage(token,false);
+ }
+
 }));
 test('Coverage admission reuses the per-original source count and byte ceilings before native checkpoint writes',{timeout:20000},()=>fixture(async({root,engine,store,coverage})=>{
  const {randomUUID}=require('node:crypto');await engine.request('doc.new',{width:8,height:8,depth:32});const ref=await coverage.capture({sourceHash,width:8,height:8}),record=await store.read('history',ref.id),folder=path.join(root,'records','history');
@@ -237,9 +245,9 @@ test('Incomplete durable preparation is held while its old worker lives, then cl
 
 test('Coverage capture retains its file and exact retry closure while main-engine native cleanup is uncertain',{timeout:20000},()=>fixture(async({root,engine,coverage})=>{
  await engine.request('doc.new',{width:12,height:8,depth:32});const before=await engine.request('session.list'),request=engine.request.bind(engine);let deny=true,failure,pid;
- engine.request=async(method,params)=>{if(method==='doc.close'&&params.index===before.documents.length&&deny){pid=engine.child.pid;throw Error('Synthetic persistent coverage-owned native close failure');}return request(method,params);};
+ engine.request=async(method,params)=>{if(method==='canvas.closeOwnedDocument'&&params.index===before.documents.length&&deny){const session=await request('session.list');assert.equal(params.identity,session.documents[params.index].identity);assert(!before.documents.some(row=>row.identity===params.identity));pid=engine.child.pid;throw Error('Synthetic persistent coverage-owned native close failure');}return request(method,params);};
  try{
-  await assert.rejects(coverage.capture({sourceHash,width:12,height:8}),error=>{failure=error;return /recovery/.test(error.message);});assert.equal(typeof failure.retryCleanup,'function');assert.equal((await fs.readdir(path.join(root,'history'))).length,1);assert.doesNotThrow(()=>process.kill(pid,0));assert.equal((await request('session.list')).documents.length,before.documents.length+1);
+  await assert.rejects(coverage.capture({sourceHash,width:12,height:8}),error=>{failure=error;return /recovery/.test(error.message)&&errorChain(error).some(value=>value.message.includes('Synthetic persistent coverage-owned native close failure'));});assert.equal(typeof failure.retryCleanup,'function');assert.equal((await fs.readdir(path.join(root,'history'))).length,1);assert.doesNotThrow(()=>process.kill(pid,0));assert.equal((await request('session.list')).documents.length,before.documents.length+1);
   deny=false;await failure.retryCleanup();assert.deepEqual(await request('session.list'),before);assert.deepEqual(await fs.readdir(path.join(root,'history')),[]);
  }finally{deny=false;engine.request=request;if(failure?.retryCleanup)await failure.retryCleanup();}
  await engine.request('doc.close');
@@ -251,9 +259,10 @@ test('Unknown durable receipt write outcomes remain recoverable without starting
  const request=engine.request.bind(engine);engine.request=async(method,params)=>{if(method==='doc.save'&&params.path.startsWith(path.join(root,'history')+path.sep))writes++;return request(method,params);};
  try{
   deny=true;await assert.rejects(renderer.prepareSelection({width,height,sourceHash,retainCoverage:true,shape:{kind:'rect',rect:{x:0,y:0,w:8,h:6}}}),/recovery/);assert.equal(writes,0);
-  const pending=await renderer.pendingCoverageSources();assert.equal(pending.length,1);assert.equal(pending[0].phase,'preparing');assert.equal(pending[0].coverageSource,null);
-  deny=false;await renderer.finishCoverage(pending[0].token,false);assert.deepEqual(await renderer.pendingCoverageSources(),[]);assert.equal((await fs.readdir(path.join(root,'history')).catch(e=>{if(e.code==='ENOENT')return [];throw e;})).length,0);
- }finally{deny=false;engine.request=request;}
+  await assert.rejects(renderer.pendingCoverageSources(),/Atomic file cleanup is still pending/);
+  const receipts=(await fs.readdir(stateFolder)).filter(name=>name.startsWith('coverage-pending-')&&name.endsWith('.json'));assert.equal(receipts.length,1);const receipt=JSON.parse(await fs.readFile(path.join(stateFolder,receipts[0]),'utf8'));assert.equal(receipt.phase,'preparing');assert.equal(receipt.nativePid,engine.child.pid);assert.equal(receipt.checkpoint,path.join(root,'history',receipt.token+'.pcraft'));
+  deny=false;const pending=await renderer.pendingCoverageSources();assert.equal(pending.length,1);assert.equal(pending[0].token,receipt.token);assert.equal(pending[0].phase,'preparing');assert.equal(pending[0].coverageSource,null);await renderer.finishCoverage(pending[0].token,false);assert.deepEqual(await renderer.pendingCoverageSources(),[]);assert.equal((await fs.readdir(path.join(root,'history')).catch(e=>{if(e.code==='ENOENT')return [];throw e;})).length,0);
+ }finally{deny=false;engine.request=request;for(const pending of await renderer.pendingCoverageSources())await renderer.finishCoverage(pending.token,false);}
 }));
 
 test('Full-white coverage pads expanded negative-origin Smart contents with exact zero alpha',{timeout:20000},()=>fixture(async({root,engine,coverage,store,execute})=>{
@@ -268,14 +277,14 @@ test('Full-white coverage pads expanded negative-origin Smart contents with exac
 
 test('An unreturned temporary native document keeps coverage cleanup uncertain until its exact session is restored',{timeout:20000},()=>fixture(async({root,engine,coverage})=>{
  await engine.request('doc.new',{width:12,height:8,depth:32});const before=await engine.request('session.list'),request=engine.request.bind(engine);let failure,opened;
- engine.request=async(method,params)=>{const result=await request(method,params);if(method==='doc.new'&&params.name==='Canvas coverage'){opened=result.document;throw Error('Synthetic delivered native open followed by a lost local reply');}return result;};
+ engine.request=async(method,params)=>{const result=await request(method,params);if(method==='doc.new'&&params.name==='Canvas coverage'){opened={index:result.document,identity:result.identity};throw Error('Synthetic delivered native open followed by a lost local reply');}return result;};
  try{
   await assert.rejects(coverage.capture({sourceHash,width:12,height:8}),error=>{failure=error;return /recovery/.test(error.message);});
   assert.equal(typeof failure.retryCleanup,'function');assert.equal((await request('session.list')).documents.length,before.documents.length+1);assert.deepEqual(await fs.readdir(path.join(root,'history')),[]);
-  await assert.rejects(failure.retryCleanup(),/unreturned temporary coverage document/);
+  await assert.rejects(failure.retryCleanup(),error=>errorChain(error).some(value=>/unconfirmed file document/.test(value.message))&&errorChain(error).some(value=>/Synthetic delivered native open/.test(value.message)));
   assert.equal((await request('session.list')).documents.length,before.documents.length+1,'Never close a native document whose returned owner was lost.');
-  await request('doc.close',{index:opened});await failure.retryCleanup();assert.deepEqual(await request('session.list'),before);
- }finally{engine.request=request;if(opened!==undefined&&(await request('session.list')).documents.length>before.documents.length)await request('doc.close',{index:opened});if(failure?.retryCleanup)await failure.retryCleanup();}
+  await request('canvas.closeOwnedDocument',opened);await failure.retryCleanup();assert.deepEqual(await request('session.list'),before);
+ }finally{engine.request=request;if(opened!==undefined){const session=await request('session.list'),index=session.documents.findIndex(row=>row.identity===opened.identity);if(index>=0)await request('canvas.closeOwnedDocument',{index,identity:opened.identity});}if(failure?.retryCleanup)await failure.retryCleanup();}
  await engine.request('doc.close');
 }));
 

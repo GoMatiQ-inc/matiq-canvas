@@ -1,0 +1,119 @@
+{
+  "repository": "https://github.com/storytold/photocraft",
+  "revision": "45066c48292e92229ada3459a83453439514c83d",
+  "crate": "photocraft-raster",
+  "license": "MIT OR Apache-2.0",
+  "originalFiles": {
+    "Cargo.toml": {
+      "upstreamPath": "crates/raster/Cargo.toml",
+      "sha256": "f8afd59c2ddcec8e115ca97912f65d3fc3d87ecc944c4de10ede7b90127055bd",
+      "bytes": 1392
+    },
+    "examples/scratch_bench.rs": {
+      "upstreamPath": "crates/raster/examples/scratch_bench.rs",
+      "sha256": "947c9c05b2b479f1c9b5c2ba2039565e47f346ac3cfa0f1499998b8649752b54",
+      "bytes": 1945
+    },
+    "src/headroom.rs": {
+      "upstreamPath": "crates/raster/src/headroom.rs",
+      "sha256": "51286d1e27eb59e6af39794c3110dd313b486027ac7d3dacd9efe2b4a5ad6e15",
+      "bytes": 6196
+    },
+    "src/interrupt.rs": {
+      "upstreamPath": "crates/raster/src/interrupt.rs",
+      "sha256": "84bc058e1c1d9ad6a093e317ea7f1ca0c136112f4e0315f26fef0f9cac1efdbc",
+      "bytes": 3578
+    },
+    "src/lib.rs": {
+      "upstreamPath": "crates/raster/src/lib.rs",
+      "sha256": "04a2e030cfc03cca245b7f283a1174b8f0abbfd414c255e9da83466c4ba7bc6c",
+      "bytes": 72283
+    },
+    "src/memory.rs": {
+      "upstreamPath": "crates/raster/src/memory.rs",
+      "sha256": "c752b2838e88c592a3d60f7b961aeeea7185ddbafc1be3b3b4334c8eb8658523",
+      "bytes": 11309
+    },
+    "src/memory/system.rs": {
+      "upstreamPath": "crates/raster/src/memory/system.rs",
+      "sha256": "e48b5b882a765bb62411189f9dcd1818a280e8e9f82484d47d3efcc0d54298f5",
+      "bytes": 64280
+    },
+    "src/scratch.rs": {
+      "upstreamPath": "crates/raster/src/scratch.rs",
+      "sha256": "9bdd9c65156668d12ac0d60b5abef03d69cd1a3750065a12127006a80973854e",
+      "bytes": 14147
+    },
+    "src/scratch_file.rs": {
+      "upstreamPath": "crates/raster/src/scratch_file.rs",
+      "sha256": "64dde5c97a62eca36016d7ced568e7462b7ffed2ee4da2800c6408fbc497583b",
+      "bytes": 20866
+    },
+    "src/shift.rs": {
+      "upstreamPath": "crates/raster/src/shift.rs",
+      "sha256": "2e041d4bffb696487ebaa448709eaac7fffc1ed381d698ca12b23a951894524c",
+      "bytes": 14201
+    },
+    "src/spill.rs": {
+      "upstreamPath": "crates/raster/src/spill.rs",
+      "sha256": "e255face66013a9eaeeffda7fba6ad13f6f8b77702d91310700b0b69df48ac52",
+      "bytes": 58887
+    },
+    "src/stage_file.rs": {
+      "upstreamPath": "crates/raster/src/stage_file.rs",
+      "sha256": "1ed93043187a63637ab7176e3d98201185725a92413ff0648c621a5e28b2ab03",
+      "bytes": 7695
+    },
+    "src/tests.rs": {
+      "upstreamPath": "crates/raster/src/tests.rs",
+      "sha256": "6830f6a3794698bad4f30ec9513418135dfbbd0af71379e967f2195e6ad4d8a5",
+      "bytes": 63814
+    },
+    "tests/scratch.rs": {
+      "upstreamPath": "crates/raster/tests/scratch.rs",
+      "sha256": "feef80f3c4bb612e4586df11a7c51a9f91d4f332308fdd2ad6c090fe9a11b378",
+      "bytes": 12290
+    },
+    "tests/scratch_capacity.rs": {
+      "upstreamPath": "crates/raster/tests/scratch_capacity.rs",
+      "sha256": "82530f07c2917d8addfbf17cb35f33904f422b77da5aae7e2364376c09178cbb",
+      "bytes": 3535
+    },
+    "tests/scratch_recovery.rs": {
+      "upstreamPath": "crates/raster/tests/scratch_recovery.rs",
+      "sha256": "9769e9770b989bc3272e9bc6147716b7607d82da8575b89017d34517dd591a8a",
+      "bytes": 4954
+    },
+    "tests/scratch_slow_folder.rs": {
+      "upstreamPath": "crates/raster/tests/scratch_slow_folder.rs",
+      "sha256": "81737c1ad9634b1564a2fe378e2fae9bcc6bfce44083c94680ab7f9d352807c9",
+      "bytes": 8227
+    },
+    "tests/scratch_translate.rs": {
+      "upstreamPath": "crates/raster/tests/scratch_translate.rs",
+      "sha256": "5d8c47a4f506dc7d06f140b3e625ae0a2112c55127ecbe2d0aea9b7e463ce950",
+      "bytes": 2501
+    },
+    "tests/spill.rs": {
+      "upstreamPath": "crates/raster/tests/spill.rs",
+      "sha256": "3e10368df504b5f16d01b64b2925fe77ad28e77e8053b6350ced89154dc36a73",
+      "bytes": 5947
+    },
+    "LICENSE-MIT": {
+      "upstreamPath": "LICENSE-MIT",
+      "sha256": "1a8f66d8a86b146f5336fa0d4b1186576c8aa98e60823080c85c7811cfd810af",
+      "bytes": 1102
+    },
+    "LICENSE-APACHE": {
+      "upstreamPath": "LICENSE-APACHE",
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "bytes": 10174
+    }
+  },
+  "changes": [
+    "Standalone manifest expands exact original workspace dependencies and lint settings; versions/test intent preserved.",
+    "Private owned anonymous spill-FD integration pending; no public admission.",
+    "Capability-owned anonymous scratch storage, fixed budgets, startup-cell witness and Windows held-handle support.",
+    "Windows owned-handle FFI resides in the first-party canvas-owned-platform leaf; the raster crate retains its original forbid(unsafe_code) policy."
+  ]
+}

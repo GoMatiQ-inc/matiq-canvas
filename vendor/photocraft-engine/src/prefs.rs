@@ -1549,6 +1549,11 @@ impl Session {
         r
     }
 
+    /// Start only the session-owned residency worker; keep existing filesystem and memory policy.
+    pub fn start_scratch_maintenance(&mut self) {
+        self.scratch_runtime.get_or_insert_with(crate::scratch::Runtime::default);
+    }
+
     /// Push engine-relevant preferences into live state: every document's history limit and
     /// linearity, the transform and layer-effect cache budgets and the text engine's
     /// missing-glyph protection.

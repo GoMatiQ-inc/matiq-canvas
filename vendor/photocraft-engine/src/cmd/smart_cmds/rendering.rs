@@ -1,6 +1,6 @@
 use super::filters::smart;
 use super::source::{
-    SourceImage, cache_get, cache_key, cache_put, convert_svg_source, source_bytes, source_image, source_surface_from_buffer, svg_source_image_in, vector_scale,
+    generated_key_bytes, generated_source_image, SourceImage, cache_get, cache_key, cache_put, convert_svg_source, source_bytes, source_image, source_surface_from_buffer, svg_source_image_in, vector_scale,
 };
 use super::{
     Affine, Arc, BlendMode, Document, EngineError, Homography, JobCtx, Layer, LayerContent, LayerId, PixelFormat, Rect, Result, SmartFilter, SmartObject,
@@ -194,6 +194,10 @@ pub(super) fn place(name: &str, bytes: &[u8], doc: &Document, sm: &SmartObject) 
         Some(mode) => stack_image(name, bytes, fmt, mode)?,
         None => source_image(name, bytes, fmt)?,
     };
+    place_image(img,doc,sm)
+}
+fn place_image(img:SourceImage,doc:&Document,sm:&SmartObject)->Result<Surface>{
+    let fmt=doc.pixel_format();
     // The placed stage is unclipped: a large enough placement (an image scaled to fill a huge
     // frame) would otherwise fill memory before any allocation could fail.
     let h = placement(sm);
@@ -294,6 +298,13 @@ pub(super) fn display_source(sm: &SmartObject, bytes: &Arc<Vec<u8>>) -> Arc<Vec<
 /// built, and a drawing whose layer caches exceed the budget still gets a warp frame. Stack Mode
 /// keeps the strict layered import it renders with.
 pub fn source_box(doc: &Document, sm: &SmartObject) -> Option<[f64; 4]> {
+    if let SmartSource::Generated{source,..}=&sm.source {
+        let bounds=if let Some(mode)=sm.stack_mode{
+            let bytes=super::source::generated_source_bytes(source).ok()?;
+            stack_image("generated.pcraft",&bytes,doc.pixel_format(),mode).ok()?.bounds
+        }else{source.document().bounds()};
+        return Some([f64::from(bounds.x0),f64::from(bounds.y0),f64::from(bounds.x1),f64::from(bounds.y1)]);
+    }
     let (name, bytes) = source_bytes(&doc.metadata, &sm.source)?;
     let bytes = display_source(sm, &bytes);
     let fmt = doc.pixel_format();
@@ -320,8 +331,14 @@ pub(super) fn render_in(doc: &Document, sm: &SmartObject, ctx: &JobCtx) -> Resul
     for filter in sm.smart_filters.iter().filter(|f| sm.filters_enabled && f.visible) {
         crate::jobs::authorize_render_command(&filter.command, &filter.params)?;
     }
-    let Some((name, bytes)) = source_bytes(&doc.metadata, &sm.source) else { return Ok(None) };
-    let bytes = display_source(sm, &bytes);
+    let generated=if let SmartSource::Generated{source,..}=&sm.source{Some(source)}else{None};
+    let (name,bytes)=if let Some(source)=generated {
+        if sm.stack_mode.is_some(){("generated.pcraft".to_string(),super::source::generated_source_bytes(source)?)}
+        else{("generated.pcraft".to_string(),Arc::new(generated_key_bytes(source)))}
+    }else{
+        let Some((name,bytes))=source_bytes(&doc.metadata,&sm.source)else{return Ok(None)};
+        (name,display_source(sm,&bytes))
+    };
     let (fmt, canvas) = (doc.pixel_format(), doc.bounds());
     let mut placed_key = stack_cache::placed_key(&bytes, fmt, sm, canvas);
     if photocraft_io::svg::is_svg(&bytes) {
@@ -334,7 +351,9 @@ pub(super) fn render_in(doc: &Document, sm: &SmartObject, ctx: &JobCtx) -> Resul
         if let Some(stage) = stack_cache::get(&placed_key) {
             return Ok(stage);
         }
-        let surface = place(&name, &bytes, doc, sm)?;
+        let surface=if let Some(source)=generated.filter(|_|sm.stack_mode.is_none()){
+            place_image(generated_source_image(source,fmt)?,doc,sm)?
+        }else{place(&name,&bytes,doc,sm)?};
         // Edge pixels repeat at the canvas ∪ placed-content edge, as for layer filters.
         let stage = Stage { extent: canvas.union(&surface.content_bounds()), surface };
         stack_cache::put(placed_key, &stage);

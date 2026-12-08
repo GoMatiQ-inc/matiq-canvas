@@ -6695,5 +6695,15 @@
         }
       ]
     }
+  ],
+  "firstPartyComponents": [
+    {
+      "name": "canvas-owned-platform",
+      "version": "0.1.0",
+      "source": "path:native/platform",
+      "license": "LicenseRef-MatiQ-No-Sale",
+      "licenseFile": "LICENSE",
+      "sha256": "dd8bde6ec29ac5056c3cde3ba7f70e459d6e04d99a6c2e2c100db8b826bc5df5"
+    }
   ]
 }

@@ -7,6 +7,7 @@
   "changes": [
     "Standalone manifest retains pinned dependencies.",
     "Retain optional per-run gradient paint in native character styles; legacy styles default to solid.",
-    "Add separately validated optional pattern run paint while retaining gradient-only validation and backward-compatible solid defaults."
+    "Add separately validated optional pattern run paint while retaining gradient-only validation and backward-compatible solid defaults.",
+    "Immutable generated Smart document bodies and source identity."
   ]
 }

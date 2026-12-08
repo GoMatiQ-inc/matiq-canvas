@@ -80,6 +80,10 @@ impl PlaceSteps {
     fn advance(&mut self, ctx: &JobCtx, deadline: Instant) -> Result<Option<Prepared>> {
         match std::mem::replace(&mut self.stage, Stage::Spent) {
             Stage::Decode => {
+                if let PlaceFile::Document(source)=&self.input.file{
+                    let imported=photocraft_io::ImportResult{document:(**source).clone(),warnings:Vec::new(),source_read_only:true,preview_only:false};
+                    self.decoded(imported,false,ctx)?;return Ok(None);
+                }
                 self.read(ctx)?;
                 let input = &self.input;
                 let bytes = &self.bytes;
@@ -132,6 +136,7 @@ impl PlaceSteps {
     /// before anything is decoded.
     fn read(&mut self, ctx: &JobCtx) -> Result<()> {
         self.bytes = match &self.input.file {
+            PlaceFile::Document(_) => return Err(EngineError::Other("Read an owned document through its explicit COW placement input.".into())),
             PlaceFile::Bytes(bytes) => Arc::clone(bytes),
             PlaceFile::Path(path) => {
                 ctx.progress(0.0, "Reading");
@@ -244,7 +249,10 @@ impl PlaceSteps {
         let content = if smart {
             let source = match &input.linked {
                 Some(path) => SmartSource::Linked { path: path.clone() },
-                None => SmartSource::Embedded { file_name: file_name(&input.name), bytes: Arc::clone(&self.bytes) },
+                None => match &input.file{
+                    PlaceFile::Document(document)=>SmartSource::Generated{file_name:file_name(&input.name),source:Arc::new(photocraft_doc::GeneratedSmartSource::new((**document).clone()))},
+                    _=>SmartSource::Embedded { file_name: file_name(&input.name), bytes: Arc::clone(&self.bytes) },
+                },
             };
             let mut so = SmartObject::new(source, placement, px);
             // A vector source (SVG) or a frame's image renders at its placement scale instead of

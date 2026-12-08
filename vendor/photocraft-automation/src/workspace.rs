@@ -12,6 +12,8 @@ use crate::AutomationError;
 #[path = "workspace_write.rs"]
 mod write_owned;
 pub use write_owned::{OutputHooks,OutputStage};
+#[cfg(any(unix,windows))]
+pub use write_owned::SourceStageIdentity;
 
 const DENIED: &str = "automation filesystem access is not granted";
 
@@ -91,6 +93,15 @@ impl AuthorizedWorkspace {
         options: &photocraft_io::ImportOptions,
         check: impl FnOnce(&mut std::fs::File, &mut photocraft_io::ImportOptions) -> Result<(), AutomationError>,
     ) -> Result<(crate::files::Opened, Option<String>), AutomationError> {
+        self.open_with_native_loader(path, options, check, None)
+    }
+
+    /// Private deferred-native extension; the original path supplies no replacement decoder.
+    pub fn open_with_native_loader(
+        &self, path: &str, options: &photocraft_io::ImportOptions,
+        check: impl FnOnce(&mut std::fs::File, &mut photocraft_io::ImportOptions) -> Result<(), AutomationError>,
+        mut native_loader: Option<&mut dyn FnMut(&std::fs::File) -> Result<photocraft_doc::Document, AutomationError>>,
+    ) -> Result<(crate::files::Opened, Option<String>), AutomationError> {
         use std::io::Seek;
         let (file, root) = self.open_read(path)?;
         let mut file = file.into_std();
@@ -117,10 +128,15 @@ impl AuthorizedWorkspace {
             file.rewind().map_err(|e| file_error("read", path, e))?;
             let native = Path::new(name).extension().is_some_and(|extension| extension.eq_ignore_ascii_case(photocraft_format::EXTENSION));
             if native {
-                let document = photocraft_format::load_from_file(&file, &photocraft_format::LoadOptions::default())?;
+                let document = match native_loader.as_mut() {
+                    Some(load) => load(&file)?,
+                    None => photocraft_format::load_from_file(&file, &photocraft_format::LoadOptions::default())?,
+                };
                 document.scratch_health().map_err(AutomationError::Io)?;
                 photocraft_raster::spill::check_since(generation).map_err(AutomationError::Io)?;
                 Ok(crate::files::Opened { warnings: photocraft_io::open_warnings(&document), document, source_read_only: false })
+            } else if native_loader.is_some() {
+                Err(AutomationError::BadRequest("Use the deferred native loader only for a retained .pcraft file.".into()))
             } else if &magic == b"8BPS" {
                 let source = photocraft_psd::FileSource::new(file).map_err(|e| file_error("read", path, e))?;
                 let (result, _) = photocraft_io::import_source_with_options(
@@ -224,6 +240,41 @@ impl AuthorizedWorkspace {
     /// Same capability writer with Rust-only phase hooks; namespace operations cannot be overridden.
     pub fn write_stream_with(&self, path: &str, write: &mut photocraft_format::atomic::StreamWriter<'_>, hooks: &dyn OutputHooks) -> Result<(), AutomationError> {
         write_owned::write_with(self, path, write, hooks)
+    }
+
+    /// Private Unix prototype: create an exact new owned stage leaf and return only
+    /// its sealed anonymous read-only descriptor. Both authorities must share the held root.
+    #[cfg(any(unix,windows))]
+    pub fn seal_source_stream(&self,path:&str,max_bytes:u64,write:&mut photocraft_format::atomic::StreamWriter<'_>)->Result<std::fs::File,AutomationError>{
+        write_owned::seal_with(self,path,max_bytes,write,&write_owned::RealWrite)
+    }
+    #[cfg(any(unix,windows))]
+    pub fn seal_source_stream_with(&self,path:&str,max_bytes:u64,write:&mut photocraft_format::atomic::StreamWriter<'_>,hooks:&dyn OutputHooks)->Result<std::fs::File,AutomationError>{
+        write_owned::seal_with(self,path,max_bytes,write,hooks)
+    }
+
+    #[cfg(any(unix,windows))]
+    pub fn configure_precreated_scratch(&self,path:&str,expected:SourceStageIdentity,dir:&Path,budget:usize,cap:u64)->Result<(),AutomationError>{
+        write_owned::configure_scratch(self,path,expected,dir,budget,cap,None,&write_owned::RealWrite)
+    }
+    #[cfg(any(unix,windows))]
+    pub fn configure_precreated_scratch_at_startup(&self,path:&str,expected:SourceStageIdentity,dir:&Path,budget:usize,cap:u64,startup:&photocraft_raster::spill::StartupWitness)->Result<(),AutomationError>{
+        write_owned::configure_scratch(self,path,expected,dir,budget,cap,Some(startup),&write_owned::RealWrite)
+    }
+    #[cfg(any(unix,windows))]
+    pub fn configure_precreated_scratch_with_hooks(&self,path:&str,expected:SourceStageIdentity,dir:&Path,budget:usize,cap:u64,hooks:&dyn write_owned::OutputHooks)->Result<(),AutomationError>{
+        write_owned::configure_scratch(self,path,expected,dir,budget,cap,None,hooks)
+    }
+
+    #[cfg(any(unix,windows))]
+    pub fn seal_precreated_source_stream(&self,path:&str,max_bytes:u64,expected:SourceStageIdentity,write:&mut photocraft_format::atomic::StreamWriter<'_>)->Result<std::fs::File,AutomationError>{
+        write_owned::seal_precreated(self,path,max_bytes,expected,write,&write_owned::RealWrite)
+    }
+
+    /// Flush the three exact already-owned stage directories; no file is created or removed.
+    #[cfg(windows)]
+    pub fn sync_source_stage_directories(&self,path:&str,identities:[(u64,u64);3])->Result<(),AutomationError>{
+        write_owned::sync_source_directories(self,path,identities)
     }
 
     /// Retry only retained output ownership; never edit a document or replay publication.

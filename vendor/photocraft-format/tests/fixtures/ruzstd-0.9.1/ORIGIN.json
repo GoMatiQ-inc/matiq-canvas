@@ -1,0 +1,37 @@
+{
+  "source": "ruzstd 0.9.1 original registry encoder, independently captured before the fallible encoder overlay",
+  "originalEncoderSourceSha256": "0508f70179c05cf9718d59054da86a5b0dd01c34c5176099a783eaed98a007c0",
+  "inputSizes": [
+    0,
+    1,
+    65535,
+    65536,
+    131071,
+    131072,
+    131073,
+    262145,
+    1048576
+  ],
+  "inputGenerator": "xorshift32 seed 0x6d2b79f5; shifts 13,17,5; every seventeenth byte zero",
+  "frames": {
+    "4-raw.zst": "bc931cb559f45da747fa10f7ed1641b857aa1fdf20ec2036877e7e10bf66a051",
+    "1-fast.zst": "59d0d4721c0182a0992b7b90018dbe0355d7246f300bc8615e6553b24c2d4903",
+    "3-raw.zst": "5003b0d181d19571b1ba14d61745c8426cd3461bedb850d6a6e695d4e6195c04",
+    "2-raw.zst": "ac16334068c926118f50d49ef41c6f3fee2dbdcc331163f8d5bf096fb61bf1c2",
+    "7-fast.zst": "618939ef29eaf1cd55080249bd1ae07f0a3b0fa9e8cfb1138ecd1e784d3515f5",
+    "6-raw.zst": "fc6ef102df76986e035b35842ae7c598516e386d70a286a52e3238a905b580d3",
+    "5-fast.zst": "c942c7609119e7464e0b298809be82bab6d3458c5d997d326e72417d6b4b95d1",
+    "6-fast.zst": "2a475481cfcac51162dcc45876023a84e448bd9cbbbf3db1b10bdc2edbc0ed9d",
+    "7-raw.zst": "ca1f26bc65ee243899336bd7e799ef6f0be4b6b34f5b8a6979b84a6f31162f14",
+    "8-fast.zst": "89b3ae6e3151bf8d4476c8ae903f907d3750ef33bfa8a4bc4b0d9aaf37d88df5",
+    "2-fast.zst": "ac16334068c926118f50d49ef41c6f3fee2dbdcc331163f8d5bf096fb61bf1c2",
+    "0-raw.zst": "5d7d236ed6dc591a61e9dd484c8a96d80765fd42d1f56edead0ff1bea2c40322",
+    "1-raw.zst": "33ecfaf4ff18f8cfb034c3bc6b92ea97e756f944d54687ff618ae5b4bd9b02c6",
+    "4-fast.zst": "bc931cb559f45da747fa10f7ed1641b857aa1fdf20ec2036877e7e10bf66a051",
+    "8-raw.zst": "89b3ae6e3151bf8d4476c8ae903f907d3750ef33bfa8a4bc4b0d9aaf37d88df5",
+    "5-raw.zst": "c942c7609119e7464e0b298809be82bab6d3458c5d997d326e72417d6b4b95d1",
+    "3-fast.zst": "5003b0d181d19571b1ba14d61745c8426cd3461bedb850d6a6e695d4e6195c04",
+    "0-fast.zst": "5d7d236ed6dc591a61e9dd484c8a96d80765fd42d1f56edead0ff1bea2c40322"
+  },
+  "license": "MIT"
+}

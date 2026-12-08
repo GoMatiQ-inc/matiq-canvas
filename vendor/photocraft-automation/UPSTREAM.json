@@ -12,6 +12,7 @@
     "Actual capability Headless native saves stream into the existing write authority. One shared owned-output witness retains uncertain descriptors, exact temporary identity and the held publication directory; cleanup-only recovery never edits documents or replays rename. Non-unsupported sync/open/unlink/close failures remain visible. Ownership is process-local; process loss while pending cannot be labeled clean. Rust-only phase hooks support actual-route isolated fault tests, without JSON-selectable hooks or additional authority.",
     "Expose exact native opening-instance identities on doc.open and doc.new without deriving them from file content or a later session query.",
     "Expose a bounded local content SHA-256 helper using the existing pinned sha2 dependency for exact Canvas preview chunk witnesses.",
-    "Forward rendered streams through the persistent Headless filesystem authority so banded Canvas PNG output retains the same exact descriptor, temporary-file and publication cleanup owner."
+    "Forward rendered streams through the persistent Headless filesystem authority so banded Canvas PNG output retains the same exact descriptor, temporary-file and publication cleanup owner.",
+    "Checked source callbacks and capability-owned generated/deferred source and scratch file lifetimes."
   ]
 }

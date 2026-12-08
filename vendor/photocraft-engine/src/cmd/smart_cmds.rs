@@ -125,7 +125,7 @@ fn embed_all_linked(s: &mut Session, _p: &Value) -> Result<Value> {
         let (file_name, bytes) = source_bytes(&doc.metadata, src).ok_or_else(|| {
             let path = match src {
                 SmartSource::Linked { path } => path.as_str(),
-                SmartSource::Embedded { .. } => "",
+                SmartSource::Generated { .. } | SmartSource::Embedded { .. } => "",
             };
             other(format!("the linked file can't be read: {path}"))
         })?;

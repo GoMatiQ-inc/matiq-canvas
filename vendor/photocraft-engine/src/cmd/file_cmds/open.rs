@@ -325,6 +325,11 @@ pub fn place_bytes(s: &mut Session, name: &str, bytes: Vec<u8>, linked: Option<S
     place_input(s, input)
 }
 
+/// Place an already checked immutable document through the same flatten/fit/insert steps.
+pub fn place_document(s:&mut Session,name:&str,document:Arc<Document>,p:&Value)->Result<Value>{
+    let input=PlaceInput::with_file(s,name,PlaceFile::Document(document),None,p)?;place_input(s,input)
+}
+
 /// Run a place: in the background when the command was started with [`Session::start`].
 fn place_input(s: &mut Session, input: PlaceInput) -> Result<Value> {
     let label = input.job_label();
@@ -333,6 +338,7 @@ fn place_input(s: &mut Session, input: PlaceInput) -> Result<Value> {
 
 /// The file a place reads.
 pub(super) enum PlaceFile {
+    Document(Arc<Document>),
     /// Its contents, already read (a dropped or picked file with no path, a script's bytes).
     Bytes(Arc<Vec<u8>>),
     /// Its path, read by [`PlaceSteps`]: on the job's worker when the place runs in the
@@ -415,6 +421,7 @@ impl PlaceInput {
             doc: match &file {
                 PlaceFile::Bytes(bytes) => (frame.is_some() || photocraft_io::is_svg_input(name, bytes)).then(|| Arc::clone(&d.doc)),
                 PlaceFile::Path(_) => Some(Arc::clone(&d.doc)),
+                PlaceFile::Document(_) => None,
             },
             frame,
             params: p.clone(),

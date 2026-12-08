@@ -1,5 +1,7 @@
+const {NativeFiles}=require('./files.cjs');
+const {withDeferredSourceOpen}=require('./deferred-source-open.cjs');
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash}=require('node:crypto');
-const {readSourceFile,retainSourceBytes,readRetainedCheckpoint,SOURCE_LIMIT}=require('./source-file.cjs');
+const {readOriginalSourceFile,retainSourceBytes,readRetainedCheckpoint,ORIGINAL_FILE_LIMIT}=require('./source-file.cjs');
 const {projectNativeRefs}=require('../project-native-refs.mjs');
 const CACHE_RESULT_BYTES=32*1024*1024;
 const HASH_ENTRIES=64;
@@ -47,13 +49,13 @@ class GraphSourceCache{
  }
  async hash(file,expected,checkpoint=false){
   const generation=this.jobs?.generation??0;const check=()=>{this.jobs?.check();if((this.jobs?.generation??0)!==generation)throw Error('Discard source verification from a replaced native generation.');};check();const scope=await this.namespace(file);check();
-  if(!checkpoint&&BigInt(scope.identity.size)>BigInt(SOURCE_LIMIT))return null;
+  if(!checkpoint&&BigInt(scope.identity.size)>BigInt(ORIGINAL_FILE_LIMIT))return null;
   const eligible=['linux','darwin'].includes(process.platform)&&/^[a-f0-9]{64}$/.test(expected||''),key=JSON.stringify([this.jobs?.generation??0,scope.requested,expected,checkpoint]);
   const previous=this.witnesses.get(key),same=previous&&previous.canonical===scope.canonical&&JSON.stringify(previous.parent)===JSON.stringify(scope.parent)&&sameSignature(previous.identity,scope.identity);
   if(eligible&&same){check();this.witnesses.delete(key);this.witnesses.set(key,previous);this.stats.hashHits++;return previous.digest;}
   this.witnesses.delete(key);let verified;
   const options={expectedSourceHash:expected,signal:this.jobs?.signal,onVerified:identity=>{verified=signature(identity);}};
-  const result=await (checkpoint?readRetainedCheckpoint(scope.canonical,{root:this.root,...options}):readSourceFile(scope.canonical,options));
+  const result=await (checkpoint?readRetainedCheckpoint(scope.canonical,{root:this.root,...options}):readOriginalSourceFile(scope.canonical,options));
   this.stats.hashReads++;
   check();const after=await this.namespace(file);
   if(!sameSignature(verified,scope.identity)||!sameSignature(verified,after.identity)||after.canonical!==scope.canonical||JSON.stringify(after.parent)!==JSON.stringify(scope.parent))throw Error('Preserve the source: its exact file or parent changed while hashing.');
@@ -63,18 +65,44 @@ class GraphSourceCache{
   }return result.sourceHash;
  }
 
+ async verifyOriginalRole(record){
+  if(record.originalRole===undefined)return;
+  if(record.originalRole!=='checkpoint'||!this.jobs)throw Error('Restore an explicit supported internal original role before source reuse.');
+  await this.hash(record.original,record.sourceHash,true);
+  const key=JSON.stringify([this.jobs.generation,path.resolve(record.original),record.sourceHash,true]),memo=this.witnesses.get(key),frame=JSON.stringify([record.width,record.height,record.depth,record.workingProfile,record.checkpointHash]);
+  if(memo?.originalFrame===frame)return;
+  this.originalFiles||=new NativeFiles({engine:this.engine,root:this.root,store:this.store,jobs:this.jobs});
+  await this.originalFiles.verifyOriginalCheckpoint(record);
+  if(memo)this.witnesses.set(key,{...memo,originalFrame:frame});
+ }
  async sourceKey(file,{sourceHash,imported}){
   if(!/^[a-f0-9]{64}$/.test(sourceHash))throw Error('Bind cached source pixels to their exact original SHA-256 identity.');
+  if(imported)await this.verifyOriginalRole(imported);
   if(imported&&imported.checkpointHash===undefined)return null;
   const expected=imported?imported.checkpointHash:sourceHash;
   if(!/^[a-f0-9]{64}$/.test(expected))throw Error('Restore the original durable import checkpoint witness before caching its pixels.');
   const digest=await this.hash(file,expected,!!imported);if(digest===null)return null;
+  if(imported&&(Math.max(imported.width,imported.height)>4096||imported.width*imported.height>16000000)){
+   if(!this.jobs){this.openWitness=null;return null;}
+   if(![imported.width,imported.height].every(value=>Number.isSafeInteger(value)&&value>0&&value<=12000)||imported.width*imported.height>24000000)throw Error('Keep retained source reuse within the verified 24 megapixel native canvas.');
+   await this.engine.request('session.list');
+   const scratch=this.jobs.native?.scratchOwner;
+   if(!scratch?.configured||scratch.jobs!==this.jobs||scratch.native!==this.jobs.native||this.jobs.native.failure||this.jobs.native.cleanupPending)throw Error('Recover the exact owned Photo worker before reusing this full-sized source.');
+   scratch.checkWorker();
+   const health=await this.engine.request('canvas.ownedScratchStatus');
+   if(health?.configured!==true||health.healthy!==true)throw Error('Restore healthy bounded native storage before reusing this full-sized source.');
+  }
   const key=createHash('sha256').update(JSON.stringify([this.jobs?.generation??0,file,digest,{sourceHash,imported}])).digest('hex');
   const memo=this.witnesses.get(JSON.stringify([this.jobs?.generation??0,path.resolve(file),expected,!!imported]));
   this.openWitness=memo?{key,generation:this.jobs?.generation??0,path:memo.canonical,identity:memo.identity}:null;return key;
  }
  async open(key,file){
   const witness=this.openWitness;
+  if(this.jobs&&path.extname(file).toLowerCase()==='.pcraft'){
+   const open=identity=>withDeferredSourceOpen({root:this.root,engine:this.engine,jobs:this.jobs},{sourcePath:file,identity:{version:1,...identity}},async value=>value);
+   if(witness?.key===key&&witness.generation===this.jobs.generation){await this.namespace(file);return open(witness.identity);}
+   let opened;await readRetainedCheckpoint(file,{root:this.root,signal:this.jobs.signal,onVerified:async stat=>{opened=await open(signature(stat));}});return opened;
+  }
   if(witness?.key===key&&witness.generation===(this.jobs?.generation??0))return this.engine.request('canvas.openRetainedSource',{path:witness.path,identity:{version:1,...witness.identity}});
   return this.engine.request('doc.open',{path:file});
  }
@@ -97,9 +125,9 @@ class GraphSourceCache{
   for(const {kind,ref}of projectNativeRefs({canvasPhoto:{graph}})){
    const key=kind+':'+ref.id;if(seen.has(key))continue;seen.add(key);
    const record=await this.store.read(kind,ref.id);if(!record)throw Error('Restore every retained cache resource record before previewing.');
-   hash.update(JSON.stringify([key,record]));
+   hash.update(JSON.stringify([key,record]));if(record.originalRole!==undefined){if(kind!=='imports')throw Error('Keep the checkpoint original role on import records only.');await this.verifyOriginalRole(record);}
    for(const file of [...new Set([record.original,record.checkpoint].filter(Boolean))]){
-    const digest=await this.hash(file,file===record.original?record.sourceHash:record.checkpointHash,file===record.checkpoint);
+    const digest=await this.hash(file,file===record.original?record.sourceHash:record.checkpointHash,file===record.checkpoint||file===record.original&&record.originalRole==='checkpoint');
     if(digest===null)return null;hash.update(digest);
    }
   }

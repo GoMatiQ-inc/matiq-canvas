@@ -34,6 +34,7 @@ impl DisplayRgb {
 
 /// Convert document RGB to display sRGB before raster encoding; float samples are linear.
 pub(crate) fn encoded(engine: &Headless, params: &Value, renderer: &mut crate::gpu::Renderer) -> Result<(Value,Vec<u8>), String> {
+    photocraft_raster::spill::owned_health()?;
     let side = params.get("maxSide").and_then(Value::as_u64).unwrap_or(2048);
     if !(1..=4096).contains(&side) { return Err("Choose a native preview side from 1 to 4096 pixels.".into()); }
     let matte=match params.get("matte"){None|Some(Value::Null)=>false,Some(Value::String(value)) if value=="white"=>true,_=>return Err("Choose a white matte or preserve alpha for native rendering.".into())};
@@ -220,7 +221,10 @@ pub fn freeze_photo_source(engine: &mut Headless, params: &Value) -> Result<Valu
     if !params.is_null() && !params.as_object().is_some_and(|p| p.is_empty()) { return Err("Prepare the owned Photo export source without options or paths.".into()); }
     let doc=&engine.session.active().ok_or("Open the temporary Photo source before preparing it.")?.doc;
     if doc.mode!=ColorMode::Rgb { return Err("Prepare the temporary Photo source as RGB first.".into()); }
-    if doc.bounds().width()>4096 || doc.bounds().height()>4096 { return Err("Prepare Photo export sources up to 4096 pixels per side; larger sources require tiled processing.".into()); }
+    if photocraft_raster::spill::owned_configured(){
+        photocraft_raster::spill::owned_health()?;
+        crate::import_admission::owned_geometry(doc.bounds().width(),doc.bounds().height())?;
+    }else if doc.bounds().width()>4096 || doc.bounds().height()>4096 { return Err("Prepare Photo export sources up to 4096 pixels per side; larger sources require tiled processing.".into()); }
     let profile=crate::color_profiles::source_profile(doc)?;
     let srgb=Builtin::Srgb.profile();let is_srgb=profile.to_bytes()==srgb.to_bytes();
     let input=if doc.depth==SampleType::F32 { crate::color_profiles::linear(&profile) } else { (*profile).clone() };

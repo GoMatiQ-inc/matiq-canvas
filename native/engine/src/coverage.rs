@@ -5,7 +5,10 @@ use serde_json::{Value,json};
 pub fn info(engine:&Headless)->Result<Value,String>{
  let doc=&engine.session.active().ok_or("Open the retained coverage checkpoint.")?.doc;
  let (width,height)=(doc.size.width,doc.size.height);
- if width==0||height==0||width>4096||height>4096||u64::from(width)*u64::from(height)>16_000_000||doc.mode!=ColorMode::Rgb||doc.depth!=SampleType::U8||doc.channels.len()!=1||doc.layers.len()!=1||doc.selection.is_some()||doc.quick_mask.is_some()||!doc.patterns.is_empty(){
+ let admitted=if photocraft_raster::spill::owned_configured(){
+  photocraft_raster::spill::owned_health()?;crate::import_admission::owned_geometry(width,height).is_ok()
+ }else{width>0&&height>0&&width<=4096&&height<=4096&&u64::from(width)*u64::from(height)<=16_000_000};
+ if !admitted||doc.mode!=ColorMode::Rgb||doc.depth!=SampleType::U8||doc.channels.len()!=1||doc.layers.len()!=1||doc.selection.is_some()||doc.quick_mask.is_some()||!doc.patterns.is_empty(){
   return Err("Restore one Gray8 coverage channel in a blank RGB8 original-size checkpoint.".into());
  }
  let layer=&doc.layers[0];
@@ -79,6 +82,26 @@ mod tests{
   if white{plane.fill_rect(Rect::new(0,0,8,6),&[1.0]);}
   doc.channels.push(AlphaChannel::new("Canvas coverage",plane));
   let mut engine=Headless::new();engine.session.add_document(doc,None);engine
+ }
+ #[test]
+ fn large_scalar_frame_requires_owned_scratch_and_keeps_legacy_validation(){
+  let mut engine=engine(0.0,false);engine.session.edit("Set sparse source frame",|doc,_|{doc.size=Size::new(6000,4000);Ok(())}).unwrap();
+  let before=engine.session.active().unwrap().doc.clone();assert!(info(&engine).is_err());assert!(std::sync::Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
+  engine.session.edit("Restore legacy source frame",|doc,_|{doc.size=Size::new(8,6);Ok(())}).unwrap();assert_eq!(info(&engine).unwrap()["format"],"Gray8");
+ }
+ #[cfg(unix)]
+ #[test]
+ fn owned_scalar_frame_preserves_exact_corner_alpha_and_rejects_oversized_or_nonblank_planes(){
+  use photocraft_automation::{AuthorizedWorkspace,SourceStageIdentity};
+  use std::{fs,os::unix::fs::MetadataExt};
+  let root=std::env::temp_dir().join(format!("canvas-owned-coverage-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir(&root).unwrap();let stage=root.join("stage");fs::create_dir(&stage).unwrap();let file=stage.join("tiles.scratch");drop(fs::OpenOptions::new().write(true).create_new(true).open(&file).unwrap());
+  let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+   let mut engine=Headless::with_workspace(AuthorizedWorkspace::new(Some(&root),Some(&root)).unwrap());let startup=photocraft_raster::spill::capture_startup().unwrap();let m=fs::metadata(&file).unwrap();let witness=SourceStageIdentity{dev:m.dev(),ino:m.ino(),mtime_ns:i128::from(m.mtime())*1_000_000_000+i128::from(m.mtime_nsec()),ctime_ns:i128::from(m.ctime())*1_000_000_000+i128::from(m.ctime_nsec())};
+   engine.source_workspace().unwrap().configure_precreated_scratch_at_startup(file.to_str().unwrap(),witness,&stage,8<<20,16<<20,&startup).unwrap();
+   let mut doc=Document::new("Owned coverage",Size::new(6000,4000),ColorMode::Rgb,SampleType::U8);doc.layers.push(Layer::raster("Empty RGB",doc.pixel_format()));let mut plane=Surface::with_default(PixelFormat::new(ColorMode::Grayscale,SampleType::U8,false),&[0.0]);plane.fill_rect(Rect::new(5999,3999,6000,4000),&[191.0/255.0]);doc.channels.push(AlphaChannel::new("Canvas coverage",plane));engine.session.add_document(doc,None);
+   let before=engine.session.active().unwrap().doc.clone();assert_eq!(info(&engine).unwrap()["width"],6000);assert!(std::sync::Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));assert_eq!((before.channels[0].surface.sample_channel(5999,3999,0)*255.).round()as u8,191);assert_eq!(before.channels[0].surface.sample_channel(6000,3999,0),0.0);
+   engine.session.edit("Reject oversized frame",|doc,_|{doc.size=Size::new(6001,4000);Ok(())}).unwrap();assert!(info(&engine).is_err());engine.session.edit("Reject RGB pixels",|doc,_|{doc.size=Size::new(6000,4000);if let LayerContent::Raster(surface)=&mut doc.layers[0].content{surface.fill_rect(Rect::new(0,0,1,1),&[1.,0.,0.,1.]);}Ok(())}).unwrap();assert!(info(&engine).is_err());
+  }));fs::remove_dir_all(&root).unwrap();if let Err(error)=result{std::panic::resume_unwind(error)}
  }
  #[test]
  fn full_white_and_empty_planes_keep_zero_outside_the_original_frame(){

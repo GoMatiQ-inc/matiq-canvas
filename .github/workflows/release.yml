@@ -1,0 +1,202 @@
+name: Prepare verified Canvas release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*', '!v*-signing.*']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: canvas-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  route:
+    if: github.repository == 'GoMatiQ-inc/matiq-canvas' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      qualification: ${{ steps.plan.outputs.qualification }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22.23.4'}
+      - name: Require reviewed routing and exact-source complete native checks
+        id: plan
+        run: node scripts/release-plan.cjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANVAS_PUBLIC_REPOSITORY: ${{ !github.event.repository.private }}
+          CANVAS_MAC_RELEASE_LABELS: ${{ vars.CANVAS_MAC_RELEASE_LABELS }}
+          CANVAS_MAC_RELEASE_RUNNER: ${{ vars.CANVAS_MAC_RELEASE_RUNNER }}
+  signed:
+    name: signed-${{ matrix.target }}
+    needs: route
+    environment: release-signing
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.route.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CANVAS_RELEASE_TARGET: ${{ matrix.target }}
+      CANVAS_PUBLIC_REPOSITORY: ${{ !github.event.repository.private }}
+      CANVAS_MAC_RELEASE_RUNNER: ${{ vars.CANVAS_MAC_RELEASE_RUNNER }}
+      CANVAS_MAC_STORAGE_GUARD: ${{ vars.CANVAS_MAC_STORAGE_GUARD }}
+      CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
+      CARGO_TARGET_DIR: ${{ runner.temp }}/canvas-release-${{ github.run_id }}-${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22.23.4', architecture: '${{ matrix.nodeArch }}'}
+      - name: Verify exact source, version, real runner identity, SDK pins and capacity
+        run: node scripts/release-preflight.cjs
+      - uses: actions/checkout@v4
+        with:
+          repository: GoMatiQ-inc/matiq-solutions
+          ref: 211963b5b0a446677a184b0b44697021194ae079
+          path: .ci/solutions
+          persist-credentials: false
+      - name: Prepare the pinned native toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Prepare Linux software Vulkan
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y libvulkan1 mesa-vulkan-drivers
+          mkdir -p "$RUNNER_TEMP/canvas-vulkan"
+          chmod 700 "$RUNNER_TEMP/canvas-vulkan"
+          canvas_icd="$(dpkg-query -L mesa-vulkan-drivers | sed -n '/\/lvp_icd[^/]*\.json$/p')"
+          test -f "$canvas_icd"
+          printf 'VK_DRIVER_FILES=%s\nXDG_RUNTIME_DIR=%s\n' "$canvas_icd" "$RUNNER_TEMP/canvas-vulkan" >> "$GITHUB_ENV"
+      - name: Authenticate the existing Windows company signer
+        if: runner.os == 'Windows'
+        uses: azure/login@935127ca5bb3c4b02c9c2c10060028383878f33f
+        with:
+          client-id: ${{ runner.os == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
+          tenant-id: ${{ runner.os == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Build native source and sign exact standalone, update and marketplace bytes
+        run: node scripts/ci-release.cjs
+        env:
+          CSC_LINK: ${{ runner.os == 'macOS' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.CSC_KEY_PASSWORD || '' }}
+          CSC_NAME: ${{ runner.os == 'macOS' && secrets.CSC_NAME || '' }}
+          CSC_INSTALLER_LINK: ${{ runner.os == 'macOS' && secrets.CSC_INSTALLER_LINK || '' }}
+          CSC_INSTALLER_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.CSC_INSTALLER_KEY_PASSWORD || '' }}
+          CSC_INSTALLER_NAME: ${{ runner.os == 'macOS' && secrets.CSC_INSTALLER_NAME || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          AZURE_CLIENT_ID: ${{ runner.os == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_TENANT_ID: ${{ runner.os == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
+          MATIQ_AZURE_SIGN_ENDPOINT: ${{ runner.os == 'Windows' && secrets.MATIQ_AZURE_SIGN_ENDPOINT || '' }}
+          MATIQ_AZURE_SIGN_ACCOUNT: ${{ runner.os == 'Windows' && secrets.MATIQ_AZURE_SIGN_ACCOUNT || '' }}
+          MATIQ_AZURE_SIGN_PROFILE: ${{ runner.os == 'Windows' && secrets.MATIQ_AZURE_SIGN_PROFILE || '' }}
+          MATIQ_WINDOWS_PUBLISHER: ${{ runner.os == 'Windows' && secrets.MATIQ_WINDOWS_PUBLISHER || '' }}
+          MATIQ_TOOL_SIGNING_KEY: ${{ secrets.MATIQ_TOOL_SIGNING_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canvas-signed-${{ matrix.target }}
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            dist/Canvas-*
+            dist/*-signature.json
+            dist/*-latest*.yml
+            upgrade-target/Canvas-*
+            upgrade-target/*-signature.json
+            upgrade-target/*-latest*.yml
+            native/bin/${{ matrix.target }}/release-receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canvas-update-metadata-${{ matrix.target }}
+          retention-days: 1
+          if-no-files-found: error
+          path: upgrade-target/*-latest*.yml
+      - name: Remove this job's disposable compiler output
+        if: always()
+        run: node scripts/release-cleanup.cjs
+  feeds:
+    needs: signed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22.23.4'}
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with: {pattern: 'canvas-update-metadata-*', merge-multiple: true, path: upgrade-target}
+      - name: Merge only verified per-target signed payloads for actual update acceptance
+        run: node scripts/release-feeds.cjs
+      - uses: actions/upload-artifact@v4
+        with: {name: canvas-upgrade-feeds, path: 'upgrade-feeds/*.yml', retention-days: 1, if-no-files-found: error}
+  upgrade:
+    name: qualified-${{ matrix.target }}
+    needs: [route, signed, feeds]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.route.outputs.qualification) }}
+    # Hosted Mac jobs consume artifacts only; source compilation/signing stays on the reviewed MacBook.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      CANVAS_RELEASE_TARGET: ${{ matrix.target }}
+      APPIMAGE_EXTRACT_AND_RUN: '1'
+      CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22.23.4', architecture: '${{ matrix.nodeArch }}'}
+      - uses: actions/checkout@v4
+        with:
+          repository: GoMatiQ-inc/matiq-solutions
+          ref: 211963b5b0a446677a184b0b44697021194ae079
+          path: .ci/solutions
+          persist-credentials: false
+      - name: Restore only the locked test driver dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with: {name: 'canvas-signed-${{ matrix.target }}', path: .}
+      - uses: actions/download-artifact@v4
+        with: {name: canvas-upgrade-feeds, path: upgrade-target}
+      - name: Install the exact Electron driver without rebuilding app source
+        run: node node_modules/electron/install.js
+      - name: Prepare the exact version sandbox helper in this disposable Linux VM
+        if: runner.os == 'Linux'
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+          echo "CHROME_DEVEL_SANDBOX=$GITHUB_WORKSPACE/node_modules/electron/dist/chrome-sandbox" >> "$GITHUB_ENV"
+      - name: Actual independent Linux package replacement and retained data
+        if: runner.os == 'Linux'
+        run: timeout --kill-after=15s 480 xvfb-run -a node scripts/upgrade-test.cjs
+      - name: Actual independent Mac and Windows package replacement and retained data
+        if: runner.os != 'Linux'
+        run: node scripts/upgrade-test.cjs
+      - name: Verify actual production-signed marketplace install, native save and reopen on Linux
+        if: runner.os == 'Linux'
+        run: timeout --kill-after=15s 240 xvfb-run -a node scripts/marketplace-test.cjs
+      - name: Verify actual production-signed marketplace install, native save and reopen on Mac and Windows
+        if: runner.os != 'Linux'
+        run: node scripts/marketplace-test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canvas-qualified-${{ matrix.target }}
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            dist/Canvas-*
+            dist/*-signature.json
+            dist/*-latest*.yml
+            dist/*-upgrade-proof.json
+            dist/*-marketplace-proof.json

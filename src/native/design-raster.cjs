@@ -1,8 +1,31 @@
+const {fileDocumentOwner,confirmFileDocument,closeFileDocument}=require('./files.cjs');
+async function placeDesignSource(entry,file){
+ const previous=await entry.engine.request('session.list'),target=previous.documents[previous.active],owner=fileDocumentOwner(entry.engine,previous);let source,primary;
+ if(!target||typeof target.identity!=='string')throw Error('Retain the exact active Design page before placing its owned Photo source.');
+ try{
+  source=await openDesignCheckpoint(entry,file);await confirmFileDocument(entry.engine,owner,source);
+  const active=await entry.engine.request('canvas.activateOwnedDocument',{index:target.index,identity:target.identity,expectedActiveIdentity:source.identity});
+  if(active.documents?.[active.active]?.identity!==target.identity)throw Error('Keep the original Design target active before placing its owned Photo source.');
+  const placed=await entry.engine.request('canvas.placeOwnedPhotoSource',{source:{index:source.index,identity:source.identity},target:{index:target.index,identity:target.identity}});
+  return {source,placed};
+ }catch(error){primary=error;throw error;}
+ finally{if(!await entry.jobs.skipNativeCleanup())await closeFileDocument(entry.engine,owner,primary);}
+}
+const {PhotoGraphJobs}=require('./photo-graph-jobs.cjs');
+const {ScratchPhotoEngine}=require('./owned-scratch-photo.cjs');
+const {withDeferredSourceOpen}=require('./deferred-source-open.cjs');
+const {withGeneratedSources}=require('./generated-source-stage.cjs');
+async function openDesignCheckpoint(entry,file){
+ let opened;await readRetainedCheckpoint(file,{root:entry.root,signal:entry.jobs.signal,onVerified:async stat=>{
+  const identity={version:1,...Object.fromEntries(['dev','ino','size','mtimeNs','ctimeNs'].map(key=>[key,String(stat[key])]))};
+  opened=await withDeferredSourceOpen({root:entry.root,engine:entry.engine,jobs:entry.jobs},{sourcePath:file,identity},value=>value);
+ }});return opened;
+}
 function designCanceled(){const error=Error('Design PNG export canceled. Your design remains open.');error.name='AbortError';return error;}
 const {NativeFonts}=require('./fonts.cjs');
 const {projectNativeRefs}=require('../project-native-refs.mjs');
 const {nativePhotoGraph}=require('../photo-native-source.mjs');
-const {readSourceFile}=require('./source-file.cjs');
+const {readSourceFile,readRetainedCheckpoint}=require('./source-file.cjs');
 const SOURCE_CACHE_BYTES=64*1024*1024,SOURCE_CACHE_ENTRIES=32;
 const {nativePathD,validateNativePath}=require('../photo-path-data.mjs');
 const {nativeDesignBlendModes}=require('../design-blends.mjs');
@@ -10,7 +33,7 @@ const {validateDesignFilters}=require('../design-image-filters.mjs');
 const {outputResample}=require('../photo-resample.mjs');
 const {nativeTextWarpParams:textWarpParams}=require('../design-text-warp.mjs');
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
-const {PhotoEngine}=require('./photo.cjs'),{writeAtomicFile,recoverAtomicCleanup}=require('./atomic-file.cjs'),{nativeColor}=require('./color.cjs'),{number}=require('./paint.cjs'),{validateGraph}=require('./graph.cjs');
+const {writeAtomicFile,recoverAtomicCleanup}=require('./atomic-file.cjs'),{nativeColor}=require('./color.cjs'),{number}=require('./paint.cjs'),{validateGraph}=require('./graph.cjs');
 const {decode}=require('fast-png');
 const {renderOutput,renderImageField}=require('./raster-output.cjs');
 const {nativeSvgPatternSource}=require('../design-svg-images.mjs');
@@ -137,7 +160,7 @@ class DesignRaster{
  get busy(){return this.active.size>0||!!this.retained?.releaseFailed;}
  get recovering(){return !!this.retained?.releaseFailed||[...this.active.values()].some(entry=>entry.settled);}
  get photoEngine(){return this.renderer.engine;}
- async cleanup(entry){await recoverAtomicCleanup(entry.failure);if(entry.engine.cleanupPending){const child=entry.engine.child,result=await entry.engine.request('canvas.recoverWorkspaceCleanup',{});if(entry.engine.child!==child||result?.clean!==true||entry.engine.cleanupPending)throw Error('Preserve the exact owned design worker until native output cleanup is confirmed.');}await entry.engine.dispose();for(const record of entry.captured){await this.store.remove('history',record.id);await fs.rm(record.path,{force:true});}await fs.rm(entry.root,{recursive:true,force:true});this.active.delete(entry.id);}
+ async cleanup(entry){if(entry.jobs.recovery)await entry.jobs.recover();await recoverAtomicCleanup(entry.failure);if(entry.engine.cleanupPending){const child=entry.engine.child,result=await entry.engine.request('canvas.recoverWorkspaceCleanup',{});if(entry.engine.child!==child||result?.clean!==true||entry.engine.cleanupPending)throw Error('Preserve the exact owned design worker until native output cleanup is confirmed.');}await entry.jobs.dispose();for(const record of entry.captured){await this.store.remove('history',record.id);await fs.rm(record.path,{force:true});}await fs.rm(entry.root,{recursive:true,force:true});this.active.delete(entry.id);}
  async sourceKey(graph){
   if(graph.localTypeFaces?.length)return null;
   const input=nativePhotoGraph(graph);delete input.nativeProject;
@@ -169,7 +192,8 @@ class DesignRaster{
   try{await this.cleanup(entry);this.retained=null;if(!keepSources){this.sourceCache.clear();this.sourceCacheBytes=0;}return {closed:true};}catch(error){entry.releaseFailed=true;throw Error('Native preview cleanup needs recovery. Keep Canvas open and retry closing its preview: '+error.message);}
  }
  async dispose(){if(this.active.size)throw Error('Finish native design rendering before closing Canvas.');await this.closePreview();}
- async textGeometry({id,token,target}){
+ async textGeometry(args){const {entry}=this.textSource(args);try{return await entry.jobs.within(()=>this.textGeometryOwned(args));}catch(error){if(entry.jobs.native!==entry.engine||entry.jobs.recovery){entry.releaseFailed=true;entry.failure=error;}throw error;}}
+ async textGeometryOwned({id,token,target}){
   const {entry,rows}=this.textSource({id,token,target});this.active.set(entry.id,entry);entry.settled=false;
   try{
    const lines=[];let points=0;
@@ -190,7 +214,8 @@ class DesignRaster{
   const rows=entry.textRows.get(target);if(typeof target!=='string'||!rows?.length)throw Error('Choose a current native text identity before placing its cursor.');
   return {entry,rows};
  }
- async hitText({id,token,target,x,y}){
+ async hitText(args){const {entry}=this.textSource(args);try{return await entry.jobs.within(()=>this.hitTextOwned(args));}catch(error){if(entry.jobs.native!==entry.engine||entry.jobs.recovery){entry.releaseFailed=true;entry.failure=error;}throw error;}}
+ async hitTextOwned({id,token,target,x,y}){
   number(x,NaN,-1e6,1e6,'native text pointer X');number(y,NaN,-1e6,1e6,'native text pointer Y');
   const {entry,rows}=this.textSource({id,token,target});
   this.active.set(entry.id,entry);entry.settled=false;
@@ -215,8 +240,9 @@ class DesignRaster{
   if(!Array.isArray(regions)||regions.length!==requests.length||regions.some(row=>!Array.isArray(row.spans)))throw Error('Restore native hit coverage before selecting deformed text.');
   return regions.map((row,i)=>({...row,...(indices?{source:requests[i][0]}:{id:requests[i][0]})}));
  }
- async pose(entry,scene){
-  this.active.set(entry.id,entry);entry.settled=false;entry.canceled=false;entry.cancelError=null;entry.engine.renderMode=this.photoEngine.renderMode;let failure;
+ async pose(entry,scene){try{return await entry.jobs.within(()=>this.poseOwned(entry,scene));}catch(failure){try{await this.closePreview(entry.id);}catch(error){throw new AggregateError([failure,error],'Native preview processing and cleanup failed. Keep the design open and retry cleanup.');}throw failure;}}
+ async poseOwned(entry,scene){
+  this.active.set(entry.id,entry);entry.settled=false;entry.canceled=false;entry.cancelError=null;entry.engine.renderMode=this.photoEngine.renderMode;
   try{
    for(let i=0;i<scene.objects.length;i++){
     if(entry.canceled)throw entry.cancelError||designCanceled();const before=entry.scene.objects[i],node=scene.objects[i],changed=JSON.stringify(node.matrix)!==JSON.stringify(before.matrix);
@@ -224,9 +250,9 @@ class DesignRaster{
    }
    for(let i=0;i<(scene.groups||[]).length;i++){const node=scene.groups[i],before=entry.scene.groups[i];if(node.opacity!==before.opacity||node.blend!==before.blend)await entry.engine.request('engine.execute',{command:'layer.setProps',params:{layer:entry.groups[i],opacity:node.opacity??1,blend:node.blend||'normal'}});}
    if(entry.canceled)throw entry.cancelError||designCanceled();const result={...await renderOutput(entry.engine,entry.root,{maxSide:4096},()=>{if(entry.canceled)throw entry.cancelError||designCanceled();}),compositor:'linear-f32',hitBounds:await this.hitBounds(entry,scene),textToken:randomUUID(),textTargets:[...entry.textRows.keys()],retained:{update:'pose',document:entry.document}};if(entry.canceled)throw entry.cancelError||designCanceled();entry.scene=structuredClone(scene);entry.result=result;this.renderInfo=result.rendering;return result;
-  }catch(error){failure=error;entry.failure=error;throw error;}finally{entry.settled=true;this.active.delete(entry.id);if(failure){try{await this.closePreview(entry.id);}catch(error){throw new AggregateError([failure,error],'Native preview processing and cleanup failed. Keep the design open and retry cleanup.');}}}
+  }catch(error){entry.failure=error;throw error;}finally{entry.settled=true;this.active.delete(entry.id);}
  }
- async cancel(id){if(id===undefined){if(this.retained?.releaseFailed)await this.closePreview();for(const entry of this.active.values())if(entry.settled)await this.cleanup(entry);return {canceled:false};}const entry=this.active.get(id);if(!entry)return {canceled:false};entry.canceled=true;entry.cancelError=designCanceled();if(entry.settled){await this.cleanup(entry);return {canceled:true};}await entry.engine.abort(entry.cancelError);return {canceled:true};}
+ async cancel(id){if(id===undefined){if(this.retained?.releaseFailed)await this.closePreview();for(const entry of this.active.values())if(entry.settled)await this.cleanup(entry);return {canceled:false};}const entry=this.active.get(id);if(!entry)return {canceled:false};entry.canceled=true;entry.cancelError=designCanceled();if(entry.settled){await this.cleanup(entry);return {canceled:true};}if(entry.jobs.active)await entry.jobs.cancel(entry.jobs.active.token);else await entry.engine.abort(entry.cancelError);return {canceled:true};}
  async render(id,scene,{retain=false,matte,jpeg,avif,outlineTargets,maskSources,maskFrame,shadowFrame,shadowObjects,shadowGroups,paintTargets,imageSources,imagePlacementSources,patternFields,patternFrame,vectorSources,linkHitSources}={}){
   if(outlineTargets!==undefined&&(retain||!Array.isArray(outlineTargets)||outlineTargets.length>2000||new Set(outlineTargets).size!==outlineTargets.length||outlineTargets.some(id=>typeof id!=='string'||!id.length||id.length>200)))throw Error('Choose bounded SVG text identities for a non-retained export.');
   if(avif!==undefined&&(retain||jpeg!==undefined))throw Error('Use AVIF encoding only for non-retained exports with one encoder.');
@@ -262,7 +288,7 @@ class DesignRaster{
     return this.pose(cached,scene);
    }await this.closePreview(undefined,{keepSources:true});
   }else if(this.retained?.id===id)throw Error('Use a distinct job ID for exports and retained previews.');
-  const root=path.join(this.root,id),entry={id,root,captured:[],canceled:false,settled:false,engine:new PhotoEngine({binary:this.binary,root,label:'design',renderMode:this.photoEngine.renderMode})};this.active.set(id,entry);
+  const root=path.join(this.root,id),entry={id,root,captured:[],canceled:false,settled:false,engine:null};entry.jobs=new PhotoGraphJobs({createEngine:()=>new ScratchPhotoEngine({jobs:entry.jobs,binary:this.binary,root,label:'design',renderMode:this.photoEngine.renderMode})});entry.engine=entry.jobs.ensureEngine();entry.engine.renderMode=this.photoEngine.renderMode;this.active.set(id,entry);
   entry.layers=new Map();entry.textRows=new Map();const strokePaths=new Map(),strokePaints=new Map(),backgroundPaints=new Map();let strokeBytes=0,backgroundBytes=0,backgroundRows=0;const sourceCandidates=new Map();let candidateBytes=0,sourceHits=0,sourcePrepared=0;const captured=entry.captured,check=()=>{if(entry.canceled)throw entry.cancelError||designCanceled();},execute=(command,params={})=>command.startsWith('canvas.')?entry.engine.request(command,params):entry.engine.request('engine.execute',{command,params});
   const captureStroke=async(layer,node,fill,region)=>{
    if(!outlineTargets?.includes(node.textId))return;
@@ -281,7 +307,7 @@ class DesignRaster{
      const bytes=Buffer.from(out.base64,'base64');if(bytes.length<33||!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||bytes.toString('ascii',12,16)!=='IHDR'||bytes.readUInt32BE(16)!==out.width||bytes.readUInt32BE(20)!==out.height||bytes[24]!==8||bytes[25]!==6)throw Error('Restore exact full-size RGBA8 PNG image-field geometry before exporting.');
      imageBytes+=length;imagePixels+=out.width*out.height;fields.push({source:index,...out,...metadata,sourceScale:space==='page'?[1,1]:scale,...(space?{space}:{}),...(sourceColors.has(index)?{sourceColor:sourceColors.get(index)}:{})});
   };
-  try{
+  try{await entry.jobs.within(async()=>{
    await fs.mkdir(root,{recursive:true,mode:0o700});
    const nodes=[...(scene.masks||[]).map((node,index)=>['mask-'+index,node]),...scene.objects.entries()],nodeByKey=new Map(nodes),sources=new Map(),sourceScales=new Map(),previous=await this.photoEngine.request('session.list');
    const sourceFonts=new NativeFonts({engine:entry.engine,root,resources:this.renderer.fonts?.resources});
@@ -292,17 +318,17 @@ class DesignRaster{
     if(cached){await writeAtomicFile(file,cached);sourceHits++;if(this.sourceCache.has(sourceKey)){this.sourceCache.delete(sourceKey);this.sourceCache.set(sourceKey,cached);}}
     else{
      const capture=await this.renderer.captureScene({id:'design:'+id+':'+index,graph}),owned={id:capture.id,path:path.join(this.photoRoot,'history',capture.id+'.pcraft')};captured.push(owned);const record=await this.store.read('history',capture.id);if(record?.checkpoint!==owned.path)throw Error('The Photo source checkpoint is missing; keep the design and retry.');
-     const stat=await fs.stat(record.checkpoint);if(stat.size>128*1024*1024)throw Error('This design source exceeds the current 128 MiB native checkpoint limit.');
-     await fs.copyFile(record.checkpoint,file);sourcePrepared++;
+     const verified=await readRetainedCheckpoint(record.checkpoint,{root:this.photoRoot,expectedSourceHash:record.checkpointHash,signal:this.renderer.jobs?.signal}),stat={size:verified.size};
+     await fs.copyFile(record.checkpoint,file);await readRetainedCheckpoint(file,{root,expectedSourceHash:verified.sourceHash,signal:this.renderer.jobs?.signal});sourcePrepared++;
      if(retain&&sourceKey&&sourceCandidates.size<SOURCE_CACHE_ENTRIES&&stat.size<=SOURCE_CACHE_BYTES-candidateBytes){const bytes=await fs.readFile(file);if(bytes.length<=SOURCE_CACHE_BYTES-candidateBytes){sourceCandidates.set(sourceKey,bytes);candidateBytes+=bytes.length;}}
     }
     check();
     await sourceFonts.prepareGraph(graph);
-    const opened=await entry.engine.request('doc.open',{path:file});try{if(opened.warnings?.length)throw Error('Review Photo source warnings before design export: '+opened.warnings.join('; '));if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}const resize=outputResample(graph);if(resize){sourceScales.set(index,[Math.round(graph.crop?.w||opened.width)/resize.width,Math.round(graph.crop?.h||opened.height)/resize.height]);await this.renderer.resample(entry.engine,resize);}if(graph.nativeSource&&imageSources?.includes(index)){
+    const opened=await openDesignCheckpoint(entry,file);try{if(opened.warnings?.length)throw Error('Review Photo source warnings before design export: '+opened.warnings.join('; '));if(graph.crop){const c=graph.crop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}const resize=outputResample(graph);if(resize){sourceScales.set(index,[Math.round(graph.crop?.w||opened.width)/resize.width,Math.round(graph.crop?.h||opened.height)/resize.height]);await this.renderer.resample(entry.engine,resize);}if(graph.nativeSource&&imageSources?.includes(index)){
      if(!imagePlacementSources?.includes(index))throw Error('Sample retained managed sources only through their canonical placed-image field.');
      const original=await this.store.read('imports',graph.nativeSource.id),color=await entry.engine.request('canvas.rgbWorkingProfile',{}),info=await entry.engine.request('doc.inspect');if(!original||original.sourceHash!==graph.nativeSource.sourceHash||!['srgb','display-p3','adobe-rgb-compat','prophoto-compat'].includes(original.workingProfile)||![8,16,32].includes(original.depth)||!['srgb','display-p3','adobe-rgb-compat','prophoto-compat'].includes(color.profile)||![8,16,32].includes(info.depth))throw Error('Keep unproved ICC/CMYK sources in native PNG until their exact managed source conversion is verified.');
      sourceColors.set(index,{kind:'native-source',sourceHash:graph.nativeSource.sourceHash,originalProfile:original.workingProfile,originalDepth:original.depth,profile:color.profile,depth:info.depth,conversion:'native-graph-and-freeze-linear-srgb-v1'});
-    }await execute('canvas.freezePhotoSource',{});if(nodeByKey.get(index)?.imageFilters?.length)await execute('canvas.designImageFilters',{filters:nodeByKey.get(index).imageFilters});if(nodeByKey.get(index)?.imageCrop){const c=nodeByKey.get(index).imageCrop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}const saved=await entry.engine.request('doc.save',{path:file,format:'pcraft'});if(saved.warnings?.length)throw Error('The design source requires review: '+saved.warnings.join('; '));if(imageSources?.includes(index)&&!imagePlacementSources?.includes(index)){
+    }await execute('canvas.freezePhotoSource',{});if(nodeByKey.get(index)?.imageFilters?.length)await execute('canvas.designImageFilters',{filters:nodeByKey.get(index).imageFilters});if(nodeByKey.get(index)?.imageCrop){const c=nodeByKey.get(index).imageCrop;await execute('image.crop',{x:Math.round(c.x),y:Math.round(c.y),width:Math.round(c.w),height:Math.round(c.h),deleteCroppedPixels:false});}const saved=await withGeneratedSources({root:entry.root,engine:entry.engine,jobs:entry.jobs},()=>entry.engine.request('doc.save',{path:file,format:'pcraft'}));if(saved.warnings?.length)throw Error('The design source requires review: '+saved.warnings.join('; '));if(imageSources?.includes(index)&&!imagePlacementSources?.includes(index)){
      await sampleImageField(index,sourceScales.get(index)||[1,1]);
     }if([...tileIds.values()].includes(index)){
      const out=await renderOutput(entry.engine,entry.root,{maxSide:4096},check),ids=[...tileIds].filter(([,key])=>key===index).map(([id])=>id);
@@ -328,8 +354,7 @@ class DesignRaster{
    for(const [index,node]of nodes){
     entry.layers.set(index,[]);check();const props={opacity:node.opacity??1,blend:node.blend||'normal'},matrix=node.matrix;
     if(node.kind==='image'){
-     const source=await entry.engine.request('doc.open',{path:sources.get(index)});await entry.engine.request('doc.close',{index:source.index});
-     const placed=await entry.engine.request('doc.place',{path:sources.get(index),scale:100,fit:false,center:[source.width/2,source.height/2]});
+     const {source,placed}=await placeDesignSource(entry,sources.get(index));
      const scale=sourceScales.get(index)||[1,1],transform=[matrix[0]*scale[0],matrix[1]*scale[0],matrix[2]*scale[1],matrix[3]*scale[1],matrix[4],matrix[5]];transform[4]-=transform[0]*source.width/2+transform[2]*source.height/2;transform[5]-=transform[1]*source.width/2+transform[3]*source.height/2;
      if(!await emptyImage(entry.engine,placed.layer))await execute('edit.transform',{layer:placed.layer,matrix:transform});
      if(imagePlacementSources?.includes(index)){
@@ -482,7 +507,7 @@ class DesignRaster{
    }
    if(linkHitSources)result.linkHitRegions=await this.hitBounds(entry,scene,linkHitSources);
    if(retain){result.textToken=randomUUID();result.textTargets=[...entry.textRows.keys()];result.hitBounds=await this.hitBounds(entry,scene);entry.document=page.document;entry.scene=structuredClone(scene);entry.result=result={...result,retained:{update:'build',document:page.document}};}else await entry.engine.request('doc.close',{index:page.document});
-  }catch(error){failure=error;entry.failure=error;}
+  });}catch(error){failure=error;entry.failure=error;}
   if(retain&&!failure){for(const [key,bytes]of sourceCandidates)this.rememberSource(key,bytes);result.retained.sources={hits:sourceHits,prepared:sourcePrepared,entries:this.sourceCache.size,bytes:this.sourceCacheBytes};this.active.delete(id);entry.settled=true;this.retained=entry;return result;}
   entry.settled=true;try{await this.cleanup(entry);}catch(error){throw new AggregateError([failure,error].filter(Boolean),'Design export cleanup needs recovery. Keep Canvas open and retry PNG export: '+error.message);}if(failure)throw failure;return result;
  }

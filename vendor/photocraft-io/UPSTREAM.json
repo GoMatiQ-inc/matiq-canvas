@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/storytold/photocraft",
+  "revision": "45066c48292e92229ada3459a83453439514c83d",
+  "path": "crates/io",
+  "license": "MIT OR Apache-2.0",
+  "upstream_hashes": "UPSTREAM.sha256",
+  "changes": [
+    "Checked held-file decoding with before/after identity fences and controlled owned-source admission."
+  ]
+}

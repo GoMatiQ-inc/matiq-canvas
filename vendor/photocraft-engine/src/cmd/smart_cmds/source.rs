@@ -4,7 +4,7 @@ use photocraft_geom::TILE_SIZE;
 
 use super::{
     Arc, ColorMode, Document, Layer, LayerContent, LayerId, Metadata, Mutex, PixelFormat, Rect, Result, SampleType, Session, SmartObject, SmartSource, Surface,
-    base_name, decode_source, json, other,
+    base_name, decode_source, encode_source, json, other,
 };
 
 /// A linked file's bytes; `None` when it is missing or its path is not followed
@@ -27,13 +27,14 @@ fn read_file(path: &str) -> Option<Vec<u8>> {
 pub fn source_bytes(meta: &Metadata, src: &SmartSource) -> Option<(String, Arc<Vec<u8>>)> {
     embedded_source_bytes(meta, src).or_else(|| match src {
         SmartSource::Linked { path } => read_file(path).map(|b| (base_name(path), Arc::new(b))),
-        SmartSource::Embedded { .. } => None,
+        SmartSource::Generated { .. } | SmartSource::Embedded { .. } => None,
     })
 }
 
 /// Memory-only resolution also covers Photoshop's embedded files addressed by a `Linked` UUID.
 fn embedded_source_bytes(meta: &Metadata, src: &SmartSource) -> Option<(String, Arc<Vec<u8>>)> {
     match src {
+        SmartSource::Generated { .. } => None, // Document sources use the typed direct-document route.
         SmartSource::Embedded { file_name, bytes } => Some((file_name.clone(), bytes.clone())),
         SmartSource::Linked { path } => photocraft_io::linked::find_linked_file(meta, path).map(|f| (f.file_name, Arc::new(f.bytes))),
     }
@@ -42,6 +43,9 @@ fn embedded_source_bytes(meta: &Metadata, src: &SmartSource) -> Option<(String, 
 /// The actual path is stored in the document, not in the command's params. Recheck it before
 /// reading, reusing embedded PSD bytes rather than parsing their global blocks a second time.
 pub(super) fn authorized_source_bytes(s: &Session, cmd: &str, meta: &Metadata, src: &SmartSource) -> Result<Option<(String, Arc<Vec<u8>>)>> {
+    if let SmartSource::Generated {file_name,source}=src {
+        return generated_source_bytes(source).map(|bytes|Some((file_name.clone(),bytes)));
+    }
     if let Some(source) = embedded_source_bytes(meta, src) {
         return Ok(Some(source));
     }
@@ -70,6 +74,25 @@ pub struct SourceImage {
     pub bounds: Rect,
 }
 
+pub(super) fn generated_key_bytes(source:&photocraft_doc::GeneratedSmartSource)->Vec<u8>{
+ let mut key=b"Canvas immutable generated document source\0".to_vec();
+ key.extend_from_slice(&source.runtime_id().to_le_bytes());key
+}
+pub(super) fn generated_source_bytes(source:&photocraft_doc::GeneratedSmartSource)->Result<Arc<Vec<u8>>>{
+ if let Some(raw)=source.retained(){return photocraft_format::sealed_source::retained_bytes(raw.clone(),128<<20).map(Arc::new).map_err(|e|other(e.to_string()))}
+ let size=photocraft_format::retained_footprint(source.document(),16<<20).map_err(|e|other(e.to_string()))?;
+ if size.shared_bytes.saturating_add(size.metadata_bytes)>128<<20{return Err(other("Use the owned streamed generated-source writer before requesting large source bytes."));}
+ let bytes=encode_source(source.document())?;
+ if bytes.len()>1<<30{return Err(other("Keep the existing one-GiB embedded Smart source limit."));}
+ Ok(Arc::new(bytes))
+}
+pub(super) fn generated_source_image(source:&photocraft_doc::GeneratedSmartSource,fmt:PixelFormat)->Result<SourceImage>{
+ let key=cache_key(&generated_key_bytes(source),fmt);
+ if let Some(image)=cache_get(&key){return Ok(image);}
+ crate::memory_gate::ensure("render the immutable generated Smart source",source.document().size.area().saturating_mul(32))?;
+ let image=SourceImage{surface:Arc::new(flattened_source(source.document(),fmt)?),bounds:source.document().bounds()};
+ cache_put(key,image.clone());Ok(image)
+}
 type CacheKey = ([u8; 32], PixelFormat);
 
 struct CacheEntry {

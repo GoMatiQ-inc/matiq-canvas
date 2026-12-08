@@ -1,9 +1,9 @@
 //! Bind a previously hashed retained source to the exact capability-opened decoder handle.
 use photocraft_automation::{AutomationError,Headless};
 use serde_json::Value;
-#[cfg(unix)]use serde_json::json;
+#[cfg(any(unix,windows))]use serde_json::json;
 use std::{fs::File,path::Path};
-fn identity(file:&File)->Result<Value,AutomationError>{
+pub(crate) fn identity(file:&File)->Result<Value,AutomationError>{
  let metadata=file.metadata().map_err(|e|AutomationError::Io(e.to_string()))?;
  if !metadata.is_file(){return Err(AutomationError::BadRequest("Open a regular retained source before decoding its pixels.".into()));}
  #[cfg(unix)]{
@@ -11,7 +11,12 @@ fn identity(file:&File)->Result<Value,AutomationError>{
   let ns=|seconds:i64,nanos:i64|(i128::from(seconds)*1_000_000_000+i128::from(nanos)).to_string();
   Ok(json!({"version":1,"dev":metadata.dev().to_string(),"ino":metadata.ino().to_string(),"size":metadata.len().to_string(),"mtimeNs":ns(metadata.mtime(),metadata.mtime_nsec()),"ctimeNs":ns(metadata.ctime(),metadata.ctime_nsec())}))
  }
- #[cfg(not(unix))]{
+ #[cfg(windows)]{
+  let value=photocraft_raster::owned_windows::stat(file).map_err(|e|AutomationError::Io(e.to_string()))?;
+  if value.attributes&0x400!=0{return Err(AutomationError::BadRequest("Open only the exact plain retained source, never a Windows reparse point.".into()))}
+  Ok(json!({"version":1,"dev":value.dev.to_string(),"ino":value.ino.to_string(),"size":value.len.to_string(),"mtimeNs":value.mtime_ns.to_string(),"ctimeNs":value.ctime_ns.to_string()}))
+ }
+ #[cfg(not(any(unix,windows)))]{
   Err(AutomationError::BadRequest("Use full source verification on this platform until exact decoder-handle identity is supported.".into()))
  }
 }
@@ -26,7 +31,7 @@ pub fn open(engine:&mut Headless,params:&Value)->Result<Value,String>{
   if identity(file)?!=*expected{return Err(AutomationError::BadRequest("The retained source identity changed after hashing. Preserve its snapshot and verify it again before decoding.".into()));}Ok(())
  }).map_err(|e|e.to_string())
 }
-#[cfg(all(test,unix))]
+#[cfg(all(test,any(unix,windows)))]
 mod tests{
  use super::*;
  use photocraft_automation::AuthorizedWorkspace;

@@ -3,7 +3,8 @@ const {validateCoverageSource}=require('../src/photo-coverage-source.mjs'),{proj
 const reference=()=>({version:1,id:'12345678-1234-4123-8123-123456789abc',sourceHash:'a'.repeat(64),checkpointHash:'b'.repeat(64),width:32,height:24});
 test('Coverage references admit only immutable hash-bound canvas identities',()=>{
  assert.deepEqual(validateCoverageSource(reference()),reference());
- for(const patch of [{preview:'data:image/png;base64,AA=='},{path:'/tmp/mask'},{version:2},{id:'bad'},{width:4097},{width:4096,height:4096},{checkpointHash:'B'.repeat(64)},{sourceHash:null}])assert.throws(()=>validateCoverageSource({...reference(),...patch}),/immutable coverage/);
+ for(const dimensions of [{width:6000,height:4000},{width:12000,height:2000},{width:4096,height:4096}])assert.deepEqual(validateCoverageSource({...reference(),...dimensions}),{...reference(),...dimensions});
+ for(const patch of [{preview:'data:image/png;base64,AA=='},{path:'/tmp/mask'},{version:2},{id:'bad'},{width:12001},{width:6000,height:4001},{width:12000,height:2001},{checkpointHash:'B'.repeat(64)},{sourceHash:null}])assert.throws(()=>validateCoverageSource({...reference(),...patch}),/immutable coverage/);
 });
 test('Portable traversal preserves hidden historical coverage sources and remaps only storage identities',()=>{
  const ref=reference(),graph={source:'retained',coverageSource:structuredClone(ref),strokes:[{coverageSource:structuredClone(ref)}],replay:{initial:{mask:[{coverageSource:structuredClone(ref)}]},payloads:{p1:{operation:{enabled:false,selection:{coverageSource:structuredClone(ref)}}}}}};

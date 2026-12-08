@@ -39,12 +39,32 @@ pub(crate) trait Sink {
     /// Register a tile, returning its hash.
     fn tile(&mut self, format: PixelFormat, tile: &Arc<Tile>) -> Hash;
     fn blob(&mut self, data: &Arc<Vec<u8>>) -> Hash;
+    fn generated(&mut self, source: &Arc<photocraft_doc::GeneratedSmartSource>) -> Result<Hash> {
+        let bytes=generated_blob(source)?;
+        Ok(self.blob(&bytes))
+    }
+}
+
+pub(crate) fn generated_blob(source:&Arc<photocraft_doc::GeneratedSmartSource>)->Result<Arc<Vec<u8>>>{
+        if let Some(raw)=source.retained(){return crate::sealed_source::retained_bytes(raw.clone(),128<<20).map(Arc::new)}
+        // Compatibility for small private prototype sources only; the large file-backed
+        // source writer is intentionally required before this bound can be widened.
+        let size=crate::retained_footprint(source.document(),16<<20).map_err(|e|FormatError::LimitExceeded(e.to_string()))?;
+        if size.shared_bytes.saturating_add(size.metadata_bytes)>128<<20 {
+            return Err(FormatError::LimitExceeded("Use the owned streamed source encoder before saving a large generated Smart source.".into()));
+        }
+        let bytes=Arc::new(crate::save_to_bytes(source.document(),&Default::default())?);
+        if bytes.len()>1<<30{return Err(FormatError::LimitExceeded("Keep the existing one-GiB embedded Smart blob limit.".into()));}
+        Ok(bytes)
 }
 
 pub(crate) trait Fetch {
     /// Canonical (little-endian) tile bytes of the given expected length.
     fn tile(&mut self, hash: &str, len: usize) -> Result<Vec<u8>>;
     fn blob(&mut self, hash: &str) -> Result<Arc<Vec<u8>>>;
+    fn smart_source(&mut self,file_name:&str,hash:&str)->Result<SmartSource>{
+        Ok(SmartSource::Embedded{file_name:file_name.to_owned(),bytes:self.blob(hash)?})
+    }
     /// Fetch an optional display payload without allocating beyond its stricter limit.
     fn blob_bounded(&mut self, hash: &str, limit: usize) -> Result<Arc<Vec<u8>>>;
 }
@@ -125,11 +145,11 @@ fn video_m(v: &photocraft_doc::VideoData, sink: &mut dyn Sink) -> crate::manifes
     }
 }
 
-fn layer_m(l: &Layer, sink: &mut dyn Sink) -> LayerM {
+fn layer_m(l: &Layer, sink: &mut dyn Sink) -> Result<LayerM> {
     let content = match &l.content {
         LayerContent::Raster(s) => ContentM::Raster { surface: surface_m(s, sink) },
         LayerContent::Group(g) => ContentM::Group {
-            children: g.children.iter().map(|c| layer_m(c, sink)).collect(),
+            children: g.children.iter().map(|c| layer_m(c, sink)).collect::<Result<Vec<_>>>()?,
             expanded: g.expanded,
             artboard: g.artboard.clone(),
             frame_stroke: g.frame_stroke.clone(),
@@ -173,6 +193,7 @@ fn layer_m(l: &Layer, sink: &mut dyn Sink) -> LayerM {
         LayerContent::Smart(s) => ContentM::Smart {
             contents_id: Some(s.contents_id.0),
             source: match &s.source {
+                SmartSource::Generated { file_name, source } => SmartSourceM::Embedded {file_name:file_name.clone(),blob:sink.generated(source)?},
                 SmartSource::Embedded { file_name, bytes } => SmartSourceM::Embedded { file_name: file_name.clone(), blob: sink.blob(bytes) },
                 SmartSource::Linked { path } => SmartSourceM::Linked { path: path.clone() },
             },
@@ -194,7 +215,7 @@ fn layer_m(l: &Layer, sink: &mut dyn Sink) -> LayerM {
             perspective: s.perspective,
         },
     };
-    LayerM {
+    Ok(LayerM {
         id: l.id.0,
         name: l.name.clone(),
         visible: l.visible,
@@ -229,7 +250,7 @@ fn layer_m(l: &Layer, sink: &mut dyn Sink) -> LayerM {
         advanced: l.advanced,
         video: l.video.as_ref().map(|v| video_m(v, sink)),
         xmp: l.xmp.as_deref().map(str::to_string),
-    }
+    })
 }
 
 fn channel_m(c: &AlphaChannel, sink: &mut dyn Sink) -> ChannelM {
@@ -250,7 +271,7 @@ pub(crate) fn doc_m(d: &Document, sink: &mut dyn Sink) -> Result<DocM> {
         mode: d.mode,
         depth: d.depth,
         icc_profile: opt_blob(&d.icc_profile, sink),
-        layers: d.layers.iter().map(|l| layer_m(l, sink)).collect(),
+        layers: d.layers.iter().map(|l| layer_m(l, sink)).collect::<Result<Vec<_>>>()?,
         channels: d.channels.iter().map(|c| channel_m(c, sink)).collect(),
         guides: d.guides.clone(),
         ruler_origin: d.ruler_origin,
@@ -521,7 +542,7 @@ impl Loader<'_> {
             } => LayerContent::Smart(SmartObject {
                 contents_id: self.contents_id(*contents_id, source),
                 source: match source {
-                    SmartSourceM::Embedded { file_name, blob } => SmartSource::Embedded { file_name: file_name.clone(), bytes: self.fetch.blob(blob)? },
+                    SmartSourceM::Embedded { file_name, blob } => self.fetch.smart_source(file_name,blob)?,
                     SmartSourceM::Linked { path } => SmartSource::Linked { path: path.clone() },
                 },
                 vector_preview: match vector_preview {

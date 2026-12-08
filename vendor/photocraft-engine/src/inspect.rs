@@ -164,7 +164,7 @@ fn layer_sel(
             // is embedded in the PSD (a `liFD` item) it is reported as embedded, with that uuid.
             // New Smart Object via Copy embeds its own copy of the file instead.
             v["smartSource"] = match &sm.source {
-                SmartSource::Embedded { file_name, .. } => json!({"kind": "embedded", "fileName": file_name}),
+                SmartSource::Generated { file_name, .. } | SmartSource::Embedded { file_name, .. } => json!({"kind": "embedded", "fileName": file_name}),
                 SmartSource::Linked { path } => match meta.and_then(|m| photocraft_io::linked::embedded_file_name(m, path)) {
                     Some(name) => json!({"kind": "embedded", "fileName": name, "uuid": path}),
                     None => json!({"kind": "linked", "path": path}),

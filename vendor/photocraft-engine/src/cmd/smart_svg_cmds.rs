@@ -47,6 +47,7 @@ fn smart(doc: &Document, id: LayerId) -> Result<&SmartObject> {
 /// Borrow embedded bytes from the object or PSD table without following a linked disk path.
 fn embedded<'a>(doc: &'a Document, sm: &'a SmartObject) -> Result<(String, &'a [u8])> {
     let (name, bytes) = match &sm.source {
+        SmartSource::Generated { .. } => return Err(EngineError::Other("Generated layered contents are not an external vector-byte source.".into())),
         SmartSource::Embedded { file_name, bytes } => (file_name.clone(), bytes.as_slice()),
         SmartSource::Linked { path } => photocraft_io::linked::embedded_payload(&doc.metadata, path)
             .ok_or_else(|| EngineError::Other("external editing requires embedded vector contents".into()))?,

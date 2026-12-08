@@ -2,7 +2,7 @@ use super::rendering::{refresh_or_fail, unapplied_filters};
 use super::source::{SourceImage, buffer_to_surface, cache_key, cache_put, source_bytes};
 use super::{
     Affine, Arc, BlendMode, Document, EngineError, Homography, Layer, LayerContent, LayerId, PLACED_KEYS, Rect, Result, Session, Size, SmartContentsId,
-    SmartObject, SmartSource, Surface, Value, bad, encode_source, json, layer_param, other, source_box, translate_surface,
+    SmartObject, SmartSource, Surface, Value, bad, json, layer_param, other, source_box, translate_surface,
 };
 use photocraft_algo::transform::Interp;
 
@@ -278,11 +278,12 @@ pub fn layers_to_smart(doc: &Document, name: &str, layers: Vec<Layer>) -> Result
 
     sub.layers.iter_mut().for_each(|l| shift_layer(l, -b.x0, -b.y0));
     sub.size = Size::new(b.width(), b.height());
-    let bytes = encode_source(&sub)?;
-    // Seed the decode cache with the composite we already have.
-    cache_put(cache_key(&bytes, fmt), SourceImage { surface: Arc::new(translate_surface(&cache, -b.x0, -b.y0)), bounds: sub.bounds() });
-
-    let source = SmartSource::Embedded { file_name: sub.name.clone(), bytes: Arc::new(bytes) };
+    photocraft_format::retained_footprint(&sub,16<<20).map_err(|e|other(e.to_string()))?;
+    let file_name=sub.name.clone();
+    let generated=Arc::new(photocraft_doc::GeneratedSmartSource::new(sub));
+    // Runtime-only source key; never published as an encoded source payload or portable hash.
+    cache_put(cache_key(&super::source::generated_key_bytes(&generated),fmt),SourceImage{surface:Arc::new(translate_surface(&cache,-b.x0,-b.y0)),bounds:generated.document().bounds()});
+    let source=SmartSource::Generated{file_name,source:generated};
     Ok(Layer::new(name, LayerContent::Smart(SmartObject::new(source, Affine::translate(b.x0 as f64, b.y0 as f64), Some(cache)))))
 }
 

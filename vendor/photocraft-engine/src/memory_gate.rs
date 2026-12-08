@@ -214,6 +214,10 @@ pub(crate) fn image_size_need(doc: &Document, nw: u32, nh: u32) -> u64 {
         }
         if let LayerContent::Smart(so) = &layer.content {
             let embedded = match &so.source {
+                SmartSource::Generated { source, .. } => {
+                    if seen.insert(so.contents_id){need=need.saturating_add(source.document().size.area().saturating_mul(32));}
+                    None
+                },
                 SmartSource::Embedded { bytes, .. } => Some(bytes.as_slice()),
                 SmartSource::Linked { .. } => None,
             };

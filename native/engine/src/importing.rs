@@ -14,7 +14,16 @@ fn pdf_options(params:&Value)->Result<(f32,(u32,u32)),String>{
     Ok((dpi,(first as u32,last as u32)))
 }
 
-pub fn open(engine:&mut Headless,_root:&Path,params:&Value)->Result<Value,String> {
+pub fn open(engine:&mut Headless,_root:&Path,params:&Value)->Result<Value,String> {open_policy(engine,params,false)}
+pub fn open_owned(engine:&mut Headless,_root:&Path,params:&Value)->Result<Value,String> {
+    if !photocraft_raster::spill::owned_configured(){return Err("Configure the fresh isolated worker's owned scratch before opening a large original.".into())}
+    photocraft_raster::spill::owned_health()?;
+    if params.as_object().is_none_or(|p|p.keys().any(|k|!["path","identity","demosaic","pdf"].contains(&k.as_str())))||params["identity"].as_object().is_none_or(|p|p.len()!=6)||params["identity"]["version"]!=1||["dev","ino","size","mtimeNs","ctimeNs"].iter().any(|k|params["identity"][k].as_str().is_none()){
+        return Err("Supply the owned original path, complete versioned file identity and existing import options.".into())
+    }
+    open_policy(engine,params,true)
+}
+fn open_policy(engine:&mut Headless,params:&Value,owned:bool)->Result<Value,String> {
     let name=params["path"].as_str().ok_or("Choose a retained local image before decoding.")?;
     let method=params.get("demosaic").map_or(Some("ahd"),Value::as_str).ok_or("Choose an explicit RAW demosaic method.")?;
     let demosaic=photocraft_io::raw::Demosaic::from_id(method).ok_or("Choose AHD, MHC or bilinear RAW decoding.")?;
@@ -25,10 +34,15 @@ pub fn open(engine:&mut Headless,_root:&Path,params:&Value)->Result<Value,String
     let mut opened=engine.open_with_options_checked(Path::new(name),&options,|file,options|{
         let length=file.metadata().map_err(|error|AutomationError::Io(error.to_string()))?.len();
         const SOURCE_BYTES:u64=128<<20;
-        if length>SOURCE_BYTES{return Err(AutomationError::BadRequest("Choose a regular native image/project at or below 128 MiB for this workflow.".into()));}
+        if !owned&&length>SOURCE_BYTES{return Err(AutomationError::BadRequest("Choose a regular native image/project at or below 128 MiB for this workflow.".into()));}
+        if owned&&crate::retained_source::identity(file)?!=params["identity"]{return Err(AutomationError::BadRequest("The owned original identity changed after hashing; verify its retained snapshot again before decoding.".into()))}
         let mut prefix=vec![0u8;length.min(26) as usize];
         file.read_exact(&mut prefix).map_err(|error|AutomationError::Io(error.to_string()))?;
-        if native{
+        if owned{
+            crate::import_admission::owned_header(&prefix,length).map_err(AutomationError::BadRequest)?;
+            if params.get("pdf").is_some(){return Err(AutomationError::BadRequest("Use PDF options only with the existing PDF import route.".into()))}
+            options.psd_max_pixel_bytes=2<<30;
+        }else if native{
             // The checked native ZIP loader reads only metadata and referenced blobs from this same file.
         }else if prefix.starts_with(b"8BPS"){
             crate::import_admission::check_psd(&prefix).map_err(AutomationError::BadRequest)?;

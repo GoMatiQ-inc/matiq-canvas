@@ -1120,3 +1120,39 @@ native calls because the pinned reset operation discards a preset in the same
 call. The previous session brush is restored afterward. Focused native checks
 compare full preset settings and exact pixels at 8/16/32 depths, pressure,
 checkpoint and fresh-worker replay. Existing Art History/retouch limits remain.
+
+### Large originals and retained native sources
+
+Photo imports distinguish original file storage from bounded display previews.
+The isolated native worker accepts checked PSD originals up to 1 GiB and PNG
+originals within the existing 128 MiB file limit, with a maximum native canvas
+of 24 million pixels and 12000 pixels on either side. Display previews remain
+bounded to 2048 pixels. Ordinary in-memory source readers retain their existing
+128 MiB limit.
+
+Internal native checkpoints use a separate scoped, file-backed role up to
+4 GiB. That role requires verified native project content, dimensions and hashes;
+a filename or record flag alone does not grant larger admission. Portable
+restore validates the same role before publishing an import. Original user files
+remain unchanged.
+
+Retained Smart Object sources use immutable native documents, deferred bounded
+file reads and owned source staging instead of eagerly duplicating encoded
+payloads. Photo-to-Design placement reuses the pinned native placement operation
+with exact source and destination document identities. Selection and mask
+coverage remains scalar Gray8 at original coordinates; the legacy full RGBA
+coverage transport retains its smaller limit.
+
+Isolated workers start the pinned tile residency runtime only after their
+owned scratch file and fixed memory/storage policy are verified. Their existing
+source cache still charges deep unique storage against its 512 MiB budget and
+declines sources that do not fit. Startup recovery removes only journaled stages
+whose exact original controller and worker have both exited. Live, unknown or
+changed ownership remains visible and retained for recovery.
+
+Focused development checks cover a 24-megapixel selection, painted mask,
+undo, portable restore and Photo-to-Design placement, plus a layered PSD near
+1 GiB under an actual 4 GiB process address-space limit. These results do not
+meet or establish all proposed timing targets. Minimum-hardware, physical GPU,
+Windows/macOS runtime, installed-shell and final release qualification remain
+required.

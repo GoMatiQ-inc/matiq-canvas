@@ -37,6 +37,7 @@ mod migrate;
 mod noreplace;
 pub mod read;
 mod store;
+pub mod sealed_source;
 pub mod zip;
 
 use std::path::Path;
@@ -53,7 +54,8 @@ pub use footprint::{RetainedFootprint, RetainedFootprintError, retained_footprin
 pub use manifest::{FORMAT_VERSION, Manifest};
 pub use noreplace::{PublishNewError, rename_noreplace, write_noreplace};
 pub use read::{read_file, read_file_limited};
-pub use store::{ByteSource, DEFAULT_REVERIFY_BUDGET, PcraftWriter, SaveStats, read_entry};
+pub use store::{ByteSource, DEFAULT_REVERIFY_BUDGET, PcraftWriter, SaveStats, read_entry,decode_blob_stream,load_manifest_retained};
+pub use store::{read_manifest as read_manifest_from_source,admit_canvas as admit_canvas_size};
 
 /// File extension of the native format.
 pub use craft_pcraft_format::EXTENSION;
@@ -289,3 +291,5 @@ pub fn read_full_composite(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
         None => Ok(None),
     }
 }
+
+#[cfg(test)] mod streamed_sources_tests;

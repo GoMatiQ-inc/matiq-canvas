@@ -573,8 +573,43 @@ impl SmartObject {
     }
 }
 
+/// An already-verified immutable source. It exposes positional reads, never path authority.
+pub trait RetainedSmartBytes: std::fmt::Debug+Send+Sync {
+    fn len(&self)->usize;
+    fn hash(&self)->String;
+    fn read_at(&self,offset:usize,output:&mut[u8])->std::io::Result<usize>;
+}
+/// Runtime-only immutable generated or decoded retained contents. Serialization remains embedded.
+#[derive(Debug)]
+pub struct GeneratedSmartSource {
+    document: Arc<Document>,
+    runtime_id: u64,
+    retained:Option<Arc<dyn RetainedSmartBytes>>,
+}
+impl GeneratedSmartSource {
+    pub fn new(document: Document) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self { document: Arc::new(document), runtime_id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),retained:None }
+    }
+    pub fn from_retained(document:Document,bytes:Arc<dyn RetainedSmartBytes>)->Self{let mut result=Self::new(document);result.retained=Some(bytes);result}
+    pub fn retained(&self)->Option<&Arc<dyn RetainedSmartBytes>>{self.retained.as_ref()}
+    pub fn document(&self) -> &Document { &self.document }
+    pub fn shared_document(&self) -> &Arc<Document> { &self.document }
+    pub fn runtime_id(&self) -> u64 { self.runtime_id }
+}
+impl PartialEq for GeneratedSmartSource {
+    fn eq(&self, other: &Self) -> bool {
+        let same_bytes=match(&self.retained,&other.retained){
+            (None,None)=>true,
+            (Some(a),Some(b))=>Arc::ptr_eq(a,b)||(a.len()==b.len()&&a.hash()==b.hash()),
+            _=>false,
+        };
+        same_bytes&&(Arc::ptr_eq(&self.document, &other.document) || self.document == other.document)
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum SmartSource {
+    Generated { file_name: String, source: Arc<GeneratedSmartSource> },
     Embedded { file_name: String, bytes: Arc<Vec<u8>> },
     Linked { path: String },
 }
@@ -1127,6 +1162,9 @@ impl Document {
     /// and exports of this document check it; other documents are unaffected. Free when no
     /// tile in the process has failed.
     pub fn scratch_health(&self) -> Result<(), String> {
+        self.scratch_health_sources(&mut std::collections::HashSet::new())
+    }
+    fn scratch_health_sources(&self,seen:&mut std::collections::HashSet<usize>)->Result<(),String>{
         if !photocraft_raster::spill::any_failed() {
             return Ok(());
         }
@@ -1136,6 +1174,13 @@ impl Document {
                 health = surface.scratch_health();
             }
         });
+        if health.is_ok(){
+            for (_,_,layer)in self.walk(){
+                if let LayerContent::Smart(smart)=&layer.content{
+                    if let SmartSource::Generated{source,..}=&smart.source && seen.insert(Arc::as_ptr(source)as usize){source.document().scratch_health_sources(seen)?;}
+                }
+            }
+        }
         health
     }
 

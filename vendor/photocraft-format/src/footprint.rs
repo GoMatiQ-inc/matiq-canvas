@@ -26,6 +26,9 @@ pub struct RetainedFootprint {
 struct Count {
     seen: HashSet<(bool, usize)>,
     shared: usize,
+    generated: Vec<crate::manifest::DocM>,
+    sources: HashSet<usize>,
+    source_depth: usize,
 }
 impl Count {
     fn allocation(&mut self, blob: bool, address: usize, bytes: usize) -> Hash {
@@ -37,6 +40,15 @@ impl Count {
     }
 }
 impl Sink for Count {
+    fn generated(&mut self, source: &Arc<photocraft_doc::GeneratedSmartSource>) -> crate::Result<Hash> {
+        let address=Arc::as_ptr(source) as usize;
+        if self.sources.insert(address) {
+            if self.source_depth>=convert::MAX_GROUP_DEPTH{return Err(FormatError::LimitExceeded("Keep generated Smart contents within the existing native nesting allowance.".into()));}
+            self.source_depth+=1;let result=convert::doc_m(source.document(),self);self.source_depth-=1;
+            self.generated.push(result?);
+        }
+        Ok(format!("{:064x}",address))
+    }
     fn tile(&mut self, _: PixelFormat, tile: &Arc<Tile>) -> Hash {
         self.allocation(false, Arc::as_ptr(tile) as usize, tile.len())
     }
@@ -61,9 +73,16 @@ pub fn retained_footprint(doc: &Document, metadata_limit: usize) -> std::result:
     convert::check_nesting(&doc.layers)?;
     let mut count = Count::default();
     let metadata = convert::doc_m(doc, &mut count)?;
+    crate::finite::check(&metadata).map_err(|e|FormatError::corrupt(e.to_string()))?;
     let mut size = MetadataSize { bytes: 0, limit: metadata_limit, exceeded: false };
     if let Err(error) = serde_json::to_writer(&mut size, &metadata) {
         return Err(if size.exceeded { RetainedFootprintError::MetadataLimit(metadata_limit) } else { error.into() });
+    }
+    for metadata in &count.generated {
+        crate::finite::check(metadata).map_err(|e|FormatError::corrupt(e.to_string()))?;
+        if let Err(error)=serde_json::to_writer(&mut size,metadata) {
+            return Err(if size.exceeded {RetainedFootprintError::MetadataLimit(metadata_limit)} else {error.into()});
+        }
     }
     Ok(RetainedFootprint { shared_bytes: count.shared, metadata_bytes: size.bytes })
 }

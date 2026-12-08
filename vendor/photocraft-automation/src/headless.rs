@@ -16,7 +16,7 @@ use crate::{AuthorizedWorkspace, AutomationError, files};
 fn untrusted(filesystem: Filesystem) -> Headless {
     let mut session = Session::new();
     session.authorize = Some(authorize_engine_step);
-    Headless { session, writers: HashMap::new(), filesystem, renderer: None, pending_diagnostics: Vec::new(), waited: HashMap::new() }
+    Headless { session, writers: HashMap::new(), sealed_sources:HashMap::new(), filesystem, renderer: None, pending_diagnostics: Vec::new(), waited: HashMap::new() }
 }
 
 enum Filesystem {
@@ -30,6 +30,7 @@ pub struct Headless {
     pub session: Session,
     /// Incremental `.pcraft` writers per document id.
     writers: HashMap<u64, PcraftWriter>,
+    sealed_sources:HashMap<u64,HashMap<u64,std::sync::Arc<photocraft_format::sealed_source::SealedSource>>>,
     filesystem: Filesystem,
     /// Jobs a caller waits on ([`Headless::command_begin`]), with their outcome once they end.
     /// Kept here because `jobs.list` holds only the last few jobs that ended.
@@ -75,6 +76,7 @@ impl Headless {
         Self {
             session: Session::new(),
             writers: HashMap::new(),
+            sealed_sources:HashMap::new(),
             filesystem: Filesystem::TrustedLocal,
             renderer: None,
             pending_diagnostics: Vec::new(),
@@ -86,6 +88,33 @@ impl Headless {
     /// Each step of `actions.play` is checked with [`authorize_engine_step`].
     pub fn with_workspace(workspace: AuthorizedWorkspace) -> Self {
         untrusted(Filesystem::Workspace(workspace))
+    }
+
+    /// Private generated-source preparation reuses only this persistent capability owner.
+    pub fn source_workspace(&self)->Result<AuthorizedWorkspace,AutomationError>{
+        match &self.filesystem{Filesystem::Workspace(w)=>Ok(w.clone()),_=>Err(AutomationError::BadRequest("Prepare sealed Smart sources through the existing authorized workspace.".into()))}
+    }
+    pub fn set_sealed_generated_sources(&mut self,index:usize,identity:u64,sources:std::collections::HashMap<u64,std::sync::Arc<photocraft_format::sealed_source::SealedSource>>)->Result<(),AutomationError>{
+        let state=self.session.documents().get(index).filter(|state|state.instance_id==identity)
+            .ok_or_else(||AutomationError::BadRequest("Keep the exact live native document while binding sealed sources.".into()))?;
+        let identity=state.instance_id;
+        self.prune_sealed_sources();self.sealed_sources.insert(identity,sources);Ok(())
+    }
+
+    pub fn sealed_generated_keys(&self,index:usize,identity:u64)->Result<std::collections::HashSet<u64>,AutomationError>{
+        self.session.documents().get(index).filter(|state|state.instance_id==identity)
+            .ok_or_else(||AutomationError::BadRequest("Keep the exact document instance before reusing sealed sources.".into()))?;
+        Ok(self.sealed_sources.get(&identity).map(|sources|sources.keys().copied().collect()).unwrap_or_default())
+    }
+    pub fn reuse_sealed_generated_sources(&mut self,index:usize,identity:u64,wanted:&std::collections::HashSet<u64>)->Result<std::collections::HashMap<u64,std::sync::Arc<photocraft_format::sealed_source::SealedSource>>,AutomationError>{
+        self.sealed_generated_keys(index,identity)?;
+        if let Some(sources)=self.sealed_sources.get_mut(&identity){sources.retain(|token,_|wanted.contains(token));}
+        Ok(self.sealed_sources.get(&identity).cloned().unwrap_or_default())
+    }
+
+    fn prune_sealed_sources(&mut self){
+        let live:std::collections::HashSet<_>=self.session.documents().iter().map(|s|s.instance_id).collect();
+        self.sealed_sources.retain(|identity,_|live.contains(identity));
     }
 
     pub fn retry_workspace_cleanup(&self) -> Result<(), AutomationError> {
@@ -221,6 +250,20 @@ impl Headless {
             return Err(AutomationError::BadRequest("checked open requires an authorized filesystem workspace".into()));
         };
         let (opened, save_path) = workspace.open_with_options_checked(requested, opts, check)?;
+        self.finish_open(requested, opened, save_path)
+    }
+
+    /// Private load-only callback using the same checked capability FD and publication barrier.
+    pub fn open_native_with_loader(
+        &mut self, path: &Path,
+        check: impl FnOnce(&mut std::fs::File, &mut photocraft_io::ImportOptions) -> Result<(), AutomationError>,
+        load: &mut dyn FnMut(&std::fs::File) -> Result<photocraft_doc::Document, AutomationError>,
+    ) -> Result<Value, AutomationError> {
+        let requested = path.to_str().ok_or_else(|| AutomationError::BadRequest("Use a UTF-8 retained source path.".into()))?;
+        let Filesystem::Workspace(workspace) = &self.filesystem else {
+            return Err(AutomationError::BadRequest("Deferred native open requires an authorized filesystem workspace.".into()));
+        };
+        let (opened, save_path) = workspace.open_with_native_loader(requested, &Default::default(), check, Some(load))?;
         self.finish_open(requested, opened, save_path)
     }
 
@@ -384,9 +427,10 @@ impl Headless {
     /// saves to the document's own path.
     pub fn save(&mut self, index: Option<usize>, path: Option<&Path>, format: Option<&str>, opts: &ExportOptions) -> Result<Value, AutomationError> {
         let i = self.doc_index(index)?;
-        let (stored_path, doc) = {
+        self.prune_sealed_sources();
+        let (stored_path, doc, instance) = {
             let state = &self.session.documents()[i];
-            (state.path.clone(), state.doc.clone())
+            (state.path.clone(), state.doc.clone(),state.instance_id)
         };
         let target: PathBuf = match (path, stored_path.as_deref()) {
             (Some(p), _) => p.to_path_buf(),
@@ -434,6 +478,7 @@ impl Headless {
                     let named = files::named_for_output(&doc, target_text);
                     let native = files::native_options(&named, &opts)?;
                     let mut writer = PcraftWriter::new();
+                    if let Some(retained)=self.sealed_sources.get(&instance){writer.set_generated_sources(retained.clone());}
                     let mut encoded = false;
                     let written = workspace.write_stream(target_text, &mut |output| {
                         writer.save_zip_stream(&named, &native, output).map_err(std::io::Error::other)?;
@@ -546,6 +591,7 @@ impl Headless {
         let i = self.doc_index(index)?;
         if let Some(d) = self.session.close(i) {
             let id = d.doc.id;
+            self.sealed_sources.remove(&d.instance_id);
             self.writers.remove(&id.0);
             // Release this document's GPU caches now instead of keeping them until another
             // document renders or the server exits.
@@ -667,6 +713,7 @@ impl Headless {
 
     /// Release the writer and GPU caches of every document a command removed.
     fn forget_removed_documents(&mut self, before: &[photocraft_doc::DocId]) {
+        self.prune_sealed_sources();
         let after: std::collections::HashSet<_> = self.document_ids().into_iter().collect();
         let removed: Vec<_> = before.iter().copied().filter(|id| !after.contains(id)).collect();
         for id in removed {

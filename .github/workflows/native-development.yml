@@ -15,7 +15,7 @@ jobs:
   desktop:
     # Standard disposable public-repository runner. No paid/larger runner or shared host.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/.ci/native-target
       GIT_CONFIG_COUNT: '1'
@@ -53,7 +53,7 @@ jobs:
         id: native-cache
         with:
           path: native/bin/linux-x64
-          key: canvas-native-debug-ubuntu24-rust1.95-${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'native/print-engine/Cargo.*', 'native/print-engine/src/**', 'scripts/build-native.mjs', 'vendor/designcraft/**', 'vendor/photocraft-gpu/Cargo.toml', 'vendor/photocraft-gpu/src/**', 'vendor/photocraft-gpu/tests/**') }}
+          key: canvas-native-debug-ubuntu24-rust1.95-${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'native/platform/**', 'native/print-engine/Cargo.*', 'native/print-engine/src/**', 'scripts/build-native.mjs', 'vendor/designcraft/**', 'vendor/photocraft-*/**', 'vendor/ruzstd/**') }}
           restore-keys: canvas-native-debug-ubuntu24-rust1.95-8c1d53872c790442dc08cbc4a63caba1a6ddaabd2b5658496ab7a1ea7db14251
       - name: Use the pinned Rust toolchain
         if: steps.native-cache.outputs.cache-hit != 'true'
@@ -120,7 +120,7 @@ jobs:
           timeout 180 cargo test --manifest-path vendor/photocraft-gpu/Cargo.toml --locked --features native --test it device_loss -- --nocapture
       - name: Verify native component provenance and bytes
         env:
-          NATIVE_SOURCE_HASH: ${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'native/print-engine/Cargo.*', 'native/print-engine/src/**', 'scripts/build-native.mjs', 'vendor/designcraft/**', 'vendor/photocraft-gpu/Cargo.toml', 'vendor/photocraft-gpu/src/**', 'vendor/photocraft-gpu/tests/**') }}
+          NATIVE_SOURCE_HASH: ${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'native/platform/**', 'native/print-engine/Cargo.*', 'native/print-engine/src/**', 'scripts/build-native.mjs', 'vendor/designcraft/**', 'vendor/photocraft-*/**', 'vendor/ruzstd/**') }}
           NATIVE_CACHE_HIT: ${{ steps.native-cache.outputs.cache-hit }}
         run: |
           node - <<'JS'
@@ -131,6 +131,10 @@ jobs:
           }else fs.writeFileSync(file,JSON.stringify({schema:1,target:'linux-x64',mode:'development',compositorChecks:'gpu-f32-v1',sourceHash:process.env.NATIVE_SOURCE_HASH,binarySha256:sha256,printBinarySha256:printSha256,printProducerCommit:process.env.CANVAS_REUSE_PRINT==='true'?'589899382a1364569026f850680cc2adb9202e7e':execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),producerCommit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()},null,2)+'\n');
           console.log('Native component source and byte receipt verified.');
           JS
+      - name: Verify explicit standalone update and shutdown rules
+        run: npm run test:updates
+      - name: Exercise the actual standalone update menu and SDK disposal
+        run: timeout 90 xvfb-run -a node test/desktop/updater-smoke.cjs
       - name: Install pinned independent development PDF proof tools
         run: |
           python3 -m venv .ci/pdf-proof

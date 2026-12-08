@@ -30,7 +30,9 @@ impl SourceCache {
    "retain" => {
     let active=engine.session.active().ok_or("Open the exact original before retaining its source.")?;
     let doc=&active.doc;
-    if doc.size.width==0||doc.size.height==0||doc.size.width>4096||doc.size.height>4096{return Err("Keep retained source cache admission within the existing 4096-pixel workflow.".into());}
+    if photocraft_raster::spill::owned_configured(){
+     photocraft_raster::spill::owned_health()?;crate::import_admission::owned_geometry(doc.size.width,doc.size.height)?;
+    }else if doc.size.width==0||doc.size.height==0||doc.size.width>4096||doc.size.height>4096{return Err("Keep retained source cache admission within the existing 4096-pixel workflow.".into());}
     let size=match photocraft_format::retained_footprint(doc,METADATA_LIMIT) {
      Ok(size)=>size,
      Err(error @ photocraft_format::RetainedFootprintError::MetadataLimit(_))=>{self.source=None;return Ok(json!({"retained":false,"reason":error.to_string()}));}
@@ -159,4 +161,73 @@ mod tests {
   assert_eq!(cache.request(&mut engine,&json!({"action":"health"})).unwrap(),json!({"healthy":true}));
  }
 
+}
+#[cfg(test)]
+mod generated_storage_tests{
+ use super::*;
+ use photocraft_doc::{ColorMode,SampleType,Size,Layer,LayerContent,GeneratedSmartSource,SmartSource};
+ use photocraft_geom::Rect;
+ use std::{fs,io::Write};
+ #[test]fn generated_and_retained_child_storage_is_deduplicated_and_cannot_hide_under_small_parent_canvas(){
+  let mut child=Document::new("Real retained child allocations",Size::new(16,16),ColorMode::Rgb,SampleType::F32);
+  for index in 0..513{
+   let mut layer=Layer::raster(format!("Child {index}"),child.pixel_format());
+   layer.surface_mut().unwrap().fill_rect(Rect::new(0,0,1,1),&[index as f32/1024.,0.2,0.4,1.]);child.layers.push(layer);
+  }
+  let raw=photocraft_format::save_to_bytes(&child,&Default::default()).unwrap();
+  let root=std::env::temp_dir().join(format!("canvas-child-cache-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir(&root).unwrap();
+  let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+   for retained in[false,true]{
+    let raw_owner=if retained{
+     let path=root.join("owned-child.pcraft");let mut writer=fs::OpenOptions::new().write(true).create_new(true).open(&path).unwrap();writer.write_all(&raw).unwrap();writer.sync_all().unwrap();drop(writer);
+     let file=fs::File::open(&path).unwrap();fs::remove_file(&path).unwrap();
+     let bytes=Arc::new(photocraft_engine::source_blob::OwnedBlob::from_owned_sealed_file(file).unwrap());
+     Some(Arc::new(photocraft_format::sealed_source::SealedSource::new(bytes).unwrap()))
+    }else{None};
+    let source=Arc::new(match &raw_owner{Some(bytes)=>GeneratedSmartSource::from_retained(child.clone(),bytes.clone()),None=>GeneratedSmartSource::new(child.clone())});
+    let weak=Arc::downgrade(&source);
+    let mut engine=Headless::new();let mut parent=Document::new("Small parent",Size::new(16,16),ColorMode::Rgb,SampleType::F32);
+    let mut pixels=Layer::raster("Seed",parent.pixel_format());pixels.surface_mut().unwrap().fill_rect(Rect::new(0,0,1,1),&[1.,0.,0.,1.]);parent.layers.push(pixels);engine.session.add_document(parent,None);
+    let value=engine.command_run("layer.smartObjects.convertToSmartObject",json!({})).unwrap();let id=photocraft_doc::LayerId(value["layer"].as_u64().unwrap());
+    engine.session.edit("Bind immutable child test",|doc,_|{
+     let LayerContent::Smart(s)=&mut doc.layer_mut(id).unwrap().content else{panic!()};s.source=SmartSource::Generated{file_name:"child.pcraft".into(),source:source.clone()};
+     let duplicate=doc.layer(id).unwrap().clone();doc.layers.push(duplicate);Ok(())
+    }).unwrap();drop(source);
+    let before=engine.session.active().unwrap().doc.clone();
+    let footprint=photocraft_format::retained_footprint(&before,16<<20).unwrap();
+    assert!(footprint.shared_bytes>=513<<20,"Include actual child storage for retained={retained}");
+    assert!(footprint.shared_bytes<520<<20,"Count the shared child once, not once per parent Smart reference");
+    let mut cache=SourceCache::default();let result=cache.request(&mut engine,&json!({"action":"retain","key":"b".repeat(64)})).unwrap();
+    assert_eq!(result["retained"],false);assert_eq!(result["reason"],"Native source storage exceeds the bounded cache allowance.");assert!(cache.source.is_none());assert!(Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
+    drop(before);engine.close(Some(0)).unwrap();assert!(weak.upgrade().is_none());drop(raw_owner);
+   }
+   assert_eq!(fs::read_dir(&root).unwrap().count(),0);
+  }));fs::remove_dir_all(&root).unwrap();if let Err(error)=result{std::panic::resume_unwind(error)}
+ }
+}
+
+#[cfg(all(test,unix))]
+mod owned_frame_tests{
+ use super::*;
+ use photocraft_doc::{ColorMode,SampleType,Size,Layer};
+ use photocraft_geom::Rect;
+ use photocraft_automation::{AuthorizedWorkspace,SourceStageIdentity};
+ use std::{fs,os::unix::fs::MetadataExt};
+ fn configure(engine:&Headless,root:&std::path::Path){
+  let startup=photocraft_raster::spill::capture_startup().unwrap();let stage=root.join("stage");fs::create_dir(&stage).unwrap();let file=stage.join("tiles.scratch");drop(fs::OpenOptions::new().write(true).create_new(true).open(&file).unwrap());let m=fs::metadata(&file).unwrap();let witness=SourceStageIdentity{dev:m.dev(),ino:m.ino(),mtime_ns:i128::from(m.mtime())*1_000_000_000+i128::from(m.mtime_nsec()),ctime_ns:i128::from(m.ctime())*1_000_000_000+i128::from(m.ctime_nsec())};engine.source_workspace().unwrap().configure_precreated_scratch_at_startup(file.to_str().unwrap(),witness,&stage,8<<20,16<<20,&startup).unwrap();
+ }
+ fn root(name:&str)->std::path::PathBuf{let root=std::env::temp_dir().join(format!("canvas-owned-cache-{name}-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir(&root).unwrap();root}
+ #[test]fn healthy_owned_24mp_source_keeps_exact_cow_pixels_layer_identity_and_readonly_context(){
+  let root=root("positive");let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+   let mut engine=Headless::with_workspace(AuthorizedWorkspace::new(Some(&root),Some(&root)).unwrap());configure(&engine,&root);let mut doc=Document::new("Sparse24MP",Size::new(6000,4000),ColorMode::Rgb,SampleType::F32);let mut layer=Layer::raster("Original",doc.pixel_format());layer.surface_mut().unwrap().fill_rect(Rect::new(5999,3999,6000,4000),&[0.25,0.5,0.75,1.]);let layer_id=layer.id;doc.layers.push(layer);engine.session.add_document(doc,None);engine.session.active_mut().unwrap().source_read_only=true;let original=engine.session.active().unwrap().doc.clone();let instance=engine.session.active().unwrap().instance_id;
+   let mut cache=SourceCache::default();let key="7".repeat(64);let retained=cache.request(&mut engine,&json!({"action":"retain","key":key})).unwrap();assert_eq!(retained["retained"],true);assert_eq!(retained["budget"],512<<20);assert!(retained["sharedBytes"].as_u64().unwrap()<512<<20);let cloned=cache.request(&mut engine,&json!({"action":"clone","key":key})).unwrap();assert_eq!(cloned["width"],6000);let state=engine.session.active().unwrap();assert_ne!(state.instance_id,instance);assert_ne!(state.doc.id,original.id);assert_eq!(state.doc.layers[0].id,layer_id);assert!(state.source_read_only);
+   Arc::make_mut(&mut engine.session.active_mut().unwrap().doc).layers[0].surface_mut().unwrap().fill_rect(Rect::new(5999,3999,6000,4000),&[1.,0.,0.,1.]);assert_eq!(cache.source.as_ref().unwrap().doc.layers[0].surface().unwrap().sample_channel(5999,3999,0),0.25);assert_eq!(*cache.source.as_ref().unwrap().doc,*original);cache.request(&mut engine,&json!({"action":"clear"})).unwrap();assert!(cache.source.is_none());
+  }));fs::remove_dir_all(&root).unwrap();if let Err(error)=result{std::panic::resume_unwind(error)}
+ }
+ #[test]fn owned_frame_keeps_512mib_decline_and_ordinary_4096_admission_unchanged(){
+  let root=root("decline");let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
+   let mut engine=Headless::with_workspace(AuthorizedWorkspace::new(Some(&root),Some(&root)).unwrap());let mut cache=SourceCache::default();let key="8".repeat(64);engine.session.add_document(Document::new("Unconfigured",Size::new(6000,4000),ColorMode::Rgb,SampleType::F32),None);assert!(cache.request(&mut engine,&json!({"action":"retain","key":key})).unwrap_err().contains("4096"));assert!(cache.source.is_none());engine.close(Some(0)).unwrap();configure(&engine,&root);
+   let mut doc=Document::new("Unique513MiB",Size::new(6000,4000),ColorMode::Rgb,SampleType::F32);for index in 0..513{let mut layer=Layer::raster(format!("Unique{index}"),doc.pixel_format());layer.surface_mut().unwrap().fill_rect(Rect::new(0,0,1,1),&[index as f32/1024.,0.2,0.4,1.]);doc.layers.push(layer);}engine.session.add_document(doc,None);let before=engine.session.active().unwrap().doc.clone();let refs=Arc::strong_count(&before);let result=cache.request(&mut engine,&json!({"action":"retain","key":key})).unwrap();assert_eq!(result["retained"],false);assert_eq!(result["reason"],"Native source storage exceeds the bounded cache allowance.");assert!(cache.source.is_none());assert!(Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));assert_eq!(Arc::strong_count(&before),refs);assert_eq!(SHARED_AND_METADATA_LIMIT,512<<20);
+  }));fs::remove_dir_all(&root).unwrap();if let Err(error)=result{std::panic::resume_unwind(error)}
+ }
 }

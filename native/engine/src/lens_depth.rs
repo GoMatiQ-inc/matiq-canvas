@@ -17,9 +17,21 @@ pub fn capture(engine:&Headless,params:&Value)->Result<Value,String>{
 }
 
 
-fn validate_document(doc:&mut photocraft_doc::Document,depth:u32,budget:&mut u64)->Result<usize,photocraft_engine::EngineError>{
+fn validate_document(doc:&mut photocraft_doc::Document,depth:u32,budget:&mut u64,seen:&mut std::collections::HashSet<u64>)->Result<usize,photocraft_engine::EngineError>{
  for (_,_,layer) in doc.walk(){if let photocraft_doc::LayerContent::Smart(smart)=&layer.content{for filter in &smart.smart_filters{if filter.command=="filter.sharpen.smartSharpen"{photocraft_engine::canvas_deblur::validate(&filter.params).map_err(photocraft_engine::EngineError::Other)?;}if filter.command=="filter.blur.lensBlur"{photocraft_engine::lens_depth::validate_stored(&filter.params).map_err(photocraft_engine::EngineError::Other)?;}if matches!(filter.command.as_str(),"edit.perspectiveWarp"|"layer.smartObjects.perspectiveWarp"){photocraft_engine::distort_cmds::perspective_params(&filter.command,&filter.params)?;}}}}
- crate::puppet_psd::rewrite_sources(doc,depth,budget,validate_document)?;
+ for (_,_,layer) in doc.walk(){
+  let photocraft_doc::LayerContent::Smart(smart)=&layer.content else{continue};
+  let photocraft_doc::SmartSource::Generated{source,..}=&smart.source else{continue};
+  if !seen.insert(source.runtime_id()){continue;}
+  let size=source.document().size;
+  if size.width==0||size.height==0||size.width>12_000||size.height>12_000||size.area()>24_000_000{return Err(photocraft_engine::EngineError::Other("Keep typed source validation within the experimental 24-megapixel and 12000-pixel source-frame policy.".into()))}
+  if depth>=8||seen.len()>64{return Err(photocraft_engine::EngineError::Other("Keep typed Lens validation within eight source levels and 64 distinct immutable bodies.".into()))}
+  let footprint=photocraft_format::retained_footprint(source.document(),4<<20).map_err(|e|photocraft_engine::EngineError::Other(e.to_string()))?;
+  *budget=budget.checked_sub(u64::try_from(footprint.metadata_bytes).unwrap_or(u64::MAX)).ok_or_else(||photocraft_engine::EngineError::Other("Keep typed Lens validation metadata inside its existing finite allowance.".into()))?;
+  let mut nested=source.document().clone();
+  validate_document(&mut nested,depth+1,budget,seen)?;
+ }
+ crate::puppet_psd::rewrite_encoded_sources(doc,depth,budget,&mut|doc,depth,budget|validate_document(doc,depth,budget,seen))?;
  Ok(0)
 }
 pub fn validate(engine:&Headless)->Result<(),String>{
@@ -31,7 +43,7 @@ pub fn validate(engine:&Headless)->Result<(),String>{
  let mut last=LAST.lock().map_err(|_|"Reopen the native worker to restore depth validation.")?;
  if last.upgrade().is_some_and(|cached|Arc::ptr_eq(doc,&cached)){return Ok(());}
  let mut copy=(**doc).clone();let mut budget=256*1024*1024;
- validate_document(&mut copy,0,&mut budget).map_err(|e|e.to_string())?;
+ validate_document(&mut copy,0,&mut budget,&mut std::collections::HashSet::new()).map_err(|e|e.to_string())?;
  *last=Arc::downgrade(doc);Ok(())
 }
 
@@ -70,7 +82,7 @@ pub fn scope_info(engine:&Headless,p:&Value)->Result<Value,String>{
  let doc=&engine.session.active().ok_or("Keep the Lens parent document active.")?.doc;
  let id=LayerId(p["layer"].as_u64().ok_or("Choose the exact Lens contents container.")?);
  let LayerContent::Smart(sm)=&doc.layer(id).ok_or("Restore the Lens contents container.")?.content else{return Err("Keep the Lens container as its retained Smart Object.".into());};
- let retained=match &sm.source{SmartSource::Embedded{..}=>true,SmartSource::Linked{path}=>photocraft_io::linked::embedded_payload(&doc.metadata,path).is_some()};
+ let retained=match &sm.source{SmartSource::Generated{..}|SmartSource::Embedded{..}=>true,SmartSource::Linked{path}=>photocraft_io::linked::embedded_payload(&doc.metadata,path).is_some()};
  if !retained||sm.vector_preview.is_some()||sm.stack_mode.is_some(){return Err("Keep scoped Lens depth on retained editable native contents without a display substitute or stack mode.".into());}
  let placement=photocraft_engine::smart_cmds::placement(sm).0;
  if placement.iter().any(|v|!v.is_finite()||v.abs()>100000.){return Err("Restore a bounded finite Lens contents placement.".into());}
@@ -188,5 +200,30 @@ mod scalar_tests{
   for source in [usize::MAX,engine.session.documents().len()]{assert!(update(&mut engine,&json!({"layer":layer.0,"index":0,"params":params,"sourceDocument":source,"sourceOrigin":[0,0],"origin":[0,0]})).is_err());assert!(std::sync::Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));}
   params["__canvasLensDepth"]=first;assert!(update(&mut engine,&json!({"layer":layer.0,"index":0,"params":params})).is_err());assert!(std::sync::Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
   params.as_object_mut().unwrap().remove("__canvasLensDepth");for mode in ["none","transparency"]{params["depthMap"]=json!(mode);update(&mut engine,&json!({"layer":layer.0,"index":0,"params":params})).unwrap();assert!(snapshot(&engine).is_null());}
+ }
+}
+#[cfg(test)]
+mod typed_validation_tests{
+ use super::*;
+ use photocraft_doc::{Document,Size,ColorMode,SampleType,Layer,LayerContent,SmartSource,GeneratedSmartSource};
+ use std::sync::Arc;
+ #[test]fn typed_large_source_validation_never_roundtrips_bytes_or_changes_legacy_admission(){
+  let mut engine=Headless::new();
+  let mut root=Document::new("Validation root",Size::new(11,9),ColorMode::Rgb,SampleType::U8);
+  let mut pixels=Layer::raster("Original",root.pixel_format());pixels.surface_mut().unwrap().fill_rect(photocraft_geom::Rect::new(0,0,11,9),&[0.2,0.4,0.6,1.]);root.layers.push(pixels);engine.session.add_document(root,None);
+  let result=engine.command_run("layer.smartObjects.convertToSmartObject",serde_json::json!({})).unwrap();let id=photocraft_doc::LayerId(result["layer"].as_u64().unwrap());
+  let mut large=Document::new("Already owned typed source",Size::new(6000,3600),ColorMode::Rgb,SampleType::U8);
+  let mut pixels=Layer::raster("Sparse full frame",large.pixel_format());pixels.surface_mut().unwrap().fill_rect(photocraft_geom::Rect::new(5999,3599,6000,3600),&[0.7,0.2,0.1,0.5]);large.layers.push(pixels);
+  let encoded=photocraft_format::save_to_bytes(&large,&Default::default()).unwrap();
+  let source=Arc::new(GeneratedSmartSource::new(large));let weak=Arc::downgrade(&source);
+  engine.session.edit("Bind typed validation fixture",|doc,_|{let LayerContent::Smart(s)=&mut doc.layer_mut(id).unwrap().content else{panic!()};s.source=SmartSource::Generated{file_name:"owned.pcraft".into(),source:source.clone()};Ok(())}).unwrap();
+  let before=engine.session.active().unwrap().doc.clone();validate(&engine).unwrap();assert!(Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));assert!(weak.upgrade().is_some());
+  engine.session.edit("Restore legacy encoded fixture",|doc,_|{let LayerContent::Smart(s)=&mut doc.layer_mut(id).unwrap().content else{panic!()};s.source=SmartSource::Embedded{file_name:"legacy.pcraft".into(),bytes:Arc::new(encoded.clone())};Ok(())}).unwrap();
+  let before=engine.session.active().unwrap().doc.clone();let error=validate(&engine).unwrap_err();assert!(error.contains("16777216"),"{error}");assert!(Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
+  for size in[Size::new(12001,1),Size::new(6001,4000)]{
+   let mut outside=source.document().clone();outside.size=size;
+   engine.session.edit("Bind outside typed frame",|doc,_|{let LayerContent::Smart(s)=&mut doc.layer_mut(id).unwrap().content else{panic!()};s.source=SmartSource::Generated{file_name:"outside.pcraft".into(),source:Arc::new(GeneratedSmartSource::new(outside.clone()))};Ok(())}).unwrap();
+   let before=engine.session.active().unwrap().doc.clone();let error=validate(&engine).unwrap_err();assert!(error.contains("source-frame policy"),"{error}");assert!(Arc::ptr_eq(&before,&engine.session.active().unwrap().doc));
+  }
  }
 }

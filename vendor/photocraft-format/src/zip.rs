@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read,Write};
 
 use crate::FormatError;
 
@@ -81,10 +81,12 @@ impl ZipWriter {
 
 // Both output transports use exactly the same STORE headers, names, CRC and end record.
 fn stored_headers(name: &str, data: &[u8], offset: u64) -> Result<([u8; 30], [u8; 46]), FormatError> {
-    let size = u32::try_from(data.len()).map_err(|_| FormatError::Unsupported("zip entry over 4 GiB".into()))?;
+    stored_headers_values(name,data.len()as u64,crc32(data),offset)
+}
+fn stored_headers_values(name:&str,length:u64,crc:u32,offset:u64)->Result<([u8;30],[u8;46]),FormatError>{
+    let size = u32::try_from(length).map_err(|_| FormatError::Unsupported("zip entry over 4 GiB".into()))?;
     let offset = u32::try_from(offset).map_err(|_| FormatError::Unsupported("zip over 4 GiB".into()))?;
     let length = u16::try_from(name.len()).map_err(|_| FormatError::Unsupported("zip entry path exceeds the 65535-byte format limit".into()))?;
-    let crc = crc32(data);
     let mut local = [0u8; 30];
     local[0..4].copy_from_slice(&LOCAL_SIG.to_le_bytes());
     local[4..6].copy_from_slice(&20u16.to_le_bytes());
@@ -119,8 +121,27 @@ fn end_record(count: u16, size: u32, offset: u32) -> [u8; 22] {
 }
 
 /// STORE output directly into the caller's sink. Only the bounded directory is retained.
+enum StreamOutput<'a>{
+    Write(&'a mut dyn std::io::Write),
+    Seek(&'a mut dyn crate::atomic::WriteSeek),
+}
+impl std::io::Write for StreamOutput<'_>{
+    fn write(&mut self,bytes:&[u8])->std::io::Result<usize>{
+        match self{Self::Write(out)=>out.write(bytes),Self::Seek(out)=>out.write(bytes)}
+    }
+    fn flush(&mut self)->std::io::Result<()>{match self{Self::Write(out)=>out.flush(),Self::Seek(out)=>out.flush()}}
+}
+struct CrcDrain<'a,'b>{output:&'a mut StreamOutput<'b>,bytes:u64,limit:u64,crc:crc32fast::Hasher}
+impl std::io::Write for CrcDrain<'_,'_>{
+    fn write(&mut self,data:&[u8])->std::io::Result<usize>{
+        if data.len()as u64>self.limit.saturating_sub(self.bytes){return Err(std::io::Error::other("Keep the streamed ZIP entry and reserved directory within ZIP32."));}
+        let n=self.output.write(data)?;let part=data.get(..n).ok_or_else(||std::io::Error::other("Keep a valid byte count from the owned ZIP sink."))?;
+        self.crc.update(part);self.bytes+=n as u64;Ok(n)
+    }
+    fn flush(&mut self)->std::io::Result<()>{self.output.flush()}
+}
 pub struct ZipStreamWriter<'a> {
-    output: &'a mut dyn std::io::Write,
+    output: StreamOutput<'a>,
     central: Vec<u8>,
     directory_bytes: usize,
     expected: u16,
@@ -131,6 +152,13 @@ pub struct ZipStreamWriter<'a> {
 
 impl<'a> ZipStreamWriter<'a> {
     pub fn with_names<'n>(output: &'a mut dyn std::io::Write, names: impl IntoIterator<Item = &'n str>) -> Result<Self, FormatError> {
+        Self::with_output(StreamOutput::Write(output),names)
+    }
+    pub fn with_seek_names<'n>(output:&'a mut dyn crate::atomic::WriteSeek,names:impl IntoIterator<Item=&'n str>)->Result<Self,FormatError>{
+        if output.stream_position()?!=0{return Err(FormatError::corrupt("start the streamed native ZIP sink at byte zero"));}
+        Self::with_output(StreamOutput::Seek(output),names)
+    }
+    fn with_output<'n>(output:StreamOutput<'a>,names:impl IntoIterator<Item=&'n str>)->Result<Self,FormatError>{
         let (count, directory_bytes) = names.into_iter().try_fold((0usize, 0usize), |(count, size), name| {
             if name.len() > u16::MAX as usize { return Err(FormatError::Unsupported("zip entry path exceeds the 65535-byte format limit".into())); }
             if count == u16::MAX as usize { return Err(FormatError::Unsupported("more than 65535 zip entries (ZIP64 not supported)".into())); }
@@ -159,7 +187,31 @@ impl<'a> ZipStreamWriter<'a> {
         Ok(())
     }
 
-    pub fn finish(self) -> Result<(), FormatError> {
+    /// Encode one bounded payload directly into its existing seekable atomic sink.
+    /// Count/CRC are patched with the same STORE headers after successful encoding.
+    pub(crate) fn can_stream(&self)->bool{matches!(self.output,StreamOutput::Seek(_))}
+    pub fn add_streamed(&mut self,name:&str,encode:&mut dyn FnMut(&mut dyn std::io::Write)->std::io::Result<()>)->Result<(),FormatError>{
+        use std::io::{Seek,SeekFrom,Write};
+        if !matches!(self.output,StreamOutput::Seek(_)){return Err(FormatError::Unsupported("Use an owned seekable sink before streaming an encoded ZIP entry.".into()));}
+        if self.count>=self.expected||self.central.len().saturating_add(46).saturating_add(name.len())>self.directory_bytes{
+            return Err(FormatError::LimitExceeded("zip entries exceed the reserved directory".into()));
+        }
+        let payload=self.position.checked_add(30+name.len()as u64).ok_or_else(||FormatError::Unsupported("zip size overflow".into()))?;
+        let limit=(u32::MAX as u64).checked_sub(payload).and_then(|n|n.checked_sub(self.directory_bytes as u64+22)).ok_or_else(||FormatError::Unsupported("zip over4GiB including reserved directory".into()))?;
+        let(local,_)=stored_headers_values(name,0,0,self.position)?;
+        self.output.write_all(&local)?;self.output.write_all(name.as_bytes())?;
+        let mut drain=CrcDrain{output:&mut self.output,bytes:0,limit,crc:crc32fast::Hasher::new()};
+        encode(&mut drain)?;let length=drain.bytes;let crc=drain.crc.finalize();
+        let end=payload.checked_add(length).ok_or_else(||FormatError::Unsupported("zip size overflow".into()))?;
+        let(local,central)=stored_headers_values(name,length,crc,self.position)?;
+        if let StreamOutput::Seek(output)=&mut self.output{
+            if output.stream_position()?!=end{return Err(FormatError::corrupt("preserve the owned ZIP payload cursor until its header is complete"));}
+            output.seek(SeekFrom::Start(self.position))?;output.write_all(&local)?;output.seek(SeekFrom::Start(end))?;
+        }
+        self.position=end;self.central.extend_from_slice(&central);self.central.extend_from_slice(name.as_bytes());self.count+=1;Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<(), FormatError> {
         if self.count != self.expected { return Err(FormatError::corrupt("write every reserved zip entry before publication")); }
         let offset = u32::try_from(self.position).map_err(|_| FormatError::Unsupported("zip over 4 GiB".into()))?;
         let size = u32::try_from(self.central.len()).map_err(|_| FormatError::Unsupported("zip directory over 4 GiB".into()))?;
@@ -182,6 +234,8 @@ pub struct FileReadAt<'a> {
     file: &'a std::fs::File,
     length: usize,
     #[cfg(windows)]
+    reader: std::fs::File,
+    #[cfg(windows)]
     cursor: std::sync::Mutex<()>,
 }
 
@@ -191,8 +245,15 @@ impl<'a> FileReadAt<'a> {
         let metadata = file.metadata()?;
         if !metadata.is_file() { return Err(FormatError::corrupt("archive source is not a regular file")); }
         let length = usize::try_from(metadata.len()).map_err(|_| FormatError::LimitExceeded("archive length exceeds this platform".into()))?;
-        Ok(Self { file, length, #[cfg(windows)] cursor: std::sync::Mutex::new(()) })
+        Ok(Self { file, length, #[cfg(windows)] reader: reopen_reader(file)?, #[cfg(windows)] cursor: std::sync::Mutex::new(()) })
     }
+}
+
+// Windows positional reads must not mutate the borrowed source's shared cursor.
+// ReOpenFile uses the already held file object, never its replaceable pathname.
+#[cfg(windows)]
+fn reopen_reader(file: &std::fs::File) -> std::io::Result<std::fs::File> {
+    photocraft_raster::owned_windows::reopen(file, false)
 }
 
 #[cfg(any(unix, windows))]
@@ -203,17 +264,10 @@ impl ReadAt for FileReadAt<'_> {
         { std::os::unix::fs::FileExt::read_at(self.file, output, offset as u64) }
         #[cfg(windows)]
         {
-            use std::io::{Seek, SeekFrom};
-            let _guard = self.cursor.lock().map_err(|_| std::io::Error::other("archive cursor ownership needs recovery"))?;
-            let mut file = self.file;
-            let before = file.stream_position()?;
-            let read = std::os::windows::fs::FileExt::seek_read(self.file, output, offset as u64);
-            let restored = file.seek(SeekFrom::Start(before));
-            match (read, restored) {
-                (Ok(n), Ok(_)) => Ok(n),
-                (Err(read), Err(restore)) => Err(std::io::Error::other(format!("archive read failed: {read}; cursor restore failed: {restore}"))),
-                (Err(error), _) | (_, Err(error)) => Err(error),
-            }
+            let _guard = self.cursor.lock().map_err(|_| std::io::Error::other("archive reader ownership needs recovery"))?;
+            // ReOpenFile pins the same kernel file object with an independent cursor.
+            // Never seek or restore the caller's shared descriptor, even through clones.
+            std::os::windows::fs::FileExt::seek_read(&self.reader, output, offset as u64)
         }
     }
 }
@@ -386,10 +440,49 @@ impl<'a> ZipReader<'a> {
         decode_entry(reader, e, max)
     }
 
+    /// Visit a bounded decoded ZIP entry without retaining its complete compressed payload.
+    /// CRC and complete declared length are checked after the consumer finishes.
+    pub fn visit_by_name(&self,name:&str,max:usize,consume:&mut dyn FnMut(&mut dyn std::io::Read)->std::io::Result<()>)->Result<(),FormatError>{
+        let entry=self.find(name).ok_or_else(||FormatError::corrupt(format!("missing ZIP member {name}")))?;
+        if entry.uncompressed>max{return Err(FormatError::LimitExceeded(format!("zip member {name} is {} bytes (max {max})",entry.uncompressed)))}
+        let end=entry.data_offset.checked_add(entry.compressed).filter(|end|*end<=self.bytes.len()).ok_or_else(||FormatError::corrupt(format!("zip member {name} out of range")))?;
+        let _working=photocraft_raster::memory::try_reserve_operation(192<<10).map_err(FormatError::LimitExceeded)?;
+        let reader=std::io::BufReader::with_capacity(65536,EntryRead{input:&self.bytes,position:entry.data_offset,end});
+        match entry.method{
+            0=>{
+                if entry.compressed!=entry.uncompressed{return Err(FormatError::corrupt(format!("zip member {name} has wrong size")))}
+                visit_decoded(reader,entry,consume)
+            }
+            8=>visit_decoded(flate2::bufread::DeflateDecoder::new(reader),entry,consume),
+            method=>Err(FormatError::Unsupported(format!("zip compression method {method} for {name}"))),
+        }
+    }
+
     pub fn read_by_name(&self, name: &str, max: usize) -> Result<Vec<u8>, FormatError> {
         let e = self.find(name).ok_or_else(|| FormatError::corrupt(format!("missing `{name}`")))?;
         self.read(e, max)
     }
+}
+
+fn visit_decoded(reader:impl std::io::Read,entry:&Entry,consume:&mut dyn FnMut(&mut dyn std::io::Read)->std::io::Result<()>)->Result<(),FormatError>{
+    struct Checked<R>{reader:R,count:usize,expected:usize,crc:crc32fast::Hasher}
+    impl<R:std::io::Read> std::io::Read for Checked<R>{
+        fn read(&mut self,out:&mut[u8])->std::io::Result<usize>{
+            if out.is_empty(){return Ok(0)}
+            let limit=out.len().min(65536).min(self.expected.saturating_sub(self.count).saturating_add(1));
+            let n=self.reader.read(&mut out[..limit])?;
+            if n>self.expected.saturating_sub(self.count){return Err(std::io::Error::other("Refuse a ZIP entry larger than its declared decoded length"))}
+            self.crc.update(&out[..n]);self.count+=n;
+            if n==0&&self.count!=self.expected{return Err(std::io::Error::other("Refuse a truncated ZIP entry before publishing decoded source bytes"))}
+            Ok(n)
+        }
+    }
+    let mut checked=Checked{reader,count:0,expected:entry.uncompressed,crc:crc32fast::Hasher::new()};
+    consume(&mut checked)?;
+    let mut drain=[0;65536];while checked.read(&mut drain).map_err(|error|FormatError::corrupt(format!("zip member {}: {error}",entry.name)))?!=0{}
+    if checked.count!=entry.uncompressed{return Err(FormatError::corrupt(format!("zip member {} has wrong size",entry.name)))}
+    if checked.crc.finalize()!=entry.crc{return Err(FormatError::corrupt(format!("zip member {} failed its CRC check",entry.name)))}
+    Ok(())
 }
 
 /// The same size-limited decoder and CRC oracle serve byte slices and positional files.
@@ -725,5 +818,95 @@ mod tests {
     fn offset_access_rejects_overflow() {
         assert!(u16_at(&[], usize::MAX).is_err());
         assert!(u32_at(&[], usize::MAX - 3).is_err());
+    }
+}
+
+#[cfg(test)]
+mod streaming_visit_tests{
+ use super::*;
+ use std::{io::Write,sync::atomic::{AtomicUsize,Ordering}};
+ fn raw()->Vec<u8>{let mut state=0x817264u32;(0..262145).map(|_|{state^=state<<13;state^=state>>17;state^=state<<5;state as u8}).collect()}
+ fn archive(method:u16,raw:&[u8],truncate:usize)->Vec<u8>{
+  let mut encoded=if method==8{
+   let mut encoder=flate2::write::DeflateEncoder::new(Vec::new(),flate2::Compression::default());encoder.write_all(raw).unwrap();encoder.finish().unwrap()
+  }else{raw.to_vec()};
+  encoded.truncate(encoded.len().saturating_sub(truncate));
+  let mut zip=ZipWriter::new();zip.add("source",&encoded).unwrap();let mut bytes=zip.finish().unwrap();
+  let cd=u32_at(&bytes,bytes.len()-22+16).unwrap()as usize;
+  bytes[8..10].copy_from_slice(&method.to_le_bytes());bytes[cd+10..cd+12].copy_from_slice(&method.to_le_bytes());
+  bytes[14..18].copy_from_slice(&crc32(raw).to_le_bytes());bytes[cd+16..cd+20].copy_from_slice(&crc32(raw).to_le_bytes());
+  bytes[22..26].copy_from_slice(&(raw.len()as u32).to_le_bytes());bytes[cd+24..cd+28].copy_from_slice(&(raw.len()as u32).to_le_bytes());bytes
+ }
+ struct Fragmented<'a>{bytes:&'a[u8],largest:AtomicUsize}
+ impl ReadAt for Fragmented<'_>{
+  fn len(&self)->usize{self.bytes.len()}
+  fn read_at(&self,offset:usize,out:&mut[u8])->std::io::Result<usize>{
+   self.largest.fetch_max(out.len(),Ordering::Relaxed);
+   let bytes=self.bytes.get(offset..).unwrap_or(&[]);let n=out.len().min(bytes.len()).min(997);out[..n].copy_from_slice(&bytes[..n]);Ok(n)
+  }
+ }
+ #[test]fn stored_and_deflated_positional_entries_match_legacy_and_finish_crc_after_short_consumer(){
+  let raw=raw();for method in[0,8]{
+   let bytes=archive(method,&raw,0);let source=Fragmented{bytes:&bytes,largest:AtomicUsize::new(0)};let reader=ZipReader::from_read_at(&source).unwrap();
+   assert_eq!(reader.read_by_name("source",raw.len()).unwrap(),raw);
+   source.largest.store(0,Ordering::Relaxed); // Measure the streaming route independently of the legacy allocating control.
+   let mut actual=Vec::new();reader.visit_by_name("source",raw.len(),&mut|input|{input.read_to_end(&mut actual)?;Ok(())}).unwrap();assert_eq!(actual,raw);
+   let mut prefix=[0;17];reader.visit_by_name("source",raw.len(),&mut|input|input.read_exact(&mut prefix)).unwrap();assert_eq!(prefix,raw[..17]);
+   assert!(source.largest.load(Ordering::Relaxed)<=65536);
+   let mut wrong=bytes.clone();let cd=u32_at(&wrong,wrong.len()-22+16).unwrap()as usize;wrong[cd+16]^=1;wrong[14]^=1;
+   let wrong=ZipReader::new(&wrong).unwrap();assert!(wrong.read_by_name("source",raw.len()).is_err());
+   let error=wrong.visit_by_name("source",raw.len(),&mut|_|Ok(())).unwrap_err();assert!(error.to_string().contains("CRC"),"{error}");
+  }
+ }
+ #[test]fn limits_truncation_surplus_and_consumer_errors_never_become_success(){
+  let raw=raw();for method in[0,8]{
+   let bytes=archive(method,&raw,0);let reader=ZipReader::new(&bytes).unwrap();let mut called=false;
+   assert!(reader.visit_by_name("source",raw.len()-1,&mut|_|{called=true;Ok(())}).is_err());assert!(!called);
+   assert!(reader.visit_by_name("source",raw.len(),&mut|_|Err(std::io::Error::other("Controlled spool consumer error"))).unwrap_err().to_string().contains("spool consumer"));
+   let mut surplus=bytes.clone();let cd=u32_at(&surplus,surplus.len()-22+16).unwrap()as usize;
+   surplus[22..26].copy_from_slice(&((raw.len()-1)as u32).to_le_bytes());surplus[cd+24..cd+28].copy_from_slice(&((raw.len()-1)as u32).to_le_bytes());
+   let reader=ZipReader::new(&surplus).unwrap();assert!(reader.read_by_name("source",raw.len()).is_err());assert!(reader.visit_by_name("source",raw.len(),&mut|_|Ok(())).is_err());
+  }
+  let bytes=archive(8,&raw,7);let reader=ZipReader::new(&bytes).unwrap();assert!(reader.read_by_name("source",raw.len()).is_err());assert!(reader.visit_by_name("source",raw.len(),&mut|_|Ok(())).is_err());
+ }
+}
+
+
+#[cfg(all(test, windows))]
+mod windows_owned_reader_tests {
+    use super::{FileReadAt, ReadAt};
+    use std::{fs, io::{Seek, SeekFrom}, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    struct Root(PathBuf);
+    impl Drop for Root { fn drop(&mut self) { fs::remove_dir_all(&self.0).unwrap(); } }
+    #[test]
+    fn independent_positional_readers_preserve_source_cursor_and_replaced_namespace() {
+        let root = Root(std::env::temp_dir().join(format!("canvas-win-reader-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))));
+        fs::create_dir(&root.0).unwrap();
+        let source = root.0.join("source.pcraft");
+        let bytes: Vec<u8> = (0..131072).map(|n| (n % 251) as u8).collect();
+        fs::write(&source, &bytes).unwrap();
+        let file = fs::File::open(&source).unwrap();
+        let mut borrowed = &file;
+        borrowed.seek(SeekFrom::Start(117)).unwrap();
+        let a = FileReadAt::new(&file).unwrap();
+        let b = FileReadAt::new(&file).unwrap();
+        fs::rename(&source, root.0.join("original-held.pcraft")).unwrap();
+        fs::write(&source, vec![255; bytes.len()]).unwrap();
+        std::thread::scope(|scope| {
+            for (reader, base) in [(&a, 19usize), (&b, 70001usize)] {
+                let bytes = &bytes;
+                scope.spawn(move || {
+                    let mut output = [0; 37];
+                    for step in 0..1000 {
+                        let at = base + step;
+                        assert_eq!(reader.read_at(at, &mut output).unwrap(), output.len());
+                        assert_eq!(&output, &bytes[at..at + output.len()]);
+                    }
+                });
+            }
+        });
+        assert_eq!(borrowed.stream_position().unwrap(), 117);
+        drop(a);drop(b);drop(file);
     }
 }

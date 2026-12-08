@@ -31,14 +31,14 @@ pub fn action(engine:&mut Headless,params:&Value)->Result<Value,String>{
  if active.doc.size.width>4096||active.doc.size.height>4096{return Err("Keep this smart-object workflow within 4096 pixels per side.".into());}
  let layer=active.doc.layer(id).ok_or("Restore the retained smart object.")?;
  let LayerContent::Smart(smart)=&layer.content else{return Err("Choose an embedded smart object.".into());};
- let embedded=match &smart.source{SmartSource::Embedded{..}=>true,SmartSource::Linked{path}=>photocraft_io::linked::find_linked_file(&active.doc.metadata,path).is_some()};
+ let embedded=match &smart.source{SmartSource::Generated{..}|SmartSource::Embedded{..}=>true,SmartSource::Linked{path}=>photocraft_io::linked::find_linked_file(&active.doc.metadata,path).is_some()};
  if !embedded{return Err("Embed or replace the linked source before using this smart-object action.".into());}
  if command=="layer.smartObjects.resetTransform"{let locks=active.doc.effective_locks(id);if locks.all||locks.position{return Err("Unlock the smart object before resetting its transform.".into());}}
  let previous=engine.session.authorize.ok_or("Restore the native filesystem authorization boundary.")?;
  if BOUND.with(|slot|slot.get().is_some()){return Err("Finish the current scoped smart-object action first.".into());}
  if command=="layer.smartObjects.convertToEmbedded"{
   for(_,_,peer)in active.doc.walk(){if let LayerContent::Smart(other)=&peer.content{if other.contents_id==smart.contents_id{let locks=active.doc.effective_locks(peer.id);if locks.all{return Err("Unlock every shared instance before embedding contents.".into());}}}}
-  if matches!(smart.source,SmartSource::Embedded{..}){return Ok(json!({"layer":id.0,"embedded":false}));}
+  if matches!(smart.source,SmartSource::Generated{..}|SmartSource::Embedded{..}){return Ok(json!({"layer":id.0,"embedded":false}));}
  }
  BOUND.with(|slot|slot.set(Some(Bound{command,layer:id.0,previous})));
  let scope=Scoped{session:&mut engine.session,previous};scope.session.authorize=Some(gate);
@@ -126,10 +126,17 @@ fn same_shape(a:&Layer,b:&Layer)->bool{
   (None,None)=>true,_=>false,
  }
 }
-fn memory_contents<'a>(doc:&'a Document,source:&'a SmartSource)->Result<&'a [u8],String>{
+fn memory_contents<'a>(doc:&'a Document,source:&'a SmartSource)->Result<std::borrow::Cow<'a,[u8]>,String>{
  match source{
-  SmartSource::Embedded{bytes,..}=>Ok(bytes.as_slice()),
-  SmartSource::Linked{path}=>photocraft_io::linked::embedded_payload(&doc.metadata,path).map(|(_,bytes)|bytes).ok_or("Embed copied Smart contents before retaining this subtree.".into()),
+  SmartSource::Generated{source,..}=>{
+   let size=photocraft_format::retained_footprint(source.document(),4<<20).map_err(|e|e.to_string())?;
+   if size.shared_bytes.saturating_add(size.metadata_bytes)>32<<20{return Err("Keep copied generated contents within their existing thirty-two-MiB source proof.".into());}
+   let bytes=photocraft_format::save_to_bytes(source.document(),&Default::default()).map_err(|e|e.to_string())?;
+   if bytes.len()>32<<20{return Err("Keep copied generated source bytes within thirty-two MiB.".into());}
+   Ok(std::borrow::Cow::Owned(bytes))
+  },
+  SmartSource::Embedded{bytes,..}=>Ok(std::borrow::Cow::Borrowed(bytes.as_slice())),
+  SmartSource::Linked{path}=>photocraft_io::linked::embedded_payload(&doc.metadata,path).map(|(_,bytes)|std::borrow::Cow::Borrowed(bytes)).ok_or("Embed copied Smart contents before retaining this subtree.".into()),
  }
 }
 // Reconstructed native conversions assign fresh document/layer identities. Compare their
@@ -179,7 +186,7 @@ fn smart_pairs(snapshot:&Document,original:&Document,a:&[&Layer],b:&[&Layer])->R
  let mut budget=32<<20;let mut result=Vec::new();let(mut forward,mut reverse)=(std::collections::BTreeMap::new(),std::collections::BTreeMap::new());
  for (a,b) in a.iter().zip(b){if let(LayerContent::Smart(x),LayerContent::Smart(y))=(&a.content,&b.content){
   let left=memory_contents(snapshot,&x.source)?;let right=memory_contents(original,&y.source)?;
-  if !std::ptr::eq(left,right)&&!matching_contents(left,right,&mut budget,0)?{return Err("Restore matching in-memory Smart contents before copying this subtree.".into());}
+  if !std::ptr::eq(left.as_ref(),right.as_ref())&&!matching_contents(&left,&right,&mut budget,0)?{return Err("Restore matching in-memory Smart contents before copying this subtree.".into());}
   if forward.get(&x.contents_id).is_some_and(|id|*id!=y.contents_id)||reverse.get(&y.contents_id).is_some_and(|id|*id!=x.contents_id){return Err("Preserve the captured subtree's shared Smart contents identities.".into());}
   forward.insert(x.contents_id,y.contents_id);reverse.insert(y.contents_id,x.contents_id);result.push((a.id,y.contents_id));
  }}Ok(result)
@@ -308,8 +315,8 @@ mod subtree_copy_tests{
  #[test]fn reconstructed_contents_normalize_only_bijective_identities_and_keep_every_source_field(){
   let(engine,root)=seed();let doc=engine.session.active().unwrap().doc.clone();
   let LayerContent::Smart(smart)=&doc.layer(root).unwrap().content else{panic!()};
-  let SmartSource::Embedded{bytes,..}=&smart.source else{panic!()};
-  let original=photocraft_format::load_from_bytes(bytes).unwrap();
+  let bytes=memory_contents(&doc,&smart.source).unwrap();
+  let original=photocraft_format::load_from_bytes(&bytes).unwrap();
   let mut changed=original.clone();changed.id=photocraft_doc::DocId::fresh();changed.layers[0].id=LayerId::fresh();
   let encode=|d:&Document|photocraft_format::save_to_bytes(d,&Default::default()).unwrap();
   let a=encode(&original);let b=encode(&changed);assert_ne!(a,b);assert!(matching_contents(&a,&b,&mut(32<<20),0).unwrap());

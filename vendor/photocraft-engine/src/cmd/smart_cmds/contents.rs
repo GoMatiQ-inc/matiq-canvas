@@ -34,7 +34,7 @@ pub(super) fn set_source(
 fn set_shared_source(s: &mut Session, id: LayerId, label: &str, keep_psd: bool, new: SmartSource) -> Result<Value> {
     let doc=&s.active().ok_or(EngineError::NoDocument)?.doc;
     let marked=instances(doc,smart(doc,id)?.contents_id).iter().any(|id|doc.layer(*id).is_some_and(has_text_coverage));
-    let text_source=if marked{match &new{SmartSource::Embedded{file_name,bytes}=>text_contents(&decode_source(file_name,bytes)?),SmartSource::Linked{..}=>false}}else{false};
+    let text_source=if marked{match &new{SmartSource::Embedded{file_name,bytes}=>text_contents(&decode_source(file_name,bytes)?),SmartSource::Generated{source,..}=>text_contents(source.document()),SmartSource::Linked{..}=>false}}else{false};
     let (parent, contents_id, changed, warnings) = s.edit(label, |doc, _| {
         let contents_id = smart(doc, id)?.contents_id;
         let changed = instances(doc, contents_id);
@@ -82,6 +82,9 @@ pub fn replace_contents_bytes(s: &mut Session, id: LayerId, file_name: &str, byt
 
 /// The file name and bytes of smart object `id`'s contents.
 pub fn contents_of(doc: &Document, id: LayerId) -> Result<(String, Arc<Vec<u8>>)> {
+    if let SmartSource::Generated{file_name,source}=&smart(doc,id)?.source{
+        return super::source::generated_source_bytes(source).map(|bytes|(file_name.clone(),bytes));
+    }
     source_bytes(&doc.metadata, &smart(doc, id)?.source).ok_or_else(|| other("the smart object's contents are unavailable"))
 }
 
@@ -123,9 +126,12 @@ pub(super) fn edit_contents(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(json!({"document": index, "identity": s.documents()[index].instance_id.to_string(), "parentLayer": id.0}));
     }
     let source = &smart(&st.doc, id)?.source;
-    let (name, bytes) = authorized_source_bytes(s, "layer.smartObjects.editContents", &st.doc.metadata, source)?
-        .ok_or_else(|| other("the smart object's contents are unavailable"))?;
-    let mut child = decode_source(&name, &bytes)?;
+    let (name,mut child)=if let SmartSource::Generated{file_name,source}=source {
+        (file_name.clone(),source.document().clone())
+    }else{
+        let (name,bytes)=authorized_source_bytes(s,"layer.smartObjects.editContents",&st.doc.metadata,source)?.ok_or_else(||other("the smart object's contents are unavailable"))?;
+        let child=decode_source(&name,&bytes)?;(name,child)
+    };
     // Bundles keep their document id; each open copy needs its own.
     child.id = DocId::fresh();
     child.name = name;
@@ -144,7 +150,10 @@ pub fn commit_child(s: &mut Session, index: usize) -> Result<bool> {
     let child = st.doc.clone();
     let Some(link) = s.smart_links.iter().find(|l| l.child == child.id).copied() else { return Ok(false) };
     let parent = s.docs.iter().position(|d| d.doc.id == link.parent).ok_or_else(|| other("the smart object's document was closed"))?;
-    let bytes = Arc::new(encode_source(&child)?);
+    let generated=if matches!(smart(&s.docs[parent].doc,link.layer)?.source,SmartSource::Generated{..}){
+        Some(Arc::new(photocraft_doc::GeneratedSmartSource::new((*child).clone())))
+    }else{None};
+    let bytes=if generated.is_none(){Some(Arc::new(encode_source(&child)?))}else{None};
     let prev = s.active;
     s.active = Some(parent);
     s.note_active_change();
@@ -157,11 +166,13 @@ pub fn commit_child(s: &mut Session, index: usize) -> Result<bool> {
             let keep_text=doc.layer(id).is_some_and(has_text_coverage)&&text_contents(&child);
             let sm = smart_mut(doc, id)?;
             let name = match &sm.source {
-                SmartSource::Embedded { file_name, .. } => file_name.as_str(),
+                SmartSource::Generated { file_name, .. } | SmartSource::Embedded { file_name, .. } => file_name.as_str(),
                 SmartSource::Linked { .. } => child.name.as_str(),
             };
             let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-            sm.source = SmartSource::Embedded { file_name: format!("{stem}.pcraft"), bytes: bytes.clone() };
+            sm.source=if let Some(source)=&generated{
+                SmartSource::Generated{file_name:format!("{stem}.pcraft"),source:source.clone()}
+            }else{SmartSource::Embedded{file_name:format!("{stem}.pcraft"),bytes:bytes.as_ref().expect("Encoded legacy contents were prepared before the parent transaction").clone()}};
             set_text_coverage(doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?,keep_text);
             detach_psd(doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?);
             refresh_or_fail(doc, id)?;
