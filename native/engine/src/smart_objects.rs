@@ -61,6 +61,12 @@ mod tests{
  #[test]fn embed_psd_memory_source_preserves_bytes_identity_and_boundary(){
   use photocraft_io::linked::{LinkedFile,encode_linked_file};
   let(mut engine,id)=seed();
+  let embedded={
+   let LayerContent::Smart(smart)=&engine.session.active().unwrap().doc.layer(id).unwrap().content else{panic!()};
+   let SmartSource::Generated{file_name,source}=&smart.source else{panic!("Start the legacy PSD fixture from the actual generated source.")};
+   SmartSource::Embedded{file_name:file_name.clone(),bytes:std::sync::Arc::new(photocraft_engine::smart_cmds::encode_source(source.document()).unwrap())}
+  };
+  engine.session.edit("Canonical embedded PSD test source",|doc,_|{let LayerContent::Smart(smart)=&mut doc.layer_mut(id).unwrap().content else{panic!()};smart.source=embedded;Ok(())}).unwrap();
   let doc=&engine.session.active().unwrap().doc;let LayerContent::Smart(smart)=&doc.layer(id).unwrap().content else{panic!()};let SmartSource::Embedded{file_name,bytes}=&smart.source else{panic!()};let name=file_name.clone();let original=bytes.clone();let contents=smart.contents_id;let transform=smart.transform;
   let block=encode_linked_file(&LinkedFile{uuid:"owned-embedded-source".into(),file_name:name.clone(),bytes:original.to_vec()});
   engine.session.edit("Owned PSD embedded source",|doc,_|{doc.metadata.psd_global_blocks.push((*b"8BIM",*b"lnk2",std::sync::Arc::new(block)));let LayerContent::Smart(smart)=&mut doc.layer_mut(id).unwrap().content else{panic!()};smart.source=SmartSource::Linked{path:"owned-embedded-source".into()};Ok(())}).unwrap();

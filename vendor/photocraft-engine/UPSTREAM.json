@@ -21,6 +21,7 @@
     "Reexport the unchanged pinned vector map_path callback for bounded readonly Smart source Warp plus placement geometry; retain its native document-pixel tolerance and subdivision bounds.",
     "Assign a nonserialized process-local opening instance in DocState::new, preserved by transaction clones; session inspection and editContents return opaque string identities independently of persisted Document IDs.",
     "Expose the unchanged document-only change_depth helper so Canvas can stage exact RGB conversions without retaining intermediate session histories.",
-    "Immutable generated source traversal, placement, bounded serialization and explicit scratch-maintenance startup."
+    "Immutable generated source traversal, placement, bounded serialization and explicit scratch-maintenance startup.",
+    "Generated immutable Smart sources use the existing first-filter selection-mask and source refresh route, retaining the original byte-backed and unrenderable-source behavior."
   ]
 }

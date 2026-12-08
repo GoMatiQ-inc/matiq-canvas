@@ -357,5 +357,40 @@ mod tests {
    assert_eq!(fs::read_dir(&root).unwrap().count(),1,"Only the preserved old output remains; no unowned or partial temp");
   }));fs::remove_dir_all(&root).unwrap();assert!(!root.exists());if let Err(error)=result{std::panic::resume_unwind(error);}
  }
+ #[test]fn actual_generated_first_filter_keeps_selection_through_visibility_and_parameter_refresh(){
+  for depth in [SampleType::U8,SampleType::U16,SampleType::F32]{
+   let(mut generated,id)=native_generated(depth);
+   let original=generated.active().unwrap().doc.clone();
+   let original_pixels=photocraft_compose::render(&original,original.bounds()).into_px();
+   let mut old=(*original).clone();
+   let LayerContent::Smart(sm)=&mut old.layers[0].content else{panic!()};
+   let photocraft_doc::SmartSource::Generated{file_name,source}=&sm.source else{panic!()};
+   let source_snapshot=source.shared_document().clone();let token=source.runtime_id();
+   sm.source=photocraft_doc::SmartSource::Embedded{file_name:file_name.clone(),bytes:Arc::new(photocraft_engine::smart_cmds::encode_source(source.document()).unwrap())};sm.cache=None;
+   assert!(photocraft_engine::smart_cmds::refresh(&mut old,photocraft_doc::LayerId(id)).unwrap());
+   let mut legacy=photocraft_engine::Session::new();legacy.add_document(old,None);
+   for session in [&mut generated,&mut legacy]{
+    session.execute("select.rect",serde_json::json!({"x":0,"y":0,"width":16,"height":48})).unwrap();
+    session.execute("filter.blur.gaussianBlur",serde_json::json!({"layer":id,"radius":1.7})).unwrap();
+    session.execute("select.deselect",serde_json::json!({})).unwrap();
+   }
+   let rendered=|session:&photocraft_engine::Session|{let doc=&session.active().unwrap().doc;photocraft_compose::render(doc,doc.bounds()).into_px()};
+   let filter_mask=|session:&photocraft_engine::Session|{let LayerContent::Smart(sm)=&session.active().unwrap().doc.layers[0].content else{panic!()};sm.filter_mask.clone()};
+   let mask=filter_mask(&generated);assert!(mask.is_some(),"The first generated Smart filter must retain its actual selection mask at {depth:?}");assert_eq!(mask,filter_mask(&legacy));
+   let first=rendered(&generated);assert_eq!(first,rendered(&legacy));assert_ne!(first,original_pixels);
+   for visible in [false,true]{
+    for session in [&mut generated,&mut legacy]{session.execute("layer.smartFilter.setVisible",serde_json::json!({"layer":id,"index":0,"visible":visible})).unwrap();}
+    assert_eq!(rendered(&generated),rendered(&legacy));assert_eq!(rendered(&generated),if visible{first.clone()}else{original_pixels.clone()});assert_eq!(filter_mask(&generated),mask);
+   }
+   for radius in [3.5,1.7]{
+    for session in [&mut generated,&mut legacy]{session.execute("layer.smartFilter.setParams",serde_json::json!({"layer":id,"index":0,"params":{"radius":radius}})).unwrap();}
+    let pixels=rendered(&generated);assert_eq!(pixels,rendered(&legacy));assert_eq!(filter_mask(&generated),mask);
+    if radius==1.7{assert_eq!(pixels,first);}else{assert_ne!(pixels,first);}
+   }
+   let LayerContent::Smart(sm)=&generated.active().unwrap().doc.layers[0].content else{panic!()};
+   let photocraft_doc::SmartSource::Generated{source,..}=&sm.source else{panic!()};
+   assert_eq!(source.runtime_id(),token);assert_eq!(*source.shared_document(),source_snapshot);
+  }
+ }
 
 }

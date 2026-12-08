@@ -74,7 +74,8 @@ pub(crate) fn add_smart_filter_in(
 ) -> Result<()> {
     ctx.check()?;
     let canvas = doc.bounds();
-    let renderable = source_bytes(&doc.metadata, &smart(doc, id)?.source).is_some();
+    let source = &smart(doc, id)?.source;
+    let renderable = matches!(source, photocraft_doc::SmartSource::Generated { .. }) || source_bytes(&doc.metadata, source).is_some();
     let sm = smart_mut(doc, id)?;
     if renderable {
         if let Some(sel) = selection
