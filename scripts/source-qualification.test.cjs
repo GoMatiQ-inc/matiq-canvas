@@ -23,3 +23,15 @@ test('Desktop diagnostics skip only heavyweight checks; signing and publication 
  assert.equal(vm.runInNewContext('!inputs.desktop_diagnostics',{inputs:{}}),true);
  for(const name of ['release-plan.cjs','publish-release.cjs'])assert.match(fs.readFileSync(path.join(root,'scripts',name),'utf8'),/source-qualification\.cjs.*fullyQualified/);
 });
+
+test('Independent qualification checks continue after test failure only with successful prerequisite setup',()=>{
+ const workflow=fs.readFileSync(path.resolve(__dirname,'../.github/workflows/native-development.yml'),'utf8'),names=requiredSteps.slice(4);
+ for(const name of names){
+  const block=workflow.split('      - name: '+name+'\n')[1]?.split('      - ')[0];assert(block);assert(!block.includes('continue-on-error'));
+  const expression=/        if: \u0024\{\{ (.+) \}\}/.exec(block)?.[1]||'success()',hasStatus=/\b(?:success|failure|cancelled|always)\s*\(/.test(expression);
+  for(const setup of ['success','failure','skipped','cancelled'])for(const cancelled of [false,true])for(const diagnostic of [false,true])for(const previousSuccess of [false,true]){
+   const actual=(hasStatus||previousSuccess)&&vm.runInNewContext(expression,{success:()=>previousSuccess,cancelled:()=>cancelled,inputs:{desktop_diagnostics:diagnostic},steps:{model_acquisition:{outcome:setup},standalone:{outcome:'skipped'}}});
+   assert.equal(actual,!cancelled&&setup==='success'&&(!diagnostic||name!==names[0]),name);
+  }
+ }
+});
