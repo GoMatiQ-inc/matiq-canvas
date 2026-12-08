@@ -266,3 +266,11 @@ for(const mode of ['standalone','hosted'])test(mode+': external atomic save hold
   }finally{allow=true;fs.open=open;await request('photo',{action:'recover-graph'});if(held?.fd>=0)await held.close();}
  },()=>{},{dialog:{async showSaveDialog(){return {canceled:false,filePath:target};}}});
 });
+
+
+for(const mode of ['standalone','hosted'])test(mode+': restart checkpoint depth proof uses render-graph rather than ephemeral preview',{timeout:20000},()=>fixture(mode,async({request,root,instance})=>{
+ await complete(request);const {encode,decode}=require('fast-png'),source='data:image/png;base64,'+Buffer.from(encode({width:2,height:2,channels:4,data:Uint8Array.from({length:16},(_,i)=>[40,80,120,255][i%4])})).toString('base64'),graph={source,operations:[{label:'Image color and depth',settings:{model:'RGB',profile:'sRGB',depth:'32-bit float'}}]},before=structuredClone(graph);
+ const preview=await request('photo',{action:'preview-graph',id:'restarted-depth',graph});assert.equal(preview.nativeProject,undefined,'Display previews do not publish checkpoints.');
+ const result=await request('photo',{action:'render-graph',id:'restarted-depth',graph});assert.equal(result.nativeProject.depth,32);assert.deepEqual(decode(Buffer.from(result.base64,'base64')).data,decode(Buffer.from(preview.base64,'base64')).data);
+ const record=await require('../../src/native/store.cjs').createStore(path.join(root,'canvas')).read('graphs',result.nativeProject.id);assert.equal(record.depth,32);assert((await fs.stat(record.checkpoint)).isFile());assert.deepEqual(graph,before);assert.equal((await instance.status()).busy,false);
+}));
