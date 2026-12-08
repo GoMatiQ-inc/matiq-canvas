@@ -23,7 +23,7 @@ test('Canceling source-copy admission cannot publish a partial original or spawn
 
 test('An owned import cleanup fault stops its generation before removing the unpublished checkpoint',{timeout:15000},()=>fixture(async({root,jobs,files,setIntercept})=>{
  const source=path.join(root,'source.png'),bytes=Buffer.from(encode({width:32,height:24,channels:4,data:new Uint8Array(32*24*4)}));await fs.writeFile(source,bytes);let failed=false,pid;
- setIntercept(async(engine,request,method,params)=>{if(method==='doc.close'&&!failed){failed=true;pid=engine.child.pid;throw Error('Synthetic owned document close failure.');}return request(method,params);});
+ setIntercept(async(engine,request,method,params)=>{if(method==='canvas.closeOwnedDocument'&&!failed){failed=true;pid=engine.child.pid;throw Error('Synthetic owned document close failure.');}return request(method,params);});
  await assert.rejects(files.import(source),/cleanup failed/);assert(failed);assert.throws(()=>process.kill(pid,0),error=>error.code==='ESRCH');assert(!jobs.busy);const [id]=await fs.readdir(path.join(root,'imports'));assert.deepEqual(await fs.readdir(path.join(root,'imports',id)),['original.png']);assert.deepEqual(await fs.readFile(path.join(root,'imports',id,'original.png')),bytes);
  setIntercept(null);assert((await files.import(source)).nativeSource);assert.notEqual(jobs.engine.child.pid,pid);
 }));

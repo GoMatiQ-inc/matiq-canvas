@@ -57,6 +57,10 @@ jobs:
         run: node -e "const fs=require('node:fs'),p=require('node:path');fs.appendFileSync(process.env.GITHUB_ENV,'CARGO_TARGET_DIR='+p.join(fs.realpathSync(process.env.RUNNER_TEMP),'canvas-release-'+process.env.GITHUB_RUN_ID+'-'+process.env.CANVAS_RELEASE_TARGET)+'\n');"
       - name: Verify exact source, version, real runner identity, SDK pins and capacity
         run: node scripts/release-preflight.cjs
+      # The independent PDF proof wheels use x64 Python; application workers remain ARM64.
+      - uses: actions/setup-python@v5
+        if: matrix.target == 'win32-arm64'
+        with: {python-version: '3.12.3', architecture: 'x64'}
       - uses: actions/checkout@v4
         with:
           repository: GoMatiQ-inc/matiq-solutions

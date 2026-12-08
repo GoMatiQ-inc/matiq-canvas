@@ -83,7 +83,7 @@ test('Mixed-group duplicate producer and native runtime refuse unregistered gene
  assert.throws(()=>duplicateImportedLayer(graph,group.id),/copied refinement identities/);assert.deepEqual(graph,before);
  beginPhotoReplay(graph,graph.nativeSource.sourceHash);const members=importedSubtree(retainedImportedLayers(graph),group.id).map((layer,index)=>({source:layer.id,id:-index-1}));appendPhotoReplay(graph,'native',null,{action:{kind:'duplicate',layer:group.id,name:'Unregistered mixed copy',members},consumed:[],changes:[],imageProps:{}});
  const attempted=structuredClone(graph),request=a.engine.request.bind(a.engine);let duplicated=false;a.engine.request=async(name,value)=>{if(name==='engine.execute'&&value.command==='layer.duplicate'&&value.params.layer===group.id)duplicated=true;return request(name,value);};
- try{await assert.rejects(a.renderer.render({id:'mixed-copy-refused',graph}),/copied refinement identities/);}finally{a.engine.request=request;}
+ try{await assert.rejects(a.renderer.render({id:'mixed-copy-refused',graph}),/^Error: Convert this mixed group before duplicating its unregistered refinements\.$/);}finally{a.engine.request=request;}
  assert.equal(duplicated,false);assert.deepEqual(graph,attempted);assert.deepEqual(await fs.readFile(original.original),originalBytes);assert.deepEqual((await a.engine.request('session.list')).documents,[]);
  assert.deepEqual(pixels(await a.renderer.render({id:'mixed-copy-original-retained',graph:before})),pixels(prefix));
 }));

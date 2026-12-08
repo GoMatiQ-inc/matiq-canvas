@@ -164,9 +164,11 @@ jobs:
         run: |
           python3 -m venv .ci/pdf-proof
           .ci/pdf-proof/bin/python -m pip install --disable-pip-version-check pypdf==6.4.0 pypdfium2==5.0.0 Pillow==11.3.0
+          python3 -m venv .ci/mupdf-proof
+          .ci/mupdf-proof/bin/python -m pip install --disable-pip-version-check PyMuPDF==1.26.7
       - name: Check actual native processing and local persistence
         run: |
-          CANVAS_NATIVE_ENGINE="$PWD/native/bin/linux-x64/canvas-engine" CANVAS_PDF_PROOF_PYTHON="$PWD/.ci/pdf-proof/bin/python" npm run test:native
+          CANVAS_NATIVE_ENGINE="$PWD/native/bin/linux-x64/canvas-engine" CANVAS_NATIVE_PRINT_ENGINE="$PWD/native/bin/linux-x64/canvas-print-engine" CANVAS_PDF_PROOF_PYTHON="$PWD/.ci/pdf-proof/bin/python" CANVAS_MUPDF_PROOF_PYTHON="$PWD/.ci/mupdf-proof/bin/python" npm run test:native
           npm run test:model
           npm run test:depth
       - name: Acquire the explicitly authorized pinned SAM qualification candidate
