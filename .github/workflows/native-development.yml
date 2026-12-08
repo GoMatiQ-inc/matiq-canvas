@@ -1,6 +1,12 @@
 name: Native development checks
 on:
   workflow_dispatch:
+    inputs:
+      desktop_diagnostics:
+        description: 'Run desktop diagnostics only; this cannot qualify a release.'
+        type: boolean
+        default: false
+        required: false
   pull_request:
     types: [ready_for_review]
 permissions:
@@ -212,11 +218,13 @@ jobs:
             .ci/model-candidates/realesrgan/reference-output.f32
             .ci/model-candidates/realesrgan/conversion.json
       - name: Check actual native processing and local persistence
+        if: ${{ !inputs.desktop_diagnostics }}
         run: |
           CANVAS_NATIVE_ENGINE="$PWD/native/bin/linux-x64/canvas-engine" CANVAS_NATIVE_PRINT_ENGINE="$PWD/native/bin/linux-x64/canvas-print-engine" CANVAS_PDF_PROOF_PYTHON="$PWD/.ci/pdf-proof/bin/python" CANVAS_MUPDF_PROOF_PYTHON="$PWD/.ci/mupdf-proof/bin/python" npm run test:native
           npm run test:model
           npm run test:depth
       - name: Qualify actual optional models sequentially with the current native engine
+        if: ${{ !inputs.desktop_diagnostics }}
         timeout-minutes: 23
         env:
           CANVAS_NATIVE_ENGINE: ${{ github.workspace }}/native/bin/linux-x64/canvas-engine
