@@ -12,7 +12,7 @@ const {quickMaskJourney}=require('../fixtures/quick-mask.cjs');
 const {outputProfilesJourney}=require('../fixtures/output-profiles.cjs');
 const {bmpImagesJourney}=require('../fixtures/bmp-images.cjs');
 const {outlineEffectsJourney}=require('../fixtures/outline-effects.cjs');
-const {textEntryJourney}=require('../fixtures/text-entry.cjs');
+const {startTextEntryDesign,textEntryJourney}=require('../fixtures/text-entry.cjs');
 const {warpClipsJourney}=require('../fixtures/warp-clips.cjs');
 const {warpVectorJourney}=require('../fixtures/warp-vector.cjs');
 const {fontStylesJourney}=require('../fixtures/font-styles.cjs');
@@ -64,8 +64,8 @@ const {pack}=require('@matiq-solutions/sdk');
 const {capture,captureTree,verifyStopped}=require('@matiq-solutions/sdk/fixture-lifecycle.cjs');
 const source=path.resolve(__dirname,'../..'),suite=process.env.CANVAS_SUITE_ROOT;
 const section = process.env.CANVAS_DESKTOP_SECTION;
-if (section !== undefined && !['core', 'filters', 'models', 'design'].includes(section)) {
- throw Error('Choose the core, filters, models or design desktop qualification section.');
+if (section !== undefined && !['core', 'filters', 'models', 'design-vector', 'design-text', 'design'].includes(section)) {
+ throw Error('Choose a core, filters, models, design-vector, design-text or design desktop qualification section.');
 }
 const modes=process.env.CANVAS_DESKTOP_MODE?[process.env.CANVAS_DESKTOP_MODE]:['standalone','hosted'];if(modes.some(mode=>!['standalone','hosted'].includes(mode)))throw Error('Set CANVAS_DESKTOP_MODE to standalone or hosted, or omit it to test both.');
 if(!process.env.CANVAS_PDF_PROOF_PYTHON)throw Error('Set CANVAS_PDF_PROOF_PYTHON for independent desktop export proof.');
@@ -243,7 +243,19 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    }
    }
 
-   await textEntryJourney(page,{folder:config.exports,navigation:shell,nativeTransport,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
+   if (!section || section === 'design-vector' || section === 'design-text') {
+    const part = section === 'design-vector' ? 'vector' : section === 'design-text' ? 'editing' : undefined;
+    await textEntryJourney(page,{folder:config.exports,navigation:shell,nativeTransport,part,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
+    if (section) {
+     assert.deepEqual(errors, []);
+     assert.deepEqual(await app.evaluate(() => globalThis.canvasFixtureErrors), []);
+     await stop();
+     console.log(mode + ': ' + section + ' desktop qualification passed.');
+     continue;
+    }
+   }
+
+   await startTextEntryDesign(page, shell);
    await warpClipsJourney(page,{folder:config.exports,navigation:shell,maskWarpOnly:true});
    await warpClipsJourney(page,{folder:config.exports,navigation:shell,decorationsOnly:true});
    await warpClipsJourney(page,{folder:config.exports,navigation:shell,imageOnly:true});

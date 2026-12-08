@@ -34,6 +34,13 @@ start_section core
 core_pid=$section_pid
 start_section filters
 filters_pid=$section_pid
+start_section design-vector
+design_vector_pid=$section_pid
+start_section design-text
+design_text_pid=$section_pid
+
+# The filter profile frees a slot for the remaining design and output proofs.
+finish_section filters "$filters_pid"
 start_section design
 design_pid=$section_pid
 
@@ -41,7 +48,8 @@ design_pid=$section_pid
 finish_section core "$core_pid"
 start_section models
 models_pid=$section_pid
-finish_section filters "$filters_pid"
+finish_section design-vector "$design_vector_pid"
+finish_section design-text "$design_text_pid"
 finish_section design "$design_pid"
 finish_section models "$models_pid"
 exit "$failed"
