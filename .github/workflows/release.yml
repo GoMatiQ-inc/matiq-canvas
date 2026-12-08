@@ -28,8 +28,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANVAS_PUBLIC_REPOSITORY: ${{ !github.event.repository.private }}
-          CANVAS_MAC_RELEASE_LABELS: ${{ vars.CANVAS_MAC_RELEASE_LABELS }}
-          CANVAS_MAC_RELEASE_RUNNER: ${{ vars.CANVAS_MAC_RELEASE_RUNNER }}
   signed:
     name: signed-${{ matrix.target }}
     needs: route
@@ -45,8 +43,6 @@ jobs:
     env:
       CANVAS_RELEASE_TARGET: ${{ matrix.target }}
       CANVAS_PUBLIC_REPOSITORY: ${{ !github.event.repository.private }}
-      CANVAS_MAC_RELEASE_RUNNER: ${{ vars.CANVAS_MAC_RELEASE_RUNNER }}
-      CANVAS_MAC_STORAGE_GUARD: ${{ vars.CANVAS_MAC_STORAGE_GUARD }}
       CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
     steps:
       - uses: actions/checkout@v4
@@ -150,7 +146,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.route.outputs.qualification) }}
-    # Hosted Mac jobs consume artifacts only; source compilation/signing stays on the reviewed MacBook.
+    # Independent hosted Mac jobs consume signed artifacts without rebuilding source.
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:

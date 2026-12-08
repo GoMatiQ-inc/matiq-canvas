@@ -7,3 +7,4 @@ for(const file of [
 ])require('../'+file+'.test.cjs');
 require('../../scripts/source-qualification.test.cjs');
 require('../../scripts/ci-ubuntu-mirror.test.cjs');
+require('../../scripts/release-wiring.test.cjs');
