@@ -58,6 +58,7 @@ mod retained_load{
  }
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    photocraft_engine::malloc_tuning::apply();
     let mut args = env::args_os().skip(1);
     if args.next().as_deref() != Some(std::ffi::OsStr::new("--data-root")) {
         return Err("Start the Canvas engine with its explicit --data-root directory.".into());
