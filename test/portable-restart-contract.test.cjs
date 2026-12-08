@@ -1,0 +1,14 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const {remapProjectNative}=require('../src/project-native-refs.mjs');
+test('Desktop restart captures all retained Photo sources after portable import invalidates native caches',()=>{
+ const photo={graph:{nativeProject:{id:'machine-local-cache',depth:32},operations:[{label:'Image color and depth',settings:{depth:32}}]}},before={id:'portable-design',pages:[{objects:[{id:'first',canvasPhoto:photo}]},{objects:[{id:'second',canvasPhoto:structuredClone(photo)}]}]},restored=remapProjectNative(before,new Map());assert.equal(restored.pages[0].objects[0].canvasPhoto.graph.nativeProject,undefined);
+ const source=fs.readFileSync(process.env.CANVAS_DESKTOP_RESTART_SOURCE||require.resolve('./desktop/journey.cjs'),'utf8'),start=source.indexOf('const retainedDesign=()=>'),end=source.indexOf(',expectedRetainedDesign=',start);assert(start>=0&&end>start,'Capture editable sources before the actual app restart.');
+ const snapshot=vm.runInNewContext('('+source.slice(start+'const retainedDesign='.length,end)+')()', {window:{canvasDesign:{getDocument:()=>restored}}});
+ assert.deepEqual(JSON.parse(JSON.stringify(snapshot)),{id:restored.id,photos:restored.pages.flatMap(page=>page.objects).map(node=>({id:node.id,photo:node.canvasPhoto}))});assert.equal(snapshot.photos.length,2);
+});
+test('Reopened transformed path must rebuild at the original native depth',async()=>{
+ const source=fs.readFileSync(require.resolve('./fixtures/transformed-paths.cjs'),'utf8'),start=source.indexOf('if(nativeDepth!==undefined)'),end=source.indexOf('const resumed=',start);assert(start>=0&&end>start);
+ const verify=Function('page','assert','nativeDepth','return (async()=>{'+source.slice(start,end)+'})()');
+ await verify({evaluate:async()=>32},assert,32);
+ await assert.rejects(verify({evaluate:async()=>16},assert,32),/original native precision/);
+});
