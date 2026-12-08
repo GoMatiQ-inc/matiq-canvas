@@ -192,7 +192,7 @@ class DesignRaster{
   try{await this.cleanup(entry);this.retained=null;if(!keepSources){this.sourceCache.clear();this.sourceCacheBytes=0;}return {closed:true};}catch(error){entry.releaseFailed=true;throw Error('Native preview cleanup needs recovery. Keep Canvas open and retry closing its preview: '+error.message);}
  }
  async dispose(){if(this.active.size)throw Error('Finish native design rendering before closing Canvas.');await this.closePreview();}
- async textGeometry(args){const {entry}=this.textSource(args);try{return await entry.jobs.within(()=>this.textGeometryOwned(args));}catch(error){if(entry.jobs.native!==entry.engine||entry.jobs.recovery){entry.releaseFailed=true;entry.failure=error;}throw error;}}
+ async textGeometry(args){const {entry}=this.textSource(args);try{return await entry.jobs.within(()=>this.textGeometryOwned(args));}catch(error){if(entry.jobs.native!==entry.engine||entry.jobs.recovery){entry.failure=error;try{await this.closePreview(entry.id);}catch(cleanup){throw new AggregateError([error,cleanup],'Native preview query and cleanup failed. Keep the design open and retry cleanup.');}}throw error;}}
  async textGeometryOwned({id,token,target}){
   const {entry,rows}=this.textSource({id,token,target});this.active.set(entry.id,entry);entry.settled=false;
   try{
@@ -214,7 +214,7 @@ class DesignRaster{
   const rows=entry.textRows.get(target);if(typeof target!=='string'||!rows?.length)throw Error('Choose a current native text identity before placing its cursor.');
   return {entry,rows};
  }
- async hitText(args){const {entry}=this.textSource(args);try{return await entry.jobs.within(()=>this.hitTextOwned(args));}catch(error){if(entry.jobs.native!==entry.engine||entry.jobs.recovery){entry.releaseFailed=true;entry.failure=error;}throw error;}}
+ async hitText(args){const {entry}=this.textSource(args);try{return await entry.jobs.within(()=>this.hitTextOwned(args));}catch(error){if(entry.jobs.native!==entry.engine||entry.jobs.recovery){entry.failure=error;try{await this.closePreview(entry.id);}catch(cleanup){throw new AggregateError([error,cleanup],'Native preview query and cleanup failed. Keep the design open and retry cleanup.');}}throw error;}}
  async hitTextOwned({id,token,target,x,y}){
   number(x,NaN,-1e6,1e6,'native text pointer X');number(y,NaN,-1e6,1e6,'native text pointer Y');
   const {entry,rows}=this.textSource({id,token,target});
