@@ -20,17 +20,24 @@ test('Both actual desktop failures still fail qualification and retain original 
  }
  assert.match(workflow,/node --test test\/updater-main-fixture.test.cjs test\/desktop-qualification-workflow.test.cjs/);
 });
-test('Desktop qualification requires all six isolated sections to pass', () => {
+test('Desktop qualification requires all seven isolated sections to pass', () => {
  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-qualification-contract-'));
  try {
   const fake = path.join(root, 'xvfb-run');
   fs.writeFileSync(fake, `#!/bin/sh
 test "$*" = "-a npm run test:desktop" || exit 2
+test -d "$CANVAS_DESKTOP_FIXTURE_PACKAGE" || exit 2
 echo "ran:$CANVAS_DESKTOP_SECTION"
 test "$CANVAS_DESKTOP_SECTION" != "$CANVAS_TEST_FAILED_SECTION"
 `, {mode: 0o700});
+  fs.writeFileSync(path.join(root, 'node'), `#!/bin/sh
+test "$#" = 2 || exit 2
+test -d "$2" || exit 2
+test "\${1##*/}" = package-fixture.cjs || exit 2
+echo "packed:$2"
+`, {mode: 0o700});
   const workflow = path.join(__dirname, 'desktop', 'qualify.sh');
-  const sections = ['core', 'filters', 'models', 'design-vector', 'design-text', 'design'];
+  const sections = ['core', 'filters', 'models', 'design-vector', 'design-text', 'design-variants', 'design'];
   const execute = (failure, overrides = {}) => spawnSync('bash', [workflow], {
    encoding: 'utf8',
    timeout: 5000,
@@ -45,6 +52,9 @@ test "$CANVAS_DESKTOP_SECTION" != "$CANVAS_TEST_FAILED_SECTION"
    const result = execute(failure);
    assert.equal(result.error, undefined);
    assert.equal(result.status, failure ? 1 : 0, result.stderr);
+   const preparation = result.stdout.match(/^packed:(.+)$/gm);
+   assert.equal(preparation?.length, 1);
+   assert(!fs.existsSync(preparation[0].slice(7)), 'Remove the shared fixture after all owned profiles finish.');
    assert.deepEqual(result.stdout.match(/^ran:.+$/gm).sort(), sections.map(section => 'ran:' + section).sort());
   }
   for (const diagnostic of ['CANVAS_INSTALL_PREFLIGHT_ONLY', 'CANVAS_DESKTOP_GPU_PREFLIGHT_ONLY']) {

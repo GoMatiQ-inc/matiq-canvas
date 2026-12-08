@@ -12,6 +12,17 @@ if [[ ${CANVAS_INSTALL_PREFLIGHT_ONLY:-0} == 1 || ${CANVAS_DESKTOP_GPU_PREFLIGHT
   exit 2
 fi
 
+# The profiles independently install and verify the same freshly signed fixture.
+umask 077
+package_dir=$(mktemp -d)
+trap 'rm -rf -- "$package_dir"' EXIT
+node "$(dirname "$0")/package-fixture.cjs" "$package_dir"
+export CANVAS_DESKTOP_FIXTURE_PACKAGE="$package_dir"
+
+# Bound native software-renderer threads when multiple real shells are active.
+export LP_NUM_THREADS=1
+export RAYON_NUM_THREADS=2
+
 # Each section has its own X server, temporary profile and original fixture watchdog.
 # The workflow applies the existing 660-second deadline to the complete set.
 start_section() {
@@ -36,20 +47,23 @@ start_section filters
 filters_pid=$section_pid
 start_section design-vector
 design_vector_pid=$section_pid
-start_section design-text
-design_text_pid=$section_pid
-
-# The filter profile frees a slot for the remaining design and output proofs.
-finish_section filters "$filters_pid"
 start_section design
 design_pid=$section_pid
+
+# The filter profile frees a slot for text editing, clips and independent print proof.
+finish_section filters "$filters_pid"
+start_section design-text
+design_text_pid=$section_pid
 
 # Avoid overlapping SAM in core with the other model installs and inferences.
 finish_section core "$core_pid"
 start_section models
 models_pid=$section_pid
+start_section design-variants
+design_variants_pid=$section_pid
 finish_section design-vector "$design_vector_pid"
 finish_section design-text "$design_text_pid"
+finish_section design-variants "$design_variants_pid"
 finish_section design "$design_pid"
 finish_section models "$models_pid"
 exit "$failed"

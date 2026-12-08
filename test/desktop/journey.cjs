@@ -60,12 +60,12 @@ const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:
 const {_electron}=require('playwright');
 const {dng}=require('../fixtures/native-files.cjs');
 const {expect}=require('playwright/test');
-const {pack}=require('@matiq-solutions/sdk');
+const {preparePackage,loadPackage}=require('./package-fixture.cjs');
 const {capture,captureTree,verifyStopped}=require('@matiq-solutions/sdk/fixture-lifecycle.cjs');
 const source=path.resolve(__dirname,'../..'),suite=process.env.CANVAS_SUITE_ROOT;
 const section = process.env.CANVAS_DESKTOP_SECTION;
-if (section !== undefined && !['core', 'filters', 'models', 'design-vector', 'design-text', 'design'].includes(section)) {
- throw Error('Choose a core, filters, models, design-vector, design-text or design desktop qualification section.');
+if (section !== undefined && !['core', 'filters', 'models', 'design-vector', 'design-text', 'design-variants', 'design'].includes(section)) {
+ throw Error('Choose a recognized desktop qualification section.');
 }
 const modes=process.env.CANVAS_DESKTOP_MODE?[process.env.CANVAS_DESKTOP_MODE]:['standalone','hosted'];if(modes.some(mode=>!['standalone','hosted'].includes(mode)))throw Error('Set CANVAS_DESKTOP_MODE to standalone or hosted, or omit it to test both.');
 if(!process.env.CANVAS_PDF_PROOF_PYTHON)throw Error('Set CANVAS_PDF_PROOF_PYTHON for independent desktop export proof.');
@@ -73,19 +73,18 @@ if(!process.env.CANVAS_SAM2_ROOT)throw Error('Set CANVAS_SAM2_ROOT to the explic
 if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used for native shell testing.');
 
 (async()=>{
- const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-desktop-')),keys=crypto.generateKeyPairSync('ed25519'),manifest=JSON.parse(await fs.readFile(path.join(source,'matiq-tool.json'),'utf8')),packageURL='https://fixture.invalid/canvas.mqt',packageFile=path.join(root,'canvas.mqt');let app,owned=[],expired=false;
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-desktop-'));let app,owned=[],expired=false;
  async function stop(){if(!app)return;const closing=app,child=closing.process();await closing.evaluate(()=>globalThis.canvasCompletedModelReplies?.releaseAll()).catch(error=>console.error('Owned model reply release failed:',error.message));owned=captureTree(capture(child));let timer;try{const page=closing.context().pages().find(page=>/\/src\/index\.html/.test(page.url()));if(page)await page.waitForFunction(()=>!window.canvasDesktop?.photo?.state.preparingPath&&!window.canvasDesktop?.photo?.state.preparingSelection&&!window.canvasDesktop?.photo?.state.previewing&&!window.canvasDesktop?.photo?.state.preparingFill&&!window.canvasDesktop?.photo?.state.preparingRetouch&&!window.canvasDesktop?.photo?.state.preparingHistory&&!window.canvasDesktop?.photo?.state.preparingRefinement&&!window.canvasDesktop?.photo?.state.preparingComponent,undefined,{timeout:30000});await expect.poll(()=>closing.evaluate(async()=>{const h=globalThis.canvasFixtureHost,instance=h?.instance||h?.host?.running.get('com.matiq.canvas')?.instance;if(!instance)return 'idle';const state=await instance.status();return state.busy?state.reason:'idle';}),{timeout:10000,message:'Wait for confirmed native writes and project restores before closing the owned desktop fixture.'}).toBe('idle');await Promise.race([closing.close(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Fixture app refused normal shutdown.')),8000);})]);}catch(error){console.error('Stopping the owned disposable fixture after failure:',error.message);await closing.evaluate(({app})=>{setImmediate(()=>app.exit(1));}).catch(failure=>console.error('Disposable fixture exit request failed:',failure.message));await new Promise(resolve=>setTimeout(resolve,500));if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');}finally{clearTimeout(timer);app=null;for(const process of owned)await verifyStopped(process);owned=[];}}
  const watchdog=setTimeout(()=>{expired=true;console.error('The owned desktop fixture watchdog expired; stop its processes and retain the failure evidence.');app?.process().kill('SIGTERM');},process.env.CANVAS_DESKTOP_GPU_PREFLIGHT_ONLY==='1'?90000:600000);
  try{
-  const npmArgs=['ls','--omit=dev','--parseable','--all'],listing=process.env.npm_execpath?execFileSync(process.execPath,[process.env.npm_execpath,...npmArgs],{cwd:source,encoding:'utf8'}):execFileSync('npm',npmArgs,{cwd:source,encoding:'utf8'}),modules=listing.trim().split(/\r?\n/).filter(file=>file.startsWith(path.join(source,'node_modules')+path.sep));
-  const runtimeModules=modules.filter(file=>!modules.some(parent=>parent!==file&&file.startsWith(parent+path.sep))).map(file=>path.relative(source,file).split(path.sep).join('/'));
-  const meta=await pack({root:source,manifest,publisher:'fixture',privateKey:keys.privateKey,include:['src',...runtimeModules,'native/bin','vendor/designcraft/assets/fonts','models','licenses','LICENSE','NOTICE','package.json'],output:packageFile});
-  console.log('Packaged native development fixture:',meta.bytes,'bytes.');if(expired)throw Error('Fixture preparation exceeded its finite deadline.');
-  const catalog={schema:1,sequence:1,tools:[{...manifest,packages:{[process.platform+'-'+process.arch]:{url:packageURL,...meta}}}]};
-  if(process.env.CANVAS_INSTALL_PREFLIGHT_ONLY==='1'){const {ToolStore}=require('@matiq-solutions/runtime'),store=new ToolStore({root:path.join(root,'preflight-store'),publishers:{fixture:keys.publicKey.export({type:'spki',format:'pem'})}}),started=Date.now();await store.install(await fs.readFile(packageFile),{approveCapabilities:true,expectedId:manifest.id,expectedVersion:manifest.version,expectedCapabilities:manifest.capabilities||[]});assert.equal(store.busy,false);const state=await store.state();assert(state.tools[manifest.id]);console.log('Actual signed package verification/install preflight passed:',Date.now()-started,'ms.');const verifiedAt=Date.now();await store.loadRecord(manifest.id);console.log('Actual installed-byte verification before Open passed:',Date.now()-verifiedAt,'ms.');return;}
+  const {packageFile,packageURL,catalog,publishers} = process.env.CANVAS_DESKTOP_FIXTURE_PACKAGE
+   ? await loadPackage(process.env.CANVAS_DESKTOP_FIXTURE_PACKAGE)
+   : await preparePackage(root);
+  if(expired)throw Error('Fixture preparation exceeded its finite deadline.');
+  if(process.env.CANVAS_INSTALL_PREFLIGHT_ONLY==='1'){const [manifest]=catalog.tools;const {ToolStore}=require('@matiq-solutions/runtime'),store=new ToolStore({root:path.join(root,'preflight-store'),publishers}),started=Date.now();await store.install(await fs.readFile(packageFile),{approveCapabilities:true,expectedId:manifest.id,expectedVersion:manifest.version,expectedCapabilities:manifest.capabilities||[]});assert.equal(store.busy,false);const state=await store.state();assert(state.tools[manifest.id]);console.log('Actual signed package verification/install preflight passed:',Date.now()-started,'ms.');const verifiedAt=Date.now();await store.loadRecord(manifest.id);console.log('Actual installed-byte verification before Open passed:',Date.now()-verifiedAt,'ms.');return;}
   for(const mode of modes){
    const directory=path.join(root,mode);await fs.mkdir(path.join(directory,'exports'),{recursive:true});await fs.mkdir(path.join(directory,'appData'));
-   const config={mode,source,suite,appData:path.join(directory,'appData'),profile:path.join(directory,'profile'),exports:path.join(directory,'exports'),packageFile,packageURL,catalog,publishers:{fixture:keys.publicKey.export({type:'spki',format:'pem'})}},configFile=path.join(directory,'fixture.json');await fs.writeFile(configFile,JSON.stringify(config));
+   const config={mode,source,suite,appData:path.join(directory,'appData'),profile:path.join(directory,'profile'),exports:path.join(directory,'exports'),packageFile,packageURL,catalog,publishers},configFile=path.join(directory,'fixture.json');await fs.writeFile(configFile,JSON.stringify(config));
    const launch=async()=>{app=await _electron.launch({chromiumSandbox:true,executablePath:require('electron'),args:[path.join(__dirname,'entry.cjs')],env:{...process.env,CANVAS_DESKTOP_FIXTURE:configFile,NODE_PATH:path.join(source,'node_modules')},timeout:30000});owned=captureTree(capture(app.process()));const shell=await app.firstWindow();shell.setDefaultTimeout(15000);return shell;};
    const nativeTransport={evaluate:(fn,argument)=>app.evaluate((_electron,input)=>globalThis.canvasFixtureNativeTransport.evaluate(input.source,input.argument),{source:fn.toString(),argument})};
    const modelReplyControl=kind=>({
@@ -243,30 +242,43 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    }
    }
 
+   const finishDesignSection = async () => {
+    await page.evaluate(async () => {
+     await window.canvasDesktop.photo.save();
+     await window.canvasDesign.save();
+    });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(await app.evaluate(() => globalThis.canvasFixtureErrors), []);
+    await stop();
+    console.log(mode + ': ' + section + ' desktop qualification passed.');
+   };
    if (!section || section === 'design-vector' || section === 'design-text') {
     const part = section === 'design-vector' ? 'vector' : section === 'design-text' ? 'editing' : undefined;
     await textEntryJourney(page,{folder:config.exports,navigation:shell,nativeTransport,part,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
     if (section) {
-     assert.deepEqual(errors, []);
-     assert.deepEqual(await app.evaluate(() => globalThis.canvasFixtureErrors), []);
-     await stop();
-     console.log(mode + ': ' + section + ' desktop qualification passed.');
+     await finishDesignSection();
      continue;
     }
    }
 
-   await startTextEntryDesign(page, shell);
-   await warpClipsJourney(page,{folder:config.exports,navigation:shell,maskWarpOnly:true});
-   await warpClipsJourney(page,{folder:config.exports,navigation:shell,decorationsOnly:true});
-   await warpClipsJourney(page,{folder:config.exports,navigation:shell,imageOnly:true});
-   await warpVectorJourney(page,{folder:config.exports,nativeTransport,syntheticOnly:true});
-   await warpVectorJourney(page,{folder:config.exports,nativeTransport,decoratedOnly:true});
-   await warpVectorJourney(page,{folder:config.exports,nativeTransport,navigation:shell,characterOnly:true});
-   await warpVectorJourney(page,{folder:config.exports,nativeTransport,navigation:shell,rangeOnly:true});
-   await warpVectorJourney(page,{folder:config.exports,nativeTransport,navigation:shell,partitionOnly:true});
-   await warpVectorJourney(page,{folder:config.exports,nativeTransport,navigation:shell,rangedDecoratedOnly:true});
-   await warpVectorJourney(page,{folder:config.exports,nativeTransport,navigation:shell,strokePaintOnly:true});
-   await warpVectorJourney(page,{folder:config.exports,nativeTransport,navigation:shell,dividedStrokeOnly:true});
+   if (!section || section === 'design-variants') {
+    await startTextEntryDesign(page, shell);
+    await warpClipsJourney(page,{folder:config.exports,navigation:shell,maskWarpOnly:true});
+    await warpClipsJourney(page,{folder:config.exports,navigation:shell,decorationsOnly:true});
+    await warpClipsJourney(page,{folder:config.exports,navigation:shell,imageOnly:true});
+    await warpVectorJourney(page,{folder:config.exports,nativeTransport,syntheticOnly:true});
+    await warpVectorJourney(page,{folder:config.exports,nativeTransport,decoratedOnly:true});
+    await warpVectorJourney(page,{folder:config.exports,nativeTransport,navigation:shell,characterOnly:true});
+    await warpVectorJourney(page,{folder:config.exports,nativeTransport,navigation:shell,rangeOnly:true});
+    await warpVectorJourney(page,{folder:config.exports,nativeTransport,navigation:shell,partitionOnly:true});
+    await warpVectorJourney(page,{folder:config.exports,nativeTransport,navigation:shell,rangedDecoratedOnly:true});
+    await warpVectorJourney(page,{folder:config.exports,nativeTransport,navigation:shell,strokePaintOnly:true});
+    await warpVectorJourney(page,{folder:config.exports,nativeTransport,navigation:shell,dividedStrokeOnly:true});
+    if (section) {
+     await finishDesignSection();
+     continue;
+    }
+   }
    await fontStylesJourney(page,{folder:config.exports,navigation:shell});
    await designBlendsJourney(page,{folder:config.exports,navigation:shell});
    await objectBackgroundsJourney(page,{folder:config.exports,navigation:shell});
