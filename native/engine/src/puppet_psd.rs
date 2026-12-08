@@ -188,6 +188,20 @@ fn doubles(values: impl IntoIterator<Item=f64>) -> D {D::List(values.into_iter()
 
 fn item(doc: &Document, smart: &SmartObject, index: usize) -> Result<Value, EngineError> {
     let filter=&smart.smart_filters[index];
+    let generated_size=if let SmartSource::Generated{source,..}=&smart.source {
+        let footprint=photocraft_format::retained_footprint(source.document(),4<<20).map_err(|e|bad(e.to_string()))?;
+        if footprint.shared_bytes.saturating_add(footprint.metadata_bytes)>128<<20{return Err(bad("Keep generated Puppet sources within the existing128MiB rewrite allowance."));}
+        let mut pending=vec![(source.clone(),0u32)];let mut seen=std::collections::HashMap::new();
+        while let Some((body,depth))=pending.pop(){
+            if depth>=8{return Err(bad("Keep Puppet source frames within eight source levels."));}
+            if seen.get(&body.runtime_id()).is_some_and(|prior|*prior>=depth){continue;}
+            seen.insert(body.runtime_id(),depth);
+            let doc=body.document();let size=doc.size;
+            if seen.len()>64||size.width==0||size.height==0||size.width>8192||size.height>8192||size.area()>16_777_216{return Err(bad("Keep Puppet source frames within sixteen megapixels and sixty-four immutable bodies."));}
+            for (_,_,layer) in doc.walk(){if let LayerContent::Smart(child)=&layer.content{if let SmartSource::Generated{source,..}=&child.source{pending.push((source.clone(),depth+1));}}}
+        }
+        let bounds=source.document().bounds();Some((f64::from(bounds.width()),f64::from(bounds.height())))
+    }else{None};
     let placed=photocraft_engine::distort_cmds::placed_puppet_params(&filter.command,&filter.params,smart);
     let params=clean(&placed)?;
     let warp=photocraft_engine::distort_cmds::puppet_params("edit.puppetWarp",params.get(SOLVER).unwrap_or(&params))?;
@@ -222,9 +236,11 @@ fn item(doc: &Document, smart: &SmartObject, index: usize) -> Result<Value, Engi
         .with("pinVertexIndices",doubles(pin_indices.iter().map(|&v| v as f64)))
         .with("pinOffsets",doubles(offsets))
         .with("meshExpansion",D::Double(warp.expansion));
-    let (name,bytes)=smart_cmds::source_bytes(&doc.metadata,&smart.source).ok_or_else(|| bad("Restore the embedded source before writing its placement."))?;
-    let image=smart_cmds::source_image(&name,&bytes,doc.pixel_format())?;
-    let spec=photocraft_io::smart_map::PlacedSpec{idnt:"canvas",placed:"canvas",transform:smart.transform,perspective:smart.perspective,size:(f64::from(image.bounds.width()),f64::from(image.bounds.height())),dpi:72.,warp:smart.warp.as_ref(),filter_fx:None};
+    let size=if let Some(size)=generated_size{size}else{
+        let (name,bytes)=smart_cmds::source_bytes(&doc.metadata,&smart.source).ok_or_else(|| bad("Restore the embedded source before writing its placement."))?;
+        let image=smart_cmds::source_image(&name,&bytes,doc.pixel_format())?;(f64::from(image.bounds.width()),f64::from(image.bounds.height()))
+    };
+    let spec=photocraft_io::smart_map::PlacedSpec{idnt:"canvas",placed:"canvas",transform:smart.transform,perspective:smart.perspective,size,dpi:72.,warp:smart.warp.as_ref(),filter_fx:None};
     let mut warnings=Vec::new();
     let placed=photocraft_io::smart_map::sold_descriptor(&photocraft_io::smart_map::sold_bytes(None,&spec,&mut warnings)).ok_or_else(|| bad("Restore a valid Smart Object placement."))?;
     if !warnings.is_empty() {return Err(bad(format!("Review Puppet Warp placement before export: {}",warnings.join("; "))));}
@@ -393,6 +409,13 @@ mod tests {
         let result=engine.session.execute("layer.smartObjects.convertToSmartObject",json!({"layer":id.0})).unwrap();let id=photocraft_doc::LayerId(result["layer"].as_u64().unwrap());
         engine.session.execute("edit.puppetWarp",json!({"layer":id.0,"pins":[{"src":[12,12],"dst":[15,13],"rotate":12,"depth":2}],"mode":"rigid","density":"fewer","expansion":3})).unwrap();(engine,id)
     }
+    fn embedded_fixture()->(Headless,photocraft_doc::LayerId){
+        let (mut engine,id)=fixture();
+        let LayerContent::Smart(smart)=&engine.session.active().unwrap().doc.layer(id).unwrap().content else{unreachable!()};
+        let SmartSource::Generated{file_name,source}=&smart.source else{panic!("Start the explicit legacy fixture from the actual generated source.")};
+        let embedded=SmartSource::Embedded{file_name:file_name.clone(),bytes:Arc::new(smart_cmds::encode_source(source.document()).unwrap())};
+        engine.session.edit("Embed legacy Puppet test contents",|doc,_|{let LayerContent::Smart(smart)=&mut doc.layer_mut(id).unwrap().content else{unreachable!()};smart.source=embedded;Ok(())}).unwrap();(engine,id)
+    }
     fn encoded(descriptor:&Descriptor)->String {descriptor.to_bytes().iter().map(|byte| format!("{byte:02x}")).collect()}
     fn change_template(engine:&mut Headless,id:photocraft_doc::LayerId,edit:impl FnOnce(&mut Descriptor)) {
         engine.session.edit("Edit PSD test metadata",|doc,_| {
@@ -447,7 +470,7 @@ mod tests {
 
     #[test]
     fn preparing_psd_does_not_read_an_ambient_linked_source() {
-        let (mut engine,id)=fixture();let LayerContent::Smart(smart)=&engine.session.active().unwrap().doc.layer(id).unwrap().content else {panic!("Retain the Smart Object")};
+        let (mut engine,id)=embedded_fixture();let LayerContent::Smart(smart)=&engine.session.active().unwrap().doc.layer(id).unwrap().content else {panic!("Retain the Smart Object")};
         let SmartSource::Embedded{bytes,..}=&smart.source else {panic!("Start with embedded test data")};
         let path=std::env::temp_dir().join(format!("canvas-psd-linked-{}-{}.pcraft",std::process::id(),id.0));std::fs::write(&path,bytes.as_slice()).unwrap();
         engine.session.edit("Linked test source",|doc,_| {let LayerContent::Smart(smart)=&mut doc.layer_mut(id).unwrap().content else {panic!("Retain the Smart Object")};smart.source=SmartSource::Linked{path:path.to_string_lossy().into_owned()};Ok(())}).unwrap();
@@ -487,7 +510,7 @@ mod tests {
 
     #[test]
     fn smart_warp_state_is_readonly_and_refuses_ambient_or_nonfinite_placement(){
-        let (mut engine,id)=fixture();let prior=engine.session.active().unwrap().doc.clone();
+        let (mut engine,id)=embedded_fixture();let prior=engine.session.active().unwrap().doc.clone();
         let state=warp_state(&engine,&json!({"layer":id.0})).unwrap();assert_eq!(state["warp"],Value::Null);assert_eq!(state["filterCount"],1);assert!(Arc::ptr_eq(&prior,&engine.session.active().unwrap().doc));
         assert!(warp_state(&engine,&json!({"layer":id.0,"file":"unowned"})).unwrap_err().contains("one native"));
         engine.session.edit("Synthetic nonfinite placement",|doc,_|{let LayerContent::Smart(sm)=&mut doc.layer_mut(id).unwrap().content else{unreachable!()};sm.transform.m[0]=f64::NAN;Ok(())}).unwrap();
@@ -521,4 +544,25 @@ mod tests {
         assert!(Arc::ptr_eq(&prior,&engine.session.active().unwrap().doc));
         assert_eq!(mesh(&engine,&json!({"layer":id.0,"index":0})).unwrap(),captured,"Refreezing the exact same stored field must be idempotent.");
     }
+    #[test]
+    fn generated_and_embedded_puppet_placement_and_pixels_match_without_mutating_sources(){
+        let (mut generated,id)=fixture();let original=generated.session.active().unwrap().doc.clone();
+        let mut embedded=Headless::new();let mut legacy=(*original).clone();
+        let LayerContent::Smart(smart)=&mut legacy.layer_mut(id).unwrap().content else{unreachable!()};
+        let SmartSource::Generated{file_name,source}=&smart.source else{unreachable!()};
+        let source_snapshot=source.shared_document().clone();
+        smart.source=SmartSource::Embedded{file_name:file_name.clone(),bytes:Arc::new(smart_cmds::encode_source(source.document()).unwrap())};
+        embedded.session.add_document(legacy,None);
+        let native=mesh(&generated,&json!({"layer":id.0,"index":0})).unwrap();
+        assert_eq!(native,mesh(&embedded,&json!({"layer":id.0,"index":0})).unwrap());
+        assert!(Arc::ptr_eq(&original,&generated.session.active().unwrap().doc));
+        assert_eq!(prepare(&mut generated).unwrap()["filters"],1);assert_eq!(prepare(&mut embedded).unwrap()["filters"],1);
+        let a=&generated.session.active().unwrap().doc;let b=&embedded.session.active().unwrap().doc;
+        let LayerContent::Smart(a_smart)=&a.layer(id).unwrap().content else{unreachable!()};let LayerContent::Smart(b_smart)=&b.layer(id).unwrap().content else{unreachable!()};
+        assert_eq!(a_smart.smart_filters,b_smart.smart_filters);
+        assert_eq!(photocraft_compose::render(a,a.bounds()).px,photocraft_compose::render(b,b.bounds()).px);
+        let SmartSource::Generated{source,..}=&a_smart.source else{panic!("Placement inspection must retain the immutable native body without a byte fallback.")};
+        assert_eq!(source.document(),source_snapshot.as_ref());
+    }
+
 }
