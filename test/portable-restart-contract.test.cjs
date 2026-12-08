@@ -21,3 +21,9 @@ test('Restart readiness rejects an unloaded renderer and the wrong project title
  assert.equal(Boolean(ready({canvasDesign:{getDocument:()=>({pages:[{}]}),getTitle:()=> 'Other design'}})),false);
  assert.equal(Boolean(ready({canvasDesign:{getDocument:()=>({pages:[{}]}),getTitle:()=> 'Portable design'}})),true);
 });
+
+test('Actual restart opens Photo before awaiting its visibility-owned native preview',async()=>{
+ const source=fs.readFileSync(process.env.CANVAS_RESTART_VISIBILITY_SOURCE||require.resolve('./desktop/journey.cjs'),'utf8'),begin=source.indexOf('const retained=await page.evaluate'),start=source.indexOf('\n',begin)+1,end=source.indexOf('\n   await verifyTransformedPathReopened',start);assert(begin>=0&&end>start);
+ let visible=false,waited=false;const shell={getByRole:(role,{name})=>{assert.equal(role,'button');assert.equal(name,'Photo');return {click:async()=>{visible=true;}};}},page={waitForFunction:async()=>{assert(visible,'Open Photo before waiting for its native preview.');waited=true;}};
+ await Function('shell','page','return (async()=>{'+source.slice(start,end)+'})()')(shell,page);assert(waited);
+});
