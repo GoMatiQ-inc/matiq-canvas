@@ -10,11 +10,12 @@ function actualEntry(listener){
   if(name==='node:fs/promises')return require('node:fs/promises');
   if(name==='node:fs')return {readFileSync:()=>JSON.stringify({appData:'/synthetic/appData',mode:'standalone',source:'/synthetic/source',profile:'/synthetic/profile'})};
   if(name==='./completed-model-replies.cjs')return {createCompletedModelReplies};
+  if(name==='./native-transport.cjs')return require('../desktop/native-transport.cjs');
   if(name==='@matiq-solutions/runtime/standalone.cjs')return {launch(){ipcMain.handle(channel,listener);return Promise.resolve({});}};
   throw Error('Keep this synthetic hook test isolated: '+name);
  };
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../desktop/entry.cjs'),'utf8'),context,{filename:'actual-test-desktop-entry.cjs'});
- return {gate:context.canvasCompletedModelReplies,call:(...args)=>handlers.get(channel)({},...args),quit:()=>events.get('before-quit')()};
+ return {gate:context.canvasCompletedModelReplies,transport:context.canvasFixtureNativeTransport,call:(...args)=>handlers.get(channel)({},...args),quit:()=>events.get('before-quit')()};
 }
 const cases=[
  ['sam',['model-select',{rgba:'synthetic'}]],
@@ -94,4 +95,16 @@ test('Expiry after completed wait remains a terminal journey failure at checked 
   assert.equal(gate.status('sam'),null,'Checked failure must still release the owned gate.');
   gate.releaseAll();
  }finally{gate.releaseAll();}
+});
+
+test('Actual entry transport probes preserve completed-model gates and unrelated cancellation',async()=>{
+ const calls=[],fixture=actualEntry(async(_event,name,payload)=>{calls.push([name,payload]);return {name,payload};});
+ try{
+  fixture.transport.evaluate(()=>{const original=window.canvasNativeRequest;window.canvasNativeRequest=(name,payload)=>name==='photo'?original(name,{...payload,probed:true}):original(name,payload);});
+  assert.deepEqual(await fixture.call('photo',{action:'preview-graph'}),{name:'photo',payload:{action:'preview-graph',probed:true}});
+  fixture.gate.arm('sam');let settled=false;const reply=fixture.call('model-select',{id:'owned-model'}).then(value=>{settled=true;return value;});await turn();
+  assert.equal(fixture.gate.status('sam').completed,true);assert.equal(settled,false);assert.deepEqual(await fixture.call('model-cancel',{model:'sam'}),{name:'model-cancel',payload:{model:'sam'}});
+  fixture.gate.releaseChecked('sam');assert.deepEqual(await reply,{name:'model-select',payload:{id:'owned-model'}});
+  assert.deepEqual(calls.map(row=>row[0]),['photo','model-select','model-cancel']);
+ }finally{fixture.quit();}
 });
