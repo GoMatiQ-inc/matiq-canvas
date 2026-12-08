@@ -24,3 +24,12 @@ test('Actual vector fixture settles each text edit, reads live gradient geometry
 test('Actual vector fixture reports a refused gradient with actionable native state instead of claiming success',async()=>{
  await assert.rejects(textGradient({rejectGradient:true}),error=>/Gradient gesture failed/.test(error.message)&&/Keep non-style operation lifetimes unchanged/.test(error.message)&&!!error.cause);
 });
+
+test('Actual stale-mask gesture loop settles each preceding mask action before starting another stroke',async()=>{
+ const file=source(),start=file.indexOf(" for(const tool of ['Brush','Pencil','Mixer brush','Color replacement'])"),end=file.indexOf("\n await choose('Brush');",start);assert(start>=0&&end>start);
+ const state={paintTarget:'mask'},events=[];let status='Editing layer mask.',pendingReset;
+ const choose=async tool=>{assert(!pendingReset,'Settle the preceding mask action before choosing the next stroke.');events.push(tool);},ready=async()=>{},count=async()=>[1,1],at=async()=>({x:40,y:20});
+ const page={locator:()=>({}),mouse:{move:async()=>{},down:async()=>assert.equal(state.paintTarget,'mask'),up:async()=>{assert.equal(state.paintTarget,'pixels');status='The photo or selected layer changed during this stroke.';}},evaluate:async fn=>fn(),getByRole:()=>({click:async()=>{pendingReset=()=>{state.paintTarget='mask';status='Editing layer mask.';pendingReset=null;};}})};
+ const expect=()=>({toContainText:async wanted=>{if(wanted==='Editing layer mask.'&&pendingReset)pendingReset();assert(status.includes(wanted),status);}});
+ await vm.runInNewContext('(async()=>{'+file.slice(start,end)+'})()',{page,choose,ready,count,at,setting:async(name,value)=>{assert.equal(name,'Brush size');assert.equal(value,'8');},expect,assert,window:{canvasDesktop:{photo:{state}}}});assert.deepEqual(events,['Brush','Pencil','Mixer brush','Color replacement']);assert.equal(pendingReset,null);
+});
