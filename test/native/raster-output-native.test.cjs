@@ -1,9 +1,10 @@
+const {withNativeOwner}=require('../fixtures/native-owner.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{encode,decode}=require('fast-png');
 const {PhotoEngine}=require('../../src/native/photo.cjs'),{renderOutput}=require('../../src/native/raster-output.cjs');
 const {GraphRenderer}=require('../../src/native/graph.cjs'),{DesignRaster}=require('../../src/native/design-raster.cjs'),{createStore}=require('../../src/native/store.cjs'),{randomUUID}=require('node:crypto');
 const binary=process.env.CANVAS_NATIVE_ENGINE;if(!binary)throw Error('Choose the exact native raster-output candidate.');
-test('Native file-backed raster preserves existing PNG JPEG AVIF encoders and noisy full output',{timeout:150000},async()=>{
- const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-raster-native-')),engine=new PhotoEngine({binary,root});try{
+test('Native file-backed raster preserves existing PNG JPEG AVIF encoders and noisy full output',{timeout:150000},async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-raster-native-')),engine=new PhotoEngine({binary,root});await withNativeOwner({root,signal:t.signal},async owner=>{
   await engine.request('doc.new',{width:32,height:24,background:'white'});const before=await engine.request('session.list');
   for(const params of [{maxSide:4096},{maxSide:4096,matte:'white',jpeg:{quality:100,progressive:true}},{maxSide:4096,avif:{quality:90}}]){
    const legacy=await engine.request('canvas.render',params),output=await renderOutput(engine,root,params);assert.deepEqual(output,legacy);
@@ -24,10 +25,11 @@ test('Native file-backed raster preserves existing PNG JPEG AVIF encoders and no
   }
   const store=createStore(path.join(root,'records')),renderer=new GraphRenderer({engine,root,store}),service=new DesignRaster({binary,root:path.join(root,'jobs'),renderer,store});
   const scene={width,height,background:null,fonts:[],objects:[{kind:'image',matrix:[1,0,0,1,width/2,height/2],opacity:1,graph:{source:'data:image/png;base64,'+(await fs.readFile(source)).toString('base64')}}]},original=JSON.stringify(scene),active=await engine.request('session.list');
-  try{
+  owner.service(service);
+  {
    const expected=await engine.request('canvas.render',{maxSide:2048}),result=await service.render(randomUUID(),scene);assert.equal(result.width,width);assert.equal(result.height,height);assert(result.base64.length>8*1024*1024);assert.deepEqual(decode(Buffer.from(result.base64,'base64')).data,decode(Buffer.from(expected.base64,'base64')).data);assert.equal(JSON.stringify(scene),original);assert.deepEqual(await fs.readdir(path.join(root,'jobs')),[]);assert.deepEqual(await store.list('history'),[]);assert.deepEqual(await engine.request('session.list'),active);
    const id=randomUUID(),retained=await service.render(id,scene,{retain:true}),worker=service.retained.engine,filename=worker.rasterOutputPath;assert.deepEqual(decode(Buffer.from(retained.base64,'base64')).data,decode(Buffer.from(expected.base64,'base64')).data);assert.equal(retained.retained.update,'build');const moved=structuredClone(scene);moved.objects[0].matrix[4]+=1;const posed=await service.render(id,moved,{retain:true});assert.equal(posed.retained.update,'pose');assert.equal(service.retained.engine,worker);assert.equal(worker.rasterOutputPath,filename);assert.equal((await fs.readdir(service.retained.root)).filter(name=>name.startsWith('raster-')).length,1);assert.equal(posed.width,width);assert.equal(posed.height,height);assert.deepEqual(await engine.request('session.list'),active);await service.closePreview(id);assert.deepEqual(await fs.readdir(path.join(root,'jobs')),[]);
-  }finally{await service.dispose();}
+  }
   await engine.request('doc.close',{index:opened.index});assert.deepEqual(await engine.request('session.list'),before);
- }finally{const pid=engine.child?.pid;await engine.dispose();if(pid)assert.throws(()=>process.kill(pid,0),e=>e.code==='ESRCH');await fs.rm(root,{recursive:true,force:true});await assert.rejects(fs.stat(root),{code:'ENOENT'});}
+ });
 });

@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 90
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/.ci/native-target
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+      CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: 'true'
+      CARGO_PROFILE_DEV_OVERFLOW_CHECKS: 'true'
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
@@ -56,7 +59,7 @@ jobs:
         id: native-cache
         with:
           path: native/bin/linux-x64
-          key: canvas-native-debug-ubuntu24-rust1.95-${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'native/platform/**', 'native/print-engine/Cargo.*', 'native/print-engine/src/**', 'scripts/build-native.mjs', 'vendor/designcraft/**', 'vendor/photocraft-*/**', 'vendor/ruzstd/**') }}
+          key: canvas-native-dev-opt1-ubuntu24-rust1.95-${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'native/platform/**', 'native/print-engine/Cargo.*', 'native/print-engine/src/**', 'scripts/build-native.mjs', 'vendor/designcraft/**', 'vendor/photocraft-*/**', 'vendor/ruzstd/**') }}
           restore-keys: canvas-native-debug-ubuntu24-rust1.95-8c1d53872c790442dc08cbc4a63caba1a6ddaabd2b5658496ab7a1ea7db14251
       - name: Use the pinned Rust toolchain
         if: steps.native-cache.outputs.cache-hit != 'true'
@@ -127,12 +130,15 @@ jobs:
           NATIVE_SOURCE_HASH: ${{ hashFiles('native/engine/Cargo.*', 'native/engine/src/**', 'native/platform/**', 'native/print-engine/Cargo.*', 'native/print-engine/src/**', 'scripts/build-native.mjs', 'vendor/designcraft/**', 'vendor/photocraft-*/**', 'vendor/ruzstd/**') }}
           NATIVE_CACHE_HIT: ${{ steps.native-cache.outputs.cache-hit }}
         run: |
+          node --test test/native-development-cache.test.cjs
           node - <<'JS'
           const fs=require('node:fs'),crypto=require('node:crypto'),assert=require('node:assert/strict'),{execFileSync}=require('node:child_process');
+          assert.equal(process.env.CARGO_PROFILE_DEV_OPT_LEVEL,'1','Build qualification workers with the declared development optimization level.');
+          assert.equal(process.env.CARGO_PROFILE_DEV_DEBUG_ASSERTIONS,'true');assert.equal(process.env.CARGO_PROFILE_DEV_OVERFLOW_CHECKS,'true');
           const root='native/bin/linux-x64/',file=root+'build-receipt.json',sha256=crypto.createHash('sha256').update(fs.readFileSync(root+'canvas-engine')).digest('hex'),printSha256=crypto.createHash('sha256').update(fs.readFileSync(root+'canvas-print-engine')).digest('hex');
           if(process.env.NATIVE_CACHE_HIT==='true'){
-            const receipt=JSON.parse(fs.readFileSync(file,'utf8'));assert.equal(receipt.sourceHash,process.env.NATIVE_SOURCE_HASH);assert.equal(receipt.binarySha256,sha256);assert.equal(receipt.printBinarySha256,printSha256);assert.equal(receipt.target,'linux-x64');assert.equal(receipt.mode,'development');assert.equal(receipt.compositorChecks,'gpu-f32-v1');
-          }else fs.writeFileSync(file,JSON.stringify({schema:1,target:'linux-x64',mode:'development',compositorChecks:'gpu-f32-v1',sourceHash:process.env.NATIVE_SOURCE_HASH,binarySha256:sha256,printBinarySha256:printSha256,printProducerCommit:process.env.CANVAS_REUSE_PRINT==='true'?'589899382a1364569026f850680cc2adb9202e7e':execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),producerCommit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()},null,2)+'\n');
+            const receipt=JSON.parse(fs.readFileSync(file,'utf8'));assert.equal(receipt.sourceHash,process.env.NATIVE_SOURCE_HASH);assert.equal(receipt.binarySha256,sha256);assert.equal(receipt.printBinarySha256,printSha256);assert.equal(receipt.target,'linux-x64');assert.equal(receipt.mode,'development');assert.equal(receipt.engineProfile,'dev-opt1');assert.equal(receipt.debugAssertions,true);assert.equal(receipt.overflowChecks,true);assert(['dev-opt1','qualified-legacy-byte-reuse'].includes(receipt.printProfile));assert.equal(receipt.compositorChecks,'gpu-f32-v1');
+          }else fs.writeFileSync(file,JSON.stringify({schema:2,target:'linux-x64',mode:'development',engineProfile:'dev-opt1',debugAssertions:true,overflowChecks:true,printProfile:process.env.CANVAS_REUSE_PRINT==='true'?'qualified-legacy-byte-reuse':'dev-opt1',compositorChecks:'gpu-f32-v1',sourceHash:process.env.NATIVE_SOURCE_HASH,binarySha256:sha256,printBinarySha256:printSha256,printProducerCommit:process.env.CANVAS_REUSE_PRINT==='true'?'589899382a1364569026f850680cc2adb9202e7e':execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),producerCommit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()},null,2)+'\n');
           console.log('Native component source and byte receipt verified.');
           JS
       - name: Check included cache capacity before saving source-verified native bytes
