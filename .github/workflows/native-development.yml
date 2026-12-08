@@ -172,11 +172,6 @@ jobs:
           .ci/pdf-proof/bin/python -m pip install --disable-pip-version-check pypdf==6.4.0 pypdfium2==5.0.0 Pillow==11.3.0
           python3 -m venv .ci/mupdf-proof
           .ci/mupdf-proof/bin/python -m pip install --disable-pip-version-check PyMuPDF==1.26.7
-      - name: Check actual native processing and local persistence
-        run: |
-          CANVAS_NATIVE_ENGINE="$PWD/native/bin/linux-x64/canvas-engine" CANVAS_NATIVE_PRINT_ENGINE="$PWD/native/bin/linux-x64/canvas-print-engine" CANVAS_PDF_PROOF_PYTHON="$PWD/.ci/pdf-proof/bin/python" CANVAS_MUPDF_PROOF_PYTHON="$PWD/.ci/mupdf-proof/bin/python" npm run test:native
-          npm run test:model
-          npm run test:depth
       - name: Prepare the pinned development-only Real-ESRGAN export runtime
         timeout-minutes: 10
         run: |
@@ -185,10 +180,42 @@ jobs:
             .ci/model-export/bin/python -m pip install --disable-pip-version-check -r test/qualification/realesrgan-export-requirements.txt
           '
       - name: Acquire all four explicitly authorized pinned qualification packages
+        id: model_acquisition
         timeout-minutes: 10
         run: |
           node --test test/qualification/acquire-models.test.cjs
           timeout 540 node test/qualification/acquire-models.cjs --explicit-qualification-consent .ci/model-candidates "$PWD/.ci/model-export/bin/python"
+      - name: Check the byte bound before retaining failed synthetic references
+        id: model_evidence
+        if: ${{ !cancelled() && failure() && steps.model_acquisition.outcome == 'failure' }}
+        run: |
+          node - <<'JS'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          const files=['.ci/model-candidates/reference-diagnostic.json','.ci/model-candidates/realesrgan-export.log','.ci/model-candidates/realesrgan/reference-input.f32','.ci/model-candidates/realesrgan/reference-output.f32','.ci/model-candidates/realesrgan/conversion.json'];
+          let bytes=0,found=0;
+          for(const file of files){if(!fs.existsSync(file))continue;const info=fs.lstatSync(file);assert(info.isFile(),'Retain only regular synthetic evidence files.');bytes+=info.size;found++;assert(bytes<=102400,'Retain at most 100 KiB of synthetic reference evidence.');}
+          assert(found>0,'No generated synthetic reference evidence exists; retain the original acquisition error.');
+          console.log(JSON.stringify({files:found,bytes,limit:102400}));
+          JS
+      - name: Retain bounded synthetic reference evidence after acquisition failure
+        if: ${{ !cancelled() && failure() && steps.model_acquisition.outcome == 'failure' && steps.model_evidence.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: canvas-model-reference-diagnostic-${{ github.run_id }}
+          retention-days: 1
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            .ci/model-candidates/reference-diagnostic.json
+            .ci/model-candidates/realesrgan-export.log
+            .ci/model-candidates/realesrgan/reference-input.f32
+            .ci/model-candidates/realesrgan/reference-output.f32
+            .ci/model-candidates/realesrgan/conversion.json
+      - name: Check actual native processing and local persistence
+        run: |
+          CANVAS_NATIVE_ENGINE="$PWD/native/bin/linux-x64/canvas-engine" CANVAS_NATIVE_PRINT_ENGINE="$PWD/native/bin/linux-x64/canvas-print-engine" CANVAS_PDF_PROOF_PYTHON="$PWD/.ci/pdf-proof/bin/python" CANVAS_MUPDF_PROOF_PYTHON="$PWD/.ci/mupdf-proof/bin/python" npm run test:native
+          npm run test:model
+          npm run test:depth
       - name: Qualify actual optional models sequentially with the current native engine
         timeout-minutes: 23
         env:

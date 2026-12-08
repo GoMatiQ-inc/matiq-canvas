@@ -60,3 +60,30 @@ it does not increase individual test deadlines or weaken consent, license,
 integrity, cancellation or pixel checks. All four model roots and the current
 native worker are also passed to both actual desktop journeys. Models remain
 optional user imports; this CI acquisition does not install them into an app.
+
+### Reference-output mismatch diagnostics
+
+Acquisition still rejects any different SHA-256 for the synthetic PyTorch
+reference output, including a one-ULP difference. On that failure only, it writes
+`reference-diagnostic.json` beside the bounded `realesrgan-export.log`, preserving
+the generated reference/input/conversion files for the existing failure-only CI
+artifact. The diagnostic records actual SHA, byte count, shape/finite checks and
+maximum absolute difference against `reference/realesrgan-output.f32`.
+That 42,432-byte synthetic tensor is copied unchanged from the retained verified
+baseline, SHA-256
+`0f77908fc1b03f295acf85dcdf22bdf92dfc9736e7a2190b046e1717ed1f2df0`;
+it contains no model weights or user image data.
+
+The existing runtime comparison bound `<3e-5` is reported as diagnostic context
+only; it is not an acquisition acceptance criterion. Model, input, license,
+notice and conversion provenance checks remain exact. Local AVX512, AVX2 and
+fallback controls did not reproduce the failed CI hash; no specific CPU/kernel
+cause or CI numerical difference is established without the actual failed output.
+A missing/corrupt baseline or failed diagnostic write never replaces the original
+integrity failure.
+
+Diagnostic reads use a regular-file check and a bounded, no-follow descriptor
+read of at most 42,433 bytes (one overflow byte). The canonical baseline must be
+a regular file of exactly 42,432 bytes before it is opened. Oversized or
+nonregular generated output produces metadata only (`rawRead:false`, size/type,
+no SHA or numeric difference); its raw bytes are not read or deleted.
