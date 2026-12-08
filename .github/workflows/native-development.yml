@@ -132,20 +132,7 @@ jobs:
           }else fs.writeFileSync(file,JSON.stringify({schema:1,target:'linux-x64',mode:'development',compositorChecks:'gpu-f32-v1',sourceHash:process.env.NATIVE_SOURCE_HASH,binarySha256:sha256,printBinarySha256:printSha256,printProducerCommit:process.env.CANVAS_REUSE_PRINT==='true'?'589899382a1364569026f850680cc2adb9202e7e':execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),producerCommit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()},null,2)+'\n');
           console.log('Native component source and byte receipt verified.');
           JS
-      - name: Verify explicit standalone update and shutdown rules
-        run: npm run test:updates
-      - name: Exercise the actual standalone update menu and SDK disposal
-        run: timeout 90 xvfb-run -a node test/desktop/updater-smoke.cjs
-      - name: Install pinned independent development PDF proof tools
-        run: |
-          python3 -m venv .ci/pdf-proof
-          .ci/pdf-proof/bin/python -m pip install --disable-pip-version-check pypdf==6.4.0 pypdfium2==5.0.0 Pillow==11.3.0
-      - name: Check actual native processing and local persistence
-        run: |
-          CANVAS_NATIVE_ENGINE="$PWD/native/bin/linux-x64/canvas-engine" CANVAS_PDF_PROOF_PYTHON="$PWD/.ci/pdf-proof/bin/python" npm run test:native
-          npm run test:model
-          npm run test:depth
-      - name: Check included cache capacity before saving the qualified component
+      - name: Check included cache capacity before saving source-verified native bytes
         if: steps.native-cache.outputs.cache-hit != 'true'
         id: cache-budget
         env:
@@ -164,6 +151,21 @@ jobs:
         with:
           path: native/bin/linux-x64
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Verify explicit standalone update and shutdown rules
+        run: |
+          npm run test:updates
+          node --test test/updater-main-fixture.test.cjs
+      - name: Exercise the actual standalone update menu and SDK disposal
+        run: timeout 90 xvfb-run -a node test/desktop/updater-smoke.cjs
+      - name: Install pinned independent development PDF proof tools
+        run: |
+          python3 -m venv .ci/pdf-proof
+          .ci/pdf-proof/bin/python -m pip install --disable-pip-version-check pypdf==6.4.0 pypdfium2==5.0.0 Pillow==11.3.0
+      - name: Check actual native processing and local persistence
+        run: |
+          CANVAS_NATIVE_ENGINE="$PWD/native/bin/linux-x64/canvas-engine" CANVAS_PDF_PROOF_PYTHON="$PWD/.ci/pdf-proof/bin/python" npm run test:native
+          npm run test:model
+          npm run test:depth
       - name: Acquire the explicitly authorized pinned SAM qualification candidate
         run: |
           timeout 240 node test/qualification/acquire-sam2.cjs --explicit-qualification-consent .ci/sam2-candidate
