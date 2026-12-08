@@ -81,6 +81,28 @@ fn convert_metadata_document(mut doc:Document,source:&Profile,destination:&Profi
  Ok(doc)
 }
 
+// Keep the exact U8 sample/transfer operations, evaluated once per possible stored value.
+fn stage_u8_rgb(surface:&Surface,decode:photocraft_compose::adjust::Transfer)->Surface{
+ let format=surface.format();debug_assert!(format.mode==ColorMode::Rgb&&format.sample==SampleType::U8);
+ let rgb:[f32;256]=std::array::from_fn(|i|photocraft_color::convert::linear_to_srgb(decode.decode(photocraft_color::read_sample(&[i as u8],SampleType::U8,0))));
+ let alpha:[f32;256]=std::array::from_fn(|i|photocraft_color::read_sample(&[i as u8],SampleType::U8,0));
+ let mut default=surface.default_pixel();for value in default.iter_mut().take(3){*value=photocraft_color::convert::linear_to_srgb(decode.decode(*value));}
+ let mut output=Surface::with_default(format.with_sample(SampleType::F32),&default);
+ let mut done=std::collections::HashMap::new();let channels=format.channels();
+ for (coordinate,tile) in surface.tiles(){
+  let key=Arc::as_ptr(tile);if let Some(mapped)=done.get(&key){output.put_tiles([(*coordinate,Arc::clone(mapped))]);continue;}
+  {
+   let source=tile.bytes();let mut destination=output.tile_mut(*coordinate).bytes_mut();
+   for (i,pixel) in source.chunks_exact(channels).enumerate(){
+    for channel in 0..3{photocraft_color::write_sample(&mut destination,SampleType::F32,i*channels+channel,rgb[pixel[channel] as usize]);}
+    if format.alpha{photocraft_color::write_sample(&mut destination,SampleType::F32,i*channels+3,alpha[pixel[3] as usize]);}
+   }
+  }
+  done.insert(key,output.tile(*coordinate).unwrap().clone());
+ }
+ output
+}
+
 // Compose the existing surface operations while each distinct tile stays hot.
 fn convert_owned_document(mut doc:Document,source:&Profile,destination:&Profile,depth:SampleType,intent:Intent,bpc:bool)->Result<Document,String>{
  let was_float=doc.depth==SampleType::F32;
@@ -114,9 +136,13 @@ fn convert_owned_document(mut doc:Document,source:&Profile,destination:&Profile,
    let mut current=Surface::with_default(original.format(),&original.default_pixel());
    current.put_tiles(batch.iter().enumerate().map(|(i,tile)|(photocraft_geom::TileCoord::new(i as i32,0),tile.clone())));
    if !was_float{
-    current=current.convert(current.format().with_sample(SampleType::F32));
-    current.map_color(|v|decode.decode(v));
-    current.map_color(photocraft_color::convert::linear_to_srgb);
+    if current.format().mode==ColorMode::Rgb&&current.format().sample==SampleType::U8{
+     current=stage_u8_rgb(&current,decode);
+    }else{
+     current=current.convert(current.format().with_sample(SampleType::F32));
+     current.map_color(|v|decode.decode(v));
+     current.map_color(photocraft_color::convert::linear_to_srgb);
+    }
    }
    current=photocraft_engine::color_cmds::convert_surface(&current,ColorMode::Rgb,photocraft_doc::PixelFormat::new(ColorMode::Rgb,SampleType::F32,current.format().alpha),&transform);
    if depth!=SampleType::F32{
@@ -334,6 +360,25 @@ mod owned_conversion_tests{
  use super::*;
  use photocraft_doc::{Size,PixelFormat};
  use photocraft_geom::Rect;
+ #[test]
+ fn u8_lookup_matches_actual_staging_for_every_default_sample_alpha_and_shared_signed_tiles(){
+  let decode=photocraft_compose::adjust::Transfer::for_document(ColorMode::Rgb,SampleType::U8);
+  let expected=|surface:&Surface|{let mut result=surface.convert(surface.format().with_sample(SampleType::F32));result.map_color(|v|decode.decode(v));result.map_color(photocraft_color::convert::linear_to_srgb);result};
+  for alpha in [false,true]{
+   let format=PixelFormat::new(ColorMode::Rgb,SampleType::U8,alpha);
+   for sample in 0..256{
+    let value=sample as f32/255.0;let default=if alpha{vec![value,1.0-value,value,value]}else{vec![value,1.0-value,value]};
+    let surface=Surface::with_default(format,&default);assert_eq!(stage_u8_rgb(&surface,decode),expected(&surface));
+   }
+   let mut surface=Surface::with_default(format,&[0.17,0.42,0.83,0.375]);
+   let coordinate=photocraft_geom::TileCoord::new(-2,1);
+   {let mut bytes=surface.tile_mut(coordinate).bytes_mut();for (i,value) in bytes.iter_mut().enumerate(){*value=((i*73+i/format.channels())%256) as u8;}}
+   let shared=surface.tile(coordinate).unwrap().clone();let other=photocraft_geom::TileCoord::new(3,-1);surface.put_tiles([(other,shared)]);
+   let before=surface.clone();let actual=stage_u8_rgb(&surface,decode);let reference=expected(&surface);
+   assert_eq!(actual,reference);assert_eq!(surface,before);
+   assert!(Arc::ptr_eq(actual.tile(coordinate).unwrap(),actual.tile(other).unwrap()));
+  }
+ }
  fn legacy(original:Document,source:&Profile,builtin:Builtin,depth:u32,intent:Intent,bpc:bool)->Result<Document,String>{
  let mut staged=Headless::new();staged.session.add_document(original,None);
  let was_float=staged.session.active().unwrap().doc.depth==SampleType::F32;
