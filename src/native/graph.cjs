@@ -319,6 +319,8 @@ class GraphRenderer{
   const requestedGraph=graph,program=compilePhotoReplay(graph,{styles:true,filters:true,channels:true,depthSources:true}),resources=replayResourceGraph(graph,program);
   if(program){
    for(const operation of program.styleChecks)nativeStyle(operation,{inspectPattern});
+   for(const operation of program.gradientChecks)nativeGradient(operation);
+   for(const operation of program.globalOperationChecks)validateGraph({source:graph.source,nativeSource:graph.nativeSource,operations:[operation]},{inspectPattern,channelSelections});
    for(const operation of program.filterChecks)nativeFilter(operation);
    for(const adjustment of program.adjustmentChecks)nativeAdjustment(adjustment);
    validateGraph(program.originalInitial,{inspectPattern,channelSelections});validateGraph(program.initial,{inspectPattern,channelSelections});for(const source of program.sourceChecks)validateGraph({source:graph.source,nativeSource:graph.nativeSource,localTypeFaces:graph.localTypeFaces,vectorLayers:[source]});const checked=new Set(),checkPiece=(piece,options={})=>validateGraph({source:graph.source,brushAssets:graph.brushAssets,nativeSource:graph.nativeSource,operations:graph.operations,...piece},{inspectPattern,filterMarkers:true,...options});
@@ -432,7 +434,7 @@ class GraphRenderer{
     for(const action of graph.nativeEdits||[])if(action.kind==='shape')nativeShapeEdit(action.patch,{depth,colors:collect});
     for(const action of graph.nativeEdits||[])if(action.kind==='type'){const style=action.patch.format?.style;if(style?.color)collect(style.color);for(const [,color]of style?.gradient?.stops||[])collect(color);}
     for(const action of graph.nativeEdits||[])if(action.kind==='fill'){if(action.patch.solid?.color)collect(action.patch.solid.color);for(const [,color]of action.patch.gradient?.stops||[])collect(color);}
-    for(const operation of graph.operations||[]){if(operation.label==='Layer styles'){nativeStyle(operation,{depth,colors:collect,inspectPattern});continue;}if(operation.enabled===false)continue;else if(operation.tool==='gradient'&&operation.label==='Gradient')nativeGradient(operation,{depth,colors:collect});else if(operation.label==='Halftone')nativeFilter(operation,{depth,colors:collect});}
+    for(const operation of graph.operations||[]){if(operation.label==='Layer styles'){nativeStyle(operation,{depth,colors:collect,inspectPattern});continue;}if(operation.tool==='gradient'&&operation.label==='Gradient'){nativeGradient(operation,{depth,colors:collect});continue;}if(operation.enabled===false)continue;else if(operation.label==='Halftone')nativeFilter(operation,{depth,colors:collect});}
     for(const adjustment of graph.adjustments||[])if(adjustment.enabled!==false)nativeAdjustment(adjustment,{color:value=>collect(value)});
     if(smart?.params.color)collect(smart.params.color);
     const keys=[...retained],result=await this.engine.request('canvas.rgbSwatches',{colors:keys});
@@ -502,7 +504,7 @@ class GraphRenderer{
     if(!frame&&reference&&action.settings)frame=(await this.engine.request('canvas.layerStates')).find(state=>state.id===layer)?.bounds;if(reference&&frame){transformInputs[reference[0]]||=[];transformInputs[reference[0]][reference[1]]=[...frame];}const {command='edit.transform',...params}=transformParams(action,frame);let matrix=captureMatrix&&params.quad?{projective:{rect:params.rect,quad:params.quad},matrix:projectiveFromQuad({rect:params.rect,quad:params.quad})}:null;if(captureMatrix&&(params.matrix||mode==='free transform'))matrix=relativeAffine(params,params.matrix?null:frame||(await this.engine.request('canvas.layerStates')).find(state=>state.id===layer)?.bounds);const capturedWarp=captureMatrix&&command==='edit.transform.warp'?await this.engine.request('canvas.pathWarp',{params,frame:params.rect||frame}):null;if(capturedWarp&&action.warpFrame&&(JSON.stringify(capturedWarp.warp)!==JSON.stringify(action.warpFrame.warp)||capturedWarp.shapeIdentity!==action.warpFrame.shapeIdentity))throw Error('Restore the exact pinned Warp controls before replaying this frozen path frame.');await execute('layer.select',{layer});await execute(command,{...(command==='edit.transform'?{layers:[layer]}:{layer}),...(params.matrix?{rect:[0,0,opened.width,opened.height]}:{}),...params});if(captureMatrix&&command==='edit.puppetWarp'){const current=nativeLayers((await this.engine.request('doc.inspect')).layers).find(item=>item.id===resolveLayer(layer)),index=current?.smartFilters?.length-1;if(!Number.isSafeInteger(index)||index<0)throw Error('Restore the native Puppet filter index before linking its work path.');return {puppet:{index,...(captureSmart&&convertedSource?{source:await this.engine.request('canvas.smartWarpState',{layer:resolveLayer(layer)})}:{})}};}if(smartWarpTarget)return {smartWarp:{document:capturedWarp,state:await this.engine.request('canvas.smartWarpState',{layer:resolveLayer(layer)})}};if(capturedWarp)return {warpFrame:{...capturedWarp,interpolation:params.interpolation}};return matrix;
    };
    let workPathMeshBytes=0;
-   const unstyleable=new Set(nativeLayers(original.layers).filter(layer=>layer.kind==='Adjustment').map(layer=>layer.id)),layerIds=new Map([['base',baseLayer]]),smartLinks=new Map(),workPathTransforms=Object.create(null),transformInputs=Object.create(null),nativeTransformCounts=new Map(),retainedPathGeometry=new Map();if(imported)for(const layer of nativeLayers(original.layers))layerIds.set('native:'+layer.id,layer.id);
+   const unstyleable=new Set(nativeLayers(original.layers).filter(layer=>layer.kind==='Adjustment').map(layer=>layer.id)),layerIds=new Map([['base',baseLayer]]),gradientLayers=new Set(),smartLinks=new Map(),workPathTransforms=Object.create(null),transformInputs=Object.create(null),nativeTransformCounts=new Map(),retainedPathGeometry=new Map();if(imported)for(const layer of nativeLayers(original.layers))layerIds.set('native:'+layer.id,layer.id);
    const applyVectorMask=async(layer,mask)=>{
     layer=resolveLayer(layer);await clearSelection();const tree=nativeLayers((await this.engine.request('doc.inspect')).layers),current=tree.find(item=>item.id===layer);
     if(!current)throw Error('Restore the selected layer before changing its vector mask.');
@@ -532,7 +534,7 @@ class GraphRenderer{
    const applyNativeAction=async action=>{    if(action.kind==='paint')await paintPixels(baseLayer,[graph.strokes.find(stroke=>stroke.id===action.id)]);
     else if(action.kind==='mask'){const stroke=graph.mask.find(stroke=>stroke.id===action.id);if(keepMask(stroke))await paintMask(baseLayer,[stroke],true);}
     else if(action.kind==='groupSources'){
-     const info=await this.engine.request('doc.inspect'),tree=nativeLayers(info.layers),ids=action.members.map(member=>resolveLayer(layerIds.get(member.kind==='base'?'base':member.kind+':'+member.id))),selected=new Set(ids),roots=info.layers||[];
+     const info=await this.engine.request('doc.inspect'),tree=nativeLayers(info.layers),roots=info.layers||[],ids=[...action.members.map(member=>resolveLayer(layerIds.get(member.kind==='base'?'base':member.kind+':'+member.id))),...(action.all?[...gradientLayers].filter(id=>roots.some(row=>row.id===id)):[])],selected=new Set(ids);
      if(tree.length>=4096||knownNative.has(action.id)||ids.some(id=>!Number.isSafeInteger(id)||!roots.some(row=>row.id===id))||selected.size!==ids.length||action.all&&(selected.size!==roots.length||roots.some(row=>!selected.has(row.id))))throw Error('Restore the exact native root inventory before grouping the filter source.');
      const states=await this.engine.request('canvas.layerStates'),selectedMembers=new Set(roots.filter(root=>selected.has(root.id)).flatMap(root=>nativeLayers([root]).map(row=>row.id)));for(const row of tree)if(selectedMembers.has(row.id)&&states.find(state=>state.id===row.id)?.locked)throw Error('Unlock '+row.name+' before filtering the complete source.');
      await clearSelection();if(!action.all){const source=roots.find(row=>row.id===ids[0]),state=states.find(row=>row.id===ids[0]);if(source.visible!==action.sourceVisible||source.opacity!==1||state?.blend!=='normal')throw Error('Restore the original image visibility, opacity and blend before its filter wrapper.');await execute('layer.setProps',{layer:ids[0],visible:true});await execute('layer.select',{layer:ids[0]});}else await execute('select.allLayers');
@@ -875,7 +877,7 @@ class GraphRenderer{
    const lensSnapshot=operation=>timedLensDepths.has(operation.id)?timedLensDepths.get(operation.id):operation.settings?.depth==='layerMask'?lensMasks.get(operation.target?.kind==='base'?'base':operation.target?.kind+':'+operation.target?.id):lensDepths.get(operation.settings?.depthChannel);
    const createFilter=async(operation,filter,layer,origin=[0,0])=>{const source=lensSnapshot(operation);return source?source.create({layer,params:filter.params,origin}):execute(filter.command,filter.params);};
    const applyFilter=async(operation,{prepared=false}={})=>{
-    if(operation.enabled===false||operation.label==='Image color and depth'||operation.label==='Layer styles'||operation.label==='Image size and resampling')return;if(operation.tool==='gradient'&&operation.label==='Gradient'){const gradient=nativeGradient(operation,{depth,colors:workingColor}),layer=await execute('layer.new.layer',{name:operation.label||'Gradient',opacity:gradient.opacity});await placeOnTop(layer.layer);if(!await selection(coverageBinding(operation.selection),layer.layer))return;await execute(gradient.command,gradient.params);await clearSelection();smartLayer=null;smartLayerMasked=false;return;}const filter=nativeFilter(operation,{depth,colors:workingColor,mapDocument:mapDocuments.get(operation.settings?.mapSource),});
+    if(operation.enabled===false||operation.label==='Image color and depth'||operation.label==='Layer styles'||operation.label==='Image size and resampling')return;if(operation.tool==='gradient'&&operation.label==='Gradient'){const gradient=nativeGradient(operation,{depth,colors:workingColor}),layer=await execute('layer.new.layer',{name:operation.label||'Gradient',opacity:gradient.opacity});gradientLayers.add(layer.layer);await placeOnTop(layer.layer);if(!await selection(coverageBinding(operation.selection),layer.layer))return;await execute(gradient.command,gradient.params);await clearSelection();smartLayer=null;smartLayerMasked=false;return;}const filter=nativeFilter(operation,{depth,colors:workingColor,mapDocument:mapDocuments.get(operation.settings?.mapSource),});
     if(prepared){
      const layer=resolveLayer(layerIds.get(operation.target.kind==='base'?'base':operation.target.kind+':'+operation.target.id)),row=nativeLayers((await this.engine.request('doc.inspect')).layers).find(row=>row.id===layer);
      if(row?.kind!=='Smart Object')throw Error('Restore the explicit Smart filter wrapper before applying its original operation.');
@@ -911,10 +913,15 @@ class GraphRenderer{
     if(maskPresent!==undefined||maskEnabled!==undefined||maskLinked!==undefined){if(maskPresent)await ensureMask(id);let item=nativeLayers((await this.engine.request('doc.inspect')).layers).find(row=>row.id===id);if(maskPresent===false&&item?.hasMask){await execute('layer.layerMask.delete',{layer:id});maskLayers.delete(id);item={...item,hasMask:false};}if(item?.hasMask){if(maskEnabled!==undefined)await execute('layer.layerMask.enabled',{layer:id,enabled:maskEnabled});if(maskLinked!==undefined)await execute('layer.layerMask.linked',{layer:id,linked:maskLinked});}}
    };
    if(program){
+    for(const operation of graph.operations||[])if(operation.label==='Gradient')await applyFilter(operation);
     if(program.filters||program.channels)await prepareChannels();
     for(const step of program.steps){
-     graph=step.after;const {event,value}=step,target=event.target;
-     if(event.kind==='channelCreate')await createSavedChannel(value.channel);
+     const maskWasEnabled=graph.maskEnabled!==false;graph=step.after;const {event,value}=step,target=event.target;
+     if(['baseMaskCreate','baseMaskRevision','baseMaskReset'].includes(event.kind)){const enabled=value.mask.maskEnabled!==false;if(enabled!==maskWasEnabled)await applyReplayProps(resolveLayer(layerIds.get('base')),{maskEnabled:enabled},false);}
+     else if(['globalOperationCreate','globalOperationRevision','globalOperationDelete','rootPaintClear','rootMaskClear'].includes(event.kind)){}
+     else if(event.kind==='gradientCreate')await applyFilter(value.operation);
+     else if(event.kind==='gradientRevision'||event.kind==='gradientDelete'){}
+     else if(event.kind==='channelCreate')await createSavedChannel(value.channel);
      else if(event.kind==='channelDelete'){await deleteChannelIndex(channelIndex(target.id));await execute('channel.target',{channel:'composite'});}
      else if(event.kind==='channelReplace'){await replaceSavedChannel(channelIndex(target.id),value.selection);await execute('channel.target',{channel:'composite'});}
      else if(event.kind==='channelProps'){await savedChannelProps(channelIndex(target.id),value);await execute('channel.target',{channel:'composite'});}
@@ -995,7 +1002,7 @@ class GraphRenderer{
      else if(event.kind==='styleRevision'||event.kind==='styleDelete'){}
      else if(event.kind==='native'){
       if(['convertSmart','delete'].includes(value.action.kind)){const target=resolveLayer(value.action.layer==='base'?baseLayer:value.action.layer),root=nativeLayers((await this.engine.request('doc.inspect')).layers).find(row=>row.id===target),ids=new Set(nativeLayers(root?[root]:[]).map(row=>row.id)),members=[...layerIds].filter(([key,id])=>/^(pixel|vector|adjustment):/.test(key)&&ids.has(resolveLayer(id))).map(([key])=>key).sort(),consumed=(value.consumed||[]).map(target=>target.kind+':'+target.id).sort();if(JSON.stringify(members)!==JSON.stringify(consumed))throw Error('Retain exactly the generated descendants consumed by this chronological structural action.');}
-      activeReplayEvent=value;activeReplayEventIndex=Number(event.id.slice(1))-1;try{await applyNativeAction(value.action);}finally{activeReplayEvent=null;activeReplayEventIndex=null;}placementTops.clear();paintTargets.clear();
+      activeReplayEvent=value;activeReplayEventIndex=Number(event.id.slice(1))-1;try{if(!program.suppressedRootEvents.has(event.id))await applyNativeAction(value.action);}finally{activeReplayEvent=null;activeReplayEventIndex=null;}placementTops.clear();paintTargets.clear();
      }
      else if(event.kind==='create'||event.kind==='adjustmentCreate'||event.kind==='adjustmentMaskCopy')await createGenerated({kind:target.kind,layer:value.layer,key:target.kind+':'+target.id},true);
      else if(event.kind==='adjustmentActivate'){const key='adjustment:'+target.id;if(!layerIds.has(key))await createGenerated({kind:'adjustment',layer:graph.adjustments.find(layer=>layer.id===target.id),key},true);}
@@ -1103,7 +1110,7 @@ class GraphRenderer{
    }
    for(const [key,id]of layerIds)filterTargets.set(key,{layer:resolveLayer(id),path:[]});
    if(!program?.filters)await prepareLegacyLens();
-   if(!program?.filters)for(const operation of graph.operations||[])await applyFilter(operation);
+   if(!program?.filters)for(const operation of graph.operations||[])if(!program||operation.label!=='Gradient')await applyFilter(operation);
    if(lensDepthCapture!==undefined){
     if(!program)throw Error('Retain chronological source history before capturing Lens scalar depth.');
     const {operation:id,source:selector}=lensDepthCapture;lensDepthSelector(selector);const operation=requestedGraph.operations?.find(row=>row.id===id),creation=program.originalEvents.find(row=>row.event.kind==='filterCreate'&&row.value.operation.id===id);

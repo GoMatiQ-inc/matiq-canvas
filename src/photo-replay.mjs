@@ -1,3 +1,7 @@
+import {rootClearEvents,rootClearTransaction,reduceRootClearReplay,validateRootClearHistory} from './photo-root-clear-lifetime.mjs';
+import {globalOperationEvents,globalOperationLabels,globalOperation,reduceGlobalOperation,globalOperationHistory} from './photo-global-operation-lifetime.mjs';
+import {baseMaskEvents,baseMaskTransaction,reduceBaseMaskReplay,validateBaseMaskHistory} from './photo-base-mask-lifetime.mjs';
+import {gradientEvents,gradientOperation,gradientValue,applyGradientPatch,gradientHistory} from './photo-gradient-lifetime.mjs';
 import {nativeMoveTarget} from './photo-native-move.mjs';
 import {nativeAdjustmentPatch} from './photo-native-adjustment.mjs';
 import {linkedPathSource,linkedAffineAction,pathRevisionParams,pathEvents,reducePathReplay,validateReplayPath} from './photo-path-replay.mjs';
@@ -75,7 +79,7 @@ export function beginPhotoReplay(image,sourceHash,{styles=false}={}){
  if(typeof sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(sourceHash))fail('Render the retained source before starting chronological editing.');
  if((image.vectorLayers||[]).some(layer=>layer.sourcePath&&layer.transforms?.some(action=>action.kind==='filterWrapper')))fail('Retain linked filter wrapper markers at their explicit creation events, never inside a legacy prefix.');
  if(image.vectorMasks!==undefined)fail('Root vector masks require their typed chronological source integration before conversion.');
- if(activeOperations(image).some(operation=>!styles||operation.label!=='Layer styles'))fail('Keep existing operations before chronological group conversion; operation-history integration is still required.');
+ if(activeOperations(image).some(operation=>operation.label!=='Gradient'&&(!styles||operation.label!=='Layer styles')))fail('Keep existing operations before chronological group conversion; operation-history integration is still required.');
  if(styles)for(const operation of image.operations||[])if(operation.label==='Layer styles')styleOperation(operation);
  const replay={version:1,sourceHash,initialTarget:image.nativeTarget??null,initial:replayProjection(image),payloads:{},events:[]};admit(replay);image.replay=replay;return replay;
 }
@@ -86,6 +90,15 @@ export function reducePhotoReplay(state,event,value,{inPlace=false,sourceOrigins
  shape(event,['id','kind','target','payload'],'Restore supported replay event fields.');
  if(typeof event.id!=='string'||!/^e[1-9][0-9]*$/.test(event.id))fail('Restore a stable chronological event identity.');
  const next=inPlace?state:{...state};
+ if(rootClearEvents.has(event.kind))return reduceRootClearReplay(next,event,value,{inPlace:true,sourceOriginsApplied});
+ if(globalOperationEvents.has(event.kind))return reduceGlobalOperation(next,event,value,{inPlace:true});
+ if(baseMaskEvents.has(event.kind))return reduceBaseMaskReplay(next,event,value,{inPlace:true});
+ if(gradientEvents.has(event.kind)){
+  if(event.target!==undefined)fail('Keep Gradient ownership inside its lifetime.');
+  if(event.kind==='gradientCreate'){shape(value,['operation'],'Create one Gradient descriptor.');gradientOperation(value.operation);if((next.operations||[]).some(operation=>operation.id===value.operation.id))fail('Create each Gradient identity once.');next.operations=[...(next.operations||[]),clone(value.operation)];}
+  else{gradientValue(value,event.kind==='gradientRevision');const index=(next.operations||[]).findIndex(operation=>operation.id===value.id&&operation.label==='Gradient');if(index<0)fail('Restore the live Gradient source.');next.operations=[...next.operations];if(event.kind==='gradientDelete')next.operations.splice(index,1);else if(!sourceOriginsApplied)next.operations[index]=applyGradientPatch(next.operations[index],value.patch);}
+  return next;
+ }
  if(pathEvents.has(event.kind)){const result=reducePathReplay(next,event,value,{sourceOriginsApplied});return inPlace?Object.assign(next,result):result;}
  if(channelEvents.has(event.kind))return reduceChannelReplay(next,event,value,{inPlace});
  if(filterEvents.has(event.kind)){
@@ -207,10 +220,17 @@ function validateSourceLayer(layer){
  if(layer.type==='text'){if(typeof layer.text!=='string'||layer.text.length>100000)fail('Keep vector source text below 100000 characters.');photoTextLayout(layer);}
  if(layer.type==='path'&&(!Array.isArray(layer.points)||layer.points.length<2||layer.points.length>10000||layer.points.some(point=>![point.x,point.y].every(value=>typeof value==='number'&&Number.isFinite(value)&&Math.abs(value)<=100000))))fail('Restore a vector source path with 2–10000 finite points.');
 }
+function operationIdentities(replay){
+ const ever=new Set();for(const operation of replay.initial.operations||[])if(operation.id!==undefined){if(ever.has(operation.id))fail('Never reuse an operation identity across source families.');ever.add(operation.id);}
+ for(const event of replay.events)if(['gradientCreate','styleCreate','filterCreate','globalOperationCreate'].includes(event.kind)){const id=replay.payloads[event.payload]?.operation?.id;if(ever.has(id))fail('Never reuse an operation identity across source families.');ever.add(id);}
+}
 function effectiveReplay(replay,{styles=false}={}){
+ operationIdentities(replay);
+ const cleared=validateRootClearHistory(replay);
  const channelIdentities=new Set((replay.initial.channels||[]).map(channel=>channel.id));
  if((replay.initial.vectorLayers||[]).some(layer=>layer.sourcePath&&layer.transforms?.some(action=>action.kind==='filterWrapper')))fail('Retain linked filter wrapper markers at their explicit creation events, never inside a legacy prefix.');
- const initial=clone(replay.initial),origins=new Map(),live=new Set(),ever=new Set(),sourceChecks=[],pathOrigins=new Map((initial.paths||[]).map(path=>[path.id,path])),transformOrigins=new Map();
+ const gradients=gradientHistory(replay),initial=clone(cleared.initial),origins=new Map(),live=new Set(),ever=new Set(),sourceChecks=[],pathOrigins=new Map((initial.paths||[]).map(path=>[path.id,path])),transformOrigins=new Map();
+ if(initial.operations)initial.operations=initial.operations.map(operation=>operation.label==='Gradient'?clone(gradients.initial(operation)):operation);
  const origin=(target,id,layer)=>{const key=keyTarget(target);if(ever.has(key))fail('Never reuse a generated identity from an earlier chronological source.');ever.add(key);live.add(key);origins.set(key,{id,layer});if(target.kind==='vector')transformOrigins.set(key,[...(layer.transforms||[])]);};
  for(const [kind,field]of Object.entries(FIELD))for(const layer of initial[field]||[])origin({kind,id:layer.id},'initial',layer);
  const styleOrigins=new Map(),styleLive=new Set();
@@ -219,7 +239,7 @@ function effectiveReplay(replay,{styles=false}={}){
  const pathEver=new Set((initial.paths||[]).map(path=>path.id));for(const path of initial.paths||[])validateReplayPath(path);
  const events=replay.events.map((event,index)=>{
   if(event.id!=='e'+(index+1)||typeof event.payload!=='string'||!own(replay.payloads,event.payload))fail('Restore ordered replay events with existing immutable payloads.');
-  const value=replay.payloads[event.payload],entry={event,value};
+  const value=replay.payloads[event.payload],entry={event,value};if(event.kind==='gradientCreate')entry.value={operation:clone(gradients.effective.get(event.id).operation)};
   if(event.kind==='pathCreate'){validateReplayPath(value.path,{created:true});if(pathEver.has(value.path.id))fail('Never reuse a work-path identity from earlier history.');pathEver.add(value.path.id);entry.value={path:clone(value.path)};pathOrigins.set(value.path.id,entry.value.path);}
   else if(event.kind==='pathDelete')pathOrigins.delete(value.id);
   if(event.kind==='channelCreate'){const id=channelTarget(event.target);if(channelIdentities.has(id))fail('Never reuse a saved-channel identity from earlier chronological history.');channelIdentities.add(id);}
@@ -247,7 +267,7 @@ function effectiveReplay(replay,{styles=false}={}){
   }
   return entry;
  });
- return {initial,events,sourceChecks};
+ return {initial,events,suppressedRootEvents:cleared.suppressed,sourceChecks};
 }
 export function revisePhotoReplayPath(image,target,value){
  keyTarget(target);const created=image.replay.events.find(event=>event.kind==='create'&&keyTarget(event.target)===keyTarget(target));return appendPhotoReplay(image,'pathSourceRevision',target,{...value,origin:created?.id||'initial'});
@@ -266,17 +286,23 @@ export function deletePhotoReplayStyle(image,id){
  return appendPhotoReplay(image,'styleDelete',null,{id,origin});
 }
 function styleTransaction(work,target,{filters=false}={}){
- const old=work.operations||[],next=target.operations||[],filterIds=new Set(filters?work.replay.events.filter(event=>event.kind==='filterCreate').map(event=>work.replay.payloads[event.payload].operation.id):[]),managed=operation=>operation.label==='Layer styles'||filterIds.has(operation.id),origin=id=>work.replay.events.find(event=>event.kind==='filterCreate'&&work.replay.payloads[event.payload].operation.id===id)?.id;
+ const old=work.operations||[],next=target.operations||[],filterIds=new Set(filters?work.replay.events.filter(event=>event.kind==='filterCreate').map(event=>work.replay.payloads[event.payload].operation.id):[]),managed=operation=>['Layer styles','Gradient',...globalOperationLabels].includes(operation.label)||filterIds.has(operation.id);
+ const family=operation=>filterIds.has(operation.id)?'filter':operation.label==='Gradient'?'gradient':globalOperationLabels.has(operation.label)?'globalOperation':'style',origin=(operation,kind)=>work.replay.events.find(event=>event.kind===kind+'Create'&&work.replay.payloads[event.payload].operation.id===operation.id)?.id||'initial';
  if(!same(old.filter(operation=>!managed(operation)),next.filter(operation=>!managed(operation))))fail('Keep non-style operation lifetimes unchanged until their native interpreter is connected.');
  for(const previous of old.filter(managed)){
-  const filter=filterIds.has(previous.id),current=next.find(operation=>operation.id===previous.id);if(!current){if(filter)appendPhotoReplay(work,'filterDelete',null,{id:previous.id,origin:origin(previous.id)});else deletePhotoReplayStyle(work,previous.id);continue;}(filter?filterOperation:styleOperation)(current);
+  const kind=family(previous),current=next.find(operation=>operation.id===previous.id),birth=origin(previous,kind);
+  if(!current){appendPhotoReplay(work,kind+'Delete',null,{id:previous.id,origin:birth});continue;}
+  (kind==='filter'?filterOperation:kind==='gradient'?gradientOperation:kind==='globalOperation'?globalOperation:styleOperation)(current);
   const a={...previous},b={...current};for(const key of ['settings','opacity','enabled']){delete a[key];delete b[key];}if(!same(a,b))fail('Keep style source identities and targets fixed at their original event.');
   const patch={};for(const key of ['opacity','enabled'])if(!same(previous[key],current[key])){if(!own(current,key))fail('Keep explicit style opacity and enablement when revising their source.');patch[key]=current[key];}
   const settings={};for(const [key,value]of Object.entries(current.settings||{}))if(!same(previous.settings?.[key],value))settings[key]=clone(value);
   const unset=Object.keys(previous.settings||{}).filter(key=>!own(current.settings||{},key));if(Object.keys(settings).length)patch.settings=settings;if(unset.length)patch.unsetSettings=unset;
-  if(Object.keys(patch).length){if(filter)appendPhotoReplay(work,'filterRevision',null,{id:previous.id,origin:origin(previous.id),patch});else revisePhotoReplayStyle(work,previous.id,patch);}
+  if(Object.keys(patch).length)appendPhotoReplay(work,kind+'Revision',null,{id:previous.id,origin:birth,patch});
  }
- for(const current of next)if(!old.some(operation=>operation.id===current.id)){styleOperation(current);appendPhotoReplay(work,'styleCreate',null,{operation:current});}
+ for(const current of next)if(!old.some(operation=>operation.id===current.id)){
+  const kind=current.label==='Gradient'?'gradient':globalOperationLabels.has(current.label)?'globalOperation':'style';
+  (kind==='gradient'?gradientOperation:kind==='globalOperation'?globalOperation:styleOperation)(current);appendPhotoReplay(work,kind+'Create',null,{operation:current});
+ }
  if(!same(work.operations,target.operations))fail('Declare style ordering through its connected native lifetime before rearranging operation rows.');
 }
 
@@ -292,8 +318,10 @@ export function compilePhotoReplay(graph,{styles=false,filters=false,channels=tr
  if(!channels&&replay.events.some(event=>channelEvents.has(event.kind)))fail('Connect the native chronological channel interpreter before rendering saved-channel lifetimes.');
  if(!filters&&replay.events.some(event=>filterEvents.has(event.kind)))fail('Connect the native chronological filter interpreter before rendering filter lifetimes.');
  if(!styles&&replay.events.some(event=>STYLE_EVENTS.has(event.kind)))fail('Connect the native chronological style interpreter before rendering style lifetimes.');
- const filterIds=new Set(filters?replay.events.filter(event=>event.kind==='filterCreate').map(event=>replay.payloads[event.payload]?.operation?.id):[]),untimed=state=>(state.operations||[]).filter(operation=>!(styles&&operation.label==='Layer styles')&&!filterIds.has(operation.id));
- if(activeOperations(replay.initial).some(operation=>!styles||operation.label!=='Layer styles')||!same(untimed(replay.initial),untimed(graph)))fail('Preserve chronological operation history before replaying structural edits.');
+ const filterIds=new Set(filters?replay.events.filter(event=>event.kind==='filterCreate').map(event=>replay.payloads[event.payload]?.operation?.id):[]),untimed=state=>(state.operations||[]).filter(operation=>!(styles&&operation.label==='Layer styles')&&operation.label!=='Gradient'&&!globalOperationLabels.has(operation.label)&&!filterIds.has(operation.id));
+ if(activeOperations(replay.initial).some(operation=>operation.label!=='Gradient'&&(!styles||operation.label!=='Layer styles'))||!same(untimed(replay.initial),untimed(graph)))fail('Preserve chronological operation history before replaying structural edits.');
+ validateBaseMaskHistory(replay);
+ globalOperationHistory(replay);
  const filterProgram=filters?compileFilterLifetimes(replay):null,channelProgram=channels?channelHistory(replay):null;
  for(const adjustment of adjustmentChecks(replay))nativeAdjustment(adjustment);
  const effective=effectiveReplay(replay,{styles});
@@ -306,7 +334,7 @@ export function compilePhotoReplay(graph,{styles=false,filters=false,channels=tr
  // localTypeFaces is the content-addressed resource catalog, not a timed edit.
  const materialize=(projection,initial=false)=>{const next={...graph};delete next.replay;for(const key of FIELDS)delete next[key];Object.assign(next,projection);if(initial){if(replay.initialTarget===null)delete next.nativeTarget;else next.nativeTarget=replay.initialTarget;}return next;};
  // The stream owns one mutable projection; after is borrowed until its next iteration.
- return {styles,channelChecks:channelProgram?.checks||[],channelPaintChecks:channelProgram?.paint||[],channelTransformChecks:channelProgram?.transforms||[],channels:channels&&replay.events.some(event=>channelEvents.has(event.kind)),filters:filters&&replay.events.some(event=>filterEvents.has(event.kind)),filterChecks:filterProgram?.checks||[],initial:materialize(effective.initial,true),originalInitial:materialize(replay.initial,true),originalEvents:replay.events.map(event=>({event,value:replay.payloads[event.payload]})),events:effective.events,sourceChecks:effective.sourceChecks,adjustmentChecks:adjustmentChecks(replay),styleChecks:styles?styleChecks(replay):[],steps:{*[Symbol.iterator](){const state=clone(effective.initial);for(const {event,value}of effective.events){reducePhotoReplay(state,event,value,{inPlace:true,sourceOriginsApplied:true});yield {event,value,after:materialize(state)};}}},sourceHash:replay.sourceHash};
+ return {styles,suppressedRootEvents:effective.suppressedRootEvents,globalOperationChecks:globalOperationHistory(replay),gradientChecks:gradientHistory(replay).checks,channelChecks:channelProgram?.checks||[],channelPaintChecks:channelProgram?.paint||[],channelTransformChecks:channelProgram?.transforms||[],channels:channels&&replay.events.some(event=>channelEvents.has(event.kind)),filters:filters&&replay.events.some(event=>filterEvents.has(event.kind)),filterChecks:filterProgram?.checks||[],initial:materialize(effective.initial,true),originalInitial:materialize(replay.initial,true),originalEvents:replay.events.map(event=>({event,value:replay.payloads[event.payload]})),events:effective.events,sourceChecks:effective.sourceChecks,adjustmentChecks:adjustmentChecks(replay),styleChecks:styles?styleChecks(replay):[],steps:{*[Symbol.iterator](){const state=clone(effective.initial);for(const {event,value}of effective.events){reducePhotoReplay(state,event,value,{inPlace:true,sourceOriginsApplied:true});yield {event,value,after:materialize(state)};}}},sourceHash:replay.sourceHash};
 }
 export function appendPhotoReplay(image,kind,target,value){
  if(!image.replay)fail('Start chronological replay before appending an event.');
@@ -319,6 +347,11 @@ export function appendPhotoReplay(image,kind,target,value){
  }
  if(kind==='pathCreate'&&((image.replay.initial.paths||[]).some(path=>path.id===value.path?.id)||image.replay.events.some(event=>event.kind==='pathCreate'&&image.replay.payloads[event.payload].path.id===value.path?.id)))fail('Never reuse a work-path identity from earlier history.');
  if(kind==='channelCreate'){const id=channelTarget(target);if((image.replay.initial.channels||[]).some(channel=>channel.id===id)||image.replay.events.some(event=>event.kind==='channelCreate'&&event.target.id===id))fail('Never reuse a saved-channel identity from earlier chronological history.');}
+ if(['gradientCreate','styleCreate','filterCreate','globalOperationCreate'].includes(kind))operationIdentities({...image.replay,events:[...image.replay.events,{kind,payload:'new-operation'}],payloads:{...image.replay.payloads,'new-operation':value}});
+ if(rootClearEvents.has(kind))validateRootClearHistory({...image.replay,events:[...image.replay.events,{id:'e'+(image.replay.events.length+1),kind,target,payload:'new-root-clear'}],payloads:{...image.replay.payloads,'new-root-clear':value}});
+ if(globalOperationEvents.has(kind))globalOperationHistory({...image.replay,events:[...image.replay.events,{id:'e'+(image.replay.events.length+1),kind,...(target?{target}:{}),payload:'new-global-operation'}],payloads:{...image.replay.payloads,'new-global-operation':value}});
+ if(baseMaskEvents.has(kind))validateBaseMaskHistory({...image.replay,events:[...image.replay.events,{id:'e'+(image.replay.events.length+1),kind,target,payload:'new-base-mask'}],payloads:{...image.replay.payloads,'new-base-mask':value}});
+ if(gradientEvents.has(kind)){const candidate={...image.replay,events:[...image.replay.events,{id:'e'+(image.replay.events.length+1),kind,...(target?{target}:{}),payload:'new-gradient'}],payloads:{...image.replay.payloads,'new-gradient':value}};gradientHistory(candidate);}
  if(kind==='filterCreate'){
   filterCreation(value);if((image.replay.initial.operations||[]).some(operation=>operation.id===value.operation.id)||image.replay.events.some(event=>['filterCreate','styleCreate'].includes(event.kind)&&image.replay.payloads[event.payload].operation.id===value.operation.id))fail('Never reuse an earlier operation identity for a filter source.');
  }
@@ -377,7 +410,10 @@ export function recordPhotoReplay(before,image,{producer,sourceRevision,pathTran
  const projected={...image};delete projected.replay;delete projected.nativeProject;
  const replay=image.replay,state=clone(replay.initial);for(const event of replay.events)reducePhotoReplay(state,event,replay.payloads[event.payload],{inPlace:true});
  const base={...image,...state,replay:clone(replay)};for(const key of FIELDS)if(!own(state,key))delete base[key];
- const target=replayProjection(projected),work=clone(base);let old=replayProjection(work);const actions=prefix(old.nativeEdits||[],target.nativeEdits||[],'native');
+ const target=replayProjection(projected),work=clone(base);let old=replayProjection(work);
+ if(rootClearTransaction(work,target,{sourceHash:replay.sourceHash,append:(kind,target,value)=>appendPhotoReplay(work,kind,target,value),project:replayProjection}))old=replayProjection(work);
+ const actions=prefix(old.nativeEdits||[],target.nativeEdits||[],'native');
+ if(baseMaskTransaction(work,target,{sourceHash:replay.sourceHash,append:(kind,target,value)=>appendPhotoReplay(work,kind,target,value)}))old=replayProjection(work);
  if(pathTransaction){
   if(actions.length||sourceRevision||!pathTransaction||!['create','props','delete','source'].includes(pathTransaction.kind))fail('Declare saved-path editing separately from native or other source edits.');
   const previous=pathTransaction.id&&(old.paths||[]).find(path=>path.id===pathTransaction.id),next=pathTransaction.id&&(target.paths||[]).find(path=>path.id===pathTransaction.id);
@@ -487,10 +523,10 @@ export function replayResourceGraph(graph,program){
  const seen=Object.fromEntries(fields.map(field=>[field,new Set()]));for(const field of fields)resources[field]=[];
  const add=(field,value)=>{const key=JSON.stringify(fingerprint(value));if(!seen[field].has(key)){seen[field].add(key);resources[field].push(value);}};
  for(const prefix of [program.originalInitial||program.initial,program.initial])for(const field of fields)for(const value of prefix[field]||[])add(field,value);
- for(const {event,value}of program.originalEvents||[]){if(['create','adjustmentCreate','adjustmentMaskCopy'].includes(event.kind))add(FIELD[event.target.kind],value.layer);if(event.kind==='styleCreate')add('operations',value.operation);}
+ for(const {event,value}of program.originalEvents||[]){if(['create','adjustmentCreate','adjustmentMaskCopy'].includes(event.kind))add(FIELD[event.target.kind],value.layer);if(event.kind==='styleCreate'||event.kind==='gradientCreate'||event.kind==='globalOperationCreate')add('operations',value.operation);}
  for(const {event,value}of program.events){
   if(['create','adjustmentCreate','adjustmentMaskCopy'].includes(event.kind))add(FIELD[event.target.kind],value.layer);
-  if(event.kind==='styleCreate')add('operations',value.operation);
+  if(event.kind==='styleCreate'||event.kind==='gradientCreate'||event.kind==='globalOperationCreate')add('operations',value.operation);
   if(event.kind==='paint')add('strokes',value);
   if(event.kind==='mask')add('mask',value);
   if(event.kind==='native'){add('nativeEdits',value.action);if(value.stroke)add(value.action.kind==='paint'?'strokes':'mask',value.stroke);}
@@ -498,10 +534,12 @@ export function replayResourceGraph(graph,program){
  for(const {event,value}of [...(program.originalEvents||[]),...(program.events||[])])if(event.kind==='filterCreate'){
   add('operations',value.operation);if(value.preparation.group){add('nativeEdits',value.preparation.group);add('nativeEdits',value.preparation.convert.action);}
  }
- for(const {event,value}of program.originalEvents||[]){if(event.kind==='mask')add('mask',value);else if(event.kind==='native'&&value.action?.kind==='mask'&&value.stroke)add('mask',value.stroke);}
+ for(const {event,value}of program.originalEvents||[]){if(event.kind==='mask')add('mask',value);else if(event.kind==='native'&&['mask','paint'].includes(value.action?.kind)){add('nativeEdits',value.action);if(value.stroke)add(value.action.kind==='paint'?'strokes':'mask',value.stroke);}}
  for(const {event,value}of program.originalEvents||[]){if(event.kind==='channelCreate')add('channels',value.channel);else if(event.kind==='channelReplace')add('channels',{id:event.target.id,selection:value.selection});else if(event.kind==='channelPaint')add('channels',{id:event.target.id,strokes:[value.stroke]});}
  for(const operation of program.filterChecks||[])add('operations',operation);
  for(const operation of program.styleChecks||[])add('operations',operation);
+ for(const operation of program.gradientChecks||[])add('operations',operation);
+ for(const operation of program.globalOperationChecks||[])add('operations',operation);
  for(const adjustment of program.adjustmentChecks||[])add('adjustments',adjustment);
  for(const field of fields)for(const value of graph[field]||[])add(field,value);
  return resources;

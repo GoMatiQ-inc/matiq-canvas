@@ -37,12 +37,14 @@ test('Replay target discriminants and historical identities reject inherited nam
  const hidden=structuredClone(image);hidden.replay.payloads.p1={layer:pixel('safe')};hidden.replay.payloads.p2=null;hidden.replay.events=[{id:'e1',kind:'create',target:{kind:'constructor',id:'safe'},payload:'p1'},{id:'e2',kind:'delete',target:{kind:'constructor',id:'safe'},payload:'p2'}];assert.throws(()=>compilePhotoReplay(hidden),/target identity/);
 });
 
-test('Chronological root rendering fields refuse unrecorded mask coverage, vector mask and source changes before persistence',()=>{
- const image={source:'data:image/png;base64,original',maskCoverage:'old-coverage',pixelLayers:[pixel('first')]};beginPhotoReplay(image,hash);
- for(const [key,value]of [['maskCoverage','new-coverage'],['vectorMasks',[]],['source','data:image/png;base64,replacement'],['nativeSource',{id:'different',sourceHash:hash}],['importedLayers',[]]]){const candidate=structuredClone(image),before=structuredClone(candidate.replay);candidate[key]=value;assert.throws(()=>recordPhotoReplay(image,candidate),/unrecorded chronological fields|original .* binding/);assert.deepEqual(candidate.replay,before);}
+test('Chronological root mask coverage has a typed lifetime while vector mask and source changes remain guarded',()=>{
+ const coverage=alpha=>'data:image/png;base64,'+Buffer.from(require('fast-png').encode({width:1,height:1,data:Uint8Array.from([255,255,255,alpha]),channels:4})).toString('base64'),oldCoverage=coverage(0),newCoverage=coverage(255);
+ const image={source:'data:image/png;base64,original',maskCoverage:oldCoverage,pixelLayers:[pixel('first')]};beginPhotoReplay(image,hash);
+ for(const [key,value]of [['vectorMasks',[]],['source','data:image/png;base64,replacement'],['nativeSource',{id:'different',sourceHash:hash}],['importedLayers',[]]]){const candidate=structuredClone(image),before=structuredClone(candidate.replay);candidate[key]=value;assert.throws(()=>recordPhotoReplay(image,candidate),/unrecorded chronological fields|original .* binding/);assert.deepEqual(candidate.replay,before);}
  const unsupported=structuredClone(image);unsupported.vectorMasks=[];assert.throws(()=>compilePhotoReplay(unsupported),/Root vector masks/);
  const discarded=structuredClone(image);delete discarded.replay;assert.throws(()=>recordPhotoReplay(image,discarded),/discarding its history/);
- const output=structuredClone(image);output.crop={x:1,y:1,w:2,h:2};output.opacity=40;output.nativeTarget=3;recordPhotoReplay(image,output);assert.deepEqual(output.replay,image.replay);assert.equal(compilePhotoReplay(output).initial.maskCoverage,'old-coverage');
+ const output=structuredClone(image);output.crop={x:1,y:1,w:2,h:2};output.opacity=40;output.nativeTarget=3;recordPhotoReplay(image,output);assert.deepEqual(output.replay,image.replay);assert.equal(compilePhotoReplay(output).initial.maskCoverage,oldCoverage);
+ const revised=structuredClone(image);revised.maskCoverage=newCoverage;recordPhotoReplay(image,revised);assert.equal(revised.replay.events.at(-1).kind,'baseMaskRevision');assert.equal(compilePhotoReplay(revised).initial.maskCoverage,oldCoverage);assert.equal(compilePhotoReplay(revised).events.at(-1).value.mask.maskCoverage,newCoverage);
 });
 
 test('Verified imported content identity survives archive UUID remapping and explicit original restoration validates an old program',()=>{

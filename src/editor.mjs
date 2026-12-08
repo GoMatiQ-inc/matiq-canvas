@@ -258,7 +258,7 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
  async function applyRegion(stroke,signal){
   if(signal.aborted){message('Region canceled. Your edits are unchanged.');return;}
   const img=activeImage(),beforeGraph=JSON.stringify(img),selectionBefore=clone(state.imageSelection||null),target=()=>JSON.stringify([state.scopeImage,state.selectedPixel,state.selectedVector,state.selectedAdjustment,activeImage()?.nativeTarget,state.paintTarget,state.channel]),chosen=target(),graph=clone(img);
-  appendImageStroke(stroke,graph);message('Applying the selected region locally…');const result=await request({action:'preview-graph',id:'region:'+state.doc.id+':'+img.id,graph,selectionStroke:stroke.id},{signal:signal});
+  appendImageStroke(stroke,graph);recordPhotoReplay(img,graph,{styleEvents:true,filterLifetimes:true,channelLifetimes:true,depthSources:true});message('Applying the selected region locally…');const result=await request({action:'preview-graph',id:'region:'+state.doc.id+':'+img.id,graph,selectionStroke:stroke.id},{signal:signal});
   const selected=result.regionSelection;let retained=selected;
   if(selected?.stroke!==stroke.id)throw Error('The native region did not return matching selection coverage. Preserve the photo and retry.');
   if(!selected.coverageSource){
