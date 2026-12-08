@@ -14,22 +14,34 @@ fi
 
 # Each section has its own X server, temporary profile and original fixture watchdog.
 # The workflow applies the existing 660-second deadline to the complete set.
-sections=(core filters models design)
-pids=()
-for section in "${sections[@]}"; do
-  printf 'Starting %s desktop qualification for %s.\n' "$section" "$CANVAS_DESKTOP_MODE"
-  CANVAS_DESKTOP_SECTION="$section" xvfb-run -a npm run test:desktop &
-  pids+=("$!")
-done
+start_section() {
+  printf 'Starting %s desktop qualification for %s.\n' "$1" "$CANVAS_DESKTOP_MODE"
+  CANVAS_DESKTOP_SECTION="$1" xvfb-run -a npm run test:desktop &
+  section_pid=$!
+}
 
 failed=0
-for index in "${!pids[@]}"; do
-  section="${sections[index]}"
-  if wait "${pids[index]}"; then
-    printf '%s desktop qualification passed for %s.\n' "$section" "$CANVAS_DESKTOP_MODE"
+finish_section() {
+  if wait "$2"; then
+    printf '%s desktop qualification passed for %s.\n' "$1" "$CANVAS_DESKTOP_MODE"
   else
-    printf '%s desktop qualification failed for %s.\n' "$section" "$CANVAS_DESKTOP_MODE" >&2
+    printf '%s desktop qualification failed for %s.\n' "$1" "$CANVAS_DESKTOP_MODE" >&2
     failed=1
   fi
-done
+}
+
+start_section core
+core_pid=$section_pid
+start_section filters
+filters_pid=$section_pid
+start_section design
+design_pid=$section_pid
+
+# Avoid overlapping SAM in core with the other model installs and inferences.
+finish_section core "$core_pid"
+start_section models
+models_pid=$section_pid
+finish_section filters "$filters_pid"
+finish_section design "$design_pid"
+finish_section models "$models_pid"
 exit "$failed"

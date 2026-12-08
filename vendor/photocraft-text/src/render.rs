@@ -948,21 +948,30 @@ fn deform_outline(elements: Vec<PathEl>, warp: &Warp, transform: &Affine) -> Vec
     out
 }
 
+struct Contours { elements: Vec<PathEl>, start: Option<(f64,f64)>, limit: usize, failed: bool }
+impl LineSink for Contours {
+    fn line(&mut self,a:(f64,f64),b:(f64,f64)) {
+        if self.failed { return; }
+        if self.elements.len().saturating_add(3)>self.limit || [a.0,a.1,b.0,b.1].iter().any(|v|!v.is_finite()||v.abs()>1_000_000.) { self.failed=true;return; }
+        if self.start.is_none(){self.start=Some(a);self.elements.push(PathEl::MoveTo([a.0,a.1]));}
+        self.elements.push(PathEl::LineTo([b.0,b.1]));
+        // Warp subdivision can round the closing endpoint by a few ulps.
+        if self.start.is_some_and(|p|(p.0-b.0).abs()<=1e-9&&(p.1-b.1).abs()<=1e-9){self.elements.push(PathEl::Close);self.start=None;}
+    }
+}
+
+/// Closed vector segments sent to the native coverage rasterizer for one paint.
+pub fn coverage_outlines(layout: &TextLayout, transform: &Affine, warp: Option<&Warp>, limit: usize) -> Option<Vec<PathEl>> {
+    if !supports_caret_masks(layout) { return None; }
+    let mut out = Contours { elements: Vec::new(), start: None, limit, failed: false };
+    draw(layout, &Xform(transform.m), &mut out, None, warp);
+    if out.failed || out.start.is_some() { None } else { Some(out.elements) }
+}
+
 /// Vector contour of one shaped glyph's caret band. Clip in text space before
 /// deformation, matching the native divided-paint raster pipeline.
 pub fn caret_outlines(layout: &TextLayout, transform: &Affine, warp: Option<&Warp>, band: [f64;2], limit: usize) -> Option<Vec<PathEl>> {
     if layout.glyphs.len()!=1 || !band.iter().all(|v|v.is_finite()) || band[0]>=band[1] || !supports_caret_masks(layout) { return None; }
-    struct Contours { elements: Vec<PathEl>, start: Option<(f64,f64)>, limit: usize, failed: bool }
-    impl LineSink for Contours {
-        fn line(&mut self,a:(f64,f64),b:(f64,f64)) {
-            if self.failed { return; }
-            if self.elements.len().saturating_add(3)>self.limit || [a.0,a.1,b.0,b.1].iter().any(|v|!v.is_finite()||v.abs()>1_000_000.) { self.failed=true;return; }
-            if self.start.is_none(){self.start=Some(a);self.elements.push(PathEl::MoveTo([a.0,a.1]));}
-            self.elements.push(PathEl::LineTo([b.0,b.1]));
-            // Warp subdivision can round the closing endpoint by a few ulps.
-            if self.start.is_some_and(|p|(p.0-b.0).abs()<=1e-9&&(p.1-b.1).abs()<=1e-9){self.elements.push(PathEl::Close);self.start=None;}
-        }
-    }
     struct Mapped<'a,S:LineSink> { inner:&'a mut S, transform:Xform }
     impl<S:LineSink> LineSink for Mapped<'_,S> {
         fn line(&mut self,a:(f64,f64),b:(f64,f64)){self.inner.line(self.transform.apply(a.0,a.1),self.transform.apply(b.0,b.1));}

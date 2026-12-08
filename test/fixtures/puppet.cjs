@@ -2,7 +2,22 @@ const assert=require('node:assert/strict'),{expect}=require('playwright/test');
 async function puppetJourney(page,{folder}={}){
  const ready=()=>page.waitForFunction(()=>{const p=window.canvasDesktop.photo;return !p.state.previewing&&p.state.nativePreview?.graph===JSON.stringify(p.editor.activeImage());});
  await ready();await page.locator('[data-panel=layers]').click();await page.getByRole('button',{name:'+ Pixel layer',exact:true}).click();
- const art=await page.locator('#artboard').boundingBox();await page.mouse.move(art.x+art.width*.35,art.y+art.height*.5);await page.mouse.down();await page.mouse.move(art.x+art.width*.65,art.y+art.height*.5,{steps:5});await page.mouse.up();await ready();
+ const artboard = page.locator('#artboard');
+ await artboard.scrollIntoViewIfNeeded();
+ const art = await artboard.boundingBox();
+ assert(art, 'Show the Puppet fixture artboard before painting.');
+ await page.mouse.move(art.x+art.width*.35,art.y+art.height*.5);
+ await page.mouse.down();
+ await page.mouse.move(art.x+art.width*.65,art.y+art.height*.5,{steps:5});
+ await page.mouse.up();
+ await page.waitForFunction(() => {
+  const photo = window.canvasDesktop.photo;
+  const image = photo.editor.activeImage();
+  const layer = image.pixelLayers.find(entry => entry.id === photo.state.selectedPixel);
+  const frame = photo.state.nativePreview;
+  return layer?.strokes.length === 1 && !photo.state.previewing
+    && frame?.graph === JSON.stringify(image) && frame.layerBounds?.['pixel:' + layer.id];
+ }, undefined, {timeout: 5000});
  const current=()=>page.evaluate(()=>{const p=window.canvasDesktop.photo,n=p.editor.activeImage();return {layer:n.pixelLayers.find(l=>l.id===p.state.selectedPixel),frame:p.state.nativePreview.source};});
  const before=await current();
  const open=async()=>{await page.locator('.photo-depth-menu').getByRole('button',{name:'Layer',exact:true}).click();await page.getByRole('button',{name:'Transform and warp',exact:true}).click();await page.getByRole('combobox',{name:'Transform',exact:true}).selectOption('puppet warp');};
