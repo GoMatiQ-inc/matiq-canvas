@@ -10,3 +10,9 @@ test('Actual transformed-path fixture uses current crop origin and rendered fram
 test('Actual transformed-path fixture releases its pointer and reports actionable native status on failure',async()=>{
  const observe={};await assert.rejects(fixtureDrag({failMove:true,observe}),error=>/Transformed path gesture failed/.test(error.message)&&/owned path gesture failed/.test(error.message)&&error.cause?.message==='controlled pointer move failure');assert.equal(observe.ups,1,'A failed drag must always release its owned pointer.');
 });
+
+test('Actual anchor editor selects its linked saved path by an exact valid row selector',async()=>{
+ const file=fs.readFileSync(process.env.CANVAS_TRANSFORMED_PATHS_FIXTURE_SOURCE||require.resolve('./fixtures/transformed-paths.cjs'),'utf8'),start=file.indexOf(' const before=await page.evaluate(id=>structuredClone('),end=file.indexOf('const x=page.getByRole',start);assert(start>=0&&end>start);
+ const seen=[],page={evaluate:async()=>({sourcePath:'selected-path'}),locator:selector=>{seen.push(selector);assert.equal(selector,'[data-path-id="selected-path"]');return {getByRole:(role,{name})=>{assert.equal(role,'button');assert.equal(name,'Edit anchors');return {click:async()=>{}};}};}};
+ await Function('page','world','paths','vectorId','assert','return (async()=>{'+file.slice(start,end)+'})()')(page,async()=>[{x:2,y:3}],async()=>{},'selected-vector',assert);assert.equal(seen.length,1);
+});
