@@ -1,5 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{decode}=require('fast-png'),{execFileSync}=require('node:child_process'),{readyNativeDesign:ready}=require('./backgrounds.cjs');
-async function patternVectorJourney(page,{folder,navigation=page}){
+async function patternVectorJourney(page,{folder,navigation=page,nativeTransport}){
+ const probe=(fn,argument)=>nativeTransport?nativeTransport.evaluate(fn,argument):page.evaluate(fn,argument);
  const original=await page.evaluate(()=>structuredClone(window.canvasDesign.getDocument()));
  for(const kind of ['fill','characters','repeat-x','repeat-y','no-repeat','repeat-x-transform','no-repeat-sliver','stroke','affine','plain-affine','pdf-budget','pdf-page-budget','pdf-alpha','pdf-empty-axis'].filter(kind=>!process.env.CANVAS_UI_VECTOR_CASE||process.env.CANVAS_UI_VECTOR_CASE.split(',').includes(kind))){
   await page.evaluate(async kind=>{
@@ -80,8 +81,8 @@ async function patternVectorJourney(page,{folder,navigation=page}){
  await page.evaluate(d=>window.canvasDesign.engine().applyDocument(d,{label:'Restore bounded pattern cell proof'}),JSON.parse(beforeOffsets));await page.waitForFunction(()=>window.canvasDesign.engine().activeView()?.getById('pattern-vector-guards')?.fill?.patternTransform?.[0]!==1e-7);await ready(page);
  const stable=await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument()));
  for(const fault of ['missing','identity','dimensions']){
-  await page.evaluate(fault=>{const request=window.canvasNativeRequest;window.__canvasPatternRequest=request;window.canvasNativeRequest=async function(name,value){const out=await request(name,value);if(name==='design-raster'&&value.outlineTargets){if(fault==='missing')delete out.patternTiles;else if(fault==='identity')out.patternTiles[0].id='unrequested-tile';else out.patternTiles[0].width=4097;}return out;};},fault);
-  try{await assert.rejects(page.evaluate(()=>window.canvasDesign.export('svg')),/pattern tile/);}finally{await page.evaluate(()=>{window.canvasNativeRequest=window.__canvasPatternRequest;delete window.__canvasPatternRequest;});}
+  await probe(fault=>{const request=window.canvasNativeRequest;window.__canvasPatternRequest=request;window.canvasNativeRequest=async function(name,value){const out=await request(name,value);if(name==='design-raster'&&value.outlineTargets){if(fault==='missing')delete out.patternTiles;else if(fault==='identity')out.patternTiles[0].id='unrequested-tile';else out.patternTiles[0].width=4097;}return out;};},fault);
+  try{await assert.rejects(page.evaluate(()=>window.canvasDesign.export('svg')),/pattern tile/);}finally{await probe(()=>{window.canvasNativeRequest=window.__canvasPatternRequest;delete window.__canvasPatternRequest;});}
   assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument())),stable);
  }
  await page.evaluate(async()=>{const e=window.canvasDesign.engine(),d=structuredClone(e.getDocument()),c=document.createElement('canvas');c.width=8;c.height=8;const x=c.getContext('2d');x.fillStyle='rgba(64,128,96,0.5)';x.fillRect(0,0,8,8);d.pages[0].objects[0].fill.source=c.toDataURL();await e.applyDocument(d,{label:'Fractional pattern PDF guard'});});await ready(page);
