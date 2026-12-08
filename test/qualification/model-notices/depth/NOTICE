@@ -1,0 +1,9 @@
+Depth Anything V2 Small optional ONNX package.
+Upstream: https://github.com/DepthAnything/Depth-Anything-V2
+Upstream revision: a561b849ebae10a6f5ef49e26c83cbbcd36c71bf
+Small model declared Apache-2.0 by its authors.
+ONNX conversion: https://huggingface.co/onnx-community/depth-anything-v2-small
+Conversion revision: 4472b7362082ad9968fee890ca0f1e5aca36b93d
+This is a development qualification candidate; independent conversion/weight
+provenance, quality, resource and platform checks remain required.
+Canvas does not bundle or automatically download this optional model.

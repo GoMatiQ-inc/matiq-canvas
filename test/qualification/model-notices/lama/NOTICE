@@ -1,0 +1,12 @@
+Optional LaMa FP32 ONNX candidate.
+LaMa authors: Roman Suvorov, Elizaveta Logacheva, Anton Mashikhin,
+Anastasia Remizova, Arsenii Ashukha, Aleksei Silvestrov, Naejin Kong,
+Harshith Goka, Kiwoong Park and Victor Lempitsky.
+Upstream: https://github.com/advimman/lama
+Upstream revision: 786f5936b27fb3dacd2b1ad799e4de968ea697e7
+Conversion: https://huggingface.co/Carve/LaMa-ONNX
+Conversion revision: c3c0c9e468934d62e79c329e35d82dd09ff8c444
+Conversion code: https://github.com/Carve-Photos/lama
+Model card declares Apache-2.0. Independent conversion/weight provenance,
+quality, resource/platform and redistribution qualification remain required.
+Canvas does not bundle or automatically download weights.

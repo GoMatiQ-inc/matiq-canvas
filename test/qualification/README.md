@@ -34,3 +34,29 @@ Writer qualification: 144 library tests and eight checker cases pass against the
 recorded source. There is no production PDF/X release claim.
 
 Connected export proof requires pypdf 6.4.0, pypdfium2 5.0.0 and Pillow 11.3.0 in a development-only Python environment. Set CANVAS_PDF_PROOF_PYTHON to that interpreter and run npm run test:native with the actual bundled workers. These are never runtime dependencies.
+
+## Explicit optional-model CI qualification
+
+The development workflow acquires all four existing pinned candidates into a
+create-new disposable job directory with
+`node test/qualification/acquire-models.cjs --explicit-qualification-consent DESTINATION EXPORT_PYTHON`.
+This is a qualification command, never app setup or package installation.
+It verifies every model, license and notice against the existing model manifests.
+SAM, LaMa and Depth use their existing pinned Hugging Face revisions. LaMa and
+Depth license/notice copies here preserve the exact already-qualified package
+bytes; their source and candidate limitations are recorded in each notice.
+
+Real-ESRGAN uses the existing pinned upstream release checkpoint and vendored
+architecture, then runs `scripts/models/export-realesrgan.py` in an isolated
+CPU-only development environment from `realesrgan-export-requirements.txt`.
+The generated ONNX model, independent float reference files and conversion
+metadata must match the retained pinned conversion. Weights and export runtimes
+are neither committed nor bundled with Canvas.
+
+CI retains the 150-second SAM inference check, then runs the complete
+`test/models/*.test.cjs` suite sequentially with a 1200-second outer limit.
+This full-suite envelope matches the bounded four-package qualification route;
+it does not increase individual test deadlines or weaken consent, license,
+integrity, cancellation or pixel checks. All four model roots and the current
+native worker are also passed to both actual desktop journeys. Models remain
+optional user imports; this CI acquisition does not install them into an app.
