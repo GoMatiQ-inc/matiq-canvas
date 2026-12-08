@@ -43,8 +43,8 @@ export function linearSvgLayers(parts,frame,budget,modes,effects){
  return '<defs>'+definitions+'<filter id="'+id+'" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"'+box+' color-interpolation-filters="linearRGB">'+images+merge+'</filter></defs><rect'+box+' filter="url(#'+id+')"/>';
 }
 
-// Match the pinned photocraft text raster::Pen tessellation (0.03 output pixels, 1..100
-// uniform pieces) when a native page-shadow filter needs the same glyph edge ownership.
+// Match the pinned PhotoCraft tessellation (0.03 output pixels, 1..100 uniform pieces)
+// for SVG character backgrounds, their glyph edges and native shadow filters.
 export function nativeTextEdges(paths,budget){
  if(!Array.isArray(paths)||paths.length>10000||paths.some(d=>typeof d!=='string')||!budget||!Number.isSafeInteger(budget.contourPoints??0)||(budget.contourPoints??0)<0)throw Error('Restore bounded native glyph contours before matching text edges.');
  let points=budget.contourPoints??0,bytes=0;const result=[];

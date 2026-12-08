@@ -1,4 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const {spawnSync}=require('node:child_process'),os=require('node:os');
 const workflow=fs.readFileSync(path.join(__dirname,'../.github/workflows/native-development.yml'),'utf8');
 const standalone=workflow.split('      - name: Exercise the actual standalone SDK desktop shell\n')[1]?.split('      - name:')[0];
 const hosted=workflow.split('      - name: Exercise the actual hosted SDK desktop shell\n')[1]?.split('      - name:')[0];
@@ -14,9 +15,46 @@ test('Actual hosted condition collects independent failures without bypassing pr
 test('Both actual desktop failures still fail qualification and retain original finite runtime',()=>{
  for(const block of [standalone,hosted]){
   assert.doesNotMatch(block,/continue-on-error:/);
-  assert.match(block,/run: timeout 660 xvfb-run -a npm run test:desktop/);
+  assert.match(block,/run: timeout 660 bash test\/desktop\/qualify\.sh/);
+  assert.match(block,/CANVAS_MUPDF_PROOF_PYTHON:.*\.ci\/mupdf-proof\/bin\/python/);
  }
  assert.match(workflow,/node --test test\/updater-main-fixture.test.cjs test\/desktop-qualification-workflow.test.cjs/);
+});
+test('Desktop qualification requires all four isolated sections to pass', () => {
+ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-qualification-contract-'));
+ try {
+  const fake = path.join(root, 'xvfb-run');
+  fs.writeFileSync(fake, `#!/bin/sh
+test "$*" = "-a npm run test:desktop" || exit 2
+echo "ran:$CANVAS_DESKTOP_SECTION"
+test "$CANVAS_DESKTOP_SECTION" != "$CANVAS_TEST_FAILED_SECTION"
+`, {mode: 0o700});
+  const workflow = path.join(__dirname, 'desktop', 'qualify.sh');
+  const sections = ['core', 'filters', 'models', 'design'];
+  const execute = (failure, overrides = {}) => spawnSync('bash', [workflow], {
+   encoding: 'utf8',
+   timeout: 5000,
+   env: {
+    ...process.env, PATH: root + path.delimiter + process.env.PATH,
+    CANVAS_DESKTOP_MODE: 'standalone', CANVAS_TEST_FAILED_SECTION: failure,
+    CANVAS_INSTALL_PREFLIGHT_ONLY: '0', CANVAS_DESKTOP_GPU_PREFLIGHT_ONLY: '0',
+    ...overrides,
+   },
+  });
+  for (const failure of ['', ...sections]) {
+   const result = execute(failure);
+   assert.equal(result.error, undefined);
+   assert.equal(result.status, failure ? 1 : 0, result.stderr);
+   assert.deepEqual(result.stdout.match(/^ran:.+$/gm).sort(), sections.map(section => 'ran:' + section).sort());
+  }
+  for (const diagnostic of ['CANVAS_INSTALL_PREFLIGHT_ONLY', 'CANVAS_DESKTOP_GPU_PREFLIGHT_ONLY']) {
+   const result = execute('', {[diagnostic]: '1'});
+   assert.equal(result.status, 2);
+   assert.doesNotMatch(result.stdout, /^ran:/m);
+  }
+ } finally {
+  fs.rmSync(root, {recursive: true, force: true});
+ }
 });
 test('Actual diagnostic condition retains only bounded synthetic failure evidence before unchanged native/model gates',()=>{
  const names=['Acquire all four explicitly authorized pinned qualification packages','Retain bounded synthetic reference evidence after acquisition failure','Check actual native processing and local persistence','Qualify actual optional models sequentially with the current native engine','Exercise the actual standalone SDK desktop shell'];

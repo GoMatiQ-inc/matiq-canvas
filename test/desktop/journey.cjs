@@ -63,6 +63,10 @@ const {expect}=require('playwright/test');
 const {pack}=require('@matiq-solutions/sdk');
 const {capture,captureTree,verifyStopped}=require('@matiq-solutions/sdk/fixture-lifecycle.cjs');
 const source=path.resolve(__dirname,'../..'),suite=process.env.CANVAS_SUITE_ROOT;
+const section = process.env.CANVAS_DESKTOP_SECTION;
+if (section !== undefined && !['core', 'filters', 'models', 'design'].includes(section)) {
+ throw Error('Choose the core, filters, models or design desktop qualification section.');
+}
 const modes=process.env.CANVAS_DESKTOP_MODE?[process.env.CANVAS_DESKTOP_MODE]:['standalone','hosted'];if(modes.some(mode=>!['standalone','hosted'].includes(mode)))throw Error('Set CANVAS_DESKTOP_MODE to standalone or hosted, or omit it to test both.');
 if(!process.env.CANVAS_PDF_PROOF_PYTHON)throw Error('Set CANVAS_PDF_PROOF_PYTHON for independent desktop export proof.');
 if(!process.env.CANVAS_SAM2_ROOT)throw Error('Set CANVAS_SAM2_ROOT to the explicitly acquired pinned model for actual desktop installation tests.');
@@ -94,11 +98,12 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    const workspace=async()=>{const started=Date.now();for(let attempt=0;attempt<600;attempt++){const page=app.context().pages().find(p=>/\/src\/index\.html/.test(p.url()));if(page){console.log(mode+': installed verification/workspace ready:',Date.now()-started,'ms.');return page;}await new Promise(resolve=>setTimeout(resolve,50));}const diagnostic={pages:app.context().pages().map(p=>p.url()),native:await app.evaluate(({webContents})=>({errors:globalThis.canvasFixtureErrors,events:globalThis.canvasFixtureEvents,contents:webContents.getAllWebContents().map(c=>({id:c.id,type:c.getType(),url:c.getURL(),loading:c.isLoadingMainFrame()})),opening:[...globalThis.canvasFixtureHost.host.opening.keys()]})),shell:await shell.locator('body').innerText()};throw Error('The native tool workspace did not open. '+JSON.stringify(diagnostic));};
    let page=mode==='standalone'?shell:await workspace();page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',error=>errors.push(error.message));
    await expect(page.getByRole('dialog',{name:'Canvas setup',exact:true})).toBeVisible();assert.match(await page.evaluate(async()=>{try{await window.tool.request('load');return 'BYPASS';}catch(error){return error.message;}}),/Complete setup/);assert.equal(await page.evaluate(async()=>(await window.tool.request('context')).simulated),false);
-   await complete(page);console.log(mode+': real setup complete.');await page.waitForFunction(()=>window.canvasDesign?.engine()?.activeView());
+   await complete(page,{rendering:section && section!=='core' ? 'auto' : 'cpu'});console.log(mode+': real setup complete.');await page.waitForFunction(()=>window.canvasDesign?.engine()?.activeView());
    if(process.env.CANVAS_DESKTOP_GPU_PREFLIGHT_ONLY==='1'){
     await gpuJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
     shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyGPUReopened(page,{folder:config.exports});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();console.log(mode+': isolated actual-shell GPU preflight and app restart passed.');continue;
    }
+   if (!section || section === 'core') {
    await page.evaluate(()=>window.canvasDesign.create('Native round trip',800,600));await page.waitForFunction(()=>window.canvasDesign?.getDocument()?.width===800&&window.canvasDesign?.engine()?.activeView());
    await page.evaluate(async()=>{const c=document.createElement('canvas');c.width=120;c.height=80;const x=c.getContext('2d');x.fillStyle='#408060';x.fillRect(0,0,120,80);const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));await window.canvasDesign.insertFiles([new File([blob],'Native photo.png',{type:'image/png'})]);await window.canvasDesign.save();});
    const original=await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects.find(n=>n.type==='image'));
@@ -178,9 +183,16 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await localFontsJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyLocalFontsReopened(page,{folder:config.exports});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': explicitly imported local font, native PNG and selectable PDF survive actual app restart.');
    await gpuJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
+   if (section === 'core') {
+    console.log(mode+': core desktop qualification passed.');
+    continue;
+   }
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyGPUReopened(page,{folder:config.exports});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': explicit Auto preference, native painting, backend details and PNG survive actual app restart.');
 
 
+   }
+
+   if (!section || section === 'filters') {
    await filterTargetsJourney(page,{navigation:shell,deblurOnly:true,folder:config.exports});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await filterTargetsJourney(page,{navigation:shell,perspectiveOnly:true,folder:config.exports});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await filterTargetsJourney(page,{navigation:shell,patternStrokeOnly:true,folder:config.exports,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
@@ -212,9 +224,25 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await rawDecodeJourney(page,{navigation:shell,folder:config.exports,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await spotChannelsJourney(page,{folder:config.exports,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await resampleJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
+   if (section === 'filters') {
+    await page.evaluate(()=>window.canvasDesktop.photo.save());
+    await stop();
+    console.log(mode+': filters and path desktop qualification passed.');
+    continue;
+   }
+   }
+
+   if (!section || section === 'models') {
    await lamaJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_LAMA_ROOT,control:modelReplyControl('lama'),chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await depthJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_DEPTH_ROOT,control:modelReplyControl('depth'),stateControl:modelReplyControl('depth-state'),chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await realesrganJourney(page,{folder:config.exports,navigation:shell,model:process.env.CANVAS_REALESRGAN_ROOT,control:modelReplyControl('upscale'),chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
+   if (section === 'models') {
+    await stop();
+    console.log(mode+': optional models desktop qualification passed.');
+    continue;
+   }
+   }
+
    await textEntryJourney(page,{folder:config.exports,navigation:shell,nativeTransport,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
    await warpClipsJourney(page,{folder:config.exports,navigation:shell,maskWarpOnly:true});
    await warpClipsJourney(page,{folder:config.exports,navigation:shell,decorationsOnly:true});
@@ -262,7 +290,8 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyTypographyReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': native curved/RTL/justified text and nested clipped children survive actual app restart.');
    await nativeViewportJourney(page,{folder:config.exports,navigation:shell,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyNativeViewportReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': retained native viewport, HDR pixels, export parity, pointer editing, fallback recovery and actual app restart passed.');
-   await stop();console.log(mode+': real SDK setup, folders/components/brand persistence, native Photo, print, undo/redo and reopen passed.');
+   await stop();
+   console.log(mode+(section === 'design' ? ': design, text and native output desktop qualification passed.' : ': real SDK setup, folders/components/brand persistence, native Photo, print, undo/redo and reopen passed.'));
   }
   assert.equal(expired,false);
  }catch(error){console.error('Desktop journey failed:',error);throw error;}finally{clearTimeout(watchdog);await stop();await fs.rm(root,{recursive:true,force:true});}
