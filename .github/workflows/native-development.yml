@@ -58,6 +58,8 @@ jobs:
         run: |
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - name: Use the primary Ubuntu archive in this disposable runner
+        run: sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" "$(command -v node)" scripts/ci-ubuntu-mirror.cjs
       - name: Install the locked browser for native SVG qualification
         timeout-minutes: 5
         run: timeout 240 node node_modules/playwright/cli.js install --with-deps chromium
