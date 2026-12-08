@@ -6,3 +6,4 @@ for(const file of [
  'transformed-paths-contract','model-points-contract','portable-restart-contract','desktop-native-transport-contract','filter-targets-contract'
 ])require('../'+file+'.test.cjs');
 require('../../scripts/source-qualification.test.cjs');
+require('../../scripts/ci-ubuntu-mirror.test.cjs');
