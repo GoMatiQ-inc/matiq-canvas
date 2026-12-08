@@ -2,7 +2,7 @@ const {photoPlacementStack}=require('../../src/photo-placement.mjs');
 const {validateCoverageSource}=require('../../src/photo-coverage-source.mjs');
 const {selectionCoverage,selectionAlpha}=require('./coverage-readback.cjs');
 const {transformedPathEditingJourney}=require('./transformed-paths.cjs');
-const assert=require('node:assert/strict');
+const assert=require('node:assert/strict'),{expect}=require('playwright/test');
 async function withoutGraphSerialization(page,action){
  await page.evaluate(()=>{const probe={original:JSON.stringify,calls:0,stacks:[]};window.canvasSerializationProbe=probe;JSON.stringify=function(value,...args){if(value===window.canvasDesktop.photo.editor.activeImage()){probe.calls++;probe.stacks.push(new Error('Graph serialization caller').stack);}return Reflect.apply(probe.original,this,[value,...args]);};});
  try{await action();assert.equal(await page.evaluate(()=>window.canvasSerializationProbe.calls),0,'Pointer frames must not serialize the complete embedded image graph. '+JSON.stringify(await page.evaluate(()=>window.canvasSerializationProbe.stacks)));}finally{await page.evaluate(()=>{JSON.stringify=window.canvasSerializationProbe.original;delete window.canvasSerializationProbe;});}
