@@ -177,15 +177,38 @@ jobs:
           CANVAS_NATIVE_ENGINE="$PWD/native/bin/linux-x64/canvas-engine" CANVAS_NATIVE_PRINT_ENGINE="$PWD/native/bin/linux-x64/canvas-print-engine" CANVAS_PDF_PROOF_PYTHON="$PWD/.ci/pdf-proof/bin/python" CANVAS_MUPDF_PROOF_PYTHON="$PWD/.ci/mupdf-proof/bin/python" npm run test:native
           npm run test:model
           npm run test:depth
-      - name: Acquire the explicitly authorized pinned SAM qualification candidate
+      - name: Prepare the pinned development-only Real-ESRGAN export runtime
+        timeout-minutes: 10
         run: |
-          timeout 240 node test/qualification/acquire-sam2.cjs --explicit-qualification-consent .ci/sam2-candidate
-          CANVAS_SAM2_ROOT="$PWD/.ci/sam2-candidate" timeout 150 npm run test:local-model
+          timeout 540 bash -eu -c '
+            python3 -m venv .ci/model-export
+            .ci/model-export/bin/python -m pip install --disable-pip-version-check -r test/qualification/realesrgan-export-requirements.txt
+          '
+      - name: Acquire all four explicitly authorized pinned qualification packages
+        timeout-minutes: 10
+        run: |
+          node --test test/qualification/acquire-models.test.cjs
+          timeout 540 node test/qualification/acquire-models.cjs --explicit-qualification-consent .ci/model-candidates "$PWD/.ci/model-export/bin/python"
+      - name: Qualify actual optional models sequentially with the current native engine
+        timeout-minutes: 23
+        env:
+          CANVAS_NATIVE_ENGINE: ${{ github.workspace }}/native/bin/linux-x64/canvas-engine
+          CANVAS_SAM2_ROOT: ${{ github.workspace }}/.ci/model-candidates/sam
+          CANVAS_LAMA_ROOT: ${{ github.workspace }}/.ci/model-candidates/lama
+          CANVAS_DEPTH_ROOT: ${{ github.workspace }}/.ci/model-candidates/depth
+          CANVAS_REALESRGAN_ROOT: ${{ github.workspace }}/.ci/model-candidates/realesrgan
+        run: |
+          timeout 150 node --test test/models/sam2.test.cjs
+          timeout 1200 node --test --test-concurrency=1 test/models/*.test.cjs
       - name: Exercise the actual standalone SDK desktop shell
         env:
           CANVAS_GPU_REQUIRED: '1'
           CANVAS_DESKTOP_MODE: standalone
-          CANVAS_SAM2_ROOT: ${{ github.workspace }}/.ci/sam2-candidate
+          CANVAS_NATIVE_ENGINE: ${{ github.workspace }}/native/bin/linux-x64/canvas-engine
+          CANVAS_SAM2_ROOT: ${{ github.workspace }}/.ci/model-candidates/sam
+          CANVAS_LAMA_ROOT: ${{ github.workspace }}/.ci/model-candidates/lama
+          CANVAS_DEPTH_ROOT: ${{ github.workspace }}/.ci/model-candidates/depth
+          CANVAS_REALESRGAN_ROOT: ${{ github.workspace }}/.ci/model-candidates/realesrgan
           CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
           CANVAS_PDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/pdf-proof/bin/python
         run: timeout 660 xvfb-run -a npm run test:desktop
@@ -193,7 +216,11 @@ jobs:
         env:
           CANVAS_GPU_REQUIRED: '1'
           CANVAS_DESKTOP_MODE: hosted
-          CANVAS_SAM2_ROOT: ${{ github.workspace }}/.ci/sam2-candidate
+          CANVAS_NATIVE_ENGINE: ${{ github.workspace }}/native/bin/linux-x64/canvas-engine
+          CANVAS_SAM2_ROOT: ${{ github.workspace }}/.ci/model-candidates/sam
+          CANVAS_LAMA_ROOT: ${{ github.workspace }}/.ci/model-candidates/lama
+          CANVAS_DEPTH_ROOT: ${{ github.workspace }}/.ci/model-candidates/depth
+          CANVAS_REALESRGAN_ROOT: ${{ github.workspace }}/.ci/model-candidates/realesrgan
           CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
           CANVAS_PDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/pdf-proof/bin/python
         run: timeout 660 xvfb-run -a npm run test:desktop
