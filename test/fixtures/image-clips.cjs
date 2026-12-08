@@ -16,8 +16,14 @@ async function imageClipsJourney(page,{folder,navigation=page}={}){
  await page.evaluate(()=>window.canvasDesign.engine().undo());same((await capture()).data,cropped.data,'Image mask undo');await page.evaluate(()=>window.canvasDesign.engine().redo());same((await capture()).data,nested.data,'Image mask redo');
  const asset=await page.evaluate(async source=>{const bytes=Uint8Array.from(atob(source.split(',')[1]),c=>c.charCodeAt(0));return window.canvasDesign.engine().adapter.uploadAsset(new Blob([bytes],{type:'image/png'}),{name:'Local alpha mask'});},source);assert(asset.url.startsWith('idb://'));
  const final=await apply({...base,src:asset.url,filters:[{type:'brightness',value:.1}],clipPath:{type:'rect',originX:'center',originY:'center',left:0,top:0,width:32,height:22,fill:'#000000'}});
- await page.evaluate(()=>window.canvasDesign.save());const archive=await page.evaluate(async()=>{const out=await window.canvasDesign.engine().adapter.exportProject();return Array.from(new Uint8Array(await out.blob.arrayBuffer()));});const entries=unzipSync(Uint8Array.from(archive));assert(entries['assets/'+asset.id],'Include clip-only local image bytes in project backup.');
- await page.reload();await navigation.getByRole('button',{name:'Editor',exact:true}).click();await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Image clip proof'&&window.canvasDesign.engine()?.activeView());same((await capture()).data,final.data,'Retain local image source, filters, crop and nested masks after saved reopening');assert(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].clipPath.src.startsWith('idb://')));
+ await page.evaluate(() => window.canvasDesign.save());
+ const archive = path.join(folder, 'Image-clip-proof.mqcanvas');
+ await assert.rejects(fs.stat(archive), {code: 'ENOENT'});
+ assert.deepEqual(await page.evaluate(() => window.canvasDesign.engine().adapter.exportProject()), {saved: true});
+ const entries = unzipSync(await fs.readFile(archive));
+ assert.deepEqual(Buffer.from(entries['assets/' + asset.id]), Buffer.from(source.split(',')[1], 'base64'),
+  'Include the original clip-only local image bytes in the native project backup.');
+ await page.reload();await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Image clip proof'&&window.canvasDesign.engine()?.activeView());await navigation.getByRole('button',{name:'Editor',exact:true}).click();same((await capture()).data,final.data,'Retain local image source, filters, crop and nested masks after saved reopening');assert(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].clipPath.src.startsWith('idb://')));
  console.log('Image clip UI: source alpha, inverse/absolute/transformed/cropped/filtered/nested masks, history, local-only source resolution, clip-only asset backup, native PNG parity and saved reopening passed.');
 }
 module.exports={imageClipsJourney};
