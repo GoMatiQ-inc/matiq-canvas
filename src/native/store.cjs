@@ -6,7 +6,7 @@ const {writeAtomicFile,syncDirectory,recoverAtomicCleanup,atomicCleanupHooks} = 
 
 function createStore(root, {fs = filesystem} = {}) {
   let tail = Promise.resolve();
-  const pendingAtomic = new Set();
+  const pendingAtomic = new Set(), historyReads = new Map();
   const collections = ['designs', 'assets', 'state', 'photos', 'graphs', 'imports', 'history'];
   function directory(kind) {
     if (!collections.includes(kind)) throw Error('Choose a listed Canvas record collection.');
@@ -16,9 +16,15 @@ function createStore(root, {fs = filesystem} = {}) {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) throw Error('Choose a valid local record ID.');
     return path.join(directory(kind), id + '.json');
   }
-  function enqueue(operation) {
+  async function drainHistoryReads(target) {
+    for (const [key, readers] of [...historyReads]) if (target === undefined || target === key) {
+      for (const owner of [...readers.values()]) await owner.cleanup();
+    }
+  }
+  function enqueue(operation, historyTarget) {
     const result = tail.then(async () => {
       for (const error of pendingAtomic) { await recoverAtomicCleanup(error); pendingAtomic.delete(error); }
+      if (historyTarget !== undefined) await drainHistoryReads(historyTarget);
       try { return await operation(); }
       catch (error) { if (atomicCleanupHooks(error).length) pendingAtomic.add(error); throw error; }
     });
@@ -52,12 +58,22 @@ function createStore(root, {fs = filesystem} = {}) {
     }
   }
   return {
+    retainHistoryRead(id, checkpoint, cleanup) {
+      const target=file('history',id);
+      if(typeof checkpoint!=='string'||!path.isAbsolute(checkpoint)||path.basename(checkpoint)!==id+'.pcraft'||typeof cleanup!=='function')throw Error('Retain an exact history record and its original named checkpoint read owner.');
+      return enqueue(async()=>{
+        const current=await readEntry(target);
+        if(!current.exists||!current.value||typeof current.value!=='object'||Array.isArray(current.value)||current.value.id!==undefined&&current.value.id!==id||current.value.checkpoint!==checkpoint)throw Error('Restore the exact retained history record before opening its owned checkpoint.');
+        let readers=historyReads.get(target);if(!readers){readers=new Map();historyReads.set(target,readers);}readers.set(cleanup,{checkpoint,cleanup});
+        return ()=>{readers.delete(cleanup);if(!readers.size)historyReads.delete(target);};
+      });
+    },
     async read(kind, id) { const target = file(kind, id); await enqueue(async () => {}); return readFile(target); },
     write(kind, id, value) {
       const target = file(kind, id);
       const bytes = JSON.stringify(value);
       if (bytes === undefined) throw Error('Save a JSON Canvas record rather than an undefined value.');
-      return enqueue(() => writeAtomicFile(target,bytes,{fs}));
+      return enqueue(() => writeAtomicFile(target,bytes,{fs}),kind==='history'?target:undefined);
     },
     reconcilePublication(kind, id, candidate, previous, cleanup) {
       if(!(['graphs','imports','history'].includes(kind)||kind==='state'&&candidate?.kind==='coverage-preparation'&&previous===null)||candidate!==null&&(!candidate||typeof candidate!=='object'||Array.isArray(candidate))||previous!==null&&(!previous||typeof previous!=='object'||Array.isArray(previous))||typeof cleanup!=='function')throw Error('Reconcile only an exact owned Graph, import or history publication with its previous record and file cleanup.');
@@ -72,7 +88,7 @@ function createStore(root, {fs = filesystem} = {}) {
         // Keep metadata reconciliation and owned-file deletion in one writer queue turn.
         // The callback must use filesystem operations only, never this store’s queue.
         await cleanup();return {restored:!already};
-      });
+      },kind==='history'?target:undefined);
     },
     async coveragePreparations(){
       const folder=directory('state');await enqueue(async () => {});let names;try{names=await fs.readdir(folder);}catch(error){if(error.code==='ENOENT')return [];throw error;}
@@ -88,7 +104,7 @@ function createStore(root, {fs = filesystem} = {}) {
     },
     remove(kind, id) {
       const target = file(kind, id);
-      return enqueue(async () => { try { await fs.rm(target); } catch (error) { if (error.code === 'ENOENT') return; throw error; } await syncDirectory(path.dirname(target),fs); });
+      return enqueue(async () => { try { await fs.rm(target); } catch (error) { if (error.code === 'ENOENT') return; throw error; } await syncDirectory(path.dirname(target),fs); },kind==='history'?target:undefined);
     },
     async recoveries() {
       await enqueue(async () => {});
@@ -106,7 +122,7 @@ function createStore(root, {fs = filesystem} = {}) {
       }
       return result;
     },
-    idle: () => enqueue(async () => {}),
+    idle: () => enqueue(async () => { await drainHistoryReads(); }),
   };
 }
 module.exports = {createStore};

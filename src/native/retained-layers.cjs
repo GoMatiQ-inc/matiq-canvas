@@ -28,7 +28,7 @@ async function copyRetainedSubtree({engine,jobs,store,root,sourceHash,width,heig
  const {subtreeReference,subtreeMetadata}=require('../photo-subtree-copy.mjs'),{checkpointHash}=require('./subtree-context.cjs');
  const ref=subtreeReference(reference),record=await store.read('history',ref.id);subtreeMetadata(metadata);if(independent&&(metadata.members.length!==1||metadata.members[0].kind!=='Smart Object'))throw Error('Retain one immutable Smart root before restoring independent contents.');
  if(!record||record.kind!=='subtree'||record.sourceHash!==sourceHash||ref.sourceHash!==sourceHash||record.checkpointHash!==ref.checkpointHash||record.contextHash!==ref.contextHash||record.width!==width||record.height!==height||JSON.stringify(record.copyMetadata)!==JSON.stringify(metadata))throw Error('Restore the exact content-bound editable subtree before copying it.');
- await checkpointHash(root,record.checkpoint,ref.checkpointHash);
+ await checkpointHash(root,record.checkpoint,ref.checkpointHash,{store,id:ref.id,jobs});
  const previous=await engine.request('session.list'),destination=previous.active,execute=(command,params={})=>engine.request('engine.execute',{command,params});if(!Number.isInteger(destination)||destination!==previous.documents.length-1||!Number.isSafeInteger(original))throw Error('Open one owned destination photo before copying its retained subtree.');
  let source,token,primary;const owner=fileDocumentOwner(engine,previous);
  const cleanup=async()=>{
@@ -41,7 +41,7 @@ async function copyRetainedSubtree({engine,jobs,store,root,sourceHash,width,heig
  try{
   await execute('select.deselectLayers');
   source=await engine.request('doc.open',{path:record.checkpoint});await confirmFileDocument(engine,owner,source);if(source.index!==destination+1||source.warnings?.length||source.width!==width||source.height!==height)throw Error('Restore a compatible editable subtree checkpoint at its original dimensions.');
-  await checkpointHash(root,record.checkpoint,ref.checkpointHash);
+  await checkpointHash(root,record.checkpoint,ref.checkpointHash,{store,id:ref.id,jobs});
   const info=await engine.request('doc.inspect'),all=nativeLayers(info.layers),selected=all.find(row=>row.id===record.layers[ref.layer]),tree=selected&&nativeLayers([selected]);
   if(!selected||!['Group','Smart Object'].includes(selected.kind)||tree.length!==metadata.members.length)throw Error('Restore every native member of this copied subtree.');
   validateSubtreeFilters(record,tree);

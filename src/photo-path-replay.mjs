@@ -31,7 +31,7 @@ export function pathRevisionParams(graph,vector,value,actions=vector.transforms|
  return {path,vector:{points:structuredClone(points),curved:value.curved},saved:{points:saved},frames:value.frames};
 }
 
-export const pathEvents=new Set(['pathCreate','pathProps','pathDelete']);
+export const pathEvents=new Set(['pathCreate','pathProps','pathDelete','pathDetach']);
 export function validateReplayPath(path,{created=false}={}){
  if(!plain(path)||Object.keys(path).some(key=>!['id','name','points','curved','closed','nativePath','nativeIndex','originalName','clipping','clippingFlatness'].includes(key))||!id(path.id)||typeof path.name!=='string'||!path.name.length||path.name.length>(path.nativeIndex===undefined?120:10000)||path.nativeIndex===undefined&&path.name!==path.name.trim())fail('Retain a stable named work path within its native metadata bounds.');
  if(created&&path.nativeIndex!==undefined||path.nativeIndex!==undefined&&(!Number.isSafeInteger(path.nativeIndex)||path.nativeIndex<0||typeof path.originalName!=='string'))fail('Create authored paths separately from immutable imported path indices.');
@@ -40,7 +40,13 @@ export function validateReplayPath(path,{created=false}={}){
  for(const key of ['curved','closed','clipping'])if(path[key]!==undefined&&typeof path[key]!=='boolean')fail('Retain explicit work-path flags.');
  return path;
 }
-export function reducePathReplay(state,event,value){
+export function reducePathReplay(state,event,value,{sourceOriginsApplied=false}={}){
+ if(event.kind==='pathDetach'){
+  if(!plain(value)||Object.keys(value).some(key=>!['path','nativePath'].includes(key))||!id(value.path)||!plain(event.target)||Object.keys(event.target).some(key=>!['kind','id'].includes(key))||event.target.kind!=='vector'||!id(event.target.id))fail('Detach one declared linked vector from its exact saved path.');
+  const vector=(state.vectorLayers||[]).find(vector=>vector.id===event.target.id);if(!vector||vector.sourcePath!==value.path)fail('Restore the live linked source before detaching its conversion.');if(!sourceOriginsApplied)linkedPathSource(state,vector);
+  const remaining=(state.vectorLayers||[]).filter(row=>row.id!==vector.id&&row.sourcePath===value.path);if(remaining.length?value.nativePath!==undefined:value.nativePath===undefined)fail('Freeze the saved native geometry only when detaching its final linked vector.');if(value.nativePath)validateNativePath(value.nativePath);
+  return {...state,vectorLayers:state.vectorLayers.map(row=>{if(row.id!==vector.id)return row;const copy={...row};delete copy.sourcePath;return copy;}),...(remaining.length?{}:{paths:state.paths.map(path=>{if(path.id!==value.path)return path;const copy={...path,nativePath:structuredClone(value.nativePath)};delete copy.points;delete copy.curved;return copy;})})};
+ }
  if(event.target!==undefined||!plain(value))fail('Record one explicit work-path lifetime without unrelated targets.');
  const paths=state.paths||[];
  if(event.kind==='pathCreate'){

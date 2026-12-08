@@ -1,3 +1,4 @@
+const {historyMaskLayerKey}=require('../photo-history-mask.mjs');
 const {brushPresetNames,nativeBrushPreset,brushPresetOverrides}=require('../photo-brush-presets.mjs');
 const {patternTile}=require('./pattern-tile.cjs');
 const {componentIndex,componentPaintTools}=require('../photo-channels.mjs');
@@ -15,7 +16,7 @@ function nativeStroke(stroke,options={}){
  if(component!==null&&!componentPaintTools.includes(tool))throw Error('Choose Brush, Pencil, Eraser, Blur, Sharpen, Smudge, Dodge, Burn or Sponge for component painting. Select RGB composite before using this tool.');
  const operation=pixelStroke(stroke,component!==null?{...options,colors:nativeColor}:options);if(component!==null)operation.params.target={color:component};return operation;
 }
-function pixelStroke(stroke,{depth=32,colors=nativeColor,brushAssets}={}){
+function pixelStroke(stroke,{depth=32,colors=nativeColor,brushAssets,historyTarget='pixels'}={}){
  if(stroke.target!==undefined&&stroke.target!=='pixels')throw Error('Restore this pixel stroke on its pixel target; put mask strokes in their layer mask history.');
  const s=stroke.settings||{},savedBrush=stroke.brush||{},preset=savedBrush.preset||'Soft round',asset=savedBrush.asset;
  if(asset!==undefined&&(typeof asset!=='string'||!/^[a-f0-9]{64}$/.test(asset)||preset!=='asset:'+asset||!(brushAssets instanceof Map)||brushAssets.get(asset)!=='Canvas Brush '+asset))throw Error('Restore and register the exact retained PNG brush tip before painting.');
@@ -85,7 +86,7 @@ function pixelStroke(stroke,{depth=32,colors=nativeColor,brushAssets}={}){
  if(tool==='colorReplacement')return {command:'paint.colorReplacement',params:{points,size,brush,color,...(nativePreset?{preset:nativePreset}:{}),tolerance:Math.max(1,n('tolerance',32,0,255)/255*100),limits:s.contiguous===false?'discontiguous':'contiguous',seed:0}};
  if(['historyBrush','artHistoryBrush'].includes(tool)){
   const ref=stroke.historySource;if(!ref||!['original','snapshot'].includes(ref.kind)||ref.kind==='snapshot'&&(typeof ref.id!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(ref.id)))throw Error('Choose a retained original or snapshot history source before painting.');
-  const layer=ref.layer??(ref.kind==='original'?'base':null);if(typeof layer!=='string'||!/^(base|native:[0-9]+|pixel:[-a-zA-Z0-9_]{1,100})$/.test(layer))throw Error('Choose a pixel layer retained by this history source.');
+  const layer=ref.layer??(ref.kind==='original'?'base':null);if(historyTarget==='mask'?!historyMaskLayerKey(layer):typeof layer!=='string'||!/^(base|native:[0-9]+|pixel:[-a-zA-Z0-9_]{1,100})$/.test(layer))throw Error('Choose a pixel layer retained by this history source.');
   if(opacity===0)throw Error('History strokes require opacity above zero; disable the stroke instead.');
   if(b.tilt||b.rotation||b['Color dynamics'])throw Error('History painting does not support pen tilt/rotation or foreground color dynamics. Use pressure, shape, scatter and transfer dynamics.');
   const params={points,size,hardness:n('hardness',80,0,100),opacity:opacity*100,flow:n('flow',100,1,100),spacing:n('spacing',20,1,1000),smoothing:n('smoothing',0,0,100),target:'pixels',brush,mode:s.mode??'normal'};
@@ -138,9 +139,10 @@ function nativeMaskStroke(stroke,{brushAssets}={}){
  if(stroke.target!==undefined&&stroke.target!=='mask')throw Error('Restore a mask stroke with its retained mask target.');
  const tool=stroke.variant||stroke.tool||'brush';if(stroke.target===undefined&&!['brush','pencil','erase'].includes(tool))throw Error('Restore an explicit mask target before replaying this tool. Omitted-target legacy masks retain only their original black Brush, Pencil or Eraser strokes.');
  if(stroke.target==='mask'){
- if(!maskPaintTools.includes(tool))throw Error('Use Brush, Pencil, Eraser, Blur, Sharpen, Smudge, Dodge, Burn or Pattern Stamp on this layer mask. Sponge changes colour saturation, not grayscale mask coverage; source-dependent mask tools remain retained.');
-  const operation=nativeStroke({...stroke,target:undefined},{depth:8,brushAssets});
+ if(!maskPaintTools.includes(tool))throw Error('Use Brush, Pencil, Eraser, Blur, Sharpen, Smudge, Dodge, Burn, Pattern Stamp or History Brush on this layer mask. Sponge changes colour saturation, not grayscale mask coverage; source-dependent mask tools remain retained.');
+  const operation=nativeStroke({...stroke,target:undefined},{depth:8,brushAssets,historyTarget:'mask'});
   if(tool==='patternStamp'&&['behind','hue','saturation'].includes(operation.params.mode))throw Error('Choose a scalar mask Pattern Stamp blend mode: Behind, Hue and Saturation do not change grayscale coverage.');
+  if(tool==='historyBrush'&&['hue','saturation','color'].includes(operation.params.mode))throw Error('Choose a scalar mask History Brush blend mode; Hue, Saturation and Color require colour channels.');
   if(!['brush','pencil','erase'].includes(tool)){operation.brushState||=nativeStroke({...stroke,target:undefined,tool:'brush',variant:'brush'},{depth:8,brushAssets}).params.brush;if(tool==='smudge'&&stroke.settings?.fingerPainting)operation.maskForeground=nativeColor(stroke.color||'#243d2d',8);}
   operation.params.target='mask';return operation;
  }

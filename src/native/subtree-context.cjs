@@ -1,13 +1,13 @@
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash}=require('node:crypto');
-const {readSourceFile}=require('./source-file.cjs');
+const {readHistoryCheckpoint}=require('./history-checkpoint.cjs');
 const {projectNativeRefs}=require('../project-native-refs.mjs');
 const {subtreeRootKey,subtreeMemberKey}=require('../photo-subtree-copy.mjs');
 const HASH=/^[a-f0-9]{64}$/;
 const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
-async function checkpointHash(root,checkpoint,expected){
+async function checkpointHash(root,checkpoint,expected,reader={}){
  const base=await fs.realpath(path.join(root,'history')),actual=typeof checkpoint==='string'?await fs.realpath(checkpoint):'';
  if(!actual.startsWith(base+path.sep))throw Error('Restore this copied subtree from owned retained history storage.');
- return (await readSourceFile(actual,{expectedSourceHash:expected})).sourceHash;
+ return (await readHistoryCheckpoint({...reader,root},checkpoint,{expectedSourceHash:expected})).sourceHash;
 }
 async function subtreeContext({root,store,graph,sourceHash,target,eventCount=graph.replay?.events.length,maskOnly=false}){
  if(typeof sourceHash!=='string'||!HASH.test(sourceHash)||!graph.replay||graph.replay.sourceHash!==sourceHash||!Number.isInteger(eventCount)||eventCount<0||eventCount>graph.replay.events.length||(maskOnly?(subtreeMemberKey(target).kind!=='adjustment'||subtreeMemberKey(target).path):subtreeRootKey(target)!==target))throw Error('Restore the exact chronological prefix before retaining a copied subtree.');
@@ -21,7 +21,7 @@ async function subtreeContext({root,store,graph,sourceHash,target,eventCount=gra
    if(kind==='imports'){
     if(!HASH.test(record.sourceHash))throw Error('Restore the immutable imported source identity.');
     identity={sourceHash:record.sourceHash,...(record.rawDecode?{rawDecode:record.rawDecode}:{}),...(record.pdfImport?{pdfImport:record.pdfImport}:{})};
-   }else identity={checkpointHash:await checkpointHash(root,record.checkpoint,record.kind==='subtree'?record.checkpointHash:undefined)};
+   }else identity={checkpointHash:await checkpointHash(root,record.checkpoint,record.kind==='subtree'?record.checkpointHash:undefined,{store,id:ref.id})};
    resources.set(key,identity);
   }
   ref.id=JSON.stringify(canonical(identity));delete ref.preview;
@@ -30,7 +30,7 @@ async function subtreeContext({root,store,graph,sourceHash,target,eventCount=gra
   if(!value||typeof value!=='object')return;
   if(typeof value.settings?.source==='string'&&value.settings.source.startsWith('snapshot:')){
    const id=value.settings.source.slice(9),key='history:'+id;let identity=resources.get(key);
-   if(!identity){const record=await store.read('history',id);if(!record||record.sourceHash!==sourceHash)throw Error('Restore the selected retained history source before copying.');identity={checkpointHash:await checkpointHash(root,record.checkpoint,record.kind==='subtree'?record.checkpointHash:undefined)};resources.set(key,identity);}
+   if(!identity){const record=await store.read('history',id);if(!record||record.sourceHash!==sourceHash)throw Error('Restore the selected retained history source before copying.');identity={checkpointHash:await checkpointHash(root,record.checkpoint,record.kind==='subtree'?record.checkpointHash:undefined,{store,id})};resources.set(key,identity);}
    value.settings.source='snapshot:'+JSON.stringify(canonical(identity));
   }
   for(const child of Object.values(value))await normalizeSettings(child);

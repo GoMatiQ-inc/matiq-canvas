@@ -86,7 +86,7 @@ export function reducePhotoReplay(state,event,value,{inPlace=false,sourceOrigins
  shape(event,['id','kind','target','payload'],'Restore supported replay event fields.');
  if(typeof event.id!=='string'||!/^e[1-9][0-9]*$/.test(event.id))fail('Restore a stable chronological event identity.');
  const next=inPlace?state:{...state};
- if(pathEvents.has(event.kind)){const result=reducePathReplay(next,event,value);return inPlace?Object.assign(next,result):result;}
+ if(pathEvents.has(event.kind)){const result=reducePathReplay(next,event,value,{sourceOriginsApplied});return inPlace?Object.assign(next,result):result;}
  if(channelEvents.has(event.kind))return reduceChannelReplay(next,event,value,{inPlace});
  if(filterEvents.has(event.kind)){
   if(event.target!==undefined)fail('Keep filter targets inside their explicit source lifetime.');

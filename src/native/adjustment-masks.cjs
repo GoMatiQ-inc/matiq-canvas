@@ -41,11 +41,11 @@ async function restoreAdjustmentMasks({engine,jobs,store,root,sourceHash,width,h
  if(!record||record.kind!=='subtree'||record.sourceHash!==sourceHash||ref.sourceHash!==sourceHash||record.width!==width||record.height!==height||ref.width!==width||ref.height!==height||record.contextHash!==ref.contextHash||record.checkpointHash!==ref.checkpointHash)throw Error('Restore the exact original-bound Adjustment mask checkpoint.');
  const metadata=subtreeMetadata(record.copyMetadata),member=metadata.members[1];
  if(metadata.root!==ref.layer||metadata.members.length!==2||member.key!==ref.member||member.kind!=='Adjustment'||member.hasMask!==ref.pixel||member.hasVectorMask!==ref.vector)throw Error('Restore the declared Adjustment pixel and vector mask member.');
- await checkpointHash(root,record.checkpoint,ref.checkpointHash);
+ await checkpointHash(root,record.checkpoint,ref.checkpointHash,{store,id:ref.id,jobs});
  const destination=(await engine.request('session.list')).active,execute=(command,params={})=>engine.request('engine.execute',{command,params});
  return ownedMaskDocument(engine,jobs,()=>engine.request('doc.open',{path:record.checkpoint}),async opened=>{
   if(opened.warnings?.length||opened.width!==width||opened.height!==height)throw Error('Restore Adjustment masks at their original canvas dimensions.');
-  await checkpointHash(root,record.checkpoint,ref.checkpointHash);const all=nativeLayers((await engine.request('doc.inspect')).layers),item=all[1];
+  await checkpointHash(root,record.checkpoint,ref.checkpointHash,{store,id:ref.id,jobs});const all=nativeLayers((await engine.request('doc.inspect')).layers),item=all[1];
   if(all.length!==2||all[0].id!==record.layers[ref.layer]||all[0].kind!=='Group'||item?.id!==record.layers[ref.member]||item.kind!=='Adjustment'||item.parent!==all[0].id||!!item.hasMask!==ref.pixel||!!item.hasVectorMask!==ref.vector)throw Error('Restore the exact native Adjustment mask tree before copying.');
   const vector=ref.vector?await execute('layer.vectorMask.info',{layer:item.id}):null;
   const copied=await execute('layer.copyToDocument',{document:destination,layers:[item.id]});if(copied.layers?.length!==1)throw Error('Restore exactly one temporary Adjustment mask carrier.');
