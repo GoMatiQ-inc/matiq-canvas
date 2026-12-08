@@ -18,7 +18,7 @@ test('Cancellation during encoded file handoff fails visibly and preserves owned
  assert.equal((await fs.readdir(root)).length,1);
 }));
 test('Design cleanup retains failed native ownership and recovers exact worker before directory removal',()=>fixture(async root=>{
- const {DesignRaster}=require('../../src/native/design-raster.cjs'),calls=[],child={},entry={id:'owned',root,captured:[],engine:{child,cleanupPending:true,async request(method){calls.push(method);return {clean:false};},async dispose(){calls.push('dispose');}}},owner={active:new Map([['owned',entry]])};
+ const {DesignRaster}=require('../../src/native/design-raster.cjs'),calls=[],child={},entry={id:'owned',root,captured:[],jobs:{recovery:null,async dispose(){calls.push('dispose');}},engine:{child,cleanupPending:true,async request(method){calls.push(method);return {clean:false};},async dispose(){throw Error('Dispose through the mandatory jobs owner.');}}},owner={active:new Map([['owned',entry]])};
  await assert.rejects(DesignRaster.prototype.cleanup.call(owner,entry),/exact owned design worker/);assert.equal(owner.active.get('owned'),entry);assert((await fs.stat(root)).isDirectory());assert.deepEqual(calls,['canvas.recoverWorkspaceCleanup']);
  entry.engine.request=async method=>{calls.push(method);entry.engine.cleanupPending=false;return {clean:true};};await DesignRaster.prototype.cleanup.call(owner,entry);assert.equal(owner.active.size,0);assert.equal(calls.at(-1),'dispose');await assert.rejects(fs.stat(root),{code:'ENOENT'});
 }));

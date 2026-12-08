@@ -88,7 +88,7 @@ test('Desktop file-backed export restores through the existing portable format w
  const restored=await b.archive.restore(manifest.document,bundle);await b.archive.finish(restored.token,true);
  const output=await b.renderer.render({id:'stream-restored',graph:restored.document.pages[0].objects[0].canvasPhoto.graph});assert.deepEqual(decode(Buffer.from(output.base64,'base64')).data,decode(bytes).data);
  assert.deepEqual(await fs.readdir(path.join(a.folder,'archive-exports')),[]);
- await fs.writeFile(native.original,Buffer.from('changed original'));await assert.rejects(exportProjectFile({archive:a.archive,store:a.store,id,assetIds:[assetId],root:a.folder,target}),/saved hash/);
+ await fs.writeFile(native.original,Buffer.from('changed original'));await assert.rejects(exportProjectFile({archive:a.archive,store:a.store,id,assetIds:[assetId],root:a.folder,target}),{message:'The local source or retained original has changed. Preserve its snapshot and retry after saving the source.'});
  assert.deepEqual(unzipSync(await fs.readFile(target))['project.json'],entries['project.json'],'A failed backup preserves the complete destination.');
  assert.deepEqual(await fs.readdir(path.join(a.folder,'archive-exports')),[]);
 }));
@@ -124,7 +124,7 @@ test('Import checkpoint witnesses survive portable restore and refuse altered sa
   assert.deepEqual(await b.store.list('imports'),[]);assert.equal(b.archive.pending.size,0);
  }
  await fs.writeFile(record.checkpoint,Buffer.concat([bytes,Buffer.from('changed checkpoint')]));
- await assert.rejects(a.archive.export(document),/checkpoint.*hash|hash.*checkpoint/i);
+ await assert.rejects(a.archive.export(document),{message:'The local source or retained original has changed. Preserve its snapshot and retry after saving the source.'});
  assert.deepEqual(await fs.readFile(record.checkpoint),Buffer.concat([bytes,Buffer.from('changed checkpoint')]),'A refused backup preserves altered source bytes for recovery.');
  await fs.writeFile(record.checkpoint,bytes);
 }));
