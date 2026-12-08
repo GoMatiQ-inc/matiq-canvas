@@ -4,16 +4,12 @@ const standalone=workflow.split('      - name: Exercise the actual standalone SD
 const hosted=workflow.split('      - name: Exercise the actual hosted SDK desktop shell\n')[1]?.split('      - name:')[0];
 assert.match(standalone,/^        id: standalone$/m);
 const expression=hosted?.match(/^        if: \u0024{{ (.+) }}$/m)?.[1];
-assert(expression,'Keep an explicit hosted qualification condition bound to the actual standalone result.');
-test('Actual hosted condition collects standalone failures without bypassing prerequisite or cancellation gates',()=>{
- for(const [successful,canceled,outcome,want] of [
-  [true,false,'success',true],
-  [false,false,'failure',true],
-  [false,false,'skipped',false],
-  [false,false,'cancelled',false],
-  [false,true,'failure',false],
-  [true,true,'success',false]
- ])assert.equal(vm.runInNewContext(expression,{success:()=>successful,cancelled:()=>canceled,steps:{standalone:{outcome}}},{timeout:1000}),want,JSON.stringify({successful,canceled,outcome}));
+assert(expression,'Keep an explicit hosted qualification condition bound to successful prerequisite setup.');
+test('Actual hosted condition collects independent failures without bypassing prerequisite or cancellation gates',()=>{
+ for(const setup of ['success','failure','skipped','cancelled'])for(const successful of [false,true])for(const canceled of [false,true])for(const outcome of ['success','failure','skipped','cancelled']){
+  const actual=vm.runInNewContext(expression,{success:()=>successful,cancelled:()=>canceled,steps:{model_acquisition:{outcome:setup},standalone:{outcome}}},{timeout:1000});
+  assert.equal(actual,!canceled&&setup==='success',JSON.stringify({setup,successful,canceled,outcome}));
+ }
 });
 test('Both actual desktop failures still fail qualification and retain original finite runtime',()=>{
  for(const block of [standalone,hosted]){
