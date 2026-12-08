@@ -17,3 +17,14 @@ test('Edges and already-adjacent drops are no-ops; stale/missing/wrong-parent/co
 test('Hidden stable layers remain orderable; source/ancestor locks and absent legacy Adjustment identities refuse before mutation',()=>{
  const graph=source();graph.importedLayers[2].visible=false;graph.vectorLayers[0].visible=false;assert(photoSiblingReorderPlan(graph,'vector:v1',-1));graph.importedLayers[0].locked=true;const before=structuredClone(graph);assert.throws(()=>photoSiblingReorderPlan(graph,'vector:v1',-1),/Unlock Group/);assert.deepEqual(graph,before);graph.importedLayers[0].locked=false;graph.adjustments=[{id:'hidden',kind:'Invert',enabled:false,nativePlacement:{above:{kind:'native',id:11},position:'above',parent:1}}];assert.throws(()=>photoSiblingMovePlan(graph,'native:13','adjustment:hidden','above'),/Activate the disabled/);graph.adjustments[0].nativeIdentity=1;assert(photoSiblingMovePlan(graph,'native:13','adjustment:hidden','above'));
 });
+
+test('Actual Photo panel projects generated-only retained placement while preserving legacy source order',()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),source=fs.readFileSync(path.resolve(__dirname,'../src/editor.mjs'),'utf8'),block=source.split('\n').find(line=>line.includes('for(const placement of photoPlacementStack(img))'));
+ assert(block,'Keep the actual Photo panel projection branch available for its generated-only regression.');
+ const graph={id:'plain',pixelLayers:[{id:'p',name:'Ink',strokes:[]}],vectorLayers:[{id:'v',type:'shape',shape:'rect',x:0,y:0,w:5,h:5,fill:'#ff0000'}],adjustments:[{id:'a',kind:'Exposure',value:0,enabled:true,opacity:100}],layerOrder:['adjustment:a','pixel:p','vector:v']},before=structuredClone(graph);
+ applyPhotoSiblingMove(graph,photoSiblingReorderPlan(graph,'vector:v',-1),hash);assert.deepEqual(graph.layerOrder,before.layerOrder);assert.deepEqual(graph.pixelLayers,before.pixelLayers);assert.deepEqual(graph.adjustments,before.adjustments);
+ const rows=['v','p','a'].map(id=>({dataset:{layerId:id},style:{}})),originalRow={dataset:{layerId:'plain'},style:{}},root={children:[...rows,originalRow],append(row){this.children.splice(this.children.indexOf(row),1);this.children.push(row);}};
+ vm.runInNewContext(block,{img:graph,context:{simulated:false},nativeRows:[],photoPlacementStack,baseAlias:undefined,originalRow,root});
+ assert.deepEqual(root.children.filter(row=>rows.includes(row)).map(row=>row.dataset.layerId),['p','v','a'],'The actual generated-only panel must show the native retained top-to-bottom stack.');
+ assert.deepEqual(keys(graph),['pixel:p','vector:v','adjustment:a']);assert.equal(graph.replay.events.at(-1).kind,'place');compilePhotoReplay(graph,{styles:true,filters:true,depthSources:true});
+});

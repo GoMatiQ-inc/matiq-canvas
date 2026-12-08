@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{createHash}=require('node:crypto');
-const {acquire,acquireFile,verify,sources,manifests,referenceFiles}=require('./acquire-models.cjs');
+const {acquire,acquireFile,verify,sources,manifests,referenceFiles,referenceDiagnostic,verifyReference,verifyExport,exportLog,baselinePath}=require('./acquire-models.cjs');
 const entry=(data)=>({path:'model.bin',bytes:data.length,sha256:createHash('sha256').update(data).digest('hex'),url:'https://example.invalid/pinned-model'});
 async function owned(fn){const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-model-acquisition-'));try{await fn(root);}finally{await fs.rm(root,{recursive:true,force:true});}}
 const response=(data)=>({ok:true,status:200,body:(async function*(){yield data.subarray(0,2);yield data.subarray(2);})()});
@@ -62,4 +62,113 @@ test('Workflow binds all four model packages and current engine to the suite and
   const block=yaml.slice(yaml.indexOf('- name: '+step)).split('\n      - name:')[0];
   for(const name of ['CANVAS_NATIVE_ENGINE','CANVAS_SAM2_ROOT','CANVAS_LAMA_ROOT','CANVAS_DEPTH_ROOT','CANVAS_REALESRGAN_ROOT'])assert(block.includes(name+':'),step+' requires '+name);
  }
+});
+
+async function referenceCase(fn){return owned(async root=>{const output=path.join(root,'realesrgan');await fs.mkdir(output);const baseline=await fs.readFile(baselinePath);await fn({root,output,baseline});});}
+test('Exact pinned synthetic reference is accepted without a mismatch diagnostic',async()=>referenceCase(async({root,output,baseline})=>{
+ const result=referenceDiagnostic(baseline,baseline);assert.equal(result.maxAbsoluteDifference,0);assert.equal(result.actualSha256,referenceFiles[1].sha256);
+ await fs.writeFile(path.join(output,'reference-output.f32'),baseline);await verifyReference(output,root);
+ await assert.rejects(fs.stat(path.join(root,'reference-diagnostic.json')),/ENOENT/);
+}));
+test('One ULP is accepted only by the unchanged raw numeric bound, retaining the fresh bytes',async()=>referenceCase(async({root,output,baseline})=>{
+ const changed=Buffer.from(baseline);changed.writeUInt32LE(changed.readUInt32LE(0)+1,0);
+ await fs.writeFile(path.join(output,'reference-output.f32'),changed);
+ const result=await verifyReference(output,root);
+ assert(result.maxAbsoluteDifference>0&&result.maxAbsoluteDifference<3e-5);assert.equal(result.differentFiniteSamples,1);
+ assert.equal(result.accepted,true);assert.equal(result.baselineHashRequired,true);assert.equal(result.withinReportedRuntimeBound,true);
+ assert.notEqual(result.actualSha256,result.baselineSha256);
+ assert.deepEqual(await fs.readFile(path.join(output,'reference-output.f32')),changed);
+ assert.deepEqual(await fs.readFile(baselinePath),baseline);
+}));
+test('Actual captured CI tensor passes the existing raw bound with its own SHA and measured delta',async()=>referenceCase(async({root,output,baseline})=>{
+ const file=path.join(__dirname,'reference/realesrgan-output-ci-48050205014.f32'),actual=await fs.readFile(file);
+ assert.equal(createHash('sha256').update(actual).digest('hex'),'2b1d224c5e6a268eca15c8ba7a7a6d587f64d9e655408a2b146eaf7f1052741a');
+ await fs.writeFile(path.join(output,'reference-output.f32'),actual);
+ const result=await verifyReference(output,root);
+ assert.equal(result.accepted,true);assert.equal(result.shapeMatches,true);assert.equal(result.finite,true);
+ assert.equal(result.maxAbsoluteDifference,2.0265579223632812e-6);assert.equal(result.differentFiniteSamples,9967);assert.equal(result.comparedSamples,10608);
+ assert.equal(result.actualSha256,'2b1d224c5e6a268eca15c8ba7a7a6d587f64d9e655408a2b146eaf7f1052741a');
+ assert.equal(result.baselineSha256,referenceFiles[1].sha256);
+ assert.deepEqual(await fs.readFile(path.join(output,'reference-output.f32')),actual);
+ assert.deepEqual(await fs.readFile(baselinePath),baseline);
+}));
+test('Meaningful corruption, NaN and short references are diagnosed and remain rejected',async()=>{
+ for(const mutate of [
+  b=>{b.writeFloatLE(b.readFloatLE(0)+.01,0);return b;},
+  b=>{b.writeFloatLE(NaN,0);return b;},
+  b=>b.subarray(0,b.length-4)
+ ])await referenceCase(async({root,output,baseline})=>{
+  const changed=mutate(Buffer.from(baseline));await fs.writeFile(path.join(output,'reference-output.f32'),changed);
+  await assert.rejects(verifyReference(output,root),/existing <3e-5|Pinned model size\/type mismatch/);
+  const result=JSON.parse(await fs.readFile(path.join(root,'reference-diagnostic.json'),'utf8'));
+  assert.equal(result.withinReportedRuntimeBound,false);
+  if(changed.length!==baseline.length){assert.equal(result.shapeMatches,false);assert.equal(result.maxAbsoluteDifference,null);}
+  else if(Number.isNaN(changed.readFloatLE(0))){assert.equal(result.finite,false);assert.equal(result.nonFiniteSamples,1);}
+  else assert(result.maxAbsoluteDifference>3e-5);
+ });
+});
+test('Corrupted baseline and diagnostic-write failure cannot mask the original integrity failure',async t=>referenceCase(async({root,output,baseline})=>{
+ const changed=Buffer.from(baseline);changed.writeFloatLE(changed.readFloatLE(0)+.01,0);
+ const corrupted=Buffer.from(baseline);corrupted[0]^=1;
+ assert.throws(()=>referenceDiagnostic(changed,corrupted),/exact pinned synthetic reference baseline/);
+ await fs.writeFile(path.join(output,'reference-output.f32'),changed);
+ const open=fs.open.bind(fs),messages=[];
+ const mock=t.mock.method(fs,'open',async(file,...args)=>{
+  const handle=await open(file,...args);
+  if(file===baselinePath){const read=handle.read.bind(handle);t.mock.method(handle,'read',async(...args)=>{const result=await read(...args);if(args[3]===0&&result.bytesRead)args[0][0]^=1;return result;});}
+  return handle;
+ });
+ t.mock.method(console,'error',message=>messages.push(message));
+ await assert.rejects(verifyReference(output,root),/exact pinned synthetic reference baseline/);
+ assert(messages.some(message=>message.includes('exact pinned synthetic reference baseline')));
+ mock.mock.restore();
+ await fs.writeFile(path.join(root,'reference-diagnostic.json'),'FOREIGN-DIAGNOSTIC');
+ await assert.rejects(verifyReference(output,root),/existing <3e-5/);
+ assert.equal(await fs.readFile(path.join(root,'reference-diagnostic.json'),'utf8'),'FOREIGN-DIAGNOSTIC');
+}));
+test('Diagnostic path does not bypass the original model-source gate',async()=>referenceCase(async({root,output,baseline})=>{
+ await fs.writeFile(path.join(output,'model.onnx'),'WRONG-MODEL');
+ await fs.writeFile(path.join(output,'reference-output.f32'),baseline);
+ await assert.rejects(verifyExport(output,root),/Pinned model size\/type mismatch: model.onnx/);
+ await assert.rejects(fs.stat(path.join(root,'reference-diagnostic.json')),/ENOENT/);
+}));
+
+test('Captured exporter stdout/stderr stays byte-bounded for failure-only artifacts',()=>{
+ const output=exportLog({stdout:'a'.repeat(20000),stderr:'é'.repeat(20000)});
+ assert(output.length<16500);assert(output.includes(Buffer.from('STDOUT')));assert(output.includes(Buffer.from('STDERR')));
+});
+
+test('Oversized and nonregular actual references are never opened or read for diagnostics',async t=>{
+ for(const type of ['oversized','directory','symlink'])await referenceCase(async({root,output,baseline})=>{
+  const file=path.join(output,'reference-output.f32');
+  if(type==='oversized')await fs.writeFile(file,Buffer.alloc(baseline.length+1));
+  else if(type==='directory')await fs.mkdir(file);
+  else {await fs.writeFile(path.join(root,'foreign'),baseline);await fs.symlink('../foreign',file);}
+  let opens=0,reads=0;const open=fs.open.bind(fs),read=fs.readFile.bind(fs);
+  const openMock=t.mock.method(fs,'open',async(name,...args)=>{if(name===file||name===baselinePath){opens++;assert.fail('Do not open rejected reference data.');}return open(name,...args);});
+  const readMock=t.mock.method(fs,'readFile',async(name,...args)=>{if(name===file||name===baselinePath){reads++;assert.fail('Do not materialize rejected reference data.');}return read(name,...args);});
+  try{
+   await assert.rejects(verifyReference(output,root),/Pinned model size\/type mismatch: reference-output.f32/);
+   assert.equal(opens,0);assert.equal(reads,0);
+   const diagnostic=JSON.parse(await read(path.join(root,'reference-diagnostic.json'),'utf8'));
+   assert.equal(diagnostic.rawRead,false);assert.equal(diagnostic.maxAbsoluteDifference,null);assert.equal(diagnostic.actualSha256,null);
+   assert.equal(diagnostic.actualType,type==='oversized'?'regular':type);
+   assert.equal(diagnostic.actualBytes,(await fs.lstat(file)).size);
+  }finally{openMock.mock.restore();readMock.mock.restore();}
+ });
+});
+test('Baseline type and exact size are checked before any diagnostic baseline read',async t=>{
+ for(const oversized of [false,true])await referenceCase(async({root,output,baseline})=>{
+  const file=path.join(output,'reference-output.f32'),changed=Buffer.from(baseline);changed[0]^=1;
+  await fs.writeFile(file,changed);
+  const lstat=fs.lstat.bind(fs),open=fs.open.bind(fs),read=fs.readFile.bind(fs);let opens=0,reads=0;
+  const statMock=t.mock.method(fs,'lstat',async(name,...args)=>name===baselinePath?{isFile:()=>oversized,size:baseline.length+1}:lstat(name,...args));
+  const openMock=t.mock.method(fs,'open',async(name,...args)=>{if(name===baselinePath){opens++;assert.fail('Refuse the malformed baseline before opening.');}return open(name,...args);});
+  const readMock=t.mock.method(fs,'readFile',async(name,...args)=>{if(name===baselinePath){reads++;assert.fail('Refuse the malformed baseline before reading.');}return read(name,...args);});
+  const messages=[],errorMock=t.mock.method(console,'error',message=>messages.push(message));
+  try{
+   await assert.rejects(verifyReference(output,root),/regular bounded synthetic reference/);
+   assert.equal(opens,0);assert.equal(reads,0);assert(messages.some(message=>message.includes('regular bounded synthetic reference')));
+  }finally{statMock.mock.restore();openMock.mock.restore();readMock.mock.restore();errorMock.mock.restore();}
+ });
 });

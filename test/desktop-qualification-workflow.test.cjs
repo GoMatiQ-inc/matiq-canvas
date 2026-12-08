@@ -22,3 +22,30 @@ test('Both actual desktop failures still fail qualification and retain original 
  }
  assert.match(workflow,/node --test test\/updater-main-fixture.test.cjs test\/desktop-qualification-workflow.test.cjs/);
 });
+test('Actual diagnostic condition retains only bounded synthetic failure evidence before unchanged native/model gates',()=>{
+ const names=['Acquire all four explicitly authorized pinned qualification packages','Retain bounded synthetic reference evidence after acquisition failure','Check actual native processing and local persistence','Qualify actual optional models sequentially with the current native engine','Exercise the actual standalone SDK desktop shell'];
+ for(let i=1;i<names.length;i++)assert(workflow.indexOf('- name: '+names[i-1])<workflow.indexOf('- name: '+names[i]));
+ const acquisition=workflow.split('      - name: '+names[0]+'\n')[1]?.split('      - name:')[0];
+ assert.match(acquisition,/^        id: model_acquisition$/m);
+ const diagnostic=workflow.split('      - name: '+names[1]+'\n')[1]?.split('      - name:')[0],condition=diagnostic?.match(/^        if: \u0024{{ (.+) }}$/m)?.[1];
+ assert(condition);
+ for(const [failed,canceled,outcome,want] of [[true,false,'failure',true],[false,false,'success',false],[true,false,'skipped',false],[true,false,'cancelled',false],[true,true,'failure',false]])assert.equal(vm.runInNewContext(condition,{failure:()=>failed,cancelled:()=>canceled,steps:{model_acquisition:{outcome},model_evidence:{outcome:'success'}}},{timeout:1000}),want);
+ assert.equal(vm.runInNewContext(condition,{failure:()=>true,cancelled:()=>false,steps:{model_acquisition:{outcome:'failure'},model_evidence:{outcome:'failure'}}},{timeout:1000}),false);
+ assert.match(diagnostic,/retention-days: 1\n/);assert.match(diagnostic,/include-hidden-files: true\n/);assert.match(diagnostic,/if-no-files-found: error\n/);
+ const files=diagnostic.split('          path: |\n')[1].trim().split('\n').map(row=>row.trim());
+ assert.deepEqual(files,['.ci/model-candidates/reference-diagnostic.json','.ci/model-candidates/realesrgan-export.log','.ci/model-candidates/realesrgan/reference-input.f32','.ci/model-candidates/realesrgan/reference-output.f32','.ci/model-candidates/realesrgan/conversion.json']);
+ assert.doesNotMatch(diagnostic,/continue-on-error:/);
+});
+test('Actual evidence guard rejects oversized, nonregular and absent artifacts before upload',()=>{
+ const block=workflow.split('      - name: Check the byte bound before retaining failed synthetic references\n')[1]?.split('      - name:')[0],code=block?.match(/node - <<'JS'\n([\s\S]*?)\n          JS/)[1];assert(code);
+ const file='.ci/model-candidates/realesrgan/reference-output.f32';
+ function execute(entries){
+  const map=new Map(entries),fake={existsSync:name=>map.has(name),lstatSync:name=>({isFile:()=>map.get(name).regular,size:map.get(name).bytes})};
+  vm.runInNewContext(code,{require:name=>name==='node:fs'?fake:require(name),console:{log(){}}},{timeout:1000});
+ }
+ execute([[file,{regular:true,bytes:42432}]]);
+ assert.throws(()=>execute([[file,{regular:true,bytes:102401}]]),/100 KiB/);
+ assert.throws(()=>execute([[file,{regular:false,bytes:42}]]),/regular/);
+ assert.throws(()=>execute([]),/No generated/);
+ assert.throws(()=>execute([[file,{regular:true,bytes:70000}],['.ci/model-candidates/realesrgan-export.log',{regular:true,bytes:40000}]]),/100 KiB/);
+});
