@@ -2,5 +2,7 @@
 for(const file of [
  'photo-replay','photo-gradient-replay','photo-global-operation-replay',
  'photo-style-replay','photo-filter-lifetime','photo-sibling-order',
- 'photo-base-mask-lifetime','photo-root-clear-lifetime','vector-journey-contract'
+ 'photo-base-mask-lifetime','photo-root-clear-lifetime','vector-journey-contract',
+ 'transformed-paths-contract'
 ])require('../'+file+'.test.cjs');
+require('../../scripts/source-qualification.test.cjs');
