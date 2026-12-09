@@ -49,8 +49,9 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --no-tags origin refs/heads/codex/mac-native-oracle-qualification
-          test "$(git rev-parse FETCH_HEAD)" = 46128397cd7159d31c1e52d1a7f6a050fd964da3
+          test "$(git rev-parse FETCH_HEAD)" = d16251688eed02b467f7e0d408038ceb274498fd
           git show FETCH_HEAD:src/design-shared-fields.mjs > src/design-shared-fields.mjs
+          git show FETCH_HEAD:test/native/design-svg-blends.test.cjs > test/native/design-svg-blends.test.cjs
           git show FETCH_HEAD:test/fixtures/owned-scratch-child.cjs > test/fixtures/owned-scratch-child.cjs
           export CANVAS_NATIVE_ENGINE="$PWD/native/bin/$CANVAS_RELEASE_TARGET/canvas-engine"
           export TMPDIR="$(node -p "require('node:fs').realpathSync(require('node:os').tmpdir())")"
