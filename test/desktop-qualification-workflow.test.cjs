@@ -15,7 +15,7 @@ test('Actual hosted condition collects independent failures without bypassing pr
 test('Both actual desktop failures still fail qualification and retain original finite runtime',()=>{
  for(const block of [standalone,hosted]){
   assert.doesNotMatch(block,/continue-on-error:/);
-  assert.match(block,/run: timeout 660 bash test\/desktop\/qualify\.sh/);
+  assert.match(block,/run: timeout --kill-after=15s 660 bash test\/desktop\/qualify\.sh/);
   assert.match(block,/CANVAS_MUPDF_PROOF_PYTHON:.*\.ci\/mupdf-proof\/bin\/python/);
  }
  assert.match(workflow,/node --test test\/updater-main-fixture.test.cjs test\/desktop-qualification-workflow.test.cjs/);
@@ -29,19 +29,17 @@ test "$*" = "-a npm run test:desktop" || exit 2
 test -d "$CANVAS_DESKTOP_FIXTURE_PACKAGE" || exit 2
 test "$CANVAS_DESKTOP_CORE_SAM_SETTLED" = "$CANVAS_DESKTOP_FIXTURE_PACKAGE/core-sam-settled" || exit 2
 test "$CANVAS_DESKTOP_FILTERS_SETTLED" = "$CANVAS_DESKTOP_FIXTURE_PACKAGE/filters-settled" || exit 2
-if [ "$CANVAS_DESKTOP_SECTION" = design-text ]; then
-  : > "$CANVAS_DESKTOP_FIXTURE_PACKAGE/design-text-started"
+if [ "$CANVAS_DESKTOP_SECTION" = design-text ] || [ "$CANVAS_DESKTOP_SECTION" = design-vector ]; then
+  : > "$CANVAS_DESKTOP_FIXTURE_PACKAGE/$CANVAS_DESKTOP_SECTION-started"
 fi
 if [ "$CANVAS_DESKTOP_SECTION" = filters ] && [ "$CANVAS_TEST_FAILED_SECTION" != filters ]; then
   for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    test -f "$CANVAS_DESKTOP_FIXTURE_PACKAGE/design-text-started" && break
+    test -f "$CANVAS_DESKTOP_FIXTURE_PACKAGE/design-text-started" && test -f "$CANVAS_DESKTOP_FIXTURE_PACKAGE/design-vector-started" && break
     sleep 0.1
   done
   test -f "$CANVAS_DESKTOP_FIXTURE_PACKAGE/design-text-started" || exit 2
+  test -f "$CANVAS_DESKTOP_FIXTURE_PACKAGE/design-vector-started" || exit 2
   : > "$CANVAS_DESKTOP_FILTERS_SETTLED"
-fi
-if [ "$CANVAS_TEST_FAILED_SECTION" != filters ] && [ "$CANVAS_DESKTOP_SECTION" = design-vector ]; then
-  test -f "$CANVAS_DESKTOP_FILTERS_SETTLED" || exit 2
 fi
 if [ "$CANVAS_TEST_FAILED_SECTION" != core ]; then
   if [ "$CANVAS_DESKTOP_SECTION" = core ]; then
