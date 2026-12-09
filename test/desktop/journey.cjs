@@ -73,7 +73,7 @@ if(!process.env.CANVAS_SAM2_ROOT)throw Error('Set CANVAS_SAM2_ROOT to the explic
 if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used for native shell testing.');
 
 (async()=>{
- const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-desktop-'));let app,owned=[],expired=false;
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-desktop-'));let app,owned=[],expired=false,cleanupUnsafe=false;
  async function stop({recovering=false}={}){
   if(!app)return;
   const closing=app,child=closing.process();
@@ -107,7 +107,10 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    const failures=[];
    for(const record of owned){try{await verifyStopped(record);}catch(error){failures.push(error);}}
    owned=[];
-   if(failures.length)throw new AggregateError([...(shutdownFailure?[shutdownFailure]:[]),...failures],'Owned desktop fixture could not verify shutdown.');
+   if(failures.length){
+    cleanupUnsafe=true;
+    throw new AggregateError([...(shutdownFailure?[shutdownFailure]:[]),...failures],'Owned desktop fixture could not verify shutdown.');
+   }
   }
   if(shutdownFailure&&!recovering)throw shutdownFailure;
  }
@@ -380,7 +383,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
   console.error('Desktop journey failed:',error);
  }finally{
   clearTimeout(watchdog);
-  try{await stop({recovering:!!journeyFailure});await fs.rm(root,{recursive:true,force:true});}
+  try{await stop({recovering:!!journeyFailure});if(!cleanupUnsafe)await fs.rm(root,{recursive:true,force:true});}
   catch(error){if(journeyFailure)throw new AggregateError([journeyFailure,error],'Desktop journey and cleanup failed.');throw error;}
  }
  if(journeyFailure)throw journeyFailure;
