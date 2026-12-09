@@ -21,10 +21,11 @@ const nativeTimeRemaining=()=>{
  return remaining;
 };
 if(process.platform==='darwin'){
- const locator=(...args)=>execFileSync('/usr/bin/xcrun',args,{encoding:'utf8',timeout:5000}).trim();
- const clang=locator('--sdk','macosx','--find','clang'),sysroot=locator('--sdk','macosx','--show-sdk-path');
+ const developer=execFileSync('/usr/bin/xcode-select',['--print-path'],{encoding:'utf8',timeout:5000}).trim();
+ const bin=path.join(developer,'Toolchains','XcodeDefault.xctoolchain','usr','bin');
+ const sysroot=path.join(developer,'Platforms','MacOSX.platform','Developer','SDKs','MacOSX.sdk');
  const probe=path.join(proofRoot,'process-memory-peak');
- run(clang,['-isysroot',sysroot,'test/qualification/process-peak-macos.c','-O2','-o',probe],{},5000);
+ run(path.join(bin,'clang'),['-B',bin,'-isysroot',sysroot,'test/qualification/process-peak-macos.c','-O2','-o',probe],{},5000);
  env.CANVAS_MACOS_MEMORY_PROBE=probe;
 }
 if (selected === 'darwin-x64') {
