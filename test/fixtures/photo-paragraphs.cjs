@@ -15,7 +15,23 @@ async function photoParagraphsJourney(page,{folder,binary,navigation=page}){
  await page.evaluate(()=>window.canvasDesktop.photo.save());await page.evaluate(()=>window.canvasDesktop.photo.load());await ready();assert.deepEqual(await page.evaluate(id=>window.canvasDesktop.photo.editor.activeImage().vectorLayers.find(v=>v.id===id),warped.id),warped);
  await page.getByRole('button',{name:'Apply preview to design',exact:true}).click();await expect(page.locator('#page-editor')).toBeVisible();assert.deepEqual(await page.evaluate(id=>window.canvasDesign.getDocument().pages[0].objects.flatMap(o=>o.canvasPhoto?.graph?.vectorLayers||[]).find(v=>v.id===id),warped.id),warped);
  await page.locator('#root').getByRole('button',{name:'Edit in Photo',exact:true}).click();await ready();assert.deepEqual(await page.evaluate(id=>window.canvasDesktop.photo.editor.activeImage().vectorLayers.find(v=>v.id===id),warped.id),warped);
- for(const format of ['png','psd']){await page.getByRole('button',{name:'Export options',exact:true}).click();await page.getByRole('combobox',{name:'Native format',exact:true}).selectOption(format);await page.getByRole('button',{name:'Export photo',exact:true}).click();await page.locator('#action-dialog').waitFor({state:'hidden'});if(format==='png')assert.deepEqual(decode(await fs.readFile(path.join(folder,'Photo.png'))).data,decode(Buffer.from((await frame()).split(',')[1],'base64')).data);}
+ // The full-size streaming PNG uses the CPU compositor. Compare it to a
+ // fresh CPU preview while retaining the active renderer for the editing proof.
+ const rendering = await page.evaluate(async () => (await window.tool.request('rendering-state')).mode);
+ const chooseRenderer = value => page.evaluate(async mode => {
+  await window.tool.request('setup',{command:'review',id:'rendering',value:mode});
+  await window.tool.request('setup',{command:'complete'});
+ }, value);
+ await chooseRenderer('cpu');
+ try {
+  await page.getByRole('button',{name:'Preview native result',exact:true}).click();
+  await ready();
+  const cpuFrame = await frame();
+  assert.equal(await page.evaluate(async () => (await window.tool.request('rendering-state')).photo.backend), 'cpu');
+  for(const format of ['png','psd']){await page.getByRole('button',{name:'Export options',exact:true}).click();await page.getByRole('combobox',{name:'Native format',exact:true}).selectOption(format);await page.getByRole('button',{name:'Export photo',exact:true}).click();await page.locator('#action-dialog').waitFor({state:'hidden'});if(format==='png')assert.deepEqual(decode(await fs.readFile(path.join(folder,'Photo.png'))).data,decode(Buffer.from(cpuFrame.split(',')[1],'base64')).data);}
+ } finally {
+  await chooseRenderer(rendering);
+ }
  const inspectorRoot=path.join(folder,'paragraph-inspector');await fs.mkdir(inspectorRoot,{recursive:true});const inspectorFile=path.join(inspectorRoot,'paragraph.psd');await fs.copyFile(path.join(folder,'Photo.psd'),inspectorFile);const inspector=new PhotoEngine({binary,root:inspectorRoot});try{await inspector.request('doc.open',{path:inspectorFile});const visit=layers=>layers.flatMap(l=>[l,...visit(l.children||[])]),layer=visit((await inspector.request('doc.inspect')).layers).find(l=>l.kind==='Type'&&l.name==='Paragraph proof');assert(layer,'Keep the exported paragraph as editable native type.');const info=await inspector.request('engine.execute',{command:'type.info',params:{layer:layer.id}});assert.equal(info.shape.Box.width,104);assert.equal(info.shape.Box.height,68);assert.equal(info.paragraphs[0].style.align,'JustifyAll');assert.equal(info.paragraphs[0].style.direction,'Rtl');assert.equal(info.runs[0].style.tracking,200);assert(Math.abs(info.runs[0].style.leading_pt-16.8)<.001);assert.equal(info.warp.style,'warpArc');assert.equal(info.warp.value,35);}finally{const pid=inspector.child?.pid;await inspector.dispose();if(pid)assert.throws(()=>process.kill(pid,0),e=>e.code==='ESRCH');await fs.rm(path.join(folder,'paragraph-inspector'),{recursive:true,force:true});}
  console.log('Photo paragraphs UI: actual Text tool, point/paragraph layout, justification, reading direction and spacing controls, atomic invalid settings, history, native warp preview/Apply, styles, saved reopening, Photo/design handoff, PNG parity and editable PSD reopening passed.');
 }
