@@ -59,7 +59,7 @@ jobs:
           text=value[start:end]
           needle="actual=await page.evaluate(async svg=>{"
           assert text.count(needle)==1 and text.count("},svg);")==1
-          text=text.replace(needle, 'actual=await page.evaluate(async ({svg,variant})=>{const settings={gray:'-webkit-font-smoothing:antialiased',kerning:'font-kerning:none',optical:'font-optical-sizing:none',explicit:'font-kerning:normal;font-optical-sizing:none;font-synthesis:none',legibility:'text-rendering:optimizeLegibility'};if(settings[variant])svg=svg.replace('<text ','<text style="'+settings[variant]+'" ');')
+          text=text.replace(needle, '''actual=await page.evaluate(async ({svg,variant})=>{const settings={gray:'-webkit-font-smoothing:antialiased',kerning:'font-kerning:none',optical:'font-optical-sizing:none',explicit:'font-kerning:normal;font-optical-sizing:none;font-synthesis:none',legibility:'text-rendering:optimizeLegibility'};if(settings[variant])svg=svg.replace('<text ','<text style="'+settings[variant]+'" ');''')
           text=text.replace("},svg);","},{svg,variant:process.env.CANVAS_SVG_EXPERIMENT});")
           value=value[:start]+text+value[end:]
           needle="console.log(JSON.stringify({mode,core,error,peak}));"
