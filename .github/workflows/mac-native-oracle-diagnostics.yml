@@ -44,37 +44,28 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node node_modules/playwright/cli.js install chromium
-          node node_modules/electron/install.js
       - name: Compare unmodified native references with explicit SVG renderer settings
         shell: bash
         run: |
           set -euo pipefail
           export CANVAS_NATIVE_ENGINE="$PWD/native/bin/$CANVAS_RELEASE_TARGET/canvas-engine"
           export TMPDIR="$(node -p "require('node:fs').realpathSync(require('node:os').tmpdir())")"
-          export CANVAS_ELECTRON_FIXTURE="$RUNNER_TEMP/canvas-svg-oracle-window.cjs"
-          cat > "$CANVAS_ELECTRON_FIXTURE" <<'JS'
-          const {app,BrowserWindow}=require('electron');
-          let window;
-          app.whenReady().then(()=>{window=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true}});return window.loadURL('about:blank');});
-          JS
           python3 - <<'PY'
           from pathlib import Path
           p = Path("test/native/design-svg-blends.test.cjs")
           value = p.read_text()
-          old="browser=await chromium.launchPersistentContext(path.join(root,'browser'),{headless:true,executablePath:process.env.CANVAS_CHROMIUM});const page=await browser.newPage()"
-          new="const electron=process.env.CANVAS_SVG_EXPERIMENT==='electron';browser=electron?await require('playwright')._electron.launch({chromiumSandbox:true,executablePath:require('electron'),args:[process.env.CANVAS_ELECTRON_FIXTURE]}):await chromium.launchPersistentContext(path.join(root,'browser'),{headless:true,executablePath:process.env.CANVAS_CHROMIUM});const page=electron?await browser.firstWindow():await browser.newPage()"
-          assert old in value
-          value=value.replace(old,new,1)
           start=value.index("const out=await service.render")
           end=value.index("let core=0",start)
           text=value[start:end]
+          geometry="let origins;if(mode==='live-text'&&process.env.CANVAS_SVG_EXPERIMENT==='positions'){const id=randomUUID(),frame=await service.render(id,input,{retain:true});const shape=await service.textGeometry({id,token:frame.textToken,target:'blend-text'});origins=[0,1,2,3].map(index=>shape.lines[0].carets.find(caret=>caret.index===index).path[0][0]);console.log(JSON.stringify({nativeTextOrigins:origins}));await service.closePreview(id);}"
+          text=geometry+text
           needle="actual=await page.evaluate(async svg=>{"
           assert text.count(needle)==1 and text.count("},svg);")==1
           text=text.replace(needle, "actual=await page.evaluate(async svg=>{")
           text=text.replace("},svg);","},svg);")
           text=text.replace("),native=decode", "),experiment=process.env.CANVAS_SVG_EXPERIMENT,native=decode",1)
           text=text.replace("mode==='live-text'?'<g opacity=", "mode==='live-text'&&experiment==='outline'?'<g opacity=\".65\"><path d=\"'+out.outlines[0].paths.join(' ')+'\" fill=\"#208040\"/></g>':mode==='live-text'?'<g opacity=",1)
-          text=text.replace("},svg);", '''},experiment==='fallback'?svg.replace('font-family="Blend oracle"','font-family="serif"'):experiment==='absolute'?svg.replace(' transform="translate(195 90)"','').replace('x="-14.875" y="4.398"','x="180.125" y="94.398"'):experiment==='collapsed'?svg.replace('translate(195 90)','translate(180.125 94.398)').replace('x="-14.875" y="4.398"','x="0" y="0"'):experiment==='negative'?svg.replace('translate(195 90)','translate(194.75 90)'):svg);''',1)
+          text=text.replace("},svg);", '''},experiment==='fallback'?svg.replace('font-family="Blend oracle"','font-family="serif"'):origins?svg.replace(' transform="translate(195 90)"','').replace('x="-14.875" y="4.398"','x="'+origins.join(' ')+'" y="94.398"'):experiment==='collapsed'?svg.replace('translate(195 90)','translate(180.125 94.398)').replace('x="-14.875" y="4.398"','x="0" y="0"'):experiment==='negative'?svg.replace('translate(195 90)','translate(194.75 90)'):svg);''',1)
           text=text.replace("actual=await page.evaluate", "actual=mode==='live-text'&&experiment==='document'?await (async()=>{await page.setViewportSize({width:260,height:140});await page.goto('data:image/svg+xml;base64,'+Buffer.from(svg).toString('base64'));await page.evaluate(()=>document.fonts.ready);const screenshot=decode(await page.screenshot({omitBackground:true})),pixels=screenshot.channels===4?[...screenshot.data]:Array.from({length:260*140*4},(_,i)=>i%4===3?255:screenshot.data[Math.floor(i/4)*3+i%4]);await page.goto('about:blank');return pixels;})():await page.evaluate",1)
           value=value[:start]+text+value[end:]
           needle="console.log(JSON.stringify({mode,core,error,peak}));"
@@ -82,7 +73,7 @@ jobs:
           value=value.replace(needle,"const largest=native.findIndex((v,i)=>i%4!==3&&Math.abs(actual[i]-v)===peak);console.log(JSON.stringify({mode,core,error,peak,maxX:Math.floor(largest/4)%260,maxY:Math.floor(largest/1040),native:native[largest],actual:actual[largest]}));")
           p.write_text(value)
           PY
-          for variant in reference electron; do
+          for variant in reference positions; do
             printf 'SVG diagnostics variant %s\n' "$variant"
             if CANVAS_SVG_EXPERIMENT="$variant" node --test --test-name-pattern='Normalized vector page blends' test/native/design-svg-blends.test.cjs; then
               printf 'Variant %s passed the existing pixel oracle.\n' "$variant"
