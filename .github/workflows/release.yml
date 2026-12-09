@@ -17,6 +17,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       qualification: ${{ steps.plan.outputs.qualification }}
+      mac_native: ${{ steps.plan.outputs.mac_native }}
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
@@ -28,9 +29,46 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANVAS_PUBLIC_REPOSITORY: ${{ !github.event.repository.private }}
+  mac-native:
+    name: native-${{ matrix.target }}-${{ matrix.component }}
+    needs: route
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.route.outputs.mac_native) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      CANVAS_RELEASE_TARGET: ${{ matrix.target }}
+      CANVAS_PUBLIC_REPOSITORY: ${{ !github.event.repository.private }}
+      CANVAS_RELEASE_COMPONENT: ${{ matrix.component }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22.23.4', architecture: '${{ matrix.nodeArch }}'}
+      - name: Verify exact source and the hosted Mac build reserve
+        run: node scripts/release-preflight.cjs
+      - name: Bind this job's owned compiler output
+        run: node -e "const fs=require('node:fs'),p=require('node:path');fs.appendFileSync(process.env.GITHUB_ENV,'CARGO_TARGET_DIR='+p.join(fs.realpathSync(process.env.RUNNER_TEMP),'canvas-release-'+process.env.GITHUB_RUN_ID+'-'+process.env.CANVAS_RELEASE_TARGET)+'\n');"
+      - name: Prepare the pinned native toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Compile and record this exact native component
+        timeout-minutes: 30
+        run: node scripts/release-native.mjs --compile-component "$CANVAS_RELEASE_COMPONENT"
+      - name: Remove this job's disposable compiler output
+        if: always()
+        run: node scripts/release-cleanup.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canvas-native-${{ matrix.target }}-${{ matrix.component }}
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
+          path: .ci/native-components/${{ matrix.component }}
   signed:
     name: signed-${{ matrix.target }}
-    needs: route
+    needs: [route, mac-native]
+    if: ${{ !cancelled() && needs.route.result == 'success' }}
     environment: release-signing
     strategy:
       fail-fast: false
@@ -63,7 +101,18 @@ jobs:
           ref: 211963b5b0a446677a184b0b44697021194ae079
           path: .ci/solutions
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: canvas-native-${{ matrix.target }}-engine
+          path: .ci/native-components/engine
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: canvas-native-${{ matrix.target }}-print-engine
+          path: .ci/native-components/print-engine
       - name: Prepare the pinned native toolchain
+        if: runner.os != 'macOS'
         run: rustup toolchain install 1.95.0 --profile minimal
       - name: Prepare Linux software Vulkan
         if: runner.os == 'Linux'

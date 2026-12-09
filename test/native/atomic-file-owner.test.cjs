@@ -1,3 +1,4 @@
+const {assertOwnedFileHandle,assertClosedFileHandle}=require('../fixtures/file-handle-owner.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
 const {writeAtomicFile,copyAtomicFile,syncDirectory,recoverAtomicCleanup,atomicCleanupHooks}=require('../../src/native/atomic-file.cjs');
 const {createStore}=require('../../src/native/store.cjs'),{PhotoGraphJobs}=require('../../src/native/photo-graph-jobs.cjs');
@@ -16,10 +17,10 @@ test('Real write and copy handles stay owned until confirmed close; only copy ca
   const injected={...fs,rename:async(...args)=>{renames++;return fs.rename(...args);},open:async(file,...args)=>{const handle=hold(await fs.open(file,...args));if(!file.endsWith('.tmp'))return handle;temp=file;raw=handle;return proxy(handle,{close:async()=>{if(blocked)throw Error('held real close');return handle.close();}});}};
   const error=await failure(copy?copyAtomicFile(source,target,{fs:injected}):writeAtomicFile(target,'NEW',{fs:injected}));
   assert.equal(atomicCleanupHooks(error).length,1);assert.equal(error.atomicFile.published,false);assert.equal(error.atomicFile.cleanupPending,true);
-  await raw.stat();assert.equal(await fs.readFile('/proc/self/fd/'+raw.fd,'utf8'),'NEW');assert.equal(await fs.readFile(target,'utf8'),'OLD');assert.equal(await fs.readFile(temp,'utf8'),'NEW');
+  await assertOwnedFileHandle(raw,temp);if(process.platform==='linux')assert.equal(await fs.readFile('/proc/self/fd/'+raw.fd,'utf8'),'NEW');assert.equal(await fs.readFile(target,'utf8'),'OLD');assert.equal(await fs.readFile(temp,'utf8'),'NEW');
   await assert.rejects(recoverAtomicCleanup(error),/pending/);blocked=false;
   const fd=raw.fd;await Promise.all([error.retryCleanup(),recoverAtomicCleanup(error)]);assert.equal(error.atomicFile.cleanupPending,false);assert.equal(renames,0);
-  await assert.rejects(fs.readlink('/proc/self/fd/'+fd),{code:'ENOENT'});
+  await assertClosedFileHandle(raw,fd);
   if(copy)await assert.rejects(fs.stat(temp),{code:'ENOENT'});else assert.equal(await fs.readFile(temp,'utf8'),'NEW');
   assert.equal(await fs.readFile(target,'utf8'),'OLD');assert.equal(await recoverAtomicCleanup(Error('ordinary')),false);
  }
@@ -29,7 +30,7 @@ test('After publication only pending directory sync/close recovers; replacement 
  const injected={...fs,rename:async(...args)=>{renames++;return fs.rename(...args);},open:async(file,...args)=>{const handle=hold(await fs.open(file,...args));if(file!==root)return handle;raw=handle;return proxy(handle,{sync:async()=>{syncs++;if(blocked)throw Error('original directory sync');return handle.sync();},close:async()=>{if(blocked)throw Error('directory close');return handle.close();}});}};
  const error=await failure(writeAtomicFile(target,'NEW',{fs:injected}));assert.equal(error.atomicFile.published,true);assert.equal(error.atomicFile.directorySyncPending,true);assert(messages(error).some(s=>s.includes('original directory sync')));
  assert.equal(await fs.readFile(target,'utf8'),'NEW');await raw.stat();await fs.writeFile(target,'OTHER-WRITER');blocked=false;
- const fd=raw.fd;await recoverAtomicCleanup(error);assert.equal(renames,1);assert.equal(syncs,3);assert.equal(await fs.readFile(target,'utf8'),'OTHER-WRITER');await assert.rejects(fs.readlink('/proc/self/fd/'+fd),{code:'ENOENT'});
+ const fd=raw.fd;await recoverAtomicCleanup(error);assert.equal(renames,1);assert.equal(syncs,3);assert.equal(await fs.readFile(target,'utf8'),'OTHER-WRITER');await assertClosedFileHandle(raw,fd);
 }));
 test('A directory close failure after successful fsync retries close without another sync',()=>fixture(async(root,hold)=>{
  let blocked=true,syncs=0,raw;
