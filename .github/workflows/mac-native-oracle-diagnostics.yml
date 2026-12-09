@@ -1,4 +1,4 @@
-name: Diagnose full Canvas native tests on both Macs
+name: Diagnose isolated Intel test timing
 on:
   push:
     branches: [codex/mac-native-oracle-diagnostics]
@@ -12,10 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {target: darwin-arm64, runner: macos-latest, arch: arm64}
           - {target: darwin-x64, runner: macos-15-intel, arch: x64}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 36
+    timeout-minutes: 12
     env:
       CANVAS_RELEASE_TARGET: ${{ matrix.target }}
     steps:
@@ -47,26 +46,14 @@ jobs:
           test "$(git rev-parse FETCH_HEAD)" = 9fac7a3d95daee29c5bfa03a67fa5e7a7c1969cf
           git diff --quiet HEAD FETCH_HEAD -- native vendor src/native scripts/build-native.mjs scripts/release-native.mjs
           git checkout --detach FETCH_HEAD
-      - name: Set up the pinned diagnostics driver and proof libraries
+      - name: Restore the locked driver and native browser
         run: |
-          set -euo pipefail
           npm ci --ignore-scripts --no-audit --no-fund
           node node_modules/playwright/cli.js install chromium
-          npm run build:renderer
-          python3 -m venv .ci/pdf-proof
-          .ci/pdf-proof/bin/python -m pip install --disable-pip-version-check pypdf==6.4.0 pypdfium2==5.0.0 Pillow==11.3.0
-          python3 -m venv .ci/mupdf-proof
-          .ci/mupdf-proof/bin/python -m pip install --disable-pip-version-check PyMuPDF==1.26.7
-      - name: Check all native tests using the actual Mac binaries and the normal test limits
+      - name: Prove the original Intel ligature and memory cases in isolation
         run: |
           set -euo pipefail
           export CANVAS_NATIVE_ENGINE="$PWD/native/bin/$CANVAS_RELEASE_TARGET/canvas-engine"
           export CANVAS_NATIVE_PRINT_ENGINE="$PWD/native/bin/$CANVAS_RELEASE_TARGET/canvas-print-engine"
-          export CANVAS_PDF_PROOF_PYTHON="$PWD/.ci/pdf-proof/bin/python"
-          export CANVAS_MUPDF_PROOF_PYTHON="$PWD/.ci/mupdf-proof/bin/python"
           export TMPDIR="$(node -p "require('node:fs').realpathSync(require('node:os').tmpdir())")"
-          if [ "$CANVAS_RELEASE_TARGET" = darwin-x64 ]; then
-            node --test --test-concurrency=2 'test/native/*.test.cjs'
-          else
-            npm run test:native
-          fi
+          node --test --test-concurrency=1 --test-name-pattern='Divided ligature fills retain|Oversized PNG/JPEG/TIFF/EXR' test/native/design-raster.test.cjs test/native/import-admission.test.cjs
