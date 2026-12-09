@@ -77,7 +77,11 @@ test('Hosted Mac compilation uses available CPU within the memory bound and exis
  assert.match(source, /'--jobs', String\(compileJobs\)/);
  assert.match(source, /const compileTimeout = 1800000;/);
  const release = fs.readFileSync(path.join(__dirname, 'ci-release.cjs'), 'utf8');
- assert.match(release, /function run\(command,args,extra=\{\},timeout=1800000\)/);
+ assert.match(release, /const commandTimeout=1800000;/);
+ assert.match(release, /function run\(command,args,extra=\{\},timeout=commandTimeout\)/);
+ assert.match(release, /nativeDeadline=performance\.now\(\)\+commandTimeout/);
+ assert.match(release, /'--test-concurrency=1',\.\.\.isolated/);
+ assert.match(release, /'--test-concurrency=2',\.\.\.files\.filter\(file=>!isolated\.includes\(file\)\)/);
  assert.match(release, /node\('scripts\/release-native\.mjs',process.platform==='darwin'\?\['--assemble'\]:\[\]\);/);
  const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8');
  const preflight = fs.readFileSync(path.join(__dirname, 'release-preflight.cjs'), 'utf8');

@@ -357,11 +357,15 @@ test('Single retained face synthesizes heavier and oblique glyph ink without sub
 }));
 
 
-test('Divided ligature fills retain whole shaping, shared alpha and curve placement',{timeout:45000},()=>fixture(async({service})=>{
- const font=await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf')),gradient={kind:'linear',matrix:[1,0,0,1,0,0],coords:[0,0,180,0],stops:[[0,1,0,0,.6],[1,0,0,1,.6]]},pixels=r=>decode(Buffer.from(r.base64,'base64')).data;
- for(const [text,direction,split]of [['fi','ltr',1],['لا','rtl',1],['سلام','rtl',2],['á','ltr',1],['fi fi','ltr',1]]){
+test('Divided ligature fills retain whole shaping, shared alpha and curve placement',{timeout:45000},async t=>{
+ const font=(await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf'))).toString('base64'),gradient={kind:'linear',matrix:[1,0,0,1,0,0],coords:[0,0,180,0],stops:[[0,1,0,0,.6],[1,0,0,1,.6]]},pixels=r=>decode(Buffer.from(r.base64,'base64')).data;
+ const cases=[['fi','ltr',1],['لا','rtl',1],['سلام','rtl',2],['á','ltr',1],['fi fi','ltr',1]];
+ const groups=[cases.filter((_,index)=>index%2===0),cases.filter((_,index)=>index%2===1)];
+ const outcomes=await Promise.allSettled(groups.map(group=>fixture(async({service})=>{
+  for(const [text,direction,split]of group){
   for(const curve of [null,{path:{subpaths:[{closed:false,knots:[{anchor:[15,60],out:[40,10]},{anchor:[155,60],in:[130,10]}]}]},start:0,flip:false,align:'left'},{path:{subpaths:[{closed:false,knots:[{anchor:[15,60],out:[40,10]},{anchor:[155,60],in:[130,10]}]}]},start:0,flip:true,align:'left'},{path:{subpaths:[{closed:false,knots:[{anchor:[15,35]},{anchor:[85,35]}]},{closed:false,knots:[{anchor:[95,65]},{anchor:[165,65]}]}]},start:0,flip:false,align:'left'}]){
-   const node={kind:'text',font:'exact',size:40,weight:400,italic:false,fill:gradient,matrix:[1.1,.15,-.1,1,3,4],opacity:.7,...(curve?{curve}:{}),lines:[{text,direction,x:15,y:55}]},input={width:180,height:100,background:null,fonts:[{id:'exact',family:'Ligature partition fixture',base64:font.toString('base64')}],objects:[node]};
+   t.signal.throwIfAborted();
+   const node={kind:'text',font:'exact',size:40,weight:400,italic:false,fill:gradient,matrix:[1.1,.15,-.1,1,3,4],opacity:.7,...(curve?{curve}:{}),lines:[{text,direction,x:15,y:55}]},input={width:180,height:100,background:null,fonts:[{id:'exact',family:'Ligature partition fixture',base64:font}],objects:[node]};
    if(text==='fi fi'){node.underline=true;node.strikethrough=true;node.lines[0].justifyWidth=130;node.backgrounds=[{decoration:'overline',line:0,start:0,end:5,x:15,y:15,width:130,height:2,fill:gradient}];}
    const original=pixels(await service.render(randomUUID(),input));
    node.lines[0].runs=[{start:0,end:split},{start:split,end:[...text].length}].map((r,i)=>({...r,font:'exact',size:40,weight:400,italic:false,color:'#ffffff',fill:i?'#00ff0099':gradient}));
@@ -371,7 +375,10 @@ test('Divided ligature fills retain whole shaping, shared alpha and curve placem
    const retained=randomUUID();const preview=await service.render(retained,input,{retain:true});assert.deepEqual(pixels(preview),mixed);node.matrix[4]+=7;const moved=await service.render(retained,input,{retain:true});assert.deepEqual(pixels(moved),pixels(await service.render(randomUUID(),input)));await service.closePreview();
   }
  }
-}));
+ })));
+ const failures=outcomes.filter(result=>result.status==='rejected').map(result=>result.reason);
+ if(failures.length)throw new AggregateError(failures,'Divided ligature checks failed.');
+});
 
 test('Solid and disabled ligature fills preserve caret ownership and alpha',{timeout:15000},()=>fixture(async({service})=>{
  const bytes=(await fs.readFile(path.resolve(__dirname,'../fixtures/fonts/DejaVuSans.ttf'))).toString('base64'),node={kind:'text',font:'exact',size:55,weight:400,italic:false,fill:'#ff000099',matrix:[1,0,0,1,0,0],lines:[{text:'fi',x:15,y:65}]},input={width:100,height:85,background:null,fonts:[{id:'exact',family:'Solid ligature',base64:bytes}],objects:[node]},pixels=r=>decode(Buffer.from(r.base64,'base64')).data;
