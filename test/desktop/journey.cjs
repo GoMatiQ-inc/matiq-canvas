@@ -141,6 +141,19 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    // checks. Core still selects and verifies the required graphics API.
    const rendering = ['filters', 'models', 'design-vector', 'design-effects'].includes(section) ? 'auto' : 'cpu';
    await complete(page,{rendering});console.log(mode+': real setup complete.');await page.waitForFunction(()=>window.canvasDesign?.engine()?.activeView());
+   if(section==='core'&&process.env.CANVAS_DESKTOP_CORE_READY){
+    await fs.writeFile(process.env.CANVAS_DESKTOP_CORE_READY,'ready\n',{flag:'wx'});
+   }
+   if(section==='design-vector'&&mode==='hosted'&&process.env.CANVAS_DESKTOP_FILTERS_SETTLED){
+    const evidence=[process.env.CANVAS_DESKTOP_FILTERS_SETTLED,process.env.CANVAS_DESKTOP_FILTERS_EXITED].filter(Boolean);
+    while(!expired){
+     const state=await Promise.all(evidence.map(file=>fs.access(file).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;})));
+     if(state.some(Boolean))break;
+     await new Promise(resolve=>setTimeout(resolve,250));
+    }
+    assert(!expired,'The hosted vector proof did not receive the filter prerequisite within the fixture deadline.');
+   }
+
    if(process.env.CANVAS_DESKTOP_GPU_PREFLIGHT_ONLY==='1'){
     await gpuJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
     shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyGPUReopened(page,{folder:config.exports});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();console.log(mode+': isolated actual-shell GPU preflight and app restart passed.');continue;
@@ -299,9 +312,25 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
     console.log(mode + ': ' + section + ' desktop qualification passed.');
    };
    const textSections = {'design-vector': 'geometry', 'design-effects': 'linked-and-print', 'design-text': 'editing'};
+   const provePathText=async()=>{
+    await textPathJourney(page,{folder:config.exports,navigation:shell});
+    assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
+    await stop();
+    shell=await launch();
+    if(mode==='hosted'){
+     await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();
+     await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();
+    }
+    page=mode==='standalone'?shell:await workspace();
+    page.on('pageerror',error=>errors.push(error.message));
+    await verifyTextPathReopened(page,{navigation:shell});
+    assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
+    console.log(mode+': path text anchors and baseline placement survive actual app restart.');
+   };
    if (!section || textSections[section]) {
     const part = textSections[section];
     await textEntryJourney(page,{folder:config.exports,navigation:shell,nativeTransport,part,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
+    if(section==='design-text')await provePathText();
     if (section) {
      await finishDesignSection();
      continue;
@@ -356,8 +385,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await outlineEffectsJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await textStrokeJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyTextStrokeReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': native glyph stroke settings survive actual app restart.');
-   await textPathJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
-   shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyTextPathReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': path text anchors and baseline placement survive actual app restart.');
+   if(!section)await provePathText();
     if (section) {
      await finishDesignSection();
      continue;

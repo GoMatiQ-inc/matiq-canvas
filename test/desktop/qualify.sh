@@ -20,6 +20,8 @@ node "$(dirname "$0")/package-fixture.cjs" "$package_dir"
 export CANVAS_DESKTOP_FIXTURE_PACKAGE="$package_dir"
 export CANVAS_DESKTOP_CORE_SAM_SETTLED="$package_dir/core-sam-settled"
 export CANVAS_DESKTOP_FILTERS_SETTLED="$package_dir/filters-settled"
+export CANVAS_DESKTOP_FILTERS_EXITED="$package_dir/filters-exited"
+export CANVAS_DESKTOP_CORE_READY="$package_dir/core-ready"
 
 # Bound native software-renderer threads when multiple real shells are active.
 export LP_NUM_THREADS=1
@@ -33,8 +35,18 @@ run_section() {
       sleep 0.5
     done
   fi
+  if [[ $1 == design-vector && "$CANVAS_DESKTOP_MODE" == hosted ]]; then
+    while [[ ! -f "$CANVAS_DESKTOP_CORE_READY" ]] && kill -0 "$core_pid" 2>/dev/null; do
+      sleep 0.5
+    done
+  fi
   printf 'Starting %s desktop qualification for %s.\n' "$1" "$CANVAS_DESKTOP_MODE"
-  CANVAS_DESKTOP_SECTION="$1" xvfb-run -a npm run test:desktop
+  local status=0
+  CANVAS_DESKTOP_SECTION="$1" xvfb-run -a npm run test:desktop || status=$?
+  if [[ $1 == filters ]]; then
+    printf 'exited\n' > "$CANVAS_DESKTOP_FILTERS_EXITED"
+  fi
+  return "$status"
 }
 
 start_section() {
@@ -69,10 +81,13 @@ design_variants_pid=$section_pid
 start_section models
 models_pid=$section_pid
 
-# Start the vector proof when filters release their renderer work.
-while [[ ! -f "$CANVAS_DESKTOP_FILTERS_SETTLED" ]] && kill -0 "$filters_pid" 2>/dev/null; do
-  sleep 0.5
-done
+# Hosted vector can install and open the independently signed workspace early.
+# Vector rendering in either mode still begins after the filters proof settles.
+if [[ "$CANVAS_DESKTOP_MODE" == standalone ]]; then
+  while [[ ! -f "$CANVAS_DESKTOP_FILTERS_SETTLED" ]] && kill -0 "$filters_pid" 2>/dev/null; do
+    sleep 0.5
+  done
+fi
 start_section design-vector
 design_vector_pid=$section_pid
 
