@@ -8,10 +8,10 @@ test('Merged publication feeds preserve every architecture signature and select 
 
 test('Approved hosted Mac routing retains all five standard targets and every exact-source qualification gate',()=>{
  const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),code=fs.readFileSync(path.join(__dirname,'release-plan.cjs'),'utf8'),{requiredSteps,fullyQualified}=require('./source-qualification.cjs'),source='a'.repeat(40);
- const execute=({badStep,publicRepository='true'}={})=>{
+ const execute=({badStep,publicRepository='true',event,ref,merged=true}={})=>{
   let output='';const run={id:12,head_sha:source,conclusion:'success',path:'.github/workflows/native-development.yml',head_repository:{full_name:'GoMatiQ-inc/matiq-canvas'}},job={conclusion:'success',steps:requiredSteps.map(name=>({name,status:'completed',conclusion:'success'}))};if(badStep!==undefined)job.steps[badStep].conclusion='skipped';
-  const child={execFileSync:(command,args)=>{if(command==='git'){assert.deepEqual(Array.from(args),['rev-parse','HEAD']);return source;}assert.equal(command,'gh');assert.equal(args[0],'api');if(args[1]==='repos/GoMatiQ-inc/matiq-canvas/actions/workflows/native-development.yml/runs?head_sha='+source+'&status=completed&per_page=50')return JSON.stringify({workflow_runs:[run]});assert.equal(args[1],'repos/GoMatiQ-inc/matiq-canvas/actions/runs/12/jobs?per_page=100&filter=latest');return JSON.stringify({jobs:[job]});}};
-  vm.runInNewContext(code,{require:name=>name==='node:fs'?{appendFileSync:(file,bytes)=>{assert.equal(file,'controlled-output');output+=bytes;}}:name==='node:child_process'?child:name==='./source-qualification.cjs'?{fullyQualified}:require(name),process:{env:{GITHUB_REPOSITORY:'GoMatiQ-inc/matiq-canvas',CANVAS_PUBLIC_REPOSITORY:publicRepository,GITHUB_OUTPUT:'controlled-output'}}},{timeout:1000});
+  const child={execFileSync:(command,args)=>{if(command==='git'){if(args[0]==='merge-base'){assert.deepEqual(Array.from(args),['merge-base','--is-ancestor',source,'origin/main']);assert(merged,'Require reviewed merged source');return '';}assert.deepEqual(Array.from(args),['rev-parse','HEAD']);return source;}assert.equal(command,'gh');assert.equal(args[0],'api');if(args[1]==='repos/GoMatiQ-inc/matiq-canvas/actions/workflows/native-development.yml/runs?head_sha='+source+'&status=completed&per_page=50')return JSON.stringify({workflow_runs:[run]});assert.equal(args[1],'repos/GoMatiQ-inc/matiq-canvas/actions/runs/12/jobs?per_page=100&filter=latest');return JSON.stringify({jobs:[job]});}};
+  vm.runInNewContext(code,{require:name=>name==='node:fs'?{appendFileSync:(file,bytes)=>{assert.equal(file,'controlled-output');output+=bytes;}}:name==='node:child_process'?child:name==='./source-qualification.cjs'?{fullyQualified}:require(name),process:{env:{GITHUB_REPOSITORY:'GoMatiQ-inc/matiq-canvas',CANVAS_PUBLIC_REPOSITORY:publicRepository,GITHUB_OUTPUT:'controlled-output',GITHUB_EVENT_NAME:event,GITHUB_REF:ref}}},{timeout:1000});
   return Object.fromEntries(output.trim().split('\n').map(line=>{const split=line.indexOf('=');return [line.slice(0,split),JSON.parse(line.slice(split+1))];}));
  };
  const {matrix,qualification,mac_native}=execute(),expected=[['darwin-arm64','macos-latest','arm64'],['darwin-x64','macos-15-intel','x64'],['win32-x64','windows-2025','x64'],['win32-arm64','windows-11-arm','arm64'],['linux-x64','ubuntu-24.04','x64']];
@@ -22,6 +22,16 @@ test('Approved hosted Mac routing retains all five standard targets and every ex
  ]);
  for(let i=0;i<requiredSteps.length;i++)assert.throws(()=>execute({badStep:i}),/Finish actual standalone\/Solutions\/native qualification/);
  assert.throws(()=>execute({publicRepository:'false'}),/existing public repository/);
+ const previewRef='refs/tags/v'+require('../package.json').version+'-signing.mac-preview.'+source;
+ const preview=execute({event:'workflow_dispatch',ref:previewRef,badStep:0});
+ assert.equal(preview.mac_preview,true);
+ assert.deepEqual(preview.matrix.include.map(row=>row.target),['darwin-arm64']);
+ assert.deepEqual(preview.qualification,preview.matrix);
+ assert.deepEqual(preview.mac_native.include.map(row=>row.component),['engine','print-engine']);
+ assert.throws(()=>execute({event:'workflow_dispatch',ref:previewRef,merged:false}),/Require reviewed merged source/);
+ for(const [event,ref] of [['push',previewRef],['workflow_dispatch',previewRef.replace(source,'b'.repeat(40))]]){
+  assert.throws(()=>execute({event,ref,badStep:0}),/Finish actual standalone\/Solutions\/native qualification/);
+ }
 });
 test('Hosted Mac compilation refuses other execution environments and insufficient free capacity',()=>{
  const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),source=fs.readFileSync(path.join(__dirname,'ci-release.cjs'),'utf8'),start=source.indexOf("if(process.platform==='darwin'){"),end=source.indexOf('\nrun(process.platform',start);assert(start>=0&&end>start);const code=source.slice(start,end),gib=1024n**3n;
