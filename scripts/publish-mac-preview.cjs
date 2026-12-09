@@ -6,13 +6,36 @@ const {git, hash} = require('./release-integrity.cjs');
 const target = 'darwin-arm64';
 const repo = 'GoMatiQ-inc/matiq-canvas';
 
+const gh = args => execFileSync('gh', args, {encoding: 'utf8', timeout: 240000});
+const api = endpoint => JSON.parse(gh(['api', 'repos/' + repo + '/' + endpoint]));
+
 async function main() {
   assert.equal(process.env.GITHUB_REPOSITORY, repo);
+  assert.equal(process.env.GITHUB_REF, 'refs/heads/main');
   assert.equal(process.env.GITHUB_EVENT_NAME, 'workflow_dispatch');
-  const commit = git(process.cwd(), ['rev-parse', 'HEAD']);
+
+  const id = process.env.SOURCE_RUN;
+  assert.match(id || '', /^\d+$/);
+  const run = api('actions/runs/' + id);
+  assert.equal(run.conclusion, 'success');
+  assert.equal(run.event, 'workflow_dispatch');
+  assert.equal(run.path, '.github/workflows/release.yml');
+  assert.equal(run.head_repository.full_name, repo);
+  const commit = run.head_sha;
+  assert.match(commit, /^[a-f0-9]{40}$/);
   git(process.cwd(), ['merge-base', '--is-ancestor', commit, 'origin/main']);
-  const {version} = require('../package.json');
-  assert.equal(process.env.GITHUB_REF, 'refs/tags/v' + version + '-signing.mac-preview.' + commit);
+  const pkg = JSON.parse(git(process.cwd(), ['show', commit + ':package.json']));
+  const {version} = pkg;
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  assert.equal(pkg.build.appId, 'com.matiq.canvas');
+  const signingTag = 'v' + version + '-signing.mac-preview.' + commit;
+  assert.equal(run.head_branch, signingTag);
+  assert.equal(git(process.cwd(), ['rev-parse', 'refs/tags/' + signingTag + '^{commit}']), commit);
+  const jobs = api('actions/runs/' + id + '/attempts/' + run.run_attempt + '/jobs?per_page=100').jobs;
+  for (const name of ['route', 'signed-' + target, 'qualified-' + target]) {
+    assert(jobs.some(job => job.name === name && job.conclusion === 'success'), 'Require successful ' + name);
+  }
+  gh(['run', 'download', id, '--repo', repo, '--name', 'canvas-qualified-' + target, '--dir', 'dist']);
 
   const read = async suffix => JSON.parse(await fs.readFile('dist/' + target + '-' + suffix + '.json', 'utf8'));
   const name = 'Canvas-' + version + '-' + target + '.pkg';
@@ -26,6 +49,7 @@ async function main() {
     assert.equal(proof.commit, commit);
     assert.equal(proof.target, target);
   }
+  assert.equal(signing.version, version);
   assert(signing.signed && signing.notarized && signing.stapled);
   assert.equal(signing.assets[name], sha256);
   assert.deepEqual(install, {commit, target, version, sha256, installed: true, cleanupVerified: true});
