@@ -60,6 +60,9 @@ start_section design-effects
 design_effects_pid=$section_pid
 start_section design
 design_pid=$section_pid
+# The CPU text proof does not use the filter profile or its renderer resources.
+start_section design-text
+design_text_pid=$section_pid
 start_section design-variants
 design_variants_pid=$section_pid
 
@@ -70,8 +73,6 @@ while [[ ! -f "$CANVAS_DESKTOP_FILTERS_SETTLED" ]] && kill -0 "$filters_pid" 2>/
 done
 start_section design-vector
 design_vector_pid=$section_pid
-start_section design-text
-design_text_pid=$section_pid
 start_section models
 models_pid=$section_pid
 
