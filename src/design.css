@@ -9,6 +9,7 @@
   --color-bg-subtle: var(--mq-bg-1, #f5f6f8);
   --color-bg-muted: var(--mq-bg-2, #eceef2);
   --color-surface: var(--mq-pane, #ffffff);
+  --color-surface-raised: var(--mq-glass-menu, #ffffff);
   --color-text: var(--mq-fg-0, #1b1d21);
   --color-text-muted: var(--mq-fg-1, #4a4f57);
   --color-border: var(--mq-line, #dcdee3);
@@ -58,6 +59,7 @@ button { cursor: pointer; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root {
     --color-surface: var(--mq-bg-0, #ffffff);
+    --color-surface-raised: var(--mq-bg-0, #ffffff);
     --color-brand-soft: var(--mq-bg-2, #eceef2);
     --color-border: var(--mq-line-strong, #c7cad1);
   }
