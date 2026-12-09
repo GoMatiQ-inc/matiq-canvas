@@ -59,15 +59,16 @@ jobs:
           text=value[start:end]
           needle="actual=await page.evaluate(async svg=>{"
           assert text.count(needle)==1 and text.count("},svg);")==1
-          text=text.replace(needle, '''actual=await page.evaluate(async ({svg,variant})=>{const settings={gray:'-webkit-font-smoothing:antialiased',kerning:'font-kerning:none',optical:'font-optical-sizing:none',explicit:'font-kerning:normal;font-optical-sizing:none;font-synthesis:none',legibility:'text-rendering:optimizeLegibility'};if(settings[variant])svg=svg.replace('<text ','<text style="'+settings[variant]+'" ');''')
+          text=text.replace(needle, '''actual=await page.evaluate(async ({svg,variant})=>{const factor=svg.includes('<text ')?Number(variant.slice(1))||1:1;if(factor>1)svg=svg.replace('width="260" height="140">','width="'+260*factor+'" height="'+140*factor+'" viewBox="0 0 260 140">');''')
           text=text.replace("},svg);","},{svg,variant:process.env.CANVAS_SVG_EXPERIMENT});")
+          text=text.replace("x.drawImage(i,0,0);","x.imageSmoothingQuality='high';x.drawImage(i,0,0,260,140);")
           value=value[:start]+text+value[end:]
           needle="console.log(JSON.stringify({mode,core,error,peak}));"
           assert value.count(needle)==1
           value=value.replace(needle,"const largest=native.findIndex((v,i)=>i%4!==3&&Math.abs(actual[i]-v)===peak);console.log(JSON.stringify({mode,core,error,peak,maxX:Math.floor(largest/4)%260,maxY:Math.floor(largest/1040),native:native[largest],actual:actual[largest]}));")
           p.write_text(value)
           PY
-          for variant in reference gray kerning optical explicit legibility; do
+          for variant in reference s2 s3 s4 s8; do
             printf 'SVG diagnostics variant %s\n' "$variant"
             if CANVAS_SVG_EXPERIMENT="$variant" node --test --test-name-pattern='Normalized vector page blends' test/native/design-svg-blends.test.cjs; then
               printf 'Variant %s passed the existing pixel oracle.\n' "$variant"
