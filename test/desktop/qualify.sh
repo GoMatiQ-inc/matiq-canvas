@@ -28,7 +28,7 @@ export RAYON_NUM_THREADS=1
 # Each section has its own X server, temporary profile and original fixture watchdog.
 # The workflow applies the existing 660-second deadline to the complete set.
 run_section() {
-  if [[ $1 == models || $1 == design-variants || ( $1 == design-vector && "$CANVAS_DESKTOP_MODE" == hosted ) ]]; then
+  if [[ $1 == models || $1 == design-variants ]]; then
     while [[ ! -f "$CANVAS_DESKTOP_CORE_SAM_SETTLED" ]] && kill -0 "$core_pid" 2>/dev/null; do
       sleep 0.5
     done
@@ -77,13 +77,7 @@ design_variants_pid=$section_pid
 start_section models
 models_pid=$section_pid
 
-# Standalone vector work follows filters. Hosted vector starts after core SAM
-# releases its resources, so the independent geometry proof can run beside filters.
-if [[ "$CANVAS_DESKTOP_MODE" == standalone ]]; then
-  while [[ ! -f "$CANVAS_DESKTOP_FILTERS_SETTLED" ]] && kill -0 "$filters_pid" 2>/dev/null; do
-    sleep 0.5
-  done
-fi
+# Geometry uses an independent native reference compositor and profile.
 start_section design-vector
 design_vector_pid=$section_pid
 

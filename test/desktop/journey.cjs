@@ -161,7 +161,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await expect(page.getByRole('dialog',{name:'Canvas setup',exact:true})).toBeVisible();assert.match(await page.evaluate(async()=>{try{await window.tool.request('load');return 'BYPASS';}catch(error){return error.message;}}),/Complete setup/);assert.equal(await page.evaluate(async()=>(await window.tool.request('context')).simulated),false);
    // Use the reference compositor for the independent design and exact output
    // checks. Core still selects and verifies the required graphics API.
-   const rendering = ['filters', 'models', 'design-vector', 'design-effects'].includes(section) ? 'auto' : 'cpu';
+   const rendering = ['filters', 'models'].includes(section) ? 'auto' : 'cpu';
    await complete(page,{rendering});console.log(mode+': real setup complete.');await page.waitForFunction(()=>window.canvasDesign?.engine()?.activeView());
    if(process.env.CANVAS_DESKTOP_GPU_PREFLIGHT_ONLY==='1'){
     await gpuJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
