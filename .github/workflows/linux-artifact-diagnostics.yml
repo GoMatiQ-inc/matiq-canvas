@@ -51,6 +51,12 @@ jobs:
           assert(require('./src/updates.cjs').releaseFile(feed,{platform:'linux',arch:'x64',current:version,manifest}));
           fs.writeFileSync('upgrade-target/latest-linux.yml',JSON.stringify(feed)+'\n',{flag:'wx'});
           JS
+      - name: Use the exact reviewed fixture corrections with the original signed bytes
+        run: |
+          git fetch --no-tags origin refs/heads/codex/mac-native-oracle-qualification
+          test "$(git rev-parse FETCH_HEAD)" = 46128397cd7159d31c1e52d1a7f6a050fd964da3
+          git show FETCH_HEAD:scripts/upgrade-test.cjs > scripts/upgrade-test.cjs
+          git show FETCH_HEAD:scripts/marketplace-test.cjs > scripts/marketplace-test.cjs
       - name: Diagnose replacement of the actual Linux package in a disposable profile
         run: timeout --kill-after=15s 480 xvfb-run -a node scripts/upgrade-test.cjs
       - name: Diagnose native save and reopen through the signed Linux marketplace package
