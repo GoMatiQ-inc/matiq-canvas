@@ -57,7 +57,7 @@ interface PopoverProps {
 
 const MARGIN = 8
 
-function place(anchor: DOMRect, panel: DOMRect, placement: Placement, gap: number): { left: number; top: number } {
+function place(anchor: DOMRect, panel: { width: number; height: number }, placement: Placement, gap: number): { left: number; top: number } {
   const vw = window.innerWidth
   const vh = window.innerHeight
   let left = anchor.left
@@ -106,15 +106,20 @@ export function Popover({ open, onClose, anchorRef, placement = 'bottom-start', 
     const a = anchorRef.current
     const p = panelRef.current
     if (!a || !p) return
-    const pos = place(a.getBoundingClientRect(), p.getBoundingClientRect(), placement, gap)
+    const pos = place(a.getBoundingClientRect(), { width: p.offsetWidth, height: p.offsetHeight }, placement, gap)
     p.style.left = `${pos.left}px`
     p.style.top = `${pos.top}px`
     p.dataset.placed = 'true'
   }, [anchorRef, placement, gap])
 
   useLayoutEffect(() => {
-    if (open) reposition()
-  }, [open, reposition, children])
+    const panel = panelRef.current
+    if (!open || !panel) return
+    reposition()
+    const observer = new ResizeObserver(reposition)
+    observer.observe(panel)
+    return () => observer.disconnect()
+  }, [open, reposition, root])
 
   useEffect(() => {
     if (!open || !focusOnOpen) return
