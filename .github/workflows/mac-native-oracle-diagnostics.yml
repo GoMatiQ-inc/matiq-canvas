@@ -59,7 +59,10 @@ jobs:
           text=value[start:end]
           needle="actual=await page.evaluate(async svg=>{"
           assert text.count(needle)==1 and text.count("},svg);")==1
-          text=text.replace(needle, '''actual=await page.evaluate(async ({svg,variant})=>{const factor=svg.includes('<text ')?Number(variant.slice(1))||1:1;if(factor>1)svg=svg.replace('width="260" height="140">','width="'+260*factor+'" height="'+140*factor+'" viewBox="0 0 260 140">');''')
+          text=text.replace("const out=", "const factor=mode==='live-text'?Number(process.env.CANVAS_SVG_EXPERIMENT.slice(1))||1:1, sample=part=>factor===1?part:'<g transform=\"scale('+factor+')\">'+part+'</g>',out=",1)
+          text=text.replace('width="260" height="140">', '''width="'+260*factor+'" height="'+140*factor+'">''',1)
+          text=text.replace(",body],{width:260,height:140}",",body].map(sample),{width:260*factor,height:140*factor}",1)
+          text=text.replace(needle, "actual=await page.evaluate(async ({svg,variant})=>{")
           text=text.replace("},svg);","},{svg,variant:process.env.CANVAS_SVG_EXPERIMENT});")
           text=text.replace("x.drawImage(i,0,0);","x.imageSmoothingQuality='high';x.drawImage(i,0,0,260,140);")
           value=value[:start]+text+value[end:]
