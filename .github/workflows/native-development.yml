@@ -264,7 +264,7 @@ jobs:
           CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
           CANVAS_PDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/pdf-proof/bin/python
           CANVAS_MUPDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/mupdf-proof/bin/python
-        run: timeout 660 bash test/desktop/qualify.sh
+        run: timeout --kill-after=15s 660 bash test/desktop/qualify.sh
       - name: Exercise the actual hosted SDK desktop shell
         if: ${{ !cancelled() && steps.model_acquisition.outcome == 'success' }}
         env:
@@ -278,4 +278,4 @@ jobs:
           CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
           CANVAS_PDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/pdf-proof/bin/python
           CANVAS_MUPDF_PROOF_PYTHON: ${{ github.workspace }}/.ci/mupdf-proof/bin/python
-        run: timeout 660 bash test/desktop/qualify.sh
+        run: timeout --kill-after=15s 660 bash test/desktop/qualify.sh
