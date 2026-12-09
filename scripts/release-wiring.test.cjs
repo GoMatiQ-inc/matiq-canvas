@@ -47,3 +47,32 @@ test('Hosted signing registers Canvas and checks production authorization before
   [sdk, 'prototype', 'check', '--production'],
  ]);
 });
+
+test('Hosted Mac compilation uses available CPU within the memory bound and existing deadlines', () => {
+ const fs = require('node:fs');
+ const path = require('node:path');
+ const vm = require('node:vm');
+ const source = fs.readFileSync(path.join(__dirname, 'release-native.mjs'), 'utf8');
+ const start = source.indexOf('const gib =');
+ const end = source.indexOf('const before=', start);
+ assert(start >= 0 && end > start);
+ const plan = (platform, environment, cores, memory) => vm.runInNewContext(
+  source.slice(start, end) + '\ncompileJobs',
+  {platform, process: {env: {RUNNER_ENVIRONMENT: environment}}, console: {log() {}}, os: {
+   availableParallelism: () => cores,
+   totalmem: () => memory * 1024 ** 3,
+  }},
+ );
+ assert.equal(plan('darwin', 'github-hosted', 3, 7), 3);
+ assert.equal(plan('darwin', 'github-hosted', 4, 14), 4);
+ assert.equal(plan('darwin', 'github-hosted', 4, 7), 3);
+ assert.equal(plan('darwin', 'github-hosted', 3, 5), 2);
+ assert.equal(plan('darwin', 'github-hosted', 1, 14), 1);
+ assert.equal(plan('darwin', 'self-hosted', 12, 24), 2);
+ assert.equal(plan('linux', 'github-hosted', 4, 16), 2);
+ assert.match(source, /'--jobs',String\(compileJobs\)/);
+ assert.match(source, /timeout:1800000/);
+ const release = fs.readFileSync(path.join(__dirname, 'ci-release.cjs'), 'utf8');
+ assert.match(release, /function run\(command,args,extra=\{\},timeout=1800000\)/);
+ assert.match(release, /node\('scripts\/release-native\.mjs'\);/);
+});
