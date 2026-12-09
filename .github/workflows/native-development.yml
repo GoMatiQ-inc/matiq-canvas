@@ -62,7 +62,14 @@ jobs:
         run: sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" "$(command -v node)" scripts/ci-ubuntu-mirror.cjs
       - name: Install the locked browser for native SVG qualification
         timeout-minutes: 5
-        run: timeout 240 node node_modules/playwright/cli.js install --with-deps chromium
+        run: |
+          timeout 240 bash -eo pipefail -c '
+            log=.ci/playwright-install.log
+            if node node_modules/playwright/cli.js install --with-deps chromium 2>&1 | tee "$log"; then exit 0; fi
+            rg -q "^E: Failed to fetch .* 404 " "$log"
+            sudo apt-get -o Acquire::http::No-Cache=true -o Acquire::https::No-Cache=true update -qq
+            node node_modules/playwright/cli.js install --with-deps chromium
+          '
       - uses: actions/cache/restore@v4
         id: native-cache
         with:

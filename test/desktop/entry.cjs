@@ -4,6 +4,8 @@ const config=JSON.parse(require('node:fs').readFileSync(process.env.CANVAS_DESKT
 app.setPath('appData',config.appData);
 // Delay one real preview in this owned fixture without changing the frozen preload API.
 const handle=ipcMain.handle.bind(ipcMain);
+let pendingCanvasRequests=0;
+globalThis.canvasFixturePendingRequests=()=>pendingCanvasRequests;
 globalThis.canvasCompletedModelReplies=require('./completed-model-replies.cjs').createCompletedModelReplies();
 globalThis.canvasFixtureNativeTransport=require('./native-transport.cjs').createNativeTransport();
 app.on('before-quit',()=>globalThis.canvasCompletedModelReplies.releaseAll());
@@ -32,7 +34,12 @@ ipcMain.handle=(channel,listener)=>handle(channel,async(event,...args)=>{
  if(channel==='com.matiq.canvas:request'&&globalThis.canvasDelayChannelSave&&args[0]==='photo-draft'){
   globalThis.canvasDelayChannelSave=false;await new Promise(resolve=>{globalThis.canvasChannelSaveRelease=resolve;});
  }
- const invoke=(...next)=>globalThis.canvasCompletedModelReplies.deliver(channel,next,()=>listener(event,...next));
+ const invoke=(...next)=>globalThis.canvasCompletedModelReplies.deliver(channel,next,async()=>{
+  if(channel!=='com.matiq.canvas:request')return listener(event,...next);
+  pendingCanvasRequests++;
+  try{return await listener(event,...next);}
+  finally{pendingCanvasRequests--;}
+ });
  return channel==='com.matiq.canvas:request'?globalThis.canvasFixtureNativeTransport.deliver(args,invoke):invoke(...args);
 });
 
