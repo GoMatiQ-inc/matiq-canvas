@@ -29,7 +29,15 @@ test "$*" = "-a npm run test:desktop" || exit 2
 test -d "$CANVAS_DESKTOP_FIXTURE_PACKAGE" || exit 2
 test "$CANVAS_DESKTOP_CORE_SAM_SETTLED" = "$CANVAS_DESKTOP_FIXTURE_PACKAGE/core-sam-settled" || exit 2
 test "$CANVAS_DESKTOP_FILTERS_SETTLED" = "$CANVAS_DESKTOP_FIXTURE_PACKAGE/filters-settled" || exit 2
+if [ "$CANVAS_DESKTOP_SECTION" = design-text ]; then
+  : > "$CANVAS_DESKTOP_FIXTURE_PACKAGE/design-text-started"
+fi
 if [ "$CANVAS_DESKTOP_SECTION" = filters ] && [ "$CANVAS_TEST_FAILED_SECTION" != filters ]; then
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    test -f "$CANVAS_DESKTOP_FIXTURE_PACKAGE/design-text-started" && break
+    sleep 0.1
+  done
+  test -f "$CANVAS_DESKTOP_FIXTURE_PACKAGE/design-text-started" || exit 2
   : > "$CANVAS_DESKTOP_FILTERS_SETTLED"
 fi
 if [ "$CANVAS_TEST_FAILED_SECTION" != filters ] && [ "$CANVAS_DESKTOP_SECTION" = design-vector ]; then
