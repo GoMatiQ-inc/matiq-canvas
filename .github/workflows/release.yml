@@ -2,7 +2,7 @@ name: Prepare verified Canvas release
 on:
   workflow_dispatch:
   push:
-    tags: ['v*', '!v*-signing.*']
+    tags: ['v*', '!v*-signing.*', '!v*-mac-preview.*']
 permissions:
   contents: read
   actions: read
@@ -18,6 +18,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       qualification: ${{ steps.plan.outputs.qualification }}
       mac_native: ${{ steps.plan.outputs.mac_native }}
+      mac_preview: ${{ steps.plan.outputs.mac_preview }}
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
@@ -174,7 +175,8 @@ jobs:
         if: always()
         run: node scripts/release-cleanup.cjs
   feeds:
-    needs: signed
+    needs: [route, signed]
+    if: ${{ needs.route.outputs.mac_preview == 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -192,6 +194,7 @@ jobs:
   upgrade:
     name: qualified-${{ matrix.target }}
     needs: [route, signed, feeds]
+    if: ${{ !cancelled() && needs.route.result == 'success' && needs.signed.result == 'success' && (needs.feeds.result == 'success' || (needs.route.outputs.mac_preview == 'true' && needs.feeds.result == 'skipped')) }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.route.outputs.qualification) }}
@@ -218,7 +221,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {name: 'canvas-signed-${{ matrix.target }}', path: .}
       - uses: actions/download-artifact@v4
+        if: needs.route.outputs.mac_preview == 'false'
         with: {name: canvas-upgrade-feeds, path: upgrade-target}
+      - name: Use the publisher-signed Apple silicon preview feed
+        if: needs.route.outputs.mac_preview == 'true'
+        run: cp upgrade-target/darwin-arm64-latest-mac.yml upgrade-target/latest-mac.yml
+      - name: Independently verify and install the notarized preview package
+        if: needs.route.outputs.mac_preview == 'true'
+        run: node scripts/mac-preview-installer.cjs
       - name: Install the exact Electron driver without rebuilding app source
         run: node node_modules/electron/install.js
       - name: Prepare the exact version sandbox helper in this disposable Linux VM
@@ -249,4 +259,24 @@ jobs:
             dist/*-signature.json
             dist/*-latest*.yml
             dist/*-upgrade-proof.json
+            dist/*-installer-proof.json
             dist/*-marketplace-proof.json
+
+  publish-mac-preview:
+    needs: [route, upgrade]
+    if: ${{ needs.route.outputs.mac_preview == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22.23.4'}
+      - uses: actions/download-artifact@v4
+        with: {name: canvas-qualified-darwin-arm64, path: dist}
+      - name: Publish only the independently verified Apple silicon installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-mac-preview.cjs
