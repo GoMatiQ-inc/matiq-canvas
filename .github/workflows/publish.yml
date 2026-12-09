@@ -5,13 +5,17 @@ on:
       source_run:
         description: Successful exact-source Prepare verified Canvas release run
         required: true
+      mac_preview:
+        description: Publish the independently qualified Apple silicon installer as a prerelease
+        type: boolean
+        default: false
 permissions: {contents: read}
 concurrency:
   group: canvas-publish
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main' && github.repository == 'GoMatiQ-inc/matiq-canvas' && github.event.repository.private == false
+    if: ${{ !inputs.mac_preview && github.ref == 'refs/heads/main' && github.repository == 'GoMatiQ-inc/matiq-canvas' && github.event.repository.private == false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions: {actions: read, contents: write}
@@ -28,3 +32,19 @@ jobs:
       - name: Verify all immutable signed bytes and publish without replacement
         env: {GH_TOKEN: '${{ github.token }}'}
         run: node scripts/publish-release.cjs publish
+
+  publish-mac-preview:
+    if: inputs.mac_preview && github.ref == 'refs/heads/main' && github.repository == 'GoMatiQ-inc/matiq-canvas' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {actions: read, contents: write}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22.23.4'}
+      - name: Publish the signed installer from the successful Mac-only producer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: node scripts/publish-mac-preview.cjs

@@ -261,22 +261,3 @@ jobs:
             dist/*-upgrade-proof.json
             dist/*-installer-proof.json
             dist/*-marketplace-proof.json
-
-  publish-mac-preview:
-    needs: [route, upgrade]
-    if: ${{ needs.route.outputs.mac_preview == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0, persist-credentials: false}
-      - uses: actions/setup-node@v4
-        with: {node-version: '22.23.4'}
-      - uses: actions/download-artifact@v4
-        with: {name: canvas-qualified-darwin-arm64, path: dist}
-      - name: Publish only the independently verified Apple silicon installer
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/publish-mac-preview.cjs
