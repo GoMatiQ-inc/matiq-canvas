@@ -1,4 +1,4 @@
-name: Verify direct Intel memory probe and ligature timing
+name: Verify the bounded Intel native suite
 on:
   push:
     branches: [codex/mac-native-oracle-diagnostics]
@@ -14,7 +14,7 @@ jobs:
         include:
           - {target: darwin-x64, runner: macos-15-intel, arch: x64}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 12
+    timeout-minutes: 39
     env:
       CANVAS_RELEASE_TARGET: ${{ matrix.target }}
     steps:
@@ -42,29 +42,36 @@ jobs:
       - name: Check unchanged native sources and select the exact merged app source
         run: |
           set -euo pipefail
-          git fetch --no-tags origin b61e1d76deb5dbd98b9c92d087223c453dcdd7d9
-          test "$(git rev-parse FETCH_HEAD)" = b61e1d76deb5dbd98b9c92d087223c453dcdd7d9
+          git fetch --no-tags origin cd0101d4537cceb163fbcf2097ef6343110ae26e
+          test "$(git rev-parse FETCH_HEAD)" = cd0101d4537cceb163fbcf2097ef6343110ae26e
           git diff --quiet HEAD FETCH_HEAD -- native vendor src/native scripts/build-native.mjs scripts/release-native.mjs
           git checkout --detach FETCH_HEAD
-      - name: Restore the locked driver
+      - name: Restore the locked driver and proof libraries
         run: |
+          set -euo pipefail
           npm ci --ignore-scripts --no-audit --no-fund
           node node_modules/playwright/cli.js install chromium
-      - name: Verify the original deadlines with the selected Xcode toolchain
+          npm run build:renderer
+          python3 -m venv .ci/pdf-proof
+          .ci/pdf-proof/bin/python -m pip install --disable-pip-version-check pypdf==6.4.0 pypdfium2==5.0.0 Pillow==11.3.0
+          python3 -m venv .ci/mupdf-proof
+          .ci/mupdf-proof/bin/python -m pip install --disable-pip-version-check PyMuPDF==1.26.7
+      - name: Run the complete proposed Intel schedule with the existing time bounds
         run: |
           set -euo pipefail
           export CANVAS_NATIVE_ENGINE="$PWD/native/bin/$CANVAS_RELEASE_TARGET/canvas-engine"
           export CANVAS_NATIVE_PRINT_ENGINE="$PWD/native/bin/$CANVAS_RELEASE_TARGET/canvas-print-engine"
+          export CANVAS_PDF_PROOF_PYTHON="$PWD/.ci/pdf-proof/bin/python"
+          export CANVAS_MUPDF_PROOF_PYTHON="$PWD/.ci/mupdf-proof/bin/python"
           export TMPDIR="$(node -p "require('node:fs').realpathSync(require('node:os').tmpdir())")"
-          export CANVAS_MACOS_MEMORY_PROBE="$RUNNER_TEMP/canvas-process-memory-peak"
           node - <<'JS'
-          const path=require('node:path'),{execFileSync}=require('node:child_process');
-          const developer=execFileSync('/usr/bin/xcode-select',['--print-path'],{encoding:'utf8',timeout:5000}).trim();
-          const bin=path.join(developer,'Toolchains','XcodeDefault.xctoolchain','usr','bin');
-          const sdk=path.join(developer,'Platforms','MacOSX.platform','Developer','SDKs','MacOSX.sdk');
-          console.log('Selected Xcode compiler:',path.join(bin,'clang'));
-          const started=performance.now();
-          execFileSync(path.join(bin,'clang'),['-B',bin,'-isysroot',sdk,'test/qualification/process-peak-macos.c','-O2','-o',process.env.CANVAS_MACOS_MEMORY_PROBE],{timeout:5000,stdio:'inherit'});
-          console.log('Exact memory probe compile ms:',Math.round(performance.now()-started));
+          const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{execFileSync}=require('node:child_process');
+          const root=process.cwd(),selected=process.env.CANVAS_RELEASE_TARGET,env={...process.env},proofRoot=path.join(root,'.ci','pdf-proof'),commandTimeout=1800000;
+          assert.equal(process.platform+'-'+process.arch,'darwin-x64');assert.equal(selected,'darwin-x64');
+          function run(command,args,extra={},timeout=commandTimeout){return execFileSync(command,args,{cwd:root,stdio:'inherit',env:{...process.env,...extra},timeout});}
+          function node(file,args=[],extra={},timeout){return run(process.execPath,[file,...args],extra,timeout);}
+          const code=fs.readFileSync('scripts/ci-release.cjs','utf8');
+          const start=code.indexOf('const nativeDeadline='),end=code.indexOf("node('scripts/release.cjs');",start);
+          assert(start>0&&end>start);
+          require('node:vm').runInNewContext(code.slice(start,end),{fs,path,assert,execFileSync,process,root,selected,env,proofRoot,commandTimeout,run,node,performance});
           JS
-          node --test --test-concurrency=1 --test-name-pattern='Divided ligature fills retain|Oversized PNG/JPEG/TIFF/EXR' test/native/design-raster.test.cjs test/native/import-admission.test.cjs
