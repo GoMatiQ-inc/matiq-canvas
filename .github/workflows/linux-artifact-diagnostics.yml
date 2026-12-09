@@ -54,7 +54,7 @@ jobs:
       - name: Use the exact reviewed fixture corrections with the original signed bytes
         run: |
           git fetch --no-tags origin refs/heads/codex/mac-native-oracle-qualification
-          test "$(git rev-parse FETCH_HEAD)" = d16251688eed02b467f7e0d408038ceb274498fd
+          test "$(git rev-parse FETCH_HEAD)" = 7e69a1780b07f5ee0f5294ba08076fc5f2ab2088
           git show FETCH_HEAD:scripts/upgrade-test.cjs > scripts/upgrade-test.cjs
           git show FETCH_HEAD:scripts/marketplace-test.cjs > scripts/marketplace-test.cjs
       - name: Diagnose replacement of the actual Linux package in a disposable profile
