@@ -28,8 +28,13 @@ export RAYON_NUM_THREADS=1
 # Each section has its own X server, temporary profile and original fixture watchdog.
 # The workflow applies the existing 660-second deadline to the complete set.
 run_section() {
-  if [[ $1 == models || $1 == design-variants ]]; then
+  if [[ $1 == models ]]; then
     while [[ ! -f "$CANVAS_DESKTOP_CORE_SAM_SETTLED" ]] && kill -0 "$core_pid" 2>/dev/null; do
+      sleep 0.5
+    done
+  fi
+  if [[ $1 == design-variants ]]; then
+    while kill -0 "$design_vector_pid" 2>/dev/null; do
       sleep 0.5
     done
   fi
@@ -71,15 +76,15 @@ design_pid=$section_pid
 # The CPU text proof does not use the filter profile or its renderer resources.
 start_section design-text
 design_text_pid=$section_pid
-start_section design-variants
-design_variants_pid=$section_pid
-# Both sections wait for the original core SAM operation to release its native model resources.
-start_section models
-models_pid=$section_pid
-
-# Geometry uses an independent native reference compositor and profile.
+# Start the next geometry profile when the reference-rendering profile exits.
 start_section design-vector
 design_vector_pid=$section_pid
+start_section design-variants
+design_variants_pid=$section_pid
+
+# The optional model worker still waits for the core SAM process to exit.
+start_section models
+models_pid=$section_pid
 
 finish_section core "$core_pid"
 finish_section filters "$filters_pid"

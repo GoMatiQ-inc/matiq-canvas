@@ -45,9 +45,14 @@ if [ "$CANVAS_TEST_FAILED_SECTION" != core ]; then
   if [ "$CANVAS_DESKTOP_SECTION" = core ]; then
     sleep 0.03
     : > "$CANVAS_DESKTOP_CORE_SAM_SETTLED"
-  elif [ "$CANVAS_DESKTOP_SECTION" = models ] || [ "$CANVAS_DESKTOP_SECTION" = design-variants ]; then
+  elif [ "$CANVAS_DESKTOP_SECTION" = models ]; then
     test -f "$CANVAS_DESKTOP_CORE_SAM_SETTLED" || exit 2
   fi
+fi
+if [ "$CANVAS_DESKTOP_SECTION" = design-vector ]; then
+  : > "$CANVAS_DESKTOP_FIXTURE_PACKAGE/design-vector-finished"
+elif [ "$CANVAS_DESKTOP_SECTION" = design-variants ]; then
+  test -f "$CANVAS_DESKTOP_FIXTURE_PACKAGE/design-vector-finished" || exit 2
 fi
 echo "ran:$CANVAS_DESKTOP_SECTION"
 test "$CANVAS_DESKTOP_SECTION" != "$CANVAS_TEST_FAILED_SECTION"
