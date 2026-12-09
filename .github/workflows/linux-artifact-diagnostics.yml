@@ -53,9 +53,9 @@ jobs:
           JS
       - name: Use the exact reviewed fixture corrections with the original signed bytes
         run: |
-          git fetch --no-tags origin "$GITHUB_SHA" 7e69a1780b07f5ee0f5294ba08076fc5f2ab2088
-          git show "$GITHUB_SHA":scripts/upgrade-test.cjs > scripts/upgrade-test.cjs
-          git show 7e69a1780b07f5ee0f5294ba08076fc5f2ab2088:scripts/marketplace-test.cjs > scripts/marketplace-test.cjs
+          git fetch --no-tags origin 14914f90f9e8f2cc371bf21adddc89174011c468
+          git show 14914f90f9e8f2cc371bf21adddc89174011c468:scripts/upgrade-test.cjs > scripts/upgrade-test.cjs
+          git show 14914f90f9e8f2cc371bf21adddc89174011c468:scripts/marketplace-test.cjs > scripts/marketplace-test.cjs
       - name: Diagnose replacement of the actual Linux package in a disposable profile
         run: timeout --kill-after=15s 480 xvfb-run -a node scripts/upgrade-test.cjs
       - name: Diagnose native save and reopen through the signed Linux marketplace package
