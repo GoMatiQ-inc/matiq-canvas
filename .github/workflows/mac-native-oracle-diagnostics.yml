@@ -44,6 +44,20 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node node_modules/playwright/cli.js install chromium
+          python3 -m venv "$RUNNER_TEMP/canvas-font-probe"
+          "$RUNNER_TEMP/canvas-font-probe/bin/python" -m pip install --disable-pip-version-check --quiet fonttools==4.59.2 brotli==1.2.0
+          "$RUNNER_TEMP/canvas-font-probe/bin/python" - <<'PY'
+          import os
+          from fontTools.ttLib import TTFont
+          from fontTools.varLib.instancer import instantiateVariableFont
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])
+          font=TTFont("node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")
+          font.flavor=None
+          font.save(root/"canvas-inter-variable.ttf")
+          instantiateVariableFont(font,{"wght":400},inplace=True)
+          font.save(root/"canvas-inter-regular.ttf")
+          PY
       - name: Compare unmodified native references with explicit SVG renderer settings
         shell: bash
         run: |
@@ -58,15 +72,19 @@ jobs:
           end=value.index("let core=0",start)
           text=value[start:end]
           needle="actual=await page.evaluate(async svg=>{"
-          enter='''actual=await page.evaluate(async ({svg,value})=>{const gamma=Number(value);if(gamma>0&&gamma!==1&&svg.includes('<text ')){const defs='<defs><filter id="native-edge-sampling" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncA type="gamma" amplitude="1" exponent="'+gamma+'" offset="0"/></feComponentTransfer></filter></defs>';svg=svg.replace('<defs><style>',defs+'<defs><style>').replace('<text ','<text filter="url(#native-edge-sampling)" ');}'''
-          text=text.replace(needle,enter,1).replace("},svg);","},{svg,value:process.env.CANVAS_SVG_EXPERIMENT});",1)
+          value=value.replace("path.resolve(__dirname,'../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')","process.env.CANVAS_FONT_FIXTURE||path.resolve(__dirname,'../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')",1)
+          start=value.index("const out=await service.render")
+          end=value.index("let core=0",start)
+          text=value[start:end].replace("src:url(data:font/woff2;base64,", "src:url(data:font/'+(process.env.CANVAS_FONT_FIXTURE?'ttf':'woff2')+';base64,",1)
           value=value[:start]+text+value[end:]
           needle="console.log(JSON.stringify({mode,core,error,peak}));"
           assert value.count(needle)==1
           value=value.replace(needle,"const largest=native.findIndex((v,i)=>i%4!==3&&Math.abs(actual[i]-v)===peak);console.log(JSON.stringify({mode,core,error,peak,maxX:Math.floor(largest/4)%260,maxY:Math.floor(largest/1040),native:native[largest],actual:actual[largest]}));")
           p.write_text(value)
           PY
-          for variant in 1 0.95 1.025 1.05 1.10 1.18; do
+          for variant in reference variable regular; do
+            unset CANVAS_FONT_FIXTURE
+            if [[ $variant != reference ]]; then export CANVAS_FONT_FIXTURE="$RUNNER_TEMP/canvas-inter-$variant.ttf"; fi
             printf 'SVG diagnostics variant %s\n' "$variant"
             if CANVAS_SVG_EXPERIMENT="$variant" node --test --test-name-pattern='Normalized vector page blends' test/native/design-svg-blends.test.cjs; then
               printf 'Variant %s passed the existing pixel oracle.\n' "$variant"
