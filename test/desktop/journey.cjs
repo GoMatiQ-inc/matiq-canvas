@@ -124,7 +124,16 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
   if(process.env.CANVAS_INSTALL_PREFLIGHT_ONLY==='1'){const [manifest]=catalog.tools;const {ToolStore}=require('@matiq-solutions/runtime'),store=new ToolStore({root:path.join(root,'preflight-store'),publishers}),started=Date.now();await store.install(await fs.readFile(packageFile),{approveCapabilities:true,expectedId:manifest.id,expectedVersion:manifest.version,expectedCapabilities:manifest.capabilities||[]});assert.equal(store.busy,false);const state=await store.state();assert(state.tools[manifest.id]);console.log('Actual signed package verification/install preflight passed:',Date.now()-started,'ms.');const verifiedAt=Date.now();await store.loadRecord(manifest.id);console.log('Actual installed-byte verification before Open passed:',Date.now()-verifiedAt,'ms.');return;}
   for(const mode of modes){
    const directory=path.join(root,mode);await fs.mkdir(path.join(directory,'exports'),{recursive:true});await fs.mkdir(path.join(directory,'appData'));
-   const config={mode,source,suite,appData:path.join(directory,'appData'),profile:path.join(directory,'profile'),exports:path.join(directory,'exports'),packageFile,packageURL,catalog,publishers},configFile=path.join(directory,'fixture.json');await fs.writeFile(configFile,JSON.stringify(config));
+   const appearance=process.env.CANVAS_DESKTOP_APPEARANCE;
+   const config={mode,source,suite,appData:path.join(directory,'appData'),profile:path.join(directory,'profile'),exports:path.join(directory,'exports'),packageFile,packageURL,catalog,publishers,appearance},configFile=path.join(directory,'fixture.json');
+   if(appearance!==undefined){
+    assert(['light','dark'].includes(appearance));
+    if(mode==='hosted'){
+     await fs.mkdir(config.profile);
+     await fs.writeFile(path.join(config.profile,'settings.json'),JSON.stringify({appearance}),{flag:'wx'});
+    }
+   }
+   await fs.writeFile(configFile,JSON.stringify(config));
    const launch=async()=>{app=await _electron.launch({chromiumSandbox:true,executablePath:require('electron'),args:[path.join(__dirname,'entry.cjs')],env:{...process.env,CANVAS_DESKTOP_FIXTURE:configFile,NODE_PATH:path.join(source,'node_modules')},timeout:30000});owned=captureTree(capture(app.process()));const shell=await app.firstWindow();shell.setDefaultTimeout(15000);return shell;};
    const nativeTransport={evaluate:(fn,argument)=>app.evaluate((_electron,input)=>globalThis.canvasFixtureNativeTransport.evaluate(input.source,input.argument),{source:fn.toString(),argument})};
    const modelReplyControl=kind=>({
@@ -136,6 +145,19 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    if(mode==='hosted'){await shell.getByRole('button',{name:'Browse marketplace',exact:true}).click();await shell.getByRole('button',{name:'Canvas',exact:true}).click();await shell.getByRole('button',{name:'Install',exact:true}).click();await shell.getByRole('dialog').getByRole('button',{name:'Install',exact:true}).click();try{await shell.getByText('Canvas installed. Choose Open.',{exact:true}).waitFor({timeout:60000});}catch(error){throw Error('Suite installation did not complete: '+JSON.stringify({body:await shell.locator('body').innerText(),state:await app.evaluate(async()=>({busy:globalThis.canvasFixtureHost.store.busy,tools:Object.keys((await globalThis.canvasFixtureHost.store.state()).tools)}))}),{cause:error});}await shell.getByRole('button',{name:'Open',exact:true}).click();}
    const workspace=async()=>{const started=Date.now();for(let attempt=0;attempt<600;attempt++){const page=app.context().pages().find(p=>/\/src\/index\.html/.test(p.url()));if(page){console.log(mode+': installed verification/workspace ready:',Date.now()-started,'ms.');return page;}await new Promise(resolve=>setTimeout(resolve,50));}const diagnostic={pages:app.context().pages().map(p=>p.url()),native:await app.evaluate(({webContents})=>({errors:globalThis.canvasFixtureErrors,events:globalThis.canvasFixtureEvents,contents:webContents.getAllWebContents().map(c=>({id:c.id,type:c.getType(),url:c.getURL(),loading:c.isLoadingMainFrame()})),opening:[...globalThis.canvasFixtureHost.host.opening.keys()]})),shell:await shell.locator('body').innerText()};throw Error('The native tool workspace did not open. '+JSON.stringify(diagnostic));};
    let page=mode==='standalone'?shell:await workspace();page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',error=>errors.push(error.message));
+   if(appearance&&section==='core'){
+    const html=page.locator('html');
+    await expect(html).toHaveAttribute('data-theme',appearance);
+    await expect(html).toHaveAttribute('data-platform',process.platform);
+    const palette=await page.evaluate(()=>{
+     const chrome=getComputedStyle(document.documentElement),editor=getComputedStyle(document.getElementById('root'));
+     return {background:chrome.getPropertyValue('--mq-bg-0').trim(),font:editor.fontFamily};
+    });
+    assert.equal(palette.background,appearance==='dark'?'#131a2a':'#ffffff');
+    assert.match(palette.font,/MatiQSans/);
+    if(mode==='hosted')await expect(page.locator('.sidebar')).toBeHidden();
+    else await expect(page.locator('.sidebar')).toBeVisible();
+   }
    await expect(page.getByRole('dialog',{name:'Canvas setup',exact:true})).toBeVisible();assert.match(await page.evaluate(async()=>{try{await window.tool.request('load');return 'BYPASS';}catch(error){return error.message;}}),/Complete setup/);assert.equal(await page.evaluate(async()=>(await window.tool.request('context')).simulated),false);
    // Use the reference compositor for the independent design and exact output
    // checks. Core still selects and verifies the required graphics API.
