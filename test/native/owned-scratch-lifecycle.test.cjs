@@ -26,36 +26,45 @@ test('Synthetic typed sticky failure preserves the original Error and GraphJobs 
  assert.equal(jobs.native,null);assert.equal(jobs.active,null);assert.equal(jobs.recovery,null);const calls=await checkGone(root,owner,pid);assert.equal(calls.filter(x=>x.method==='test.scratchFailure').length,1);assert.equal(calls.at(-1).method,'test.scratchFailure');
 }));
 
-test('Canceling after the initial scratch session reply returns the owned abort before checking worker replacement', {timeout: 15000}, () => fixture('good', async ({root,jobs,native}) => {
- const requestRaw = native.requestRaw.bind(native);
- let pid, release;
- const settle = new Promise(resolve => { release = resolve; });
- native.requestRaw = async (method, params) => {
-  const result = await requestRaw(method, params);
-  if (method === 'session.list') {
-   pid = native.child.pid;
-   await settle;
+for (const [phase, heldReply] of [['before configuring', 1], ['after configuring', 3]]) {
+ test('Exact cancellation '+phase+' scratch returns the owned abort and waits for cleanup', {timeout: 15000}, () => fixture('good', async ({root,jobs,native}) => {
+  const requestRaw = native.requestRaw.bind(native);
+  let pid, release, replies = 0;
+  const settle = new Promise(resolve => { release = resolve; });
+  native.requestRaw = async (method, params) => {
+   const result = await requestRaw(method, params);
+   if (method === 'session.list' && ++replies === heldReply) {
+    pid = native.child.pid;
+    await settle;
+   }
+   return result;
+  };
+  const token = jobs.register();
+  const result = jobs.run(token, () => jobs.engine.request('doc.new')).then(
+   () => assert.fail('Canceled scratch setup must not open a document.'),
+   error => error,
+  );
+  try {
+   await wait(() => pid !== undefined);
+   const owner = native.scratchOwner;
+   const stopping = jobs.cancel(token).then(value => ({value}), error => ({error}));
+   release();
+   assert.equal((await result).name, 'AbortError');
+   assert.deepEqual(await stopping, {value: {requested: true}});
+   assert.throws(() => process.kill(pid, 0), error => error.code === 'ESRCH');
+   const calls = (await fs.readFile(path.join(root,'child-calls.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+   assert(!calls.some(call => call.method === 'doc.new'));
+   if (heldReply === 1) {
+    assert.deepEqual(calls.map(call => call.method), ['session.list']);
+    await assert.rejects(fs.stat(path.join(root,'source-stages')), {code:'ENOENT'});
+   } else {
+    assert.equal(owner.workerExited, true);
+    await assert.rejects(fs.stat(owner.directory), {code:'ENOENT'});
+   }
+   assert.equal(jobs.busy, false);
+  } finally {
+   release();
+   await result;
   }
-  return result;
- };
- const token = jobs.register();
- const result = jobs.run(token, () => jobs.engine.request('doc.new')).then(
-  () => assert.fail('Canceled scratch setup must not open a document.'),
-  error => error,
- );
- try {
-  await wait(() => pid !== undefined);
-  const stopping = jobs.cancel(token).then(value => ({value}), error => ({error}));
-  release();
-  assert.equal((await result).name, 'AbortError');
-  assert.deepEqual(await stopping, {value: {requested: true}});
-  assert.throws(() => process.kill(pid, 0), error => error.code === 'ESRCH');
-  const calls = (await fs.readFile(path.join(root,'child-calls.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
-  assert.deepEqual(calls.map(call => call.method), ['session.list']);
-  await assert.rejects(fs.stat(path.join(root,'source-stages')), {code:'ENOENT'});
-  assert.equal(jobs.busy, false);
- } finally {
-  release();
-  await result;
- }
-}));
+ }));
+}

@@ -17,6 +17,7 @@ class OwnedScratchRuntime extends GeneratedSourceStage{
  }
  async configure(){
   if(!this.jobs)throw Error('Configure bounded scratch only on an isolated Graph worker.');
+  const signal = this.jobs.signal;
   this.checkActiveWorker();if(this.configured)return this;
   const before=await this.engine.request('session.list');if(!this.child)this.child=this.native.child;this.checkActiveWorker();
   if(!Array.isArray(before.documents)||before.documents.length!==0||before.active!==null)throw Error('Configure scratch on a fresh empty Graph worker before opening a document.');
@@ -32,7 +33,14 @@ class OwnedScratchRuntime extends GeneratedSourceStage{
    const after=await this.engine.request('session.list');this.checkActiveWorker();if(after.documents?.length!==0||after.active!==null)throw Error('Preserve this scratch worker: configuration changed its document session.');
    this.configured=true;this.jobs.forget(this.retryCleanup);return this;
   }catch(error){primary=error;throw error;}
-  finally{if(primary)try{await this.retryCleanup();}catch(cleanup){throw this.error(primary,cleanup);}}
+  finally{
+   // The exact Graph abort waits for this request to settle, then releases
+   // the scratch directory after confirming that the original worker exited.
+   const abortOwnsCleanup = this.nativeUsed && primary?.name === 'AbortError' && signal?.aborted;
+   if(primary && !abortOwnsCleanup){
+    try{await this.retryCleanup();}catch(cleanup){throw this.error(primary,cleanup);}
+   }
+  }
  }
 }
 module.exports={OwnedScratchRuntime,policy};

@@ -18,7 +18,7 @@ async function preparePackage(directory) {
  const modules = listing.trim().split(/\r?\n/).filter(file => file.startsWith(moduleRoot));
  const runtimeModules = modules
   .filter(file => !modules.some(parent => file.startsWith(parent + path.sep)))
-  .map(file => path.relative(source, file));
+  .map(file => path.relative(source, file).split(path.sep).join('/'));
 
  const keys = crypto.generateKeyPairSync('ed25519');
  const packageFile = path.join(directory, 'canvas.mqt');
