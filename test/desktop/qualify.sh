@@ -65,16 +65,16 @@ start_section design-text
 design_text_pid=$section_pid
 start_section design-variants
 design_variants_pid=$section_pid
+# Both sections wait for the original core SAM operation to release its native model resources.
+start_section models
+models_pid=$section_pid
 
-# Start the remaining proofs once the filters are done. The same installed
-# profile continues with the retained typography and native viewport checks.
+# Start the vector proof when filters release their renderer work.
 while [[ ! -f "$CANVAS_DESKTOP_FILTERS_SETTLED" ]] && kill -0 "$filters_pid" 2>/dev/null; do
   sleep 0.5
 done
 start_section design-vector
 design_vector_pid=$section_pid
-start_section models
-models_pid=$section_pid
 
 finish_section core "$core_pid"
 finish_section filters "$filters_pid"

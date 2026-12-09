@@ -5,7 +5,7 @@ const binding=b=>({path:b.path,dev:String(b.stat.dev),ino:String(b.stat.ino)});
 async function processStat(pid){if(!Number.isSafeInteger(pid)||pid<1)throw Error('Retain a positive owned process ID.');const text=await filesystem.readFile('/proc/'+pid+'/stat','utf8'),end=text.lastIndexOf(') '),fields=text.slice(end+2).trim().split(/\s+/);if(end<0||!['Z','X'].includes(fields[0])&&!/^[A-Za-z]$/.test(fields[0])||!/^[0-9]+$/.test(fields[19]||''))throw Error('Restore a precise Linux process-start witness before source cleanup.');return {state:fields[0],startTicks:fields[19],threads:Number(fields[17])};}
 async function linuxProcessIdentity(pid){
  if(process.platform!=='linux')throw Error('Qualify an exact process-start and boot witness on this platform before durable source staging.');
- const stat=await processStat(pid);if(['Z','X'].includes(stat.state))throw Error('Retain the source owner: its process exited before the durable witness.');
+ const stat=await processStat(pid);if(['Z','X'].includes(stat.state))throw Object.assign(Error('Retain the source owner: its process exited before the durable witness.'),{code:'ESRCH'});
  return {pid,startTicks:stat.startTicks,bootId:(await filesystem.readFile('/proc/sys/kernel/random/boot_id','utf8')).trim(),namespace:await filesystem.readlink('/proc/'+pid+'/ns/pid')};
 }
 async function linuxProcessGone(witness){
@@ -20,7 +20,17 @@ async function linuxProcessGone(witness){
 }
 function processProvider(engine){return process.platform==='darwin'?require('./generated-source-stage-process.cjs').darwinProcessProvider(engine):process.platform==='win32'?require('./generated-source-stage-process.cjs').windowsProcessProvider(engine):{identity:linuxProcessIdentity,gone:linuxProcessGone};}
 async function persistStageJournal(owner){
- const fs=owner.fs,provider=processProvider(owner.engine),[controller,worker]=await Promise.all([provider.identity(process.pid),provider.identity(owner.child.pid)]);
+ const fs=owner.fs,provider=processProvider(owner.engine),signal=owner.jobs?.signal;
+ signal?.throwIfAborted();
+ let controller,worker;
+ try{
+  [controller,worker]=await Promise.all([provider.identity(process.pid),provider.identity(owner.child.pid)]);
+ }catch(error){
+  // The owned worker may already have exited while the exact job is being canceled.
+  if(error.code==='ENOENT'||error.code==='ESRCH')signal?.throwIfAborted();
+  throw error;
+ }
+ signal?.throwIfAborted();
  const journal={name:JOURNAL,path:path.join(owner.directory,JOURNAL),identity:null,handle:null};const handle=await fs.open(journal.path,'wx',0o600);journal.handle=handle;owner.handles.add(handle);owner.journal=journal;journal.identity=await handle.stat({bigint:true});
  const record={version:1,complete:true,root:binding(owner.rootBinding),parent:binding(owner.parent),directory:binding(owner.binding),controller,worker,...owner.expected,stageRole:owner.stageRole,files:owner.files.map(file=>({... (['deferred-open','tile-spill'].includes(owner.stageRole)?{slot:file.slot}:{token:file.token}),name:file.name,dev:String(file.identity.dev),ino:String(file.identity.ino),mtimeNs:String(file.identity.mtimeNs),ctimeNs:String(file.identity.ctimeNs),size:0})),journal:{name:JOURNAL,dev:String(journal.identity.dev),ino:String(journal.identity.ino)}};
  const bytes=Buffer.from(JSON.stringify(record)+'\n');if(bytes.length>LIMIT)throw Error('Keep a complete stage ownership journal within64KiB.');

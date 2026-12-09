@@ -59,3 +59,16 @@ test('A stale stage cleanup waits for the old worker and never sends a command t
  engine.request=async(method,value)=>{if(method==='canvas.prepareGeneratedSources'){engine.failure=Error('old worker stopped');engine.child.exitCode=0;engine.exited=Promise.resolve();jobs.native=replacement;jobs.generation=2;throw engine.failure;}return original(method,value);};
  await assert.rejects(withGeneratedSources({root,engine,jobs},async()=>assert.fail('Do not save after the bound worker exits.')),/old worker stopped/);assert.equal(jobs.native,replacement);assert.equal(tracked.size,0);assert.deepEqual(await fs.readdir(path.join(root,'source-stages')),[]);
 }));
+
+
+test('An exact cancellation during process witnessing fails as AbortError and keeps unrelated lookup errors', {timeout:15000,skip:process.platform!=='linux'?'Linux process witness':false},async()=>{
+ const {spawn}=require('node:child_process'),{once}=require('node:events');
+ const {persistStageJournal}=require('../../src/native/generated-source-stage-journal.cjs');
+ const peer=spawn(process.execPath,['-e','process.exit(0)'],{stdio:'ignore'});
+ await once(peer,'exit');
+ const controller=new AbortController(),reason=Object.assign(Error('Cancel the exact stage owner.'),{name:'AbortError'});
+ const fs={open(){assert.fail('Never publish a journal without a live native process witness.');}};
+ const owner={fs,child:{get pid(){controller.abort(reason);return peer.pid;}},jobs:{signal:controller.signal}};
+ await assert.rejects(persistStageJournal(owner),error=>error===reason);
+ await assert.rejects(persistStageJournal({fs,child:{pid:peer.pid}}),error=>error.code==='ENOENT');
+});
