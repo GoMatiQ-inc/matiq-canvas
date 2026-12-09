@@ -64,7 +64,7 @@ const {preparePackage,loadPackage}=require('./package-fixture.cjs');
 const {capture,captureTree,verifyStopped}=require('@matiq-solutions/sdk/fixture-lifecycle.cjs');
 const source=path.resolve(__dirname,'../..'),suite=process.env.CANVAS_SUITE_ROOT;
 const section = process.env.CANVAS_DESKTOP_SECTION;
-if (section !== undefined && !['core', 'filters', 'models', 'design-vector', 'design-effects', 'design-text', 'design-variants', 'design', 'design-viewport'].includes(section)) {
+if (section !== undefined && !['core', 'filters', 'models', 'design-vector', 'design-effects', 'design-text', 'design-variants', 'design'].includes(section)) {
  throw Error('Choose a recognized desktop qualification section.');
 }
 const modes=process.env.CANVAS_DESKTOP_MODE?[process.env.CANVAS_DESKTOP_MODE]:['standalone','hosted'];if(modes.some(mode=>!['standalone','hosted'].includes(mode)))throw Error('Set CANVAS_DESKTOP_MODE to standalone or hosted, or omit it to test both.');
@@ -232,11 +232,8 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await rawDecodeJourney(page,{navigation:shell,folder:config.exports,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await spotChannelsJourney(page,{folder:config.exports,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await resampleJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
-   if (section === 'filters') {
-    await page.evaluate(()=>window.canvasDesktop.photo.save());
-    await stop();
-    console.log(mode+': filters and path desktop qualification passed.');
-    continue;
+   if (section === 'filters' && process.env.CANVAS_DESKTOP_FILTERS_SETTLED) {
+    await fs.writeFile(process.env.CANVAS_DESKTOP_FILTERS_SETTLED, 'settled\n', {flag:'wx'});
    }
    }
 
@@ -327,7 +324,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
     }
    }
 
-   if (!section || section === 'design-viewport') {
+   if (!section || section === 'filters') {
    await typographyJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyTypographyReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': native curved/RTL/justified text and nested clipped children survive actual app restart.');
    await nativeViewportJourney(page,{folder:config.exports,navigation:shell,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();

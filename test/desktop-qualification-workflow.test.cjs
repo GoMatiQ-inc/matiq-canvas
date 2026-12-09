@@ -20,7 +20,7 @@ test('Both actual desktop failures still fail qualification and retain original 
  }
  assert.match(workflow,/node --test test\/updater-main-fixture.test.cjs test\/desktop-qualification-workflow.test.cjs/);
 });
-test('Desktop qualification requires all nine isolated sections to pass', () => {
+test('Desktop qualification requires all eight isolated sections to pass', () => {
  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-qualification-contract-'));
  try {
   const fake = path.join(root, 'xvfb-run');
@@ -28,6 +28,13 @@ test('Desktop qualification requires all nine isolated sections to pass', () => 
 test "$*" = "-a npm run test:desktop" || exit 2
 test -d "$CANVAS_DESKTOP_FIXTURE_PACKAGE" || exit 2
 test "$CANVAS_DESKTOP_CORE_SAM_SETTLED" = "$CANVAS_DESKTOP_FIXTURE_PACKAGE/core-sam-settled" || exit 2
+test "$CANVAS_DESKTOP_FILTERS_SETTLED" = "$CANVAS_DESKTOP_FIXTURE_PACKAGE/filters-settled" || exit 2
+if [ "$CANVAS_DESKTOP_SECTION" = filters ] && [ "$CANVAS_TEST_FAILED_SECTION" != filters ]; then
+  : > "$CANVAS_DESKTOP_FILTERS_SETTLED"
+fi
+if [ "$CANVAS_TEST_FAILED_SECTION" != filters ] && [ "$CANVAS_DESKTOP_SECTION" = design-vector ]; then
+  test -f "$CANVAS_DESKTOP_FILTERS_SETTLED" || exit 2
+fi
 if [ "$CANVAS_TEST_FAILED_SECTION" != core ]; then
   if [ "$CANVAS_DESKTOP_SECTION" = core ]; then
     sleep 0.03
@@ -46,7 +53,7 @@ test "\${1##*/}" = package-fixture.cjs || exit 2
 echo "packed:$2"
 `, {mode: 0o700});
   const workflow = path.join(__dirname, 'desktop', 'qualify.sh');
-  const sections = ['core', 'filters', 'models', 'design-vector', 'design-effects', 'design-text', 'design-variants', 'design', 'design-viewport'];
+  const sections = ['core', 'filters', 'models', 'design-vector', 'design-effects', 'design-text', 'design-variants', 'design'];
   const execute = (failure, overrides = {}) => spawnSync('bash', [workflow], {
    encoding: 'utf8',
    timeout: 5000,

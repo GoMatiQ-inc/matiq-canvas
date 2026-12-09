@@ -19,6 +19,7 @@ trap 'rm -rf -- "$package_dir"' EXIT
 node "$(dirname "$0")/package-fixture.cjs" "$package_dir"
 export CANVAS_DESKTOP_FIXTURE_PACKAGE="$package_dir"
 export CANVAS_DESKTOP_CORE_SAM_SETTLED="$package_dir/core-sam-settled"
+export CANVAS_DESKTOP_FILTERS_SETTLED="$package_dir/filters-settled"
 
 # Bound native software-renderer threads when multiple real shells are active.
 export LP_NUM_THREADS=1
@@ -62,8 +63,11 @@ design_pid=$section_pid
 start_section design-variants
 design_variants_pid=$section_pid
 
-# The filter profile frees a slot for text editing, clips and independent print proof.
-finish_section filters "$filters_pid"
+# Start the remaining proofs once the filters are done. The same installed
+# profile continues with the retained typography and native viewport checks.
+while [[ ! -f "$CANVAS_DESKTOP_FILTERS_SETTLED" ]] && kill -0 "$filters_pid" 2>/dev/null; do
+  sleep 0.5
+done
 start_section design-vector
 design_vector_pid=$section_pid
 start_section design-text
@@ -72,13 +76,11 @@ start_section models
 models_pid=$section_pid
 
 finish_section core "$core_pid"
-start_section design-viewport
-design_viewport_pid=$section_pid
+finish_section filters "$filters_pid"
 finish_section design-vector "$design_vector_pid"
 finish_section design-effects "$design_effects_pid"
 finish_section design-text "$design_text_pid"
 finish_section design-variants "$design_variants_pid"
 finish_section design "$design_pid"
-finish_section design-viewport "$design_viewport_pid"
 finish_section models "$models_pid"
 exit "$failed"
