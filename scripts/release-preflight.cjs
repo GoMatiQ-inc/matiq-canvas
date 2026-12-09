@@ -18,4 +18,6 @@ if(tag?.startsWith(stableMacPrefix)){
 assert(tag==='v'+manifest.version||tag?.startsWith('v'+manifest.version+'-signing.'));git(root,['merge-base','--is-ancestor','HEAD','origin/main']);assert.equal(git(root,['status','--porcelain']),'','Build from exact reviewed committed source.');
 assert.equal(process.platform,selected.split('-')[0]);if(process.platform==='darwin')assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted','Keep Mac signing inside the approved disposable hosted job.');else assert.equal(process.env.CANVAS_PUBLIC_REPOSITORY,'true','Standard hosted build capacity must remain public and free.');
 const disk=fs.statfsSync(root,{bigint:true}),reserve=process.platform==='darwin'?12n:8n;assert(disk.bavail*disk.bsize>=(20n+reserve)*1024n**3n,'Preserve the 20GiB floor and the actual platform build reserve.');
-assert.equal(require('../package-lock.json').packages['node_modules/@matiq-solutions/sdk'].version,'0.1.9');assert.equal(require('../prototype/production.json').prototypeApprovalCommit,'751eeff5c7a08e0a2411ad820b190fe6df399fe6');
+const packages=require('../package-lock.json').packages;
+for(const module of ['sdk','runtime','shell'])assert.equal(packages['node_modules/@matiq-solutions/'+module].version,'0.1.11');
+assert.equal(require('../prototype/production.json').prototypeApprovalCommit,'751eeff5c7a08e0a2411ad820b190fe6df399fe6');

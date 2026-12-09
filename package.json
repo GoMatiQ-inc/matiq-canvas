@@ -46,11 +46,12 @@
     "@fontsource/pinyon-script": "5.3.0",
     "@fontsource/playfair-display": "5.3.0",
     "@fontsource/poppins": "5.3.0",
-    "@matiq-solutions/runtime": "https://github.com/GoMatiQ-inc/matiq-solutions/releases/download/sdk-v0.1.9/matiq-solutions-runtime-0.1.9.tgz",
-    "@matiq-solutions/shell": "https://github.com/GoMatiQ-inc/matiq-solutions/releases/download/sdk-v0.1.9/matiq-solutions-shell-0.1.9.tgz",
+    "@matiq-solutions/runtime": "https://github.com/GoMatiQ-inc/matiq-solutions/releases/download/sdk-v0.1.11/matiq-solutions-runtime-0.1.11.tgz",
+    "@matiq-solutions/shell": "https://github.com/GoMatiQ-inc/matiq-solutions/releases/download/sdk-v0.1.11/matiq-solutions-shell-0.1.11.tgz",
     "@tanstack/react-query": "^5.104.2",
     "electron-updater": "6.8.9",
     "fabric": "^7.2.0",
+    "fast-png": "6.4.0",
     "fflate": "^0.8.3",
     "gifenc": "^1.0.3",
     "jspdf": "^4.2.1",
@@ -66,11 +67,10 @@
     "webm-muxer": "^5.1.4",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.33",
-    "zustand": "^5.0.0",
-    "fast-png": "6.4.0"
+    "zustand": "^5.0.0"
   },
   "devDependencies": {
-    "@matiq-solutions/sdk": "https://github.com/GoMatiQ-inc/matiq-solutions/releases/download/sdk-v0.1.9/matiq-solutions-sdk-0.1.9.tgz",
+    "@matiq-solutions/sdk": "https://github.com/GoMatiQ-inc/matiq-solutions/releases/download/sdk-v0.1.11/matiq-solutions-sdk-0.1.11.tgz",
     "@types/node": "^24.10.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

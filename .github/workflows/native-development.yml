@@ -19,10 +19,16 @@ concurrency:
 # Development uses focused checks instead of a complete desktop run per push.
 jobs:
   desktop:
+    name: desktop (${{ matrix.appearance }})
+    strategy:
+      fail-fast: false
+      matrix:
+        appearance: [light, dark]
     # Standard disposable public-repository runner. No paid/larger runner or shared host.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
+      CANVAS_DESKTOP_APPEARANCE: ${{ matrix.appearance }}
       CARGO_TARGET_DIR: ${{ github.workspace }}/.ci/native-target
       CARGO_PROFILE_DEV_OPT_LEVEL: '1'
       CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: 'true'
@@ -38,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: GoMatiQ-inc/matiq-solutions
-          ref: 211963b5b0a446677a184b0b44697021194ae079
+          ref: 41e710dfaed2ebcef29430ea7256904cc10b453a
           path: .ci/solutions
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -216,7 +222,7 @@ jobs:
         if: ${{ !cancelled() && failure() && steps.model_acquisition.outcome == 'failure' && steps.model_evidence.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
-          name: canvas-model-reference-diagnostic-${{ github.run_id }}
+          name: canvas-model-reference-diagnostic-${{ github.run_id }}-${{ matrix.appearance }}
           retention-days: 1
           include-hidden-files: true
           if-no-files-found: error

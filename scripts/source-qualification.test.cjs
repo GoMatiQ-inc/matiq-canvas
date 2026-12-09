@@ -1,17 +1,18 @@
-const {test}=require('node:test'),assert=require('node:assert/strict'),{fullyQualified,requiredSteps}=require('./source-qualification.cjs'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-const source='a'.repeat(40),run=()=>({head_sha:source,conclusion:'success',path:'.github/workflows/native-development.yml',head_repository:{full_name:'GoMatiQ-inc/matiq-canvas'}}),job=()=>({conclusion:'success',steps:requiredSteps.map(name=>({name,conclusion:'success'}))});
-test('Complete exact-source qualification accepts every required native/model/desktop proof',()=>assert.equal(fullyQualified(run(),[job()],source),true));
+const {test}=require('node:test'),assert=require('node:assert/strict'),{fullyQualified,requiredSteps,appearances}=require('./source-qualification.cjs'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const source='a'.repeat(40),run=()=>({head_sha:source,conclusion:'success',path:'.github/workflows/native-development.yml',head_repository:{full_name:'GoMatiQ-inc/matiq-canvas'}}),job=(appearance='light')=>({name:'desktop ('+appearance+')',conclusion:'success',steps:requiredSteps.map(name=>({name,conclusion:'success'}))});
+test('Complete exact-source qualification accepts every required native/model/desktop proof',()=>assert.equal(fullyQualified(run(),appearances.map(job),source),true));
 test('Diagnostic success, failed/skipped/missing proofs and split jobs cannot authorize release',()=>{
  for(const name of requiredSteps)for(const conclusion of ['failure','skipped','cancelled',null]){
-  const candidate=job();candidate.steps.find(step=>step.name===name).conclusion=conclusion;assert.equal(fullyQualified(run(),[candidate],source),false,name+': '+conclusion);
+  const candidate=job();candidate.steps.find(step=>step.name===name).conclusion=conclusion;assert.equal(fullyQualified(run(),[candidate,job('dark')],source),false,name+': '+conclusion);
  }
- const missing=job();missing.steps.pop();assert.equal(fullyQualified(run(),[missing],source),false);
- const left=job(),right=job();left.steps=left.steps.slice(0,3);right.steps=right.steps.slice(3);assert.equal(fullyQualified(run(),[left,right],source),false);
- for(const conclusion of ['failure','skipped','cancelled'])assert.equal(fullyQualified(run(),[{...job(),conclusion}],source),false);
+ const missing=job();missing.steps.pop();assert.equal(fullyQualified(run(),[missing,job('dark')],source),false);
+ const left=job(),right=job();left.steps=left.steps.slice(0,3);right.steps=right.steps.slice(3);assert.equal(fullyQualified(run(),[left,right,job('dark')],source),false);
+ for(const conclusion of ['failure','skipped','cancelled'])assert.equal(fullyQualified(run(),[{...job(),conclusion},job('dark')],source),false);
+ for(const appearance of appearances)assert.equal(fullyQualified(run(),[job(appearance)],source),false);
  assert.equal(fullyQualified(run(),[],source),false);assert.equal(fullyQualified(run(),null,source),false);
 });
 test('Unrelated runs, forks and wrong source never supply complete qualification',()=>{
- for(const patch of [{head_sha:'b'.repeat(40)},{conclusion:'failure'},{path:'.github/workflows/release.yml'},{head_repository:{full_name:'someone/matiq-canvas'}}])assert.equal(fullyQualified({...run(),...patch},[job()],source),false);
+ for(const patch of [{head_sha:'b'.repeat(40)},{conclusion:'failure'},{path:'.github/workflows/release.yml'},{head_repository:{full_name:'someone/matiq-canvas'}}])assert.equal(fullyQualified({...run(),...patch},appearances.map(job),source),false);
  assert.equal(fullyQualified(null,[job()],source),false);
 });
 test('Desktop diagnostics skip only heavyweight checks; signing and publication use mandatory-step proof',()=>{
