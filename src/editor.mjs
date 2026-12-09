@@ -782,9 +782,9 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
  depth=mountPhotoDepth({state,page,smartObjectAction,activeImage,edit,render,renderScene,setTool,point,appendImageStroke,context,onLocalSelection,legacyTools:tools,applyCrop,finishPath,showAdjustments,onResize,onComponent,insertVector,transformLayer,previewTransform,previewOperation,reviseLensDepth,fillPoint,samplePhotoColor,captureHistory,prepareRetouch,applyRegion,selectImage,captureSelection,prepareWorkPath,captureVectorMask,changeVectorMask,changeImageSelection,cancelSelection,changeChannel,cancelComponent,applyComponentStroke,prepareRefinement,applyRefinement,finishRefinement});
  return {render,renderScene,renderProperties,panel,select,setTool,activeImage,page,addText,showAdjustments,depth,changeImageSelection,retainImageSelection,samplePhotoColor,
  async recoverCoverage(authoritative,options={}){await coveragePublication.recover(authoritative,{...options,transient:{document:state.doc,selection:state.imageSelection,undo:state.undo,redo:state.redo}});},
- async previewImage(node=activeImage()){
+ async previewImage(node=activeImage(),{detached=false}={}){
   if(!node)throw Error('Select an image before applying its Photo preview.');
-  const document=state.doc,captured=JSON.stringify(node),current=()=>state.doc===document&&activeImage()===node&&JSON.stringify(node)===captured;
+  const capturedDocument=state.doc,captured=JSON.stringify(node),current=()=>state.doc===capturedDocument&&(detached||activeImage()===node)&&JSON.stringify(node)===captured;
   const retainCurrent=()=>{if(!current())throw Error('The Photo document or image changed while rendering. Current edits remain unchanged; retry Apply on the current image.');};
   if(!context.simulated){
    if(!request)throw Error('Reopen Photo to restore its native processing connection.');
@@ -792,7 +792,10 @@ export function mountEditor({workspaceId='page-editor',context={simulated:true},
    const result=await request({action:'render-graph',id:state.doc.id+':'+node.id,graph:clone(node),channelView:alphaChannelForView(state.channel)});
    const bytes=Uint8Array.from(atob(result.base64),character=>character.charCodeAt(0));
    retainCurrent();node.nativeProject=result.nativeProject;
-   state.nativePreview=proof?(display&&display.sourceHash===(result.sourceHash||result.nativeProject?.sourceHash)?{...display,graph:JSON.stringify(node)}:null):{...result,id:node.id,source:'data:'+result.mime+';base64,'+result.base64,graph:JSON.stringify(node)};state.previewError=null;
+   if(!detached){
+    state.nativePreview=proof?(display&&display.sourceHash===(result.sourceHash||result.nativeProject?.sourceHash)?{...display,graph:JSON.stringify(node)}:null):{...result,id:node.id,source:'data:'+result.mime+';base64,'+result.base64,graph:JSON.stringify(node)};
+    state.previewError=null;
+   }
    return {blob:new Blob([bytes],{type:result.mime}),width:result.width,height:result.height};
   }
   const w=Math.round(node.crop?.w||node.nativeWidth||500),h=Math.round(node.crop?.h||node.nativeHeight||650);
