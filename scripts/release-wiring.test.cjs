@@ -25,3 +25,25 @@ test('Hosted Mac compilation refuses other execution environments and insufficie
  execute('github-hosted',32n*gib);assert.throws(()=>execute('github-hosted',32n*gib-1n),/20GiB floor plus12GiB/);assert.throws(()=>execute('self-hosted',100n*gib),/approved disposable hosted job/);assert.throws(()=>execute(undefined,100n*gib),/approved disposable hosted job/);
  const workflow=fs.readFileSync(path.join(__dirname,'../.github/workflows/release.yml'),'utf8');assert(!workflow.includes('CANVAS_MAC_RELEASE_RUNNER'));assert(!workflow.includes('CANVAS_MAC_STORAGE_GUARD'));assert(!workflow.includes('CANVAS_MAC_RELEASE_LABELS'));
 });
+
+test('Hosted signing registers Canvas and checks production authorization before native compilation', () => {
+ const fs = require('node:fs');
+ const path = require('node:path');
+ const vm = require('node:vm');
+ const release = fs.readFileSync(path.join(__dirname, 'ci-release.cjs'), 'utf8');
+ const start = release.indexOf('const sdk = ');
+ const end = release.indexOf("node('scripts/release-native.mjs');", start);
+ assert(start >= 0 && end > start);
+ const suite = path.resolve('pinned-solutions-checkout');
+ const commands = [];
+ vm.runInNewContext(release.slice(start, end), {
+  node: (file, args) => commands.push([file, ...args]),
+  process: {env: {CANVAS_SUITE_ROOT: suite}},
+ }, {timeout: 1000});
+ const sdk = 'node_modules/@matiq-solutions/sdk/cli.cjs';
+ assert.deepEqual(commands, [
+  [sdk, 'prototype', 'build'],
+  [sdk, 'prototype', 'register', '--suite', suite],
+  [sdk, 'prototype', 'check', '--production'],
+ ]);
+});
