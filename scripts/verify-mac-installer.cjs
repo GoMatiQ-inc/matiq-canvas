@@ -7,9 +7,10 @@ const {git, hash} = require('./release-integrity.cjs');
 
 const run = (file, args) => execFileSync(file, args, {encoding: 'utf8', timeout: 120000});
 const installed = '/Applications/Canvas.app';
-const target = 'darwin-arm64';
+const target = process.env.CANVAS_RELEASE_TARGET;
 
 async function main() {
+  assert(['darwin-arm64', 'darwin-x64'].includes(target));
   assert.equal(process.platform + '-' + process.arch, target);
   assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
   assert.equal(process.env.GITHUB_ACTIONS, 'true');
@@ -41,7 +42,7 @@ async function main() {
     const info = key => run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', installed + '/Contents/Info.plist']).trim();
     assert.equal(info('CFBundleIdentifier'), 'com.matiq.canvas');
     assert.equal(info('CFBundleShortVersionString'), version);
-    assert.equal(run('/usr/bin/lipo', ['-archs', installed + '/Contents/MacOS/Canvas']).trim(), 'arm64');
+    assert.equal(run('/usr/bin/lipo', ['-archs', installed + '/Contents/MacOS/Canvas']).trim(), process.arch === 'arm64' ? 'arm64' : 'x86_64');
   } finally {
     run('/usr/bin/sudo', ['-n', '/bin/rm', '-rf', installed]);
     await assert.rejects(fs.lstat(installed), {code: 'ENOENT'});

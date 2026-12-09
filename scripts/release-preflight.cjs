@@ -9,6 +9,12 @@ if(preview){
  assert.equal(process.arch,'arm64');
  assert.equal(tag,'v'+manifest.version+'-signing.mac-preview.'+git(root,['rev-parse','HEAD']));
 }
+const stableMacPrefix='v'+manifest.version+'-signing.mac-stable.';
+if(tag?.startsWith(stableMacPrefix)){
+ assert.equal(process.env.GITHUB_EVENT_NAME,'workflow_dispatch');
+ assert.equal(selected,'darwin-'+process.arch);
+ assert.equal(tag,stableMacPrefix+git(root,['rev-parse','HEAD']));
+}
 assert(tag==='v'+manifest.version||tag?.startsWith('v'+manifest.version+'-signing.'));git(root,['merge-base','--is-ancestor','HEAD','origin/main']);assert.equal(git(root,['status','--porcelain']),'','Build from exact reviewed committed source.');
 assert.equal(process.platform,selected.split('-')[0]);if(process.platform==='darwin')assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted','Keep Mac signing inside the approved disposable hosted job.');else assert.equal(process.env.CANVAS_PUBLIC_REPOSITORY,'true','Standard hosted build capacity must remain public and free.');
 const disk=fs.statfsSync(root,{bigint:true}),reserve=process.platform==='darwin'?12n:8n;assert(disk.bavail*disk.bsize>=(20n+reserve)*1024n**3n,'Preserve the 20GiB floor and the actual platform build reserve.');

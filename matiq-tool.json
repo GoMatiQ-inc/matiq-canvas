@@ -3,7 +3,7 @@
   "id": "com.matiq.canvas",
   "name": "Canvas",
   "description": "Local design documents with reversible image editing.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "sdk": 1,
   "dataVersion": 1,
   "runtime": "electron-45.2.3",

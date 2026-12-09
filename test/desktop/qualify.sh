@@ -20,8 +20,6 @@ node "$(dirname "$0")/package-fixture.cjs" "$package_dir"
 export CANVAS_DESKTOP_FIXTURE_PACKAGE="$package_dir"
 export CANVAS_DESKTOP_CORE_SAM_SETTLED="$package_dir/core-sam-settled"
 export CANVAS_DESKTOP_FILTERS_SETTLED="$package_dir/filters-settled"
-export CANVAS_DESKTOP_FILTERS_EXITED="$package_dir/filters-exited"
-export CANVAS_DESKTOP_CORE_READY="$package_dir/core-ready"
 
 # Bound native software-renderer threads when multiple real shells are active.
 export LP_NUM_THREADS=1
@@ -30,13 +28,8 @@ export RAYON_NUM_THREADS=1
 # Each section has its own X server, temporary profile and original fixture watchdog.
 # The workflow applies the existing 660-second deadline to the complete set.
 run_section() {
-  if [[ $1 == models || $1 == design-variants ]]; then
+  if [[ $1 == models || $1 == design-variants || ( $1 == design-vector && "$CANVAS_DESKTOP_MODE" == hosted ) ]]; then
     while [[ ! -f "$CANVAS_DESKTOP_CORE_SAM_SETTLED" ]] && kill -0 "$core_pid" 2>/dev/null; do
-      sleep 0.5
-    done
-  fi
-  if [[ $1 == design-vector && "$CANVAS_DESKTOP_MODE" == hosted ]]; then
-    while [[ ! -f "$CANVAS_DESKTOP_CORE_READY" ]] && kill -0 "$core_pid" 2>/dev/null; do
       sleep 0.5
     done
   fi
@@ -47,9 +40,6 @@ run_section() {
     if (( status == 0 )) && [[ ! -f "$CANVAS_DESKTOP_FILTERS_SETTLED" ]]; then
       printf '%s\n' 'The filters process exited without its required completion receipt.' >&2
       status=1
-    fi
-    if (( status != 0 )); then
-      printf 'failed\n' > "$CANVAS_DESKTOP_FILTERS_EXITED"
     fi
   fi
   return "$status"
@@ -87,8 +77,8 @@ design_variants_pid=$section_pid
 start_section models
 models_pid=$section_pid
 
-# Hosted vector can install and open the independently signed workspace early.
-# Vector rendering in either mode still begins after the filters proof settles.
+# Standalone vector work follows filters. Hosted vector starts after core SAM
+# releases its resources, so the independent geometry proof can run beside filters.
 if [[ "$CANVAS_DESKTOP_MODE" == standalone ]]; then
   while [[ ! -f "$CANVAS_DESKTOP_FILTERS_SETTLED" ]] && kill -0 "$filters_pid" 2>/dev/null; do
     sleep 0.5
