@@ -21,6 +21,22 @@ html[data-platform="darwin"] body { background-color: transparent; }
   color: var(--mq-signal-text, #1f5fcc);
 }
 
+#page-photo .layer-row {
+  padding-inline-start: 10px;
+  background: var(--canvas-chrome-card);
+  border-radius: var(--mq-radius-chip, 8px);
+}
+
+#page-photo .layer-row.selected {
+  background: var(--canvas-chrome-active);
+  border-color: var(--canvas-chrome-line);
+}
+
+#page-photo .layer-row.drop-target {
+  border-top-width: 1px;
+  box-shadow: inset 0 2px var(--mq-signal, #3282ff);
+}
+
 .photo-stage { background: var(--mq-bg-2, #eceef2); }
 
 .photo-tool-flyout, .canvas-design-popover {
