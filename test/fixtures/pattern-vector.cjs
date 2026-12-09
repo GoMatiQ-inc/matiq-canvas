@@ -1,3 +1,4 @@
+const {reopenEditor}=require('./reopen-editor.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{decode}=require('fast-png'),{execFileSync}=require('node:child_process'),{readyNativeDesign:ready}=require('./backgrounds.cjs');
 async function patternVectorJourney(page,{folder,navigation=page,nativeTransport}){
  const probe=(fn,argument)=>nativeTransport?nativeTransport.evaluate(fn,argument):page.evaluate(fn,argument);
@@ -5,7 +6,9 @@ async function patternVectorJourney(page,{folder,navigation=page,nativeTransport
  for(const kind of ['fill','characters','repeat-x','repeat-y','no-repeat','repeat-x-transform','no-repeat-sliver','stroke','affine','plain-affine','pdf-budget','pdf-page-budget','pdf-alpha','pdf-empty-axis'].filter(kind=>!process.env.CANVAS_UI_VECTOR_CASE||process.env.CANVAS_UI_VECTOR_CASE.split(',').includes(kind))){
   await page.evaluate(async kind=>{
    const e=window.canvasDesign.engine(),d=structuredClone(e.getDocument()),c=document.createElement('canvas');const mode=kind.replace(/-(transform|sliver)$/,''),limited=['repeat-x','repeat-y','no-repeat'].includes(mode);c.width=limited?64:16;c.height=limited?48:12;const x=c.getContext('2d');x.fillStyle='#408060';x.fillRect(0,0,c.width,c.height);x.fillStyle='#608070';x.fillRect(c.width/2,0,c.width/2,c.height);
-   const pattern={type:'pattern',source:c.toDataURL(),repeat:limited?mode:'repeat',offsetX:2,offsetY:mode==='no-repeat'&&kind!=='no-repeat-sliver'||kind==='repeat-x-transform'?-12:limited?12:-1,patternTransform:[1,0,0,1,0,0]},text={id:'pattern-vector-'+kind,type:'i-text',originX:'center',originY:'center',left:130,top:70,text:'OO AA',fontFamily:'Inter',fontSize:42,fill:pattern,strokeWidth:0,canvasTextWarp:{warpStyle:'arc',bend:45}};
+   // Keep a narrow tile intersection with enough opaque interior for both proof renderers.
+   const offsetY = kind === 'no-repeat-sliver' ? -2 : mode === 'no-repeat' || kind === 'repeat-x-transform' ? -12 : limited ? 12 : -1;
+   const pattern={type:'pattern',source:c.toDataURL(),repeat:limited?mode:'repeat',offsetX:2,offsetY,patternTransform:[1,0,0,1,0,0]},text={id:'pattern-vector-'+kind,type:'i-text',originX:'center',originY:'center',left:130,top:70,text:'OO AA',fontFamily:'Inter',fontSize:42,fill:pattern,strokeWidth:0,canvasTextWarp:{warpStyle:'arc',bend:45}};
    if(kind==='repeat-x-transform')pattern.patternTransform=[Math.cos(Math.PI/6),Math.sin(Math.PI/6),-Math.sin(Math.PI/6),Math.cos(Math.PI/6),0,0];
    if(kind==='characters'){text.fill='#1463af';text.styles={0:{3:{fill:pattern},4:{fill:pattern}}};text.underline=true;}
    if(kind==='stroke'){text.fill='#1463af';text.stroke='#208040';text.strokeWidth=6;text.paintFirst='stroke';text.styles={0:{3:{stroke:pattern,strokeWidth:6},4:{stroke:pattern,strokeWidth:6}}};}
@@ -62,7 +65,7 @@ async function patternVectorJourney(page,{folder,navigation=page,nativeTransport
   }
   assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument())),snapshot,'PDF exports must preserve the original editable text, pattern and transforms.');
   if(kind==='characters'||kind==='no-repeat'){
-   await page.evaluate(()=>window.canvasDesign.save());await page.reload();await navigation.getByRole('button',{name:'Editor',exact:true}).click();await page.waitForFunction(kind=>window.canvasDesign?.getDocument()?.pages[0]?.objects[0]?.id==='pattern-vector-'+kind,kind);await ready(page);
+   await page.evaluate(()=>window.canvasDesign.save());await reopenEditor(page,navigation,()=>page.waitForFunction(kind=>window.canvasDesign?.getDocument()?.pages[0]?.objects[0]?.id==='pattern-vector-'+kind,kind));await ready(page);
    const reopened=await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument())),normalize=value=>{if(!value||typeof value!=='object')return value;if(value.type==='pattern')return {...value,source:'chosen-local-tile'};return Array.isArray(value)?value.map(normalize):Object.fromEntries(Object.entries(value).map(([k,v])=>[k,normalize(v)]));};
    assert(reopened.includes('idb://'),'Persist chosen inline tiles into the existing local asset library.');assert.deepEqual(normalize(JSON.parse(reopened)),normalize(JSON.parse(snapshot)));assert.deepEqual(decode(Buffer.from((await page.evaluate(()=>window.canvasDesign.nativePreview().source)).split(',')[1],'base64')).data,decode(Buffer.from(reference.split(',')[1],'base64')).data);
   }

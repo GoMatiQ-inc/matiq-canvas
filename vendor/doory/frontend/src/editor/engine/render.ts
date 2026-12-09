@@ -238,6 +238,10 @@ export async function renderPageToSvg(page: DocPage, size: { width: number; heig
   } finally {
     canvas.dispose()
   }
+  if (!options.bare && !options.nativePageCompose && options.nativeGroupClips?.size) {
+    // Keep live text on the same unhinted geometry as its native clipped neighbors.
+    svg = svg.replace('<svg ', '<svg text-rendering="geometricPrecision" ')
+  }
   const embedded = await embedImages(svg)
   if (options.nativeLinkGeometry && new TextEncoder().encode(embedded).byteLength > 64 * 1024 * 1024) throw new Error('Keep complete SVG paint and interaction markup below sixty-four MiB.')
   return writeLinks(embedded, links)

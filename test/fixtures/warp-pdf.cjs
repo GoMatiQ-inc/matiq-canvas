@@ -14,13 +14,18 @@ async function warpPdfJourney(page,{folder}){
  const readProof=(file,prefix)=>JSON.parse(execFileSync(python,[path.resolve(__dirname,'../qualification/warp-pdf-proof.py'),file,path.join(folder,prefix)],{encoding:'utf8',timeout:30000}));
  await fs.rm(file);await page.evaluate(()=>window.canvasDesign.engine().openDialog('download',{format:'pdf'}));const dialog=page.getByRole('dialog',{name:'Download',exact:true});await dialog.getByRole('radio',{name:'PDF',exact:true}).check();await dialog.getByRole('button',{name:'Download',exact:true}).click();await require('playwright/test').expect(dialog).not.toBeVisible();const downloaded=readProof(file,'warp-downloaded');assert(downloaded.pages[0].pathOps>5&&downloaded.pages[0].images===0,'The actual PDF Download control must write new vector output.');
  const colorBefore=await page.evaluate(async()=>{const s=await window.tool.request('setup',{command:'state'});return s.values.color;});
- await assert.rejects(page.evaluate(()=>window.canvasDesign.export('pdfx4')),/Choose Coated FOGRA39/,'Keep the existing explicit output-profile choice enforced.');
- await page.evaluate(async()=>{await window.tool.request('setup',{command:'review',id:'color',value:'fogra39'});await window.tool.request('setup',{command:'complete'});});
- try{
+ const chooseColor = value => page.evaluate(async color => {
+  await window.tool.request('setup',{command:'review',id:'color',value:color});
+  await window.tool.request('setup',{command:'complete'});
+ }, value);
+ try {
+  await chooseColor('later');
+  await assert.rejects(page.evaluate(()=>window.canvasDesign.export('pdfx4')),/Choose Coated FOGRA39/,'Keep the existing explicit output-profile choice enforced.');
+  await chooseColor('fogra39');
  await assert.rejects(page.evaluate(()=>window.canvasDesign.export('pdfx4')),/interactive links/,'Preserve the existing PDF/X annotation refusal rather than silently discarding links.');
  await page.evaluate(async()=>{const e=window.canvasDesign.engine(),d=structuredClone(e.getDocument());delete d.pages[0].objects[0].link;await e.applyDocument(d,{label:'Print-only fixture without interactive links'});});await ready(page);
  const x4=await page.evaluate(()=>window.canvasDesign.export('pdfx4',{bleedMm:3,cropMarks:true})),x4proof=readProof(path.join(folder,x4[0].filename),'warp-x4');assert.equal(x4proof.outputIntents,1);assert.equal(x4proof.pages[0].images,0);assert(x4proof.pages[0].pathOps>5);assert(Math.abs(x4proof.pages[0].trim[2]-x4proof.pages[0].trim[0]-195)<.0001);assert(Math.abs(x4proof.pages[0].trim[3]-x4proof.pages[0].trim[1]-105)<.0001);assert(x4proof.pages[0].width>195&&x4proof.pages[0].height>105);
- }finally{await page.evaluate(async()=>{const e=window.canvasDesign.engine(),d=structuredClone(e.getDocument());d.pages[0].objects[0].link={url:'https://example.invalid/warp'};await e.applyDocument(d,{label:'Restore interactive print fixture'});});await ready(page);await page.evaluate(async value=>{await window.tool.request('setup',{command:'review',id:'color',value});await window.tool.request('setup',{command:'complete'});},colorBefore);}
+ }finally{await page.evaluate(async()=>{const e=window.canvasDesign.engine(),d=structuredClone(e.getDocument());d.pages[0].objects[0].link={url:'https://example.invalid/warp'};await e.applyDocument(d,{label:'Restore interactive print fixture'});});await ready(page);await chooseColor(colorBefore);}
 
  await page.evaluate(async()=>{const e=window.canvasDesign.engine(),d=structuredClone(e.getDocument());d.pages.push({...structuredClone(d.pages[0]),id:'ordinary-print-page',objects:[{id:'ordinary-print-shape',type:'rect',left:35,top:35,width:30,height:30,fill:'#008000',strokeWidth:0},{id:'ordinary-print-text',type:'i-text',left:70,top:40,text:'Ordinary café',fontFamily:'Inter',fontSize:18,fill:'#102030',strokeWidth:0}]});await e.applyDocument(d,{label:'Mixed vector print pages'});});await ready(page);
  const mixed=await page.evaluate(()=>window.canvasDesign.export('pdf')),mixedProof=readProof(path.join(folder,mixed[0].filename),'warp-mixed');assert.equal(mixedProof.pages.length,2);assert(mixedProof.pages.every(p=>p.images===0&&p.width===195&&p.height===105));assert(mixedProof.pages[0].pathOps>5);assert.match(mixedProof.pages[1].text,/Ordinary café/,'Keep ordinary text searchable and embed its font when warped text uses outlines.');

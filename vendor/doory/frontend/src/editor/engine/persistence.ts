@@ -216,15 +216,25 @@ export class PersistenceController {
     }
     if (!force && !this.isDirty()) return
     if (!force && this.engine.state.save.status === 'conflict') return
-    const run = this.perform().finally(() => {
+    // Keep the shared promise pending through each requested follow-up write.
+    const run = this.drain(force).finally(() => {
       this.saving = null
     })
     this.saving = run
     await run
-    if (this.again && !this.disposed) {
+  }
+
+  private async drain(force: boolean): Promise<void> {
+    do {
       this.again = false
-      if (this.isDirty() && this.engine.state.save.status !== 'conflict' && this.engine.state.save.status !== 'error') await this.flush()
-    }
+      await this.perform()
+    } while (
+      (force || this.again)
+      && !this.disposed
+      && this.isDirty()
+      && this.engine.state.save.status !== 'conflict'
+      && this.engine.state.save.status !== 'error'
+    )
   }
 
   private async perform(): Promise<void> {

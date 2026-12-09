@@ -25,3 +25,81 @@ test('Synthetic typed sticky failure preserves the original Error and GraphJobs 
  await assert.rejects(jobs.within(async()=>{try{await jobs.engine.request('test.scratchFailure');}catch(error){original=error;assert.equal(error.code,'CANVAS_OWNED_SCRATCH_FAILED');assert.equal(native.failure,error);throw error;}}),error=>error===original);
  assert.equal(jobs.native,null);assert.equal(jobs.active,null);assert.equal(jobs.recovery,null);const calls=await checkGone(root,owner,pid);assert.equal(calls.filter(x=>x.method==='test.scratchFailure').length,1);assert.equal(calls.at(-1).method,'test.scratchFailure');
 }));
+
+for (const [phase, heldReply] of [['before configuring', 1], ['after configuring', 3]]) {
+ test('Exact cancellation '+phase+' scratch returns the owned abort and waits for cleanup', {timeout: 15000}, () => fixture('good', async ({root,jobs,native}) => {
+  const requestRaw = native.requestRaw.bind(native);
+  let pid, release, replies = 0;
+  const settle = new Promise(resolve => { release = resolve; });
+  native.requestRaw = async (method, params) => {
+   const result = await requestRaw(method, params);
+   if (method === 'session.list' && ++replies === heldReply) {
+    pid = native.child.pid;
+    await settle;
+   }
+   return result;
+  };
+  const token = jobs.register();
+  const result = jobs.run(token, () => jobs.engine.request('doc.new')).then(
+   () => assert.fail('Canceled scratch setup must not open a document.'),
+   error => error,
+  );
+  try {
+   await wait(() => pid !== undefined);
+   const owner = native.scratchOwner;
+   const stopping = jobs.cancel(token).then(value => ({value}), error => ({error}));
+   release();
+   assert.equal((await result).name, 'AbortError');
+   assert.deepEqual(await stopping, {value: {requested: true}});
+   assert.throws(() => process.kill(pid, 0), error => error.code === 'ESRCH');
+   const calls = (await fs.readFile(path.join(root,'child-calls.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+   assert(!calls.some(call => call.method === 'doc.new'));
+   if (heldReply === 1) {
+    assert.deepEqual(calls.map(call => call.method), ['session.list']);
+    await assert.rejects(fs.stat(path.join(root,'source-stages')), {code:'ENOENT'});
+   } else {
+    assert.equal(owner.workerExited, true);
+    await assert.rejects(fs.stat(owner.directory), {code:'ENOENT'});
+   }
+   assert.equal(jobs.busy, false);
+  } finally {
+   release();
+   await result;
+  }
+ }));
+}
+
+test('Exact cancellation during durable scratch witnessing removes only the unused owned stage', {timeout: 15000, skip: process.platform !== 'linux'}, () => fixture('good', async ({root,jobs,native}) => {
+ const readFile = fs.readFile;
+ let pid, release;
+ const proceed = new Promise(resolve => { release = resolve; });
+ fs.readFile = async (file, ...args) => {
+  if (native.child && file === '/proc/'+native.child.pid+'/stat') {
+   pid = native.child.pid;
+   await proceed;
+  }
+  return readFile(file, ...args);
+ };
+ const token = jobs.register();
+ const result = jobs.run(token, () => jobs.engine.request('doc.new')).then(
+  () => assert.fail('Cancellation must leave scratch unconfigured.'),
+  error => error,
+ );
+ try {
+  await wait(() => pid !== undefined);
+  const owner = native.scratchOwner;
+  const stopping = jobs.cancel(token).then(value => ({value}), error => ({error}));
+  await native.exited;
+  release();
+  assert.equal((await result).name, 'AbortError');
+  assert.deepEqual(await stopping, {value: {requested: true}});
+  assert.throws(() => process.kill(pid, 0), error => error.code === 'ESRCH');
+  assert.equal(owner.nativeUsed, false);
+  await assert.rejects(fs.stat(owner.directory), {code: 'ENOENT'});
+  assert.equal(jobs.busy, false);
+ } finally {
+  release();
+  fs.readFile = readFile;
+  await result;
+ }
+}));

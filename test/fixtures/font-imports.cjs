@@ -1,3 +1,4 @@
+const {reopenEditor}=require('./reopen-editor.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{expect}=require('playwright/test');
 async function fontImportsJourney(page,{compare,navigation=page}){
  const source=path.resolve(__dirname,'../..');
@@ -14,7 +15,7 @@ async function fontImportsJourney(page,{compare,navigation=page}){
  const regular=await pose(400,'normal'),bold=await pose(700,'normal'),italic=await pose(400,'italic'),boldItalic=await pose(700,'italic');
  for(const [a,b]of [[regular,bold],[regular,italic],[bold,italic],[italic,boldItalic]])assert(!Buffer.from(a.data).equals(Buffer.from(b.data)));
  await expect(page.getByTestId('ed-italic')).not.toHaveAttribute('aria-label','Oblique (synthesized)');
- await page.evaluate(()=>window.canvasDesign.save());await page.reload();await navigation.getByRole('button',{name:'Editor',exact:true}).click();await page.waitForFunction(()=>window.canvasDesign?.engine()?.activeView());assert.deepEqual((await compare()).data,boldItalic.data);
+ await page.evaluate(()=>window.canvasDesign.save());await reopenEditor(page,navigation);await page.waitForFunction(()=>window.canvasDesign?.engine()?.activeView());assert.deepEqual((await compare()).data,boldItalic.data);
  await upload('Canvas verified variable faces',['normal','italic'].map(style=>'node_modules/@fontsource-variable/inter/files/inter-latin-wght-'+style+'.woff2'));
  const variable=await page.evaluate(async()=>{const e=window.canvasDesign.engine(),f=(await e.adapter.services.fonts.mine.list()).find(f=>f.family==='Canvas verified variable faces');await e.fonts.load(f.family,700,'normal');return {family:f,descriptors:[...document.fonts].filter(face=>face.family===f.family).map(face=>[face.weight,face.style])};});
  assert.equal(variable.family.is_variable,true);assert.deepEqual(variable.family.variants.map(v=>v.weight_range),[[100,900],[100,900]]);assert(variable.descriptors.some(([weight,style])=>weight==='100 900'&&style==='normal'));
@@ -24,7 +25,7 @@ async function fontImportsJourney(page,{compare,navigation=page}){
   const result=await page.evaluate(async({bytes,corrupt})=>{const service=window.canvasDesign.engine().adapter.services.fonts.mine,before=(await service.list()).length,faces=document.fonts.size;let error='';try{const data=Uint8Array.from(atob(bytes),c=>c.charCodeAt(0));await service.upload({family:'Canvas rejected batch',files:[new File([data],'Regular.ttf'),new File([corrupt?'invalid':data],'Other.ttf')]});}catch(e){error=e.message;}return {error,before,after:(await service.list()).length,faces,afterFaces:document.fonts.size};},{bytes,corrupt});
   assert.match(result.error,corrupt?/font|decode/i:/overlapping weights/i);assert.equal(result.before,result.after);assert.equal(result.faces,result.afterFaces);
  }
- await page.evaluate(()=>window.canvasDesign.save());await page.reload();await navigation.getByRole('button',{name:'Editor',exact:true}).click();await page.waitForFunction(()=>window.canvasDesign?.engine()?.activeView());assert.deepEqual((await compare()).data,slant.data);
+ await page.evaluate(()=>window.canvasDesign.save());await reopenEditor(page,navigation);await page.waitForFunction(()=>window.canvasDesign?.engine()?.activeView());assert.deepEqual((await compare()).data,slant.data);
  console.log('Verified local font imports: grouped four-face family, real bold/italic, variable WOFF2 weight/style descriptors, native PNG parity, failed-batch preservation and saved reopening passed.');
 }
 module.exports={fontImportsJourney};

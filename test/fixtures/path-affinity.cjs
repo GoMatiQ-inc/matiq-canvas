@@ -1,3 +1,4 @@
+const {reopenEditor}=require('./reopen-editor.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{decode}=require('fast-png'),{readyNativeDesign:ready}=require('./backgrounds.cjs');
 async function pathAffinityJourney(page,{folder,navigation=page}){
  await page.evaluate(()=>window.canvasDesign.create('Path caret proof',360,220));await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Path caret proof'&&window.canvasDesign.engine()?.activeView());await navigation.getByRole('button',{name:'Editor',exact:true}).click();
@@ -23,7 +24,7 @@ async function pathAffinityJourney(page,{folder,navigation=page}){
   await page.keyboard.type('Z');saved='AVATAR fi Canvas'.slice(0,chosen.index)+'Z'+'AVATAR fi Canvas'.slice(chosen.index);await page.waitForFunction(saved=>window.canvasDesign.engine().activeView().canvas.getActiveObject().text===saved,saved);await ready(page);await page.evaluate(()=>window.canvasDesign.save());await page.evaluate(()=>window.canvasDesign.engine().activeView().canvas.getActiveObject().exitEditing());await ready(page);
   const preview=decode(Buffer.from((await page.evaluate(()=>window.canvasDesign.nativePreview().source)).split(',')[1],'base64')),files=await page.evaluate(()=>window.canvasDesign.export('png'));assert.deepEqual(decode(await fs.readFile(path.join(folder,files[0].filename))).data,preview.data);
  }
- await page.reload();await navigation.getByRole('button',{name:'Editor',exact:true}).click();await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Path caret proof'&&window.canvasDesign.engine()?.activeView());await ready(page);assert.equal(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].text),saved);assert.equal(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].path.path.filter(p=>p[0]==='M').length),2);
+ await reopenEditor(page,navigation);await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Path caret proof'&&window.canvasDesign.engine()?.activeView());await ready(page);assert.equal(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].text),saved);assert.equal(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].path.path.filter(p=>p[0]==='M').length),2);
  console.log('Path affinity UI: shared boundary on disconnected subpaths, both travel directions, actual pointer caret pixels, typing, save, PNG and reopening passed.');
 }
 module.exports={pathAffinityJourney};

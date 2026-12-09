@@ -302,6 +302,14 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
   layout.decorations.extend(merged);
  }
 
+ let coverage_request = match p.get("coverageContours") {
+  None => false,
+  Some(Value::Bool(value)) => *value,
+  _ => return Err("Choose an explicit SVG coverage-contour read.".into()),
+ };
+ if coverage_request && (p.get("paintRanges").is_some() || p.get("paintFields").is_some()) {
+  return Err("Read native coverage contours only for one shared glyph paint.".into());
+ }
  let field_request=match p.get("paintFields"){None=>false,Some(Value::Bool(v))=>*v,_=>return Err("Choose an explicit SVG paint-field read.".into())};
  if field_request&&(p.get("paintRanges").is_none()||layout.lines.len()!=1||layout.vertical||matches!(t.shape,photocraft_doc::text::TextShape::Path{..})){return Err("Read paint fields from one positioned horizontal text line with explicit ranges; retain path and vertical text contours.".into());}
  let _field_memory=if field_request{Some(photocraft_raster::memory::try_reserve_operation(64*1024*1024).map_err(|e|e.to_string())?)}else{None};
@@ -346,6 +354,10 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
    let mut merged:Vec<photocraft_text::layout::DecorationRect>=Vec::new();for d in selected.decorations{if let Some(last)=merged.last_mut(){if last.y0==d.y0&&last.y1==d.y1&&d.x0<=last.x1{last.x1=last.x1.max(d.x1);continue;}}merged.push(d);}selected.decorations=merged;
    outlines.extend(photocraft_text::render::painted_outlines(&selected,&photocraft_geom::Affine{m},warp.as_ref()).into_iter().map(|path|(path,Some(range))));
   }outlines
+ }else if coverage_request {
+  let outline = photocraft_text::render::coverage_outlines(&layout, &photocraft_geom::Affine { m }, warp.as_ref(), 250_000)
+   .ok_or("Keep native SVG coverage contours within 250000 closed commands.")?;
+  vec![(outline, None)]
  }else{photocraft_text::render::painted_outlines(&layout,&photocraft_geom::Affine{m},warp.as_ref()).into_iter().map(|path|(path,None)).collect()};
  let mut paths=Vec::new();let mut count=0;
  for (outline,range) in outlines{
@@ -354,5 +366,5 @@ pub fn svg_outlines(engine:&photocraft_automation::Headless,p:&Value)->Result<Va
  }
  let mut paint_fields=None;
  if let Some(fields)=field_outlines{let mut encoded=Vec::new();for group in fields{let mut paths=Vec::new();for outline in group{let path=svg_path(outline,&mut count)?;if !path.is_empty(){paths.push(path);}}encoded.push(paths);}paint_fields=Some(encoded);}
- let mut result=json!({"paths":paths,"commands":count,"space":"document","paintContours":true,"overlineContours":true,"fillContours":fill_paths.is_some(),"rangedDecorationContours":true,"fills":fill_paths});if field_request{result["paintFields"]=json!(paint_fields);result["paintFieldContours"]=json!(true);result["paintFieldMode"]=json!(if divided_paints{"caret"}else{"layers"});}Ok(result)
+ let mut result=json!({"paths":paths,"commands":count,"space":"document","paintContours":true,"coverageContours":coverage_request,"overlineContours":true,"fillContours":fill_paths.is_some(),"rangedDecorationContours":true,"fills":fill_paths});if field_request{result["paintFields"]=json!(paint_fields);result["paintFieldContours"]=json!(true);result["paintFieldMode"]=json!(if divided_paints{"caret"}else{"layers"});}Ok(result)
 }

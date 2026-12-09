@@ -1,3 +1,4 @@
+const {reopenEditor}=require('./reopen-editor.cjs');
 const {warpClipsJourney}=require('./warp-clips.cjs');
 const {emptyVectorJourney}=require('./empty-vector.cjs');
 const {warpGradientsJourney}=require('./warp-gradients.cjs');
@@ -10,15 +11,24 @@ const {pathAffinityJourney}=require('./path-affinity.cjs');
 const {textEditingClipsJourney}=require('./text-editing-clips.cjs');
 const {warpEditingJourney,enterNativeTextAtPixel,assertNativeEditingPixels}=require('./warp-editing.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{decode}=require('fast-png'),{readyNativeDesign:ready}=require('./backgrounds.cjs');
-async function textEntryJourney(page,{folder,navigation=page,chooseFile,nativeTransport}){
+async function startTextEntryDesign(page,navigation){
  await page.evaluate(async()=>{await window.canvasDesktop.photo.save();await window.canvasDesign.create('Text entry proof',260,140);});await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Text entry proof'&&window.canvasDesign.engine()?.activeView());await navigation.getByRole('button',{name:'Editor',exact:true}).click();
+}
+async function textEntryJourney(page,{folder,navigation=page,chooseFile,nativeTransport,part}){
+ await startTextEntryDesign(page,navigation);
+ if (part === 'geometry' || part === 'linked-and-print') {
+  await warpVectorJourney(page,{folder,chooseFile,nativeTransport,navigation,defaultGroup:part});
+  return;
+ }
+ if (part !== 'editing') {
  if(process.env.CANVAS_UI_VECTOR_CLIPS_ONLY==='1'){await warpClipsJourney(page,{folder,navigation,maskWarpOnly:process.env.CANVAS_UI_MASK_WARP_ONLY==='1',decorationsOnly:process.env.CANVAS_UI_DECORATED_MASKS_ONLY==='1',imageOnly:process.env.CANVAS_UI_IMAGE_VECTOR_MASKS_ONLY==='1'});return;}
  if(process.env.CANVAS_UI_EMPTY_VECTOR_ONLY==='1'){await emptyVectorJourney(page,{folder,navigation});return;}
  if(process.env.CANVAS_UI_GRADIENT_ONLY==='1'){await warpGradientsJourney(page,{folder});return;}
  if(process.env.CANVAS_UI_PDF_ONLY==='1'){await warpPdfJourney(page,{folder});return;}
  if(process.env.CANVAS_UI_PATTERN_VECTOR_ONLY==='1'){await patternVectorJourney(page,{folder,navigation,nativeTransport});return;}
  if(process.env.CANVAS_UI_VECTOR_ONLY==='1'){await warpVectorJourney(page,{folder,chooseFile,nativeTransport,syntheticOnly:process.env.CANVAS_UI_SYNTHETIC_VECTOR_ONLY==='1',decoratedOnly:process.env.CANVAS_UI_DECORATED_VECTOR_ONLY==='1',characterOnly:process.env.CANVAS_UI_CHARACTER_VECTOR_ONLY==='1',rangeOnly:process.env.CANVAS_UI_RANGE_VECTOR_ONLY==='1',partitionOnly:process.env.CANVAS_UI_PARTITION_VECTOR_ONLY==='1',pdfOnly:process.env.CANVAS_UI_PDF_PARTITION_ONLY==='1',rangedDecoratedOnly:process.env.CANVAS_UI_RANGED_DECORATION_VECTOR_ONLY==='1',strokePaintOnly:process.env.CANVAS_UI_CHARACTER_STROKE_VECTOR_ONLY==='1',strokeFaults:process.env.CANVAS_UI_CHARACTER_STROKE_VECTOR_ONLY==='1',dividedStrokeOnly:process.env.CANVAS_UI_DIVIDED_STROKE_VECTOR_ONLY==='1',backgroundOnly:process.env.CANVAS_UI_BACKGROUND_VECTOR_ONLY==='1',characterBackgroundOnly:process.env.CANVAS_UI_CHARACTER_BACKGROUND_VECTOR_ONLY==='1',shadowOnly:process.env.CANVAS_UI_SHADOW_VECTOR_ONLY==='1',navigation});return;}
- await warpVectorJourney(page,{folder,chooseFile,nativeTransport});
+ await warpVectorJourney(page,{folder,chooseFile,nativeTransport,navigation});
+ }
  await patternVectorJourney(page,{folder,navigation,nativeTransport});
  await emptyVectorJourney(page,{folder,navigation});
  await warpClipsJourney(page,{folder,navigation});
@@ -39,7 +49,7 @@ async function textEntryJourney(page,{folder,navigation=page,chooseFile,nativeTr
   assert.equal(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].text),'Arc text edited');assert.equal(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].curveAmount||0),curve);
  }
  await page.evaluate(()=>{const e=window.canvasDesign.engine();e.arrange.selectLayer('entry-target');const t=e.activeView().canvas.getActiveObject();t.enterEditing();t.selectionStart=t.selectionEnd=3;t.hiddenTextarea.setSelectionRange(3,3);});await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,0)));assert.deepEqual(await page.evaluate(()=>{const t=window.canvasDesign.engine().activeView().canvas.getActiveObject();return [t.selectionStart,t.selectionEnd];}),[0,15],'Keep deferred whole-placeholder selection when no input has begun.');await page.evaluate(()=>window.canvasDesign.engine().activeView().canvas.getActiveObject().exitEditing());await ready(page);
- await page.evaluate(()=>window.canvasDesign.save());await ready(page);const preview=decode(Buffer.from((await page.evaluate(()=>window.canvasDesign.nativePreview().source)).split(',')[1],'base64')),files=await page.evaluate(()=>window.canvasDesign.export('png'));assert.deepEqual(decode(await fs.readFile(path.join(folder,files[0].filename))).data,preview.data);await page.reload();await navigation.getByRole('button',{name:'Editor',exact:true}).click();await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Text entry proof'&&window.canvasDesign.engine()?.activeView());await ready(page);assert.equal(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].text),'Arc text edited');
+ await page.evaluate(()=>window.canvasDesign.save());await ready(page);const preview=decode(Buffer.from((await page.evaluate(()=>window.canvasDesign.nativePreview().source)).split(',')[1],'base64')),files=await page.evaluate(()=>window.canvasDesign.export('png'));assert.deepEqual(decode(await fs.readFile(path.join(folder,files[0].filename))).data,preview.data);await reopenEditor(page,navigation,()=>page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Text entry proof'&&window.canvasDesign.engine()?.activeView()));await ready(page);assert.equal(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].text),'Arc text edited');
  console.log('Text entry UI: deterministic input before deferred selection, curved/straight/preset-warped text, identical-value input, composition events, native preview, curve preservation, PNG and saved reopening passed.');
 
  for(const [text,indices,warp]of [['',[0]],['',[0],{warpStyle:'arc',bend:45}],['\nA\n',[0,3]],['A\n\nB',[2]]]){
@@ -61,4 +71,4 @@ async function textEntryJourney(page,{folder,navigation=page,chooseFile,nativeTr
  await pathAffinityJourney(page,{folder,navigation});
  await warpEditingJourney(page,{folder,navigation});
 }
-module.exports={textEntryJourney};
+module.exports={startTextEntryDesign,textEntryJourney};

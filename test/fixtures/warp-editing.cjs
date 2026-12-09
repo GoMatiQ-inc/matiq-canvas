@@ -1,7 +1,52 @@
+const {reopenEditor}=require('./reopen-editor.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{decode}=require('fast-png'),{expect}=require('playwright/test');
 async function enterNativeTextAtPixel(page,id,frame){
  const ink=[];for(let y=0;y<frame.height;y++)for(let x=0;x<frame.width;x++)if(frame.data[(y*frame.width+x)*4+3]>128&&[0,1,2].every(c=>frame.data[(y*frame.width+x)*4+c]<128))ink.push([x+.5,y+.5]);assert(ink.length);
- const click=await page.evaluate(async({point:[x,y],id})=>{const e=window.canvasDesign.engine();e.select([id]);const c=e.activeView().canvas,o=c.getActiveObject(),s=window.canvasDesign.nativePreview(),m=c.viewportTransform,b=c.upperCanvasEl.getBoundingClientRect(),cx=b.left+(m[0]*x+m[2]*y+m[4])*b.width/c.getWidth(),cy=b.top+(m[1]*x+m[3]*y+m[5])*b.height/c.getHeight(),p=c.getScenePoint(new MouseEvent('mousedown',{clientX:cx,clientY:cy,button:0})),hit=await window.tool.request('design-text-hit',{id:s.previewId,token:s.textToken,target:o.id,x:p.x,y:p.y});const geometry=await window.tool.request('design-text-geometry',{id:s.previewId,token:s.textToken,target:o.id});if(geometry.token!==s.textToken||geometry.indexUnit!=='unicodeScalar'||!geometry.lines.some(line=>line.line===hit.line&&line.carets.some(caret=>caret.index===hit.index)))throw Error('Restore source-matched native editing geometry.');let start=0;for(let i=0;i<hit.line;i++)start+=o._textLines[i].length+o.missingNewlineOffset(i);let scalar=0,at=0;for(;at<o._textLines[hit.line].length&&scalar<hit.index;at++)scalar+=[...o._textLines[hit.line][at]].length;if(scalar!==hit.index)throw Error('The reference native hit split a grapheme.');return {x:cx,y:cy,index:start+at};},{point:ink[Math.floor(ink.length*.65)],id});
+ const click = await page.evaluate(async ({ink, id}) => {
+  const engine = window.canvasDesign.engine();
+  engine.select([id]);
+  const canvas = engine.activeView().canvas, object = canvas.getActiveObject();
+  const preview = window.canvasDesign.nativePreview();
+  const [xx, yx, xy, yy, tx, ty] = canvas.viewportTransform;
+  const bounds = canvas.upperCanvasEl.getBoundingClientRect();
+  const sx = bounds.width / canvas.getWidth(), sy = bounds.height / canvas.getHeight();
+  const determinant = xx*yy - yx*xy;
+  if (!Number.isFinite(determinant) || determinant === 0) throw Error('Require an invertible fixture viewport.');
+  // Resolve actual integer mouse coordinates against the reference pixels and current DOM bounds.
+  const painted = new Set(ink.map(([x, y]) => Math.floor(x) + ',' + Math.floor(y)));
+  let point;
+  const first = Math.floor(ink.length * .65);
+  for (let offset = 0; offset < ink.length; offset++) {
+   const [x, y] = ink[(first + offset) % ink.length];
+   const cx = Math.round(bounds.left + (xx*x + xy*y + tx)*sx);
+   const cy = Math.round(bounds.top + (yx*x + yy*y + ty)*sy);
+   const dx = (cx - bounds.left)/sx - tx, dy = (cy - bounds.top)/sy - ty;
+   const sceneX = (yy*dx - xy*dy)/determinant, sceneY = (xx*dy - yx*dx)/determinant;
+   if (painted.has(Math.floor(sceneX) + ',' + Math.floor(sceneY))
+       && document.elementFromPoint(cx, cy) === canvas.upperCanvasEl) {
+    point = {cx, cy, sceneX, sceneY};
+    break;
+   }
+  }
+  if (!point) throw Error('Find a visible native glyph pixel at an actual mouse position.');
+  const hit = await window.tool.request('design-text-hit', {
+   id: preview.previewId, token: preview.textToken, target: object.id,
+   x: point.sceneX, y: point.sceneY
+  });
+  const geometry = await window.tool.request('design-text-geometry', {
+   id: preview.previewId, token: preview.textToken, target: object.id
+  });
+  if (geometry.token !== preview.textToken || geometry.indexUnit !== 'unicodeScalar'
+      || !geometry.lines.some(line => line.line === hit.line && line.carets.some(caret => caret.index === hit.index))) {
+   throw Error('Restore source-matched native editing geometry.');
+  }
+  let start = 0;
+  for (let line = 0; line < hit.line; line++) start += object._textLines[line].length + object.missingNewlineOffset(line);
+  let scalar = 0, at = 0;
+  for (; at < object._textLines[hit.line].length && scalar < hit.index; at++) scalar += [...object._textLines[hit.line][at]].length;
+  if (scalar !== hit.index) throw Error('The reference native hit split a grapheme.');
+  return {x: point.cx, y: point.cy, index: start + at};
+ }, {ink, id});
  await page.mouse.click(click.x,click.y);await page.waitForFunction(()=>window.canvasDesign.engine().activeView().canvas.getActiveObject()?.isEditing);await expect.poll(()=>page.evaluate(()=>window.canvasDesign.engine().activeView().canvas.getActiveObject().selectionStart),{message:'Enter editing at the clicked native glyph boundary.'}).toBe(click.index);assert(!await page.evaluate(()=>window.canvasDesign.nativePreview().pointerError));
 }
 async function assertNativeEditingPixels(page,id){
@@ -36,7 +81,7 @@ async function warpEditingJourney(page,{folder,navigation=page}){
   await page.evaluate(()=>{const e=window.canvasDesign.engine();e.select(['editing-target']);e.activeView().canvas.getActiveObject().enterEditing();});same(await ready(true),bent,'Keep native deformed pixels beneath the editing overlays.');assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument().pages[0].objects[0].canvasTextWarp)),saved,'Keep warp metadata in the actual document while editing.');assert.equal(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].canvasNativeTextEditing),undefined);await expect(page.locator('.native-preview-notice')).toBeHidden();await assertNativeEditingPixels(page,'editing-target');await assertNativeDrag(page,'editing-target');
   await page.evaluate(()=>window.canvasDesign.engine().activeView().canvas.getActiveObject().exitEditing());same(await ready(),bent,'Restore the original warp without changing glyphs.');await expect(page.locator('.native-preview-notice')).toBeHidden();
   await page.evaluate(()=>{const e=window.canvasDesign.engine();e.select(['editing-target']);const o=e.activeView().canvas.getActiveObject();o.enterEditing();});await ready(true);await page.evaluate(()=>{const o=window.canvasDesign.engine().activeView().canvas.getActiveObject();o.selectionStart=o.selectionEnd=o._text.length;o._updateTextarea();});await page.keyboard.type('!');await ready(true);await page.evaluate(()=>window.canvasDesign.save());assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument().pages[0].objects[0].canvasTextWarp)),saved);await page.evaluate(()=>{const o=window.canvasDesign.engine().activeView().canvas.getActiveObject();if(o?.isEditing)o.exitEditing();});await ready();assert.equal(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].text),data.text+'!');
-  const frame=await ready(),files=await page.evaluate(()=>window.canvasDesign.export('png'));same(frame,decode(await fs.readFile(path.join(folder,files[0].filename))),'Retain warped export after editing.');await page.evaluate(()=>window.canvasDesign.save());await page.reload();await navigation.getByRole('button',{name:'Editor',exact:true}).click();await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Warp editing proof'&&window.canvasDesign.engine()?.activeView());same(await ready(),frame,'Reopen edited warp pixels.');assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument().pages[0].objects[0].canvasTextWarp)),saved);
+  const frame=await ready(),files=await page.evaluate(()=>window.canvasDesign.export('png'));same(frame,decode(await fs.readFile(path.join(folder,files[0].filename))),'Retain warped export after editing.');await page.evaluate(()=>window.canvasDesign.save());await reopenEditor(page,navigation,()=>page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Warp editing proof'&&window.canvasDesign.engine()?.activeView()));same(await ready(),frame,'Reopen edited warp pixels.');assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument().pages[0].objects[0].canvasTextWarp)),saved);
  }
  await page.evaluate(()=>{const e=window.canvasDesign.engine();e.select(['editing-target']);e.activeView().canvas.getActiveObject().enterEditing();});const lastBent=await ready(true);await page.evaluate(async()=>{const e=window.canvasDesign.engine(),d=structuredClone(e.getDocument());delete d.pages[0].objects[0].canvasTextWarp;await e.applyDocument(d,{label:'Remove warp while editing'});});await page.waitForFunction(()=>{const o=window.canvasDesign.engine().activeView()?.getById('editing-target');return o&&!o.isEditing&&!o.canvasTextWarp;});const removed=await ready();assert.equal(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].canvasTextWarp),undefined,'The discarded editing object must not restore the removed warp in saved/export state.');assert(!Buffer.from(removed.data).equals(Buffer.from(lastBent.data)),'Removing the warp must change deformed pixels.');const flatFiles=await page.evaluate(()=>window.canvasDesign.export('png'));same(removed,decode(await fs.readFile(path.join(folder,flatFiles[0].filename))),'Removing a warp during editing matches a fresh native export.');await expect(page.locator('.native-preview-notice')).toBeHidden();
  console.log('Warp editing: native deformed pixels, caret/selection/IME overlays, preserved warp metadata, RTL, justification, combining/emoji text, input, save while editing, warp removal, PNG and reopening passed.');
