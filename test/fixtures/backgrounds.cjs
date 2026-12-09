@@ -1,4 +1,5 @@
 const {unzipSync,strFromU8}=require('fflate');
+const {openEditor}=require('./reopen-editor.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{decode}=require('fast-png'),{expect}=require('playwright/test');
 async function ready(page){try{await page.waitForFunction(()=>{const e=window.canvasDesign?.engine(),s=window.canvasDesign?.nativePreview();if(!e||s?.phase!=='ready')return false;const d=e.getDocument(),p=d.pages.find(p=>p.id===e.state.activePageId);return s.key===JSON.stringify([d.width,d.height,e.activeView().serialize(p)]);},undefined,{timeout:30000});}catch(error){throw Error('Native backgrounds did not become ready: '+JSON.stringify(await page.evaluate(()=>{const s=window.canvasDesign.nativePreview();return {phase:s.phase,error:s.error,revision:s.revision};})),{cause:error});}}
 async function backgroundsJourney(page,{folder,navigation=page}){
@@ -24,5 +25,9 @@ async function backgroundsJourney(page,{folder,navigation=page}){
  console.log('Character pattern interoperability: legacy/range styles, native fill/stroke/decorations, selected toolbar edits and undo/redo, durable local sources, deletion protection, save/reopen and portable remapping passed.');
  if(process.env.CANVAS_UI_CHARACTER_PATTERNS_ONLY!=='1')console.log('Native backgrounds UI: cover/contain/tile, linear opacity, transparent output, patterned fill/stroke/decorated text, ordinary image, repeat modes, transforms/clipping, save/reopen, pattern-only asset guards and portable restoration passed.');
 }
-async function verifyBackgroundsReopened(page,{navigation=page}={}){await navigation.getByRole('button',{name:'Editor',exact:true}).click();await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Background proof'&&window.canvasDesign.engine()?.activeView());await ready(page);await expect(page.locator('.native-preview-notice')).toBeHidden();}
+async function verifyBackgroundsReopened(page,{navigation=page}={}){
+ await openEditor(page,navigation,()=>page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Background proof'&&window.canvasDesign.engine()?.activeView()));
+ await ready(page);
+ await expect(page.locator('.native-preview-notice')).toBeHidden();
+}
 module.exports={backgroundsJourney,verifyBackgroundsReopened,readyNativeDesign:ready};

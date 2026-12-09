@@ -27,6 +27,15 @@ test('Desktop qualification requires all eight isolated sections to pass', () =>
   fs.writeFileSync(fake, `#!/bin/sh
 test "$*" = "-a npm run test:desktop" || exit 2
 test -d "$CANVAS_DESKTOP_FIXTURE_PACKAGE" || exit 2
+test "$CANVAS_DESKTOP_CORE_SAM_SETTLED" = "$CANVAS_DESKTOP_FIXTURE_PACKAGE/core-sam-settled" || exit 2
+if [ "$CANVAS_TEST_FAILED_SECTION" != core ]; then
+  if [ "$CANVAS_DESKTOP_SECTION" = core ]; then
+    sleep 0.03
+    : > "$CANVAS_DESKTOP_CORE_SAM_SETTLED"
+  elif [ "$CANVAS_DESKTOP_SECTION" = models ]; then
+    test -f "$CANVAS_DESKTOP_CORE_SAM_SETTLED" || exit 2
+  fi
+fi
 echo "ran:$CANVAS_DESKTOP_SECTION"
 test "$CANVAS_DESKTOP_SECTION" != "$CANVAS_TEST_FAILED_SECTION"
 `, {mode: 0o700});

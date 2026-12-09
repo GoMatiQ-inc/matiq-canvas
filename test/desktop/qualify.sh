@@ -18,6 +18,7 @@ package_dir=$(mktemp -d)
 trap 'rm -rf -- "$package_dir"' EXIT
 node "$(dirname "$0")/package-fixture.cjs" "$package_dir"
 export CANVAS_DESKTOP_FIXTURE_PACKAGE="$package_dir"
+export CANVAS_DESKTOP_CORE_SAM_SETTLED="$package_dir/core-sam-settled"
 
 # Bound native software-renderer threads when multiple real shells are active.
 export LP_NUM_THREADS=1
@@ -25,9 +26,18 @@ export RAYON_NUM_THREADS=2
 
 # Each section has its own X server, temporary profile and original fixture watchdog.
 # The workflow applies the existing 660-second deadline to the complete set.
-start_section() {
+run_section() {
+  if [[ $1 == models ]]; then
+    while [[ ! -f "$CANVAS_DESKTOP_CORE_SAM_SETTLED" ]] && kill -0 "$core_pid" 2>/dev/null; do
+      sleep 0.5
+    done
+  fi
   printf 'Starting %s desktop qualification for %s.\n' "$1" "$CANVAS_DESKTOP_MODE"
-  CANVAS_DESKTOP_SECTION="$1" xvfb-run -a npm run test:desktop &
+  CANVAS_DESKTOP_SECTION="$1" xvfb-run -a npm run test:desktop
+}
+
+start_section() {
+  run_section "$1" &
   section_pid=$!
 }
 
@@ -49,6 +59,10 @@ start_section design-effects
 design_effects_pid=$section_pid
 start_section design
 design_pid=$section_pid
+start_section design-variants
+design_variants_pid=$section_pid
+start_section models
+models_pid=$section_pid
 
 # The filter profile frees a slot for text editing, clips and independent print proof.
 finish_section filters "$filters_pid"
@@ -56,13 +70,8 @@ start_section design-vector
 design_vector_pid=$section_pid
 start_section design-text
 design_text_pid=$section_pid
-start_section design-variants
-design_variants_pid=$section_pid
 
-# Avoid overlapping SAM in core with the other model installs and inferences.
 finish_section core "$core_pid"
-start_section models
-models_pid=$section_pid
 finish_section design-vector "$design_vector_pid"
 finish_section design-effects "$design_effects_pid"
 finish_section design-text "$design_text_pid"
