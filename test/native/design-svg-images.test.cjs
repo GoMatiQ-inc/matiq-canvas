@@ -1,5 +1,27 @@
 const {withNativeOwner}=require('../fixtures/native-owner.cjs');
 const {test}=require('node:test'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict'),{randomUUID}=require('node:crypto'),{decode,encode}=require('fast-png'),{chromium}=require('playwright/test'),{PhotoEngine}=require('../../src/native/photo.cjs'),{GraphRenderer}=require('../../src/native/graph.cjs'),{DesignRaster}=require('../../src/native/design-raster.cjs'),{createStore}=require('../../src/native/store.cjs'),{linearSvgLayers}=require('../../src/design-shared-fields.mjs'),{nativeSvgImage,nativeSvgImageNeedsField,nativeSvgImageNeedsPlacement,nativeSvgImageField}=require('../../src/design-svg-images.mjs');
+const width=260,height=140,channels=4,stride=width*channels;
+function comparePixels(actual,native){
+ const neighbors=[-stride-channels,-stride,-stride+channels,-channels,0,channels,stride-channels,stride,stride+channels];
+ let peak=0,sum=0,core=0,error=0;
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  const at=y*stride+x*channels;
+  let pixelPeak=0;
+  for(let c=0;c<channels;c++){
+   const delta=Math.abs(actual[at+c]-native[at+c]);
+   pixelPeak=Math.max(pixelPeak,delta);
+   if(c<3)sum+=delta;
+  }
+  peak=Math.max(peak,pixelPeak);
+  if(x===0||y===0||x===width-1||y===height-1)continue;
+  let solid=true;
+  checkNeighbors: for(const offset of neighbors){
+   for(let c=0;c<channels;c++)if(Math.abs(native[at+offset+c]-native[at+c])>2){solid=false;break checkNeighbors;}
+  }
+  if(solid){core++;error=Math.max(error,pixelPeak);}
+ }
+ return {core,error,peak,mean:sum/(width*height*3)};
+}
 test('Original sRGB PNG image keeps native alpha, clipping and group effect blending beside vectors',{timeout:60000},async t=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-svg-image-')),binary=process.env.CANVAS_NATIVE_ENGINE,engine=new PhotoEngine({binary,root}),store=createStore(path.join(root,'records')),renderer=new GraphRenderer({engine,root,store}),service=new DesignRaster({binary,root:path.join(root,'jobs'),renderer,store});let browser;
  await withNativeOwner({root,signal:t.signal},async owner=>{owner.service(service);
@@ -23,13 +45,25 @@ test('Original sRGB PNG image keeps native alpha, clipping and group effect blen
     const restored=JSON.parse(JSON.stringify(input)),replayed=await service.render(randomUUID(),restored,options);assert.deepEqual(decode(Buffer.from(replayed.base64,'base64')).data,decode(Buffer.from(out.base64,'base64')).data,'Portable source-only scene replay preserves native pixels.');assert.deepEqual(input,before);assert(!JSON.stringify(restored).includes('imageFields'),'Never persist export-only image fields over editable resources.');
     const svgFile=path.join(root,'independent-'+kind+'.svg');await fs.writeFile(svgFile,svg);const previous=await engine.request('session.list'),opened=await engine.request('doc.open',{path:svgFile});let independently;
     try{independently=decode(Buffer.from((await engine.request('canvas.render',{maxSide:4096})).base64,'base64')).data;}finally{await engine.request('doc.close',{index:opened.index});if(previous.active!==null&&previous.active!==undefined)await engine.request('engine.execute',{command:'document.activate',params:{document:previous.active}});}
-    assert.deepEqual(await engine.request('session.list'),previous);const native=decode(Buffer.from(out.base64,'base64')).data;let peak=0,sum=0,core=0,error=0;
-    for(let y=0;y<140;y++)for(let x=0;x<260;x++){const at=(y*260+x)*4;for(let c=0;c<4;c++){const delta=Math.abs(independently[at+c]-native[at+c]);peak=Math.max(peak,delta);if(c<3)sum+=delta;}if(!x||!y||x===259||y===139)continue;const neighbors=[-1,0,1].flatMap(dy=>[-1,0,1].map(dx=>((y+dy)*260+x+dx)*4));if(neighbors.every(i=>[0,1,2,3].every(c=>Math.abs(native[i+c]-native[at+c])<=2))){core++;for(let c=0;c<4;c++)error=Math.max(error,Math.abs(independently[at+c]-native[at+c]));}}
-    console.log(JSON.stringify({kind,renderer:'pinned-resvg-import',core,error,peak,mean:sum/(260*140*3),portableReplay:true}));assert(core>100&&error<=6&&peak<40&&sum/(260*140*3)<3,'Preserve native linear ownership in independent resvg without widening pixel gates.');
+    assert.deepEqual(await engine.request('session.list'),previous);
+    const {core,error,peak,mean}=comparePixels(independently,decode(Buffer.from(out.base64,'base64')).data);
+    console.log(JSON.stringify({kind,renderer:'pinned-resvg-import',core,error,peak,mean,portableReplay:true}));
+    assert(core>100&&error<=6&&peak<40&&mean<3,'Preserve native linear ownership in independent placed-photo SVG import.');
    }
-   const actual=await page.evaluate(async svg=>{const image=new Image();image.src='data:image/svg+xml;base64,'+btoa(svg);await image.decode();const c=document.createElement('canvas');c.width=260;c.height=140;const ctx=c.getContext('2d');ctx.drawImage(image,0,0);return [...ctx.getImageData(0,0,260,140).data];},svg),native=decode(Buffer.from(out.base64,'base64')).data;let core=0,error=0,peak=0,sum=0;
-   for(let y=0;y<140;y++)for(let x=0;x<260;x++){const at=(y*260+x)*4;for(let c=0;c<4;c++){const delta=Math.abs(actual[at+c]-native[at+c]);peak=Math.max(peak,delta);if(c<3)sum+=delta;}if(!x||!y||x===259||y===139)continue;const offsets=[-1,0,1].flatMap(dy=>[-1,0,1].map(dx=>((y+dy)*260+x+dx)*4));if(offsets.every(i=>[0,1,2,3].every(c=>Math.abs(native[i+c]-native[at+c])<=2))){core++;for(let c=0;c<4;c++)error=Math.max(error,Math.abs(actual[at+c]-native[at+c]));}}
-   console.log(JSON.stringify({kind,core,error,peak,mean:sum/(260*140*3)}));assert(core>100&&error<=6&&peak<40&&sum/(260*140*3)<3,'Preserve original image pixels and native linear paint ownership without a flattened-page substitute.');
+   const raster=await page.evaluate(async svg=>{
+    const image=new Image();image.src='data:image/svg+xml;base64,'+btoa(svg);await image.decode();
+    const canvas=document.createElement('canvas');canvas.width=260;canvas.height=140;
+    const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);
+    const data=ctx.getImageData(0,0,260,140).data;
+    let bytes='';
+    for(let i=0;i<data.length;i+=8192)bytes+=String.fromCharCode(...data.subarray(i,i+8192));
+    return btoa(bytes);
+   },svg);
+   const native=decode(Buffer.from(out.base64,'base64')).data,actual=Buffer.from(raster,'base64');
+   assert.equal(actual.length,native.length);
+   const {core,error,peak,mean}=comparePixels(actual,native);
+   console.log(JSON.stringify({kind,core,error,peak,mean}));
+   assert(core>100&&error<=6&&peak<40&&mean<3,'Preserve original image pixels and native linear paint ownership without a flattened-page substitute.');
   }
  });
 });

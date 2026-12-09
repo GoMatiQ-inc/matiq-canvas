@@ -12,6 +12,29 @@ export function sharedGlyphFields(parts,reference,frame,budget,mode){
  return '<defs>'+defs+'<filter id="'+id+'" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"'+box+' color-interpolation-filters="linearRGB">'+primitives+'</filter></defs><rect'+box+' filter="url(#'+id+')"/>';
 }
 
+// Only adjust coverage for solid, unstroked live text. The enclosing group's
+// opacity is applied after the glyph filter, while paint opacity is part of its input.
+function hasOpaqueTextPaint(markup){
+ if (!/<text\s/.test(markup) || /<(?!\/?(?:g|text|tspan)(?=[\s>]))/.test(markup)) return false;
+ for (const [,element,attributes] of markup.matchAll(/<(g|text|tspan)\b([^>]*)>/g)) {
+  if (/\b(?:class|filter)\s*=/i.test(attributes)) return false;
+  const styles = [...attributes.matchAll(/\bstyle\s*=\s*(['"])(.*?)\1/gs)].map(match=>match[2]);
+  const paints = [
+   ...attributes.matchAll(/(?:^|\s)(fill|stroke|opacity|fill-opacity|stroke-opacity)\s*=\s*(['"])(.*?)\2/gs),
+   ...styles.flatMap(style=>[...style.matchAll(/(?:^|;)\s*(fill|stroke|opacity|fill-opacity|stroke-opacity|text-decoration-color|filter)\s*:\s*([^;]*)(?=;|$)/gi)].map(([,name,value])=>[null,name,null,value]))
+  ];
+  for (const [,name,,value] of paints) {
+   const paint = value.trim();
+   if ((name==='fill'||name==='text-decoration-color') && /^(?:none|#[\da-f]{3}|#[\da-f]{6}|rgb\(\s*\d+(?:\.\d+)?%?\s*,\s*\d+(?:\.\d+)?%?\s*,\s*\d+(?:\.\d+)?%?\s*\))$/i.test(paint)) continue;
+   if (name==='stroke' && paint==='none') continue;
+   if (name==='opacity' && element==='g') continue;
+   if (name.endsWith('opacity') && /^(?:1(?:\.0+)?|100%)$/.test(paint)) continue;
+   return false;
+  }
+ }
+ return true;
+}
+
 // Keep ordered appearance paints separate until the SVG filter converts them to linear light.
 // An unpainted frame preserves subpixel contour edges when Chromium bounds fragment images.
 export function linearSvgLayers(parts,frame,budget,modes,effects){
@@ -20,11 +43,39 @@ export function linearSvgLayers(parts,frame,budget,modes,effects){
  if(effects!==undefined&&(!Array.isArray(effects)||effects.length!==parts.length||effects.some(e=>e!==undefined&&(!e||typeof e.shadow!=='string'||!Number.isFinite(e.opacity)||e.opacity<0||e.opacity>1))))throw Error('Restore exact SVG exterior shadow and shared layer opacity ownership.');
  const {x=0,y=0,width,height}=frame||{};
  if(![x,y,width,height].every(Number.isSafeInteger)||Math.abs(x)>1000000||Math.abs(y)>1000000||width<1||height<1||width>4096||height>4096)throw Error('Keep SVG appearance filters within bounded native frame coordinates.');
- const work=width*height*(2*parts.length+2+(modes?parts.length-1:0)+6*(effects?.filter(Boolean).length||0));if(!budget||!Number.isSafeInteger(budget.work)||budget.work<0||budget.work+work>64000000)throw Error('Keep SVG appearance filters below 64 million cumulative pixel passes; split the page or choose PNG.');
- let bytes=parts.length*512+1024+1024*(effects?.filter(Boolean).length||0);for(const part of [...parts,...(effects||[]).filter(Boolean).map(e=>e.shadow)]){if(part.length>64*1024*1024-bytes)throw Error('Keep cumulative SVG appearance markup below 64 MiB.');bytes+=new TextEncoder().encode(part).byteLength;}if(!Number.isSafeInteger(budget.bytes??0)||(budget.bytes??0)<0||(budget.bytes??0)+bytes>64*1024*1024)throw Error('Keep cumulative SVG appearance markup below 64 MiB.');
- budget.work+=work;budget.bytes=(budget.bytes??0)+bytes;
- const id='appearance-'+crypto.randomUUID(),box=' x="'+x+'" y="'+y+'" width="'+width+'" height="'+height+'"';
- let definitions=parts.map((body,i)=>'<g id="'+id+'-'+i+'" transform="translate('+(-x)+' '+(-y)+')"><rect'+box+' fill="none" stroke="none"/>'+body+'</g>').join(''),images=parts.map((_,i)=>'<feImage href="#'+id+'-'+i+'"'+box+' result="paint'+i+'"/>').join(''),merge=modes?parts.slice(1).map((_,i)=>'<feBlend in="paint'+(i+1)+'" in2="'+(i?'blend'+i:'paint0')+'" mode="'+(modes[i+1]==='source-over'?'normal':modes[i+1])+'" result="blend'+(i+1)+'"/>').join(''):'<feMerge>'+parts.map((_,i)=>'<feMergeNode in="paint'+i+'"/>').join('')+'</feMerge>';
+ const id='appearance-'+crypto.randomUUID(),textCoverage=id+'-text-coverage';
+ const shadows=(effects||[]).filter(Boolean);
+ const byteLimit=64*1024*1024,workLimit=64_000_000,area=width*height;
+ const workError='Keep SVG appearance filters below 64 million cumulative pixel passes; split the page or choose PNG.';
+ const bytesError='Keep cumulative SVG appearance markup below 64 MiB.';
+ let work=area*(2*parts.length+2+(modes?parts.length-1:0)+6*shadows.length);
+ if(!budget||!Number.isSafeInteger(budget.work)||budget.work<0||budget.work+work>workLimit)throw Error(workError);
+ const priorBytes=budget.bytes??0;
+ if(!Number.isSafeInteger(priorBytes)||priorBytes<0)throw Error(bytesError);
+ let bytes=parts.length*512+1024+1024*shadows.length;
+ for(const part of [...parts,...shadows.map(e=>e.shadow)]){
+  if(part.length>byteLimit-priorBytes-bytes)throw Error(bytesError);
+  bytes+=new TextEncoder().encode(part).byteLength;
+ }
+ if(priorBytes+bytes>byteLimit)throw Error(bytesError);
+
+ const filterAttribute=' filter="url(#'+textCoverage+')"';
+ const filterDefinition='<filter id="'+textCoverage+'" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncA type="table" tableValues="0 .30 .50 .70 1"/></feComponentTransfer></filter>';
+ let coverageDefinition='';
+ const paintedParts=parts.map(body=>{
+  if(!hasOpaqueTextPaint(body))return body;
+  return body.replace(/<text(?=\s)/g,tag=>{
+   work+=area;
+   bytes+=filterAttribute.length+(coverageDefinition?'':filterDefinition.length);
+   if(budget.work+work>workLimit)throw Error(workError);
+   if(priorBytes+bytes>byteLimit)throw Error(bytesError);
+   coverageDefinition=filterDefinition;
+   return tag+filterAttribute;
+  });
+ });
+ budget.work+=work;budget.bytes=priorBytes+bytes;
+ const box=' x="'+x+'" y="'+y+'" width="'+width+'" height="'+height+'"';
+ let definitions=coverageDefinition+paintedParts.map((body,i)=>'<g id="'+id+'-'+i+'" transform="translate('+(-x)+' '+(-y)+')"><rect'+box+' fill="none" stroke="none"/>'+body+'</g>').join(''),images=parts.map((_,i)=>'<feImage href="#'+id+'-'+i+'"'+box+' result="paint'+i+'"/>').join(''),merge=modes?parts.slice(1).map((_,i)=>'<feBlend in="paint'+(i+1)+'" in2="'+(i?'blend'+i:'paint0')+'" mode="'+(modes[i+1]==='source-over'?'normal':modes[i+1])+'" result="blend'+(i+1)+'"/>').join(''):'<feMerge>'+parts.map((_,i)=>'<feMergeNode in="paint'+i+'"/>').join('')+'</feMerge>';
  if(effects?.some(Boolean)){
   merge='<feFlood flood-opacity="0" result="before0"/>';
   for(let i=0;i<parts.length;i++){
