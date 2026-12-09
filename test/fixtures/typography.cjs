@@ -1,3 +1,4 @@
+const {openEditor}=require('./reopen-editor.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{decode}=require('fast-png'),{expect}=require('playwright/test');
 async function ready(page){try{await page.waitForFunction(()=>{const e=window.canvasDesign?.engine(),s=window.canvasDesign?.nativePreview();if(!e||s?.phase!=='ready')return false;const d=e.getDocument(),p=d.pages.find(p=>p.id===e.state.activePageId);return s.key===JSON.stringify([d.width,d.height,e.activeView().serialize(p)]);},undefined,{timeout:30000});}catch(error){throw Error('Native typography did not become ready: '+JSON.stringify(await page.evaluate(()=>{const s=window.canvasDesign.nativePreview();return {phase:s.phase,error:s.error};})),{cause:error});}}
 async function typographyJourney(page,{folder,navigation=page}){
@@ -14,5 +15,5 @@ async function typographyJourney(page,{folder,navigation=page}){
  await require('./ligature-fills.cjs').ligatureFillsJourney(page,{family,compare,navigation});
  console.log('Native typography UI: exact local font import, both arc signs and edits, Arabic/Hebrew/mixed RTL, justification modes, nested clipped children, inversion, PNG parity and renderer reopen passed.');
 }
-async function verifyTypographyReopened(page,{navigation=page}={}){await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Typography proof'&&window.canvasDesign.engine()?.activeView());await navigation.getByRole('button',{name:'Editor',exact:true}).click();await ready(page);await expect(page.locator('.native-preview-notice')).toBeHidden();}
+async function verifyTypographyReopened(page,{navigation=page}={}){await openEditor(page,navigation,()=>page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Typography proof'&&window.canvasDesign.engine()?.activeView()));await ready(page);await expect(page.locator('.native-preview-notice')).toBeHidden();}
 module.exports={typographyJourney,verifyTypographyReopened};

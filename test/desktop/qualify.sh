@@ -27,7 +27,7 @@ export RAYON_NUM_THREADS=2
 # Each section has its own X server, temporary profile and original fixture watchdog.
 # The workflow applies the existing 660-second deadline to the complete set.
 run_section() {
-  if [[ $1 == models ]]; then
+  if [[ $1 == models || $1 == design-variants ]]; then
     while [[ ! -f "$CANVAS_DESKTOP_CORE_SAM_SETTLED" ]] && kill -0 "$core_pid" 2>/dev/null; do
       sleep 0.5
     done
@@ -61,8 +61,6 @@ start_section design
 design_pid=$section_pid
 start_section design-variants
 design_variants_pid=$section_pid
-start_section models
-models_pid=$section_pid
 
 # The filter profile frees a slot for text editing, clips and independent print proof.
 finish_section filters "$filters_pid"
@@ -70,6 +68,8 @@ start_section design-vector
 design_vector_pid=$section_pid
 start_section design-text
 design_text_pid=$section_pid
+start_section models
+models_pid=$section_pid
 
 finish_section core "$core_pid"
 finish_section design-vector "$design_vector_pid"

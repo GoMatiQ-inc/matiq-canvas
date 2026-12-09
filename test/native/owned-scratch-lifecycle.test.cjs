@@ -68,3 +68,38 @@ for (const [phase, heldReply] of [['before configuring', 1], ['after configuring
   }
  }));
 }
+
+test('Exact cancellation during durable scratch witnessing removes only the unused owned stage', {timeout: 15000, skip: process.platform !== 'linux'}, () => fixture('good', async ({root,jobs,native}) => {
+ const readFile = fs.readFile;
+ let pid, release;
+ const proceed = new Promise(resolve => { release = resolve; });
+ fs.readFile = async (file, ...args) => {
+  if (native.child && file === '/proc/'+native.child.pid+'/stat') {
+   pid = native.child.pid;
+   await proceed;
+  }
+  return readFile(file, ...args);
+ };
+ const token = jobs.register();
+ const result = jobs.run(token, () => jobs.engine.request('doc.new')).then(
+  () => assert.fail('Cancellation must leave scratch unconfigured.'),
+  error => error,
+ );
+ try {
+  await wait(() => pid !== undefined);
+  const owner = native.scratchOwner;
+  const stopping = jobs.cancel(token).then(value => ({value}), error => ({error}));
+  await native.exited;
+  release();
+  assert.equal((await result).name, 'AbortError');
+  assert.deepEqual(await stopping, {value: {requested: true}});
+  assert.throws(() => process.kill(pid, 0), error => error.code === 'ESRCH');
+  assert.equal(owner.nativeUsed, false);
+  await assert.rejects(fs.stat(owner.directory), {code: 'ENOENT'});
+  assert.equal(jobs.busy, false);
+ } finally {
+  release();
+  fs.readFile = readFile;
+  await result;
+ }
+}));

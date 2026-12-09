@@ -25,7 +25,15 @@ class OwnedScratchRuntime extends GeneratedSourceStage{
   this.workerExit=this.native.exited;this.workerExit.then(()=>{this.workerExited=true;},()=>{});this.expected={session:{documents:[],activeIdentity:null}};
   this.jobs.track(this.retryCleanup,this.retryCleanup);let primary;
   try{
-   await this.create([{slot:0,name:'tiles.scratch'}]);await persistStageJournal(this);this.checkActiveWorker();
+   await this.create([{slot:0,name:'tiles.scratch'}]);
+   try{
+    await persistStageJournal(this);
+   }catch(error){
+    // The exact abort can reap the worker while its OS witness is being read.
+    if(error.code==='ENOENT' && signal?.aborted && this.native.failure?.name==='AbortError')throw signal.reason;
+    throw error;
+   }
+   this.checkActiveWorker();
    const current=await this.engine.request('session.list');this.checkActiveWorker();if(current.documents?.length!==0||current.active!==null)throw Error('Preserve the scratch owner: its fresh native session changed before handoff.');
    const slot=this.files[0],file={slot:0,name:slot.name,dev:String(slot.identity.dev),ino:String(slot.identity.ino),mtimeNs:String(slot.identity.mtimeNs),ctimeNs:String(slot.identity.ctimeNs),size:0};
    this.nativeUsed=true;this.settled=false;let result;try{result=await this.engine.request('canvas.configureOwnedScratch',{session:this.expected.session,stageDirectory:this.directory,file,policy:{...policy}});}finally{this.settled=true;}

@@ -32,7 +32,7 @@ if [ "$CANVAS_TEST_FAILED_SECTION" != core ]; then
   if [ "$CANVAS_DESKTOP_SECTION" = core ]; then
     sleep 0.03
     : > "$CANVAS_DESKTOP_CORE_SAM_SETTLED"
-  elif [ "$CANVAS_DESKTOP_SECTION" = models ]; then
+  elif [ "$CANVAS_DESKTOP_SECTION" = models ] || [ "$CANVAS_DESKTOP_SECTION" = design-variants ]; then
     test -f "$CANVAS_DESKTOP_CORE_SAM_SETTLED" || exit 2
   fi
 fi
