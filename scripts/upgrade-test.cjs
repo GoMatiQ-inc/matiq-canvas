@@ -35,16 +35,21 @@ async function main(){
   const graph=await page.evaluate(source=>window.tool.request('photo',{action:'render-graph',id:'upgrade-retained-native',graph:{source,strokes:[{id:'retained-pencil',tool:'pencil',points:[{x:8,y:6}],size:4,color:'#ff0000'}]}}),source);assert(graph.nativeProject);
   await page.evaluate(async({source,project})=>{const blob=new Blob([Uint8Array.from(atob(source.split(',')[1]),byte=>byte.charCodeAt(0))],{type:'image/png'});await window.canvasDesign.engine().insert.imageFiles([new File([blob],'Retained native source.png',{type:'image/png'})]);await window.canvasDesign.save();const document=structuredClone(window.canvasDesign.getDocument()),image=document.pages.flatMap(page=>page.objects).find(object=>object.type==='image');if(!image)throw Error('Insert the actual retained Photo source into the saved upgrade project.');const original=structuredClone(image);image.canvasPhoto={session:crypto.randomUUID(),original,graph:{source,nativeProject:project,strokes:[{id:'retained-pencil',tool:'pencil',points:[{x:8,y:6}],size:4,color:'#ff0000'}]}};await window.canvasDesign.createFromDocument('Retained Photo source project',document);await window.canvasDesign.save();},{source,project:graph.nativeProject});
 
-  const cache=path.join(profile,'update-cache');
-  const updaterCache=await app.evaluate(async(_electron,{url,cache})=>{
+  const cache=path.join(profile,'update-cache'),trace=path.join(directory,'updater.log');
+  const updaterCache=await app.evaluate(async({app},{url,cache,trace})=>{
    const updater=process.mainModule.require('electron-updater').autoUpdater;
+   const {appendFileSync}=process.mainModule.require('node:fs');
+   let observations=0;
+   const note=(tag,args)=>{if(observations++<80)appendFileSync(trace,JSON.stringify({tag,args:args.map(value=>String(value).slice(0,350))})+'\n');};
+   updater.logger=Object.fromEntries(['info','warn','error','debug'].map(level=>[level,(...args)=>note(level,args)]));
+   for (const event of ['before-quit','will-quit','quit']) app.on(event,()=>note(event,[]));
    if(updater.downloadedUpdateHelper)throw Error('Canvas updater cache was initialized before the isolated qualification fixture.');
    // The pinned updater resolves its downloads through its own platform adapter.
    Object.defineProperty(updater.app,'baseCachePath',{value:cache});
    updater.setFeedURL({provider:'generic',url});
    updater.disableDifferentialDownload=true;
    return (await updater.getOrCreateDownloadHelper()).cacheDir;
-  },{url:'http://127.0.0.1:'+port+'/',cache});
+  },{url:'http://127.0.0.1:'+port+'/',cache,trace});
   assert.equal(path.dirname(updaterCache),cache,'The pinned updater must download into the disposable profile.');
   const storedDesign=await page.evaluate(()=>window.canvasDesign.getDocument()),retainedImage=storedDesign.pages.flatMap(page=>page.objects).find(object=>object.canvasPhoto);assert(retainedImage);const data=path.join(profile,'canvas'),before=await tree(data);assert(Object.keys(before).some(p=>p.startsWith('designs/')));assert(Object.keys(before).some(p=>p.endsWith('.pcraft')));
   console.log('Prepared owned upgrade data and download cache.');
@@ -52,7 +57,8 @@ async function main(){
   console.log('Verified exact signed update download.');
   originalTree=await captureTree(capture(app.process()));
   const originalPids=new Set(originalTree.map(row=>row.pid));
-  await app.evaluate(()=>process.mainModule.exports.updates.restart()).catch(error=>{if(!/closed|Target page|context/i.test(error.message))throw error;});
+  const restart=await app.evaluate(()=>process.mainModule.exports.updates.restart()).catch(error=>{if(!/closed|Target page|context/i.test(error.message))throw error;return {connectionClosed:true};});
+  console.log('Restart request result:',restart);
   const replacement=platform==='linux'?ownedImages[1]:executable;
   const relaunched=await wait(()=>ownedProcesses(profile).find(row=>{
    if(originalPids.has(row.pid)||/--type=|crashpad_handler/.test(row.args))return false;
@@ -74,7 +80,12 @@ async function main(){
   app=await _electron.launch({executablePath:replacement,args:[],timeout:30000,env:{...process.env,...(platform==='linux'?{APPIMAGE:replacement}:{})}});assert.equal(await app.evaluate(({app})=>app.getVersion()),next);assert.equal(await app.evaluate(({app})=>app.getPath('userData')),profile);const reopenedPage=await app.firstWindow();await reopenedPage.waitForFunction(()=>window.canvasDesign);await reopenedPage.evaluate(async id=>{const projects=await window.canvasDesign.listProjects(),project=projects.find(row=>row.title==='Retained Photo source project');if(!project)throw Error('The signed replacement did not retain the saved native Photo project.');await window.canvasDesign.open(project.id);},storedDesign.id);await reopenedPage.waitForFunction(()=>window.canvasDesign.getDocument()?.pages.flatMap(page=>page.objects).some(object=>object.canvasPhoto));const reopened=await reopenedPage.evaluate(()=>window.canvasDesign.getDocument()),nextImage=reopened.pages.flatMap(page=>page.objects).find(object=>object.canvasPhoto);assert.deepEqual(nextImage.canvasPhoto,retainedImage.canvasPhoto);const nativeAgain=await reopenedPage.evaluate(graph=>window.tool.request('photo',{action:'preview-graph',id:'upgrade-retained-native',graph}),nextImage.canvasPhoto.graph);assert.deepEqual(decode(Buffer.from(nativeAgain.base64,'base64')).data,decode(Buffer.from(graph.base64,'base64')).data);assert.equal(expired,false);
   const proof={schema:1,target:selected,executionHost:process.platform+'-'+process.arch,runnerArchitecture:process.env.RUNNER_ARCH,commit:git(root,['rev-parse','HEAD']),baseVersion:base,targetVersion:next,basePackageSha256:await hash(baseFile),targetPackageSha256:await hash(targetFile),signedDownloadRestart:true,automaticRelaunch:true,retained:{projects:true,settings:true,nativeSources:true},elapsedMs:Date.now()-started,cleanupVerified:false};
   await fs.writeFile(path.join(root,'dist',selected+'-upgrade-proof.json'),JSON.stringify(proof,null,2)+'\n',{flag:'wx'});successful=true;
- }catch(error){console.error('Upgrade qualification:',error);errors.push(error);throw error;}finally{
+ }catch(error){
+  console.error('Upgrade qualification:',error);
+  console.log('Owned replacement state:',await fs.readdir(apps).catch(()=>[]),ownedProcesses(profile));
+  console.log('Pinned updater trace:',await fs.readFile(path.join(directory,'updater.log'),'utf8').catch(()=>'(empty)'));
+  errors.push(error);throw error;
+ }finally{
   clearTimeout(watchdog);
   if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}if(port)await new Promise((resolve,reject)=>{const socket=net.connect({host:'127.0.0.1',port});socket.on('connect',()=>{socket.destroy();reject(Error('Owned update fixture port remains open.'));});socket.on('error',error=>error.code==='ECONNREFUSED'?resolve():reject(error));});
   if(app){try{await Promise.race([app.close(),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error('Owned packaged Canvas close exceeded five seconds.')),5000);timer.unref();})]);}catch(error){if(!/closed|Target page/i.test(error.message))errors.push(error);}}
