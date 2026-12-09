@@ -16,8 +16,8 @@ async function startTextEntryDesign(page,navigation){
 }
 async function textEntryJourney(page,{folder,navigation=page,chooseFile,nativeTransport,part}){
  await startTextEntryDesign(page,navigation);
- if (part === 'vector') {
-  await warpVectorJourney(page,{folder,chooseFile,nativeTransport,navigation});
+ if (part === 'geometry' || part === 'linked-and-print') {
+  await warpVectorJourney(page,{folder,chooseFile,nativeTransport,navigation,defaultGroup:part});
   return;
  }
  if (part !== 'editing') {

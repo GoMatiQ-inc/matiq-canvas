@@ -64,7 +64,7 @@ const {preparePackage,loadPackage}=require('./package-fixture.cjs');
 const {capture,captureTree,verifyStopped}=require('@matiq-solutions/sdk/fixture-lifecycle.cjs');
 const source=path.resolve(__dirname,'../..'),suite=process.env.CANVAS_SUITE_ROOT;
 const section = process.env.CANVAS_DESKTOP_SECTION;
-if (section !== undefined && !['core', 'filters', 'models', 'design-vector', 'design-text', 'design-variants', 'design'].includes(section)) {
+if (section !== undefined && !['core', 'filters', 'models', 'design-vector', 'design-effects', 'design-text', 'design-variants', 'design'].includes(section)) {
  throw Error('Choose a recognized desktop qualification section.');
 }
 const modes=process.env.CANVAS_DESKTOP_MODE?[process.env.CANVAS_DESKTOP_MODE]:['standalone','hosted'];if(modes.some(mode=>!['standalone','hosted'].includes(mode)))throw Error('Set CANVAS_DESKTOP_MODE to standalone or hosted, or omit it to test both.');
@@ -99,7 +99,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await expect(page.getByRole('dialog',{name:'Canvas setup',exact:true})).toBeVisible();assert.match(await page.evaluate(async()=>{try{await window.tool.request('load');return 'BYPASS';}catch(error){return error.message;}}),/Complete setup/);assert.equal(await page.evaluate(async()=>(await window.tool.request('context')).simulated),false);
    // Use the reference compositor for the independent design and exact output
    // checks. Core still selects and verifies the required graphics API.
-   const rendering = ['filters', 'models', 'design-vector'].includes(section) ? 'auto' : 'cpu';
+   const rendering = ['filters', 'models', 'design-vector', 'design-effects'].includes(section) ? 'auto' : 'cpu';
    await complete(page,{rendering});console.log(mode+': real setup complete.');await page.waitForFunction(()=>window.canvasDesign?.engine()?.activeView());
    if(process.env.CANVAS_DESKTOP_GPU_PREFLIGHT_ONLY==='1'){
     await gpuJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
@@ -255,8 +255,9 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
     await stop();
     console.log(mode + ': ' + section + ' desktop qualification passed.');
    };
-   if (!section || section === 'design-vector' || section === 'design-text') {
-    const part = section === 'design-vector' ? 'vector' : section === 'design-text' ? 'editing' : undefined;
+   const textSections = {'design-vector': 'geometry', 'design-effects': 'linked-and-print', 'design-text': 'editing'};
+   if (!section || textSections[section]) {
+    const part = textSections[section];
     await textEntryJourney(page,{folder:config.exports,navigation:shell,nativeTransport,part,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
     if (section) {
      await finishDesignSection();
@@ -303,7 +304,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyBackgroundsReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': native backgrounds and pattern edits survive actual app restart.');
    await bmpImagesJourney(page,{folder:config.exports,navigation:shell});
    await outputProfilesJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
-   await workingProfilesJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell});
+   await workingProfilesJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
    await importedDuplicatesJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
    await layerBlendsJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
    await imageOpacityJourney(page,{folder:config.exports,binary:path.join(source,'native','bin',process.platform+'-'+process.arch,process.platform==='win32'?'canvas-engine.exe':'canvas-engine'),navigation:shell});

@@ -45,13 +45,15 @@ start_section core
 core_pid=$section_pid
 start_section filters
 filters_pid=$section_pid
-start_section design-vector
-design_vector_pid=$section_pid
+start_section design-effects
+design_effects_pid=$section_pid
 start_section design
 design_pid=$section_pid
 
 # The filter profile frees a slot for text editing, clips and independent print proof.
 finish_section filters "$filters_pid"
+start_section design-vector
+design_vector_pid=$section_pid
 start_section design-text
 design_text_pid=$section_pid
 start_section design-variants
@@ -62,6 +64,7 @@ finish_section core "$core_pid"
 start_section models
 models_pid=$section_pid
 finish_section design-vector "$design_vector_pid"
+finish_section design-effects "$design_effects_pid"
 finish_section design-text "$design_text_pid"
 finish_section design-variants "$design_variants_pid"
 finish_section design "$design_pid"

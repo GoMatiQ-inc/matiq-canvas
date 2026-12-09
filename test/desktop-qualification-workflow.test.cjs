@@ -20,7 +20,7 @@ test('Both actual desktop failures still fail qualification and retain original 
  }
  assert.match(workflow,/node --test test\/updater-main-fixture.test.cjs test\/desktop-qualification-workflow.test.cjs/);
 });
-test('Desktop qualification requires all seven isolated sections to pass', () => {
+test('Desktop qualification requires all eight isolated sections to pass', () => {
  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-qualification-contract-'));
  try {
   const fake = path.join(root, 'xvfb-run');
@@ -37,7 +37,7 @@ test "\${1##*/}" = package-fixture.cjs || exit 2
 echo "packed:$2"
 `, {mode: 0o700});
   const workflow = path.join(__dirname, 'desktop', 'qualify.sh');
-  const sections = ['core', 'filters', 'models', 'design-vector', 'design-text', 'design-variants', 'design'];
+  const sections = ['core', 'filters', 'models', 'design-vector', 'design-effects', 'design-text', 'design-variants', 'design'];
   const execute = (failure, overrides = {}) => spawnSync('bash', [workflow], {
    encoding: 'utf8',
    timeout: 5000,
