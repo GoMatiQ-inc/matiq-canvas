@@ -1,7 +1,21 @@
+const {execFileSync}=require('node:child_process');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
 const {PhotoEngine}=require('../../src/native/photo.cjs'),{NativeFiles}=require('../../src/native/files.cjs'),{createStore}=require('../../src/native/store.cjs');
 const binary=process.env.CANVAS_NATIVE_ENGINE;if(!binary)throw Error('Set CANVAS_NATIVE_ENGINE to the isolated import admission candidate.');
 async function fixture(run){const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-import-admission-')),engine=new PhotoEngine({binary,root}),store=createStore(path.join(root,'records')),files=new NativeFiles({engine,root,store});try{await run({root,engine,files,store});}finally{const pid=engine.child?.pid;await engine.dispose();if(pid)assert.throws(()=>process.kill(pid,0),e=>e.code==='ESRCH');await fs.rm(root,{recursive:true,force:true});await assert.rejects(fs.stat(root),e=>e.code==='ENOENT');}}
+function processPeakBytes(root,pid){
+ assert(Number.isSafeInteger(pid)&&pid>0);
+ const run=(command,args)=>execFileSync(command,args,{encoding:'utf8',timeout:5000}).trim();
+ const nativePeak=(command,args)=>()=>{const out=run(command,args);assert.match(out,/^\d+$/);const bytes=Number(out);assert(Number.isSafeInteger(bytes)&&bytes>0);return bytes;};
+ if(process.platform==='darwin'){
+  const probe=path.join(root,'process-memory-peak');
+  run('cc',[path.join(__dirname,'../qualification/process-peak-macos.c'),'-O2','-o',probe]);
+  return nativePeak(probe,[String(pid)]);
+ }
+ if(process.platform==='win32')return nativePeak('pwsh',['-NoProfile','-NonInteractive','-Command','(Get-Process -Id '+pid+').PeakWorkingSet64']);
+ assert.equal(process.platform,'linux');
+ return async()=>{const text=await fs.readFile('/proc/'+pid+'/status','utf8'),match=/^VmHWM:\s+(\d+) kB/m.exec(text);assert(match);return Number(match[1])*1024;};
+}
 async function sample(root,engine,{format='png',depth=8,mode='rgb',extra=false}={}){
  const file=path.join(root,[format,depth,mode,extra?'extra':'plain'].join('-')+'.'+(format==='jpeg'?'jpg':format));await engine.request('doc.new',{width:16,height:12,mode,depth,background:'white'});
  if(extra){await engine.request('engine.execute',{command:'channel.new',params:{name:'Retained extra',fill:'gray'}});await engine.request('engine.execute',{command:'channel.target',params:{channel:'composite'}});}
@@ -20,9 +34,9 @@ test('Bounded flat admission preserves PNG/JPEG/TIFF/EXR depth, color and retain
 test('Oversized PNG/JPEG/TIFF/EXR headers refuse before pixel allocation and preserve retained source snapshots',{timeout:30000},()=>fixture(async({root,engine,files,store})=>{
  const sources=[];for(const format of ['png','jpeg','tiff','exr']){const file=await sample(root,engine,{format,depth:format==='exr'?32:8}),bytes=oversized(await fs.readFile(file),format),bad=path.join(root,'oversized-'+path.basename(file));await fs.writeFile(bad,bytes);sources.push({file:bad,bytes});}
  await engine.request('doc.new',{width:7,height:5,background:'white'});const session=await engine.request('session.list'),info=await engine.request('doc.inspect'),before=(await engine.request('canvas.render',{})).base64,pid=engine.child.pid;
- const peak=async()=>{const text=await fs.readFile('/proc/'+pid+'/status','utf8'),match=/^VmHWM:\s+(\d+) kB/m.exec(text);assert(match);return Number(match[1]);},baseline=await peak();
+ const peak=processPeakBytes(root,pid),baseline=await peak();
  for(const {file,bytes}of sources){await assert.rejects(files.import(file),/4096/);assert.deepEqual(await engine.request('session.list'),session);assert.deepEqual(await engine.request('doc.inspect'),info);assert.deepEqual(await fs.readFile(file),bytes);assert.equal(engine.child.pid,pid);}
- assert((await peak())-baseline<64*1024,'Reject oversized headers without allocating their declared pixel planes.');
+ const observed=await peak();assert(observed>=baseline);assert(observed-baseline<64*1024**2,'Reject oversized headers without allocating their declared pixel planes.');
  assert.deepEqual(await store.list('imports'),[]);for(const id of await fs.readdir(path.join(root,'imports'))){const names=await fs.readdir(path.join(root,'imports',id));assert.equal(names.length,1);assert(names[0].startsWith('original.'));}
  assert.equal((await engine.request('canvas.render',{})).base64,before);
 }));

@@ -14,8 +14,12 @@ test('Approved hosted Mac routing retains all five standard targets and every ex
   vm.runInNewContext(code,{require:name=>name==='node:fs'?{appendFileSync:(file,bytes)=>{assert.equal(file,'controlled-output');output+=bytes;}}:name==='node:child_process'?child:name==='./source-qualification.cjs'?{fullyQualified}:require(name),process:{env:{GITHUB_REPOSITORY:'GoMatiQ-inc/matiq-canvas',CANVAS_PUBLIC_REPOSITORY:publicRepository,GITHUB_OUTPUT:'controlled-output'}}},{timeout:1000});
   return Object.fromEntries(output.trim().split('\n').map(line=>{const split=line.indexOf('=');return [line.slice(0,split),JSON.parse(line.slice(split+1))];}));
  };
- const {matrix,qualification}=execute(),expected=[['darwin-arm64','macos-latest','arm64'],['darwin-x64','macos-15-intel','x64'],['win32-x64','windows-2025','x64'],['win32-arm64','windows-11-arm','arm64'],['linux-x64','ubuntu-24.04','x64']];
+ const {matrix,qualification,mac_native}=execute(),expected=[['darwin-arm64','macos-latest','arm64'],['darwin-x64','macos-15-intel','x64'],['win32-x64','windows-2025','x64'],['win32-arm64','windows-11-arm','arm64'],['linux-x64','ubuntu-24.04','x64']];
  assert.deepEqual(matrix.include.map(row=>[row.target,row.runner,row.nodeArch]),expected);assert.deepEqual(qualification,matrix);
+ assert.deepEqual(mac_native.include.map(row=>[row.target,row.runner,row.component]),[
+  ['darwin-arm64','macos-latest','engine'],['darwin-arm64','macos-latest','print-engine'],
+  ['darwin-x64','macos-15-intel','engine'],['darwin-x64','macos-15-intel','print-engine'],
+ ]);
  for(let i=0;i<requiredSteps.length;i++)assert.throws(()=>execute({badStep:i}),/Finish actual standalone\/Solutions\/native qualification/);
  assert.throws(()=>execute({publicRepository:'false'}),/existing public repository/);
 });
@@ -32,7 +36,7 @@ test('Hosted signing registers Canvas and checks production authorization before
  const vm = require('node:vm');
  const release = fs.readFileSync(path.join(__dirname, 'ci-release.cjs'), 'utf8');
  const start = release.indexOf('const sdk = ');
- const end = release.indexOf("node('scripts/release-native.mjs');", start);
+ const end = release.indexOf("node('scripts/release-native.mjs',", start);
  assert(start >= 0 && end > start);
  const suite = path.resolve('pinned-solutions-checkout');
  const commands = [];
@@ -53,12 +57,12 @@ test('Hosted Mac compilation uses available CPU within the memory bound and exis
  const path = require('node:path');
  const vm = require('node:vm');
  const source = fs.readFileSync(path.join(__dirname, 'release-native.mjs'), 'utf8');
- const start = source.indexOf('const gib =');
- const end = source.indexOf('const before=', start);
+ const start = source.indexOf('const hostedMac =');
+ const end = source.indexOf('const compileTimeout', start);
  assert(start >= 0 && end > start);
  const plan = (platform, environment, cores, memory) => vm.runInNewContext(
   source.slice(start, end) + '\ncompileJobs',
-  {platform, process: {env: {RUNNER_ENVIRONMENT: environment}}, console: {log() {}}, os: {
+  {platform, operation: undefined, process: {env: {RUNNER_ENVIRONMENT: environment}}, console: {log() {}}, os: {
    availableParallelism: () => cores,
    totalmem: () => memory * 1024 ** 3,
   }},
@@ -70,9 +74,61 @@ test('Hosted Mac compilation uses available CPU within the memory bound and exis
  assert.equal(plan('darwin', 'github-hosted', 1, 14), 1);
  assert.equal(plan('darwin', 'self-hosted', 12, 24), 2);
  assert.equal(plan('linux', 'github-hosted', 4, 16), 2);
- assert.match(source, /'--jobs',String\(compileJobs\)/);
- assert.match(source, /timeout:1800000/);
+ assert.match(source, /'--jobs', String\(compileJobs\)/);
+ assert.match(source, /const compileTimeout = 1800000;/);
  const release = fs.readFileSync(path.join(__dirname, 'ci-release.cjs'), 'utf8');
  assert.match(release, /function run\(command,args,extra=\{\},timeout=1800000\)/);
- assert.match(release, /node\('scripts\/release-native\.mjs'\);/);
+ assert.match(release, /node\('scripts\/release-native\.mjs',process.platform==='darwin'\?\['--assemble'\]:\[\]\);/);
+ const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8');
+ const preflight = fs.readFileSync(path.join(__dirname, 'release-preflight.cjs'), 'utf8');
+ assert.match(preflight, /reserve=process.platform==='darwin'\?12n:8n/);
+ assert.match(workflow, /- name: Compile and record this exact native component\n        timeout-minutes: 30/);
+ assert.match(workflow, /name: canvas-native-.*target.*-engine/);
+ assert.match(workflow, /name: canvas-native-.*target.*-print-engine/);
+});
+
+test('Hosted Mac signing assembles only the two exact native component receipts and verified bytes', async () => {
+ const fs = require('node:fs/promises');
+ const {constants} = require('node:fs');
+ const os = require('node:os');
+ const path = require('node:path');
+ const integrity = require('./release-integrity.cjs');
+ const source = await fs.readFile(path.join(__dirname, 'release-native.mjs'), 'utf8');
+ const start = source.indexOf("  for (const name of Object.keys(components)) {");
+ const end = source.indexOf('\n } else {\n  prepareToolchain();', start);
+ assert(start >= 0 && end > start);
+ const assemble = new Function('assert','fs','constants','path','integrity','components','identity','componentDir','executable','nativeDir','binaries',
+  'return (async()=>{\n'+ source.slice(start, end) + '\n})();');
+ const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'canvas-assembly-test-'));
+ try {
+  const components = {'engine':'canvas-engine','print-engine':'canvas-print-engine'};
+  const identity = {schema:1,mode:'release',target:'darwin-arm64',triple:'aarch64-apple-darwin',
+   executionHost:'darwin-arm64',commit:'a'.repeat(40),sourceFiles:{'native/engine/src/main.rs':'b'.repeat(64)}};
+  const componentDir = name=>path.join(root,name);
+  const executable = name=>components[name];
+  const make = async (name, overrides={}) => {
+   const directory=componentDir(name), file=path.join(directory,executable(name));
+   await fs.mkdir(directory,{recursive:true});
+   await fs.writeFile(file,name);
+   const memo={...identity,component:name,binarySha256:await integrity.hash(file),...overrides};
+   await fs.writeFile(path.join(directory,'component-receipt.json'),JSON.stringify(memo));
+   return memo;
+  };
+  const engine = await make('engine');
+  const print = await make('print-engine');
+  const check = async name => {
+   const nativeDir=path.join(root,name),binaries={};
+   await fs.mkdir(nativeDir);
+   await assemble(assert,fs,constants,path,integrity,components,identity,componentDir,executable,nativeDir,binaries);
+   return binaries;
+  };
+  assert.deepEqual(await check('valid'),{'canvas-engine':engine.binarySha256,'canvas-print-engine':print.binarySha256});
+  await make('print-engine',{commit:'c'.repeat(40)});
+  await assert.rejects(check('wrong-source'),{code:'ERR_ASSERTION'});
+  await make('print-engine');
+  await fs.writeFile(path.join(componentDir('engine'),executable('engine')),'changed bytes');
+  await assert.rejects(check('wrong-bytes'),{code:'ERR_ASSERTION'});
+ } finally {
+  await fs.rm(root,{recursive:true,force:true});
+ }
 });
