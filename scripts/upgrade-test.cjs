@@ -62,9 +62,8 @@ async function main(){
   const replacement=platform==='linux'?ownedImages[1]:executable;
   const relaunched=await wait(()=>ownedProcesses(profile).find(row=>{
    if(originalPids.has(row.pid)||/--type=|crashpad_handler/.test(row.args))return false;
-   if(platform!=='linux')return row.args.includes(replacement);
-   try{return path.basename(require('node:fs').readlinkSync('/proc/'+row.pid+'/exe')).toLowerCase()==='canvas';}
-   catch(error){if(['ENOENT','ESRCH'].includes(error.code))return false;throw error;}
+   if(platform==='linux')return row.args===replacement;
+   return row.args.includes(replacement);
   }),'automatic installed-version restart',120000);
   assert(relaunched);
   console.log('Observed the automatically relaunched Canvas main process.');
@@ -74,9 +73,12 @@ async function main(){
    await assert.rejects(fs.stat(executable),error=>error.code==='ENOENT','The versioned old AppImage should be replaced.');
    assert.equal(await hash(replacement),await hash(targetFile),'AppImage replacement must match the exact verified newer artifact.');
   }
-  for(const owned of originalTree)await verifyStopped(owned);assert.deepEqual(await tree(data),before,'Projects, setup/settings and native source/checkpoint bytes must survive actual replacement.');
+  const relaunchedTree=captureTree(capture({pid:relaunched.pid}));
+  console.log('Owned app listener captures:',originalTree,relaunchedTree);
+  assert.deepEqual(await tree(data),before,'Projects, setup/settings and native source/checkpoint bytes must survive actual replacement.');
   // The automatic new PID/version is proved first; reopen the installed updated bundle to inspect actual persisted document/native pixels.
   for(const row of ownedProcesses(profile))process.kill(row.pid,'SIGTERM');await wait(()=>ownedProcesses(profile).length===0,'automatic-relaunch process closure',15000);
+  for(const owned of [...originalTree,...relaunchedTree])await verifyStopped(owned);
   app=await _electron.launch({executablePath:replacement,args:[],timeout:30000,env:{...process.env,...(platform==='linux'?{APPIMAGE:replacement}:{})}});assert.equal(await app.evaluate(({app})=>app.getVersion()),next);assert.equal(await app.evaluate(({app})=>app.getPath('userData')),profile);const reopenedPage=await app.firstWindow();await reopenedPage.waitForFunction(()=>window.canvasDesign);await reopenedPage.evaluate(async id=>{const projects=await window.canvasDesign.listProjects(),project=projects.find(row=>row.title==='Retained Photo source project');if(!project)throw Error('The signed replacement did not retain the saved native Photo project.');await window.canvasDesign.open(project.id);},storedDesign.id);await reopenedPage.waitForFunction(()=>window.canvasDesign.getDocument()?.pages.flatMap(page=>page.objects).some(object=>object.canvasPhoto));const reopened=await reopenedPage.evaluate(()=>window.canvasDesign.getDocument()),nextImage=reopened.pages.flatMap(page=>page.objects).find(object=>object.canvasPhoto);assert.deepEqual(nextImage.canvasPhoto,retainedImage.canvasPhoto);const nativeAgain=await reopenedPage.evaluate(graph=>window.tool.request('photo',{action:'preview-graph',id:'upgrade-retained-native',graph}),nextImage.canvasPhoto.graph);assert.deepEqual(decode(Buffer.from(nativeAgain.base64,'base64')).data,decode(Buffer.from(graph.base64,'base64')).data);assert.equal(expired,false);
   const proof={schema:1,target:selected,executionHost:process.platform+'-'+process.arch,runnerArchitecture:process.env.RUNNER_ARCH,commit:git(root,['rev-parse','HEAD']),baseVersion:base,targetVersion:next,basePackageSha256:await hash(baseFile),targetPackageSha256:await hash(targetFile),signedDownloadRestart:true,automaticRelaunch:true,retained:{projects:true,settings:true,nativeSources:true},elapsedMs:Date.now()-started,cleanupVerified:false};
   await fs.writeFile(path.join(root,'dist',selected+'-upgrade-proof.json'),JSON.stringify(proof,null,2)+'\n',{flag:'wx'});successful=true;
