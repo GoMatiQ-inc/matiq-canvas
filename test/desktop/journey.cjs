@@ -330,7 +330,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    if (!section || textSections[section]) {
     const part = textSections[section];
     await textEntryJourney(page,{folder:config.exports,navigation:shell,nativeTransport,part,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});
-    if(section==='design-text')await provePathText();
+    if(section==='design-text'&&mode==='hosted')await provePathText();
     if (section) {
      await finishDesignSection();
      continue;
@@ -385,7 +385,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    await outlineEffectsJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);
    await textStrokeJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyTextStrokeReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': native glyph stroke settings survive actual app restart.');
-   if(!section)await provePathText();
+   if(!section||mode==='standalone')await provePathText();
     if (section) {
      await finishDesignSection();
      continue;

@@ -25,7 +25,7 @@ export CANVAS_DESKTOP_CORE_READY="$package_dir/core-ready"
 
 # Bound native software-renderer threads when multiple real shells are active.
 export LP_NUM_THREADS=1
-export RAYON_NUM_THREADS=2
+export RAYON_NUM_THREADS=1
 
 # Each section has its own X server, temporary profile and original fixture watchdog.
 # The workflow applies the existing 660-second deadline to the complete set.
