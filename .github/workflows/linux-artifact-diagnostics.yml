@@ -53,16 +53,16 @@ jobs:
           JS
       - name: Use the exact reviewed fixture corrections with the original signed bytes
         run: |
-          git fetch --no-tags origin refs/heads/codex/mac-native-oracle-qualification
-          test "$(git rev-parse FETCH_HEAD)" = 7e69a1780b07f5ee0f5294ba08076fc5f2ab2088
-          git show FETCH_HEAD:scripts/upgrade-test.cjs > scripts/upgrade-test.cjs
-          git show FETCH_HEAD:scripts/marketplace-test.cjs > scripts/marketplace-test.cjs
+          git fetch --no-tags origin "$GITHUB_SHA" 7e69a1780b07f5ee0f5294ba08076fc5f2ab2088
+          git show "$GITHUB_SHA":scripts/upgrade-test.cjs > scripts/upgrade-test.cjs
+          git show 7e69a1780b07f5ee0f5294ba08076fc5f2ab2088:scripts/marketplace-test.cjs > scripts/marketplace-test.cjs
       - name: Diagnose replacement of the actual Linux package in a disposable profile
         run: timeout --kill-after=15s 480 xvfb-run -a node scripts/upgrade-test.cjs
       - name: Diagnose native save and reopen through the signed Linux marketplace package
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         run: timeout --kill-after=15s 240 xvfb-run -a node scripts/marketplace-test.cjs
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         with:
           name: canvas-linux-diagnostic-installation-proofs
           path: |
