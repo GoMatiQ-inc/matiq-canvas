@@ -1,3 +1,4 @@
+const {reopenEditor}=require('./reopen-editor.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{decode}=require('fast-png'),{execFileSync}=require('node:child_process'),{readyNativeDesign:ready}=require('./backgrounds.cjs');
 async function patternVectorJourney(page,{folder,navigation=page,nativeTransport}){
  const probe=(fn,argument)=>nativeTransport?nativeTransport.evaluate(fn,argument):page.evaluate(fn,argument);
@@ -64,7 +65,7 @@ async function patternVectorJourney(page,{folder,navigation=page,nativeTransport
   }
   assert.equal(await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument())),snapshot,'PDF exports must preserve the original editable text, pattern and transforms.');
   if(kind==='characters'||kind==='no-repeat'){
-   await page.evaluate(()=>window.canvasDesign.save());await page.reload();await page.waitForFunction(kind=>window.canvasDesign?.getDocument()?.pages[0]?.objects[0]?.id==='pattern-vector-'+kind,kind);await navigation.getByRole('button',{name:'Editor',exact:true}).click();await ready(page);
+   await page.evaluate(()=>window.canvasDesign.save());await reopenEditor(page,navigation,()=>page.waitForFunction(kind=>window.canvasDesign?.getDocument()?.pages[0]?.objects[0]?.id==='pattern-vector-'+kind,kind));await ready(page);
    const reopened=await page.evaluate(()=>JSON.stringify(window.canvasDesign.getDocument())),normalize=value=>{if(!value||typeof value!=='object')return value;if(value.type==='pattern')return {...value,source:'chosen-local-tile'};return Array.isArray(value)?value.map(normalize):Object.fromEntries(Object.entries(value).map(([k,v])=>[k,normalize(v)]));};
    assert(reopened.includes('idb://'),'Persist chosen inline tiles into the existing local asset library.');assert.deepEqual(normalize(JSON.parse(reopened)),normalize(JSON.parse(snapshot)));assert.deepEqual(decode(Buffer.from((await page.evaluate(()=>window.canvasDesign.nativePreview().source)).split(',')[1],'base64')).data,decode(Buffer.from(reference.split(',')[1],'base64')).data);
   }

@@ -1,3 +1,4 @@
+const {reopenEditor}=require('./reopen-editor.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{encode,decode}=require('fast-png'),{unzipSync}=require('fflate');
 async function imageClipsJourney(page,{folder,navigation=page}={}){
  const data=Uint8Array.from({length:40*28*4},(_,i)=>{const c=i%4,x=Math.floor(i/4)%40;return c===3?(x<10?0:x<20?64:x<30?128:255):[255,32,0][c];}),source='data:image/png;base64,'+Buffer.from(encode({width:40,height:28,channels:4,data})).toString('base64');
@@ -23,7 +24,7 @@ async function imageClipsJourney(page,{folder,navigation=page}={}){
  const entries = unzipSync(await fs.readFile(archive));
  assert.deepEqual(Buffer.from(entries['assets/' + asset.id]), Buffer.from(source.split(',')[1], 'base64'),
   'Include the original clip-only local image bytes in the native project backup.');
- await page.reload();await page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Image clip proof'&&window.canvasDesign.engine()?.activeView());await navigation.getByRole('button',{name:'Editor',exact:true}).click();same((await capture()).data,final.data,'Retain local image source, filters, crop and nested masks after saved reopening');assert(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].clipPath.src.startsWith('idb://')));
+ await reopenEditor(page,navigation,()=>page.waitForFunction(()=>window.canvasDesign?.getTitle()==='Image clip proof'&&window.canvasDesign.engine()?.activeView()));same((await capture()).data,final.data,'Retain local image source, filters, crop and nested masks after saved reopening');assert(await page.evaluate(()=>window.canvasDesign.getDocument().pages[0].objects[0].clipPath.src.startsWith('idb://')));
  console.log('Image clip UI: source alpha, inverse/absolute/transformed/cropped/filtered/nested masks, history, local-only source resolution, clip-only asset backup, native PNG parity and saved reopening passed.');
 }
 module.exports={imageClipsJourney};

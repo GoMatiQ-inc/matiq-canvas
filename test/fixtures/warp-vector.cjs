@@ -1,3 +1,4 @@
+const {reopenEditor}=require('./reopen-editor.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),{decode,encode}=require('fast-png'),{execFileSync}=require('node:child_process'),{readyNativeDesign:ready}=require('./backgrounds.cjs');
 async function warpVectorJourney(page,{folder,chooseFile,navigation=page,nativeTransport,syntheticOnly=false,decoratedOnly=false,characterOnly=false,rangeOnly=false,partitionOnly=false,rangedDecoratedOnly=false,strokePaintOnly=false,strokeFaults=false,dividedStrokeOnly=false,backgroundOnly=false,characterBackgroundOnly=false,shadowOnly=false,pdfOnly=false}){
  const probe=(fn,argument)=>nativeTransport?nativeTransport.evaluate(fn,argument):page.evaluate(fn,argument);
@@ -6,9 +7,10 @@ async function warpVectorJourney(page,{folder,chooseFile,navigation=page,nativeT
   const objectId = savedPage.objects[0]?.id;
   assert(objectId, 'Identify the saved vector object before reopening.');
   await page.evaluate(() => window.canvasDesign.save());
-  await page.reload();
-  await page.waitForFunction(expectedId => window.canvasDesign?.getDocument()?.pages[0]?.objects[0]?.id === expectedId, objectId);
-  await navigation.getByRole('button', {name:'Editor', exact:true}).click();
+  await reopenEditor(page, navigation, () => page.waitForFunction(
+   expectedId => window.canvasDesign?.getDocument()?.pages[0]?.objects[0]?.id === expectedId,
+   objectId
+  ));
  };
  if(pdfOnly)console.log('Focused independent PDF glyph-boundary proof; known SVG partition edge checks remain separate.');
  const warpedText = {id:'vector-warp',type:'i-text',originX:'center',originY:'center',left:130,top:70,fontFamily:'Inter',fontSize:42,fontWeight:400,text:'OO fi',fill:'#1463af',opacity:.55,strokeWidth:0,canvasTextWarp:{warpStyle:'arc',bend:45}};
