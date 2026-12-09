@@ -74,7 +74,44 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
 
 (async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'canvas-desktop-'));let app,owned=[],expired=false;
- async function stop(){if(!app)return;const closing=app,child=closing.process();await closing.evaluate(()=>globalThis.canvasCompletedModelReplies?.releaseAll()).catch(error=>console.error('Owned model reply release failed:',error.message));owned=captureTree(capture(child));let timer;try{const page=closing.context().pages().find(page=>/\/src\/index\.html/.test(page.url()));if(page)await page.waitForFunction(()=>!window.canvasDesktop?.photo?.state.preparingPath&&!window.canvasDesktop?.photo?.state.preparingSelection&&!window.canvasDesktop?.photo?.state.previewing&&!window.canvasDesktop?.photo?.state.preparingFill&&!window.canvasDesktop?.photo?.state.preparingRetouch&&!window.canvasDesktop?.photo?.state.preparingHistory&&!window.canvasDesktop?.photo?.state.preparingRefinement&&!window.canvasDesktop?.photo?.state.preparingComponent,undefined,{timeout:30000});await expect.poll(()=>closing.evaluate(async()=>{const h=globalThis.canvasFixtureHost,instance=h?.instance||h?.host?.running.get('com.matiq.canvas')?.instance;if(globalThis.canvasFixturePendingRequests()>0)return 'A Canvas IPC request is finishing.';if(!instance)return 'idle';const state=await instance.status();if(globalThis.canvasFixturePendingRequests()>0)return 'A Canvas IPC request is finishing.';return state.busy?state.reason:'idle';}),{timeout:10000,message:'Wait for confirmed native writes and project restores before closing the owned desktop fixture.'}).toBe('idle');await Promise.race([closing.close(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Fixture app refused normal shutdown.')),8000);})]);}catch(error){console.error('Stopping the owned disposable fixture after failure:',error.message);await closing.evaluate(({app})=>{setImmediate(()=>app.exit(1));}).catch(failure=>console.error('Disposable fixture exit request failed:',failure.message));await new Promise(resolve=>setTimeout(resolve,500));if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');}finally{clearTimeout(timer);app=null;for(const process of owned)await verifyStopped(process);owned=[];}}
+ async function stop({recovering=false}={}){
+  if(!app)return;
+  const closing=app,child=closing.process();
+  await closing.evaluate(()=>globalThis.canvasCompletedModelReplies?.releaseAll()).catch(error=>console.error('Owned model reply release failed:',error.message));
+  owned=captureTree(capture(child));
+  let timer,shutdownFailure;
+  try{
+   const page=closing.context().pages().find(page=>/\/src\/index\.html/.test(page.url()));
+   if(page)await page.waitForFunction(()=>{
+    const state=window.canvasDesktop?.photo?.state;
+    return !state?.preparingPath&&!state?.preparingSelection&&!state?.previewing&&!state?.preparingFill&&!state?.preparingRetouch&&!state?.preparingHistory&&!state?.preparingRefinement&&!state?.preparingComponent;
+   },undefined,{timeout:30000});
+   await expect.poll(()=>closing.evaluate(async()=>{
+    const h=globalThis.canvasFixtureHost,instance=h?.instance||h?.host?.running.get('com.matiq.canvas')?.instance;
+    const pending=globalThis.canvasFixturePendingRequests;
+    if(pending()>0)return 'A Canvas IPC request is finishing.';
+    if(!instance)return 'idle';
+    const state=await instance.status();
+    if(pending()>0)return 'A Canvas IPC request is finishing.';
+    return state.busy?state.reason:'idle';
+   }),{timeout:10000,message:'Wait for confirmed native writes and project restores before closing the owned desktop fixture.'}).toBe('idle');
+   await Promise.race([closing.close(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Fixture app refused normal shutdown.')),8000);})]);
+  }catch(error){
+   shutdownFailure=error;
+   console.error('Stopping the owned disposable fixture after failure:',error.message);
+   await closing.evaluate(({app})=>{setImmediate(()=>app.exit(1));}).catch(failure=>console.error('Disposable fixture exit request failed:',failure.message));
+   await new Promise(resolve=>setTimeout(resolve,500));
+   if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
+  }finally{
+   clearTimeout(timer);app=null;
+   const failures=[];
+   for(const record of owned){try{await verifyStopped(record);}catch(error){failures.push(error);}}
+   owned=[];
+   if(failures.length)throw new AggregateError([...(shutdownFailure?[shutdownFailure]:[]),...failures],'Owned desktop fixture could not verify shutdown.');
+  }
+  if(shutdownFailure&&!recovering)throw shutdownFailure;
+ }
+ let journeyFailure;
  const watchdog=setTimeout(()=>{expired=true;console.error('The owned desktop fixture watchdog expired; stop its processes and retain the failure evidence.');app?.process().kill('SIGTERM');},process.env.CANVAS_DESKTOP_GPU_PREFLIGHT_ONLY==='1'?90000:600000);
  try{
   const {packageFile,packageURL,catalog,publishers} = process.env.CANVAS_DESKTOP_FIXTURE_PACKAGE
@@ -338,5 +375,13 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    console.log(mode+': real SDK setup, folders/components/brand persistence, native Photo, print, undo/redo and reopen passed.');
   }
   assert.equal(expired,false);
- }catch(error){console.error('Desktop journey failed:',error);throw error;}finally{clearTimeout(watchdog);await stop();await fs.rm(root,{recursive:true,force:true});}
+ }catch(error){
+  journeyFailure=error;
+  console.error('Desktop journey failed:',error);
+ }finally{
+  clearTimeout(watchdog);
+  try{await stop({recovering:!!journeyFailure});await fs.rm(root,{recursive:true,force:true});}
+  catch(error){if(journeyFailure)throw new AggregateError([journeyFailure,error],'Desktop journey and cleanup failed.');throw error;}
+ }
+ if(journeyFailure)throw journeyFailure;
 })().catch(error=>{console.error(error);process.exitCode=1;});
