@@ -44,16 +44,27 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node node_modules/playwright/cli.js install chromium
+          node node_modules/electron/install.js
       - name: Compare unmodified native references with explicit SVG renderer settings
         shell: bash
         run: |
           set -euo pipefail
           export CANVAS_NATIVE_ENGINE="$PWD/native/bin/$CANVAS_RELEASE_TARGET/canvas-engine"
           export TMPDIR="$(node -p "require('node:fs').realpathSync(require('node:os').tmpdir())")"
+          export CANVAS_ELECTRON_FIXTURE="$RUNNER_TEMP/canvas-svg-oracle-window.cjs"
+          cat > "$CANVAS_ELECTRON_FIXTURE" <<'JS'
+          const {app,BrowserWindow}=require('electron');
+          let window;
+          app.whenReady().then(()=>{window=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true}});return window.loadURL('about:blank');});
+          JS
           python3 - <<'PY'
           from pathlib import Path
           p = Path("test/native/design-svg-blends.test.cjs")
           value = p.read_text()
+          old="browser=await chromium.launchPersistentContext(path.join(root,'browser'),{headless:true,executablePath:process.env.CANVAS_CHROMIUM});const page=await browser.newPage()"
+          new="const electron=process.env.CANVAS_SVG_EXPERIMENT==='electron';browser=electron?await require('playwright')._electron.launch({chromiumSandbox:true,executablePath:require('electron'),args:[process.env.CANVAS_ELECTRON_FIXTURE]}):await chromium.launchPersistentContext(path.join(root,'browser'),{headless:true,executablePath:process.env.CANVAS_CHROMIUM});const page=electron?await browser.firstWindow():await browser.newPage()"
+          assert old in value
+          value=value.replace(old,new,1)
           start=value.index("const out=await service.render")
           end=value.index("let core=0",start)
           text=value[start:end]
@@ -71,7 +82,7 @@ jobs:
           value=value.replace(needle,"const largest=native.findIndex((v,i)=>i%4!==3&&Math.abs(actual[i]-v)===peak);console.log(JSON.stringify({mode,core,error,peak,maxX:Math.floor(largest/4)%260,maxY:Math.floor(largest/1040),native:native[largest],actual:actual[largest]}));")
           p.write_text(value)
           PY
-          for variant in reference absolute collapsed negative document; do
+          for variant in reference electron; do
             printf 'SVG diagnostics variant %s\n' "$variant"
             if CANVAS_SVG_EXPERIMENT="$variant" node --test --test-name-pattern='Normalized vector page blends' test/native/design-svg-blends.test.cjs; then
               printf 'Variant %s passed the existing pixel oracle.\n' "$variant"
