@@ -20,11 +20,21 @@ export function linearSvgLayers(parts,frame,budget,modes,effects){
  if(effects!==undefined&&(!Array.isArray(effects)||effects.length!==parts.length||effects.some(e=>e!==undefined&&(!e||typeof e.shadow!=='string'||!Number.isFinite(e.opacity)||e.opacity<0||e.opacity>1))))throw Error('Restore exact SVG exterior shadow and shared layer opacity ownership.');
  const {x=0,y=0,width,height}=frame||{};
  if(![x,y,width,height].every(Number.isSafeInteger)||Math.abs(x)>1000000||Math.abs(y)>1000000||width<1||height<1||width>4096||height>4096)throw Error('Keep SVG appearance filters within bounded native frame coordinates.');
- const work=width*height*(2*parts.length+2+(modes?parts.length-1:0)+6*(effects?.filter(Boolean).length||0));if(!budget||!Number.isSafeInteger(budget.work)||budget.work<0||budget.work+work>64000000)throw Error('Keep SVG appearance filters below 64 million cumulative pixel passes; split the page or choose PNG.');
- let bytes=parts.length*512+1024+1024*(effects?.filter(Boolean).length||0);for(const part of [...parts,...(effects||[]).filter(Boolean).map(e=>e.shadow)]){if(part.length>64*1024*1024-bytes)throw Error('Keep cumulative SVG appearance markup below 64 MiB.');bytes+=new TextEncoder().encode(part).byteLength;}if(!Number.isSafeInteger(budget.bytes??0)||(budget.bytes??0)<0||(budget.bytes??0)+bytes>64*1024*1024)throw Error('Keep cumulative SVG appearance markup below 64 MiB.');
+ const id='appearance-'+crypto.randomUUID(),textCoverage=id+'-text-coverage';
+ let coverageFilters=0;
+ // Bring partial live-text edge coverage closer to the native outline compositor.
+ // The transfer keeps fully opaque and fully transparent coverage unchanged.
+ const paintedParts=parts.map(body=>body.replace(/<text(?=[\s>])([^>]*?)>/g,(tag,attributes)=>{
+  if(/\bfilter\s*=/.test(attributes))return tag;
+  coverageFilters++;
+  return '<text filter="url(#'+textCoverage+')"'+attributes+'>';
+ }));
+ const coverageDefinition=coverageFilters?'<filter id="'+textCoverage+'" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncA type="table" tableValues="0 .30 .50 .70 1"/></feComponentTransfer></filter>':'';
+ const work=width*height*(2*parts.length+2+(modes?parts.length-1:0)+6*(effects?.filter(Boolean).length||0)+coverageFilters);if(!budget||!Number.isSafeInteger(budget.work)||budget.work<0||budget.work+work>64000000)throw Error('Keep SVG appearance filters below 64 million cumulative pixel passes; split the page or choose PNG.');
+ let bytes=parts.length*512+1024+1024*(effects?.filter(Boolean).length||0)+coverageDefinition.length;for(const part of [...paintedParts,...(effects||[]).filter(Boolean).map(e=>e.shadow)]){if(part.length>64*1024*1024-bytes)throw Error('Keep cumulative SVG appearance markup below 64 MiB.');bytes+=new TextEncoder().encode(part).byteLength;}if(!Number.isSafeInteger(budget.bytes??0)||(budget.bytes??0)<0||(budget.bytes??0)+bytes>64*1024*1024)throw Error('Keep cumulative SVG appearance markup below 64 MiB.');
  budget.work+=work;budget.bytes=(budget.bytes??0)+bytes;
- const id='appearance-'+crypto.randomUUID(),box=' x="'+x+'" y="'+y+'" width="'+width+'" height="'+height+'"';
- let definitions=parts.map((body,i)=>'<g id="'+id+'-'+i+'" transform="translate('+(-x)+' '+(-y)+')"><rect'+box+' fill="none" stroke="none"/>'+body+'</g>').join(''),images=parts.map((_,i)=>'<feImage href="#'+id+'-'+i+'"'+box+' result="paint'+i+'"/>').join(''),merge=modes?parts.slice(1).map((_,i)=>'<feBlend in="paint'+(i+1)+'" in2="'+(i?'blend'+i:'paint0')+'" mode="'+(modes[i+1]==='source-over'?'normal':modes[i+1])+'" result="blend'+(i+1)+'"/>').join(''):'<feMerge>'+parts.map((_,i)=>'<feMergeNode in="paint'+i+'"/>').join('')+'</feMerge>';
+ const box=' x="'+x+'" y="'+y+'" width="'+width+'" height="'+height+'"';
+ let definitions=coverageDefinition+paintedParts.map((body,i)=>'<g id="'+id+'-'+i+'" transform="translate('+(-x)+' '+(-y)+')"><rect'+box+' fill="none" stroke="none"/>'+body+'</g>').join(''),images=parts.map((_,i)=>'<feImage href="#'+id+'-'+i+'"'+box+' result="paint'+i+'"/>').join(''),merge=modes?parts.slice(1).map((_,i)=>'<feBlend in="paint'+(i+1)+'" in2="'+(i?'blend'+i:'paint0')+'" mode="'+(modes[i+1]==='source-over'?'normal':modes[i+1])+'" result="blend'+(i+1)+'"/>').join(''):'<feMerge>'+parts.map((_,i)=>'<feMergeNode in="paint'+i+'"/>').join('')+'</feMerge>';
  if(effects?.some(Boolean)){
   merge='<feFlood flood-opacity="0" result="before0"/>';
   for(let i=0;i<parts.length;i++){
