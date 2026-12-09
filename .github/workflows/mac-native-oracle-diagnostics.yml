@@ -1,0 +1,77 @@
+name: Diagnose exact Mac native test witnesses
+on:
+  push:
+    branches: [codex/mac-native-oracle-diagnostics]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mac:
+    if: github.repository == 'GoMatiQ-inc/matiq-canvas' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: darwin-arm64, runner: macos-latest, arch: arm64}
+          - {target: darwin-x64, runner: macos-15-intel, arch: x64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 22
+    env:
+      CANVAS_RELEASE_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0cc7fa729eab33049c57679363c5f6856404d517
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '22.23.4', architecture: '${{ matrix.arch }}'}
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48311188099
+          name: canvas-native-${{ matrix.target }}-engine
+          path: .ci/native-components/engine
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48311188099
+          name: canvas-native-${{ matrix.target }}-print-engine
+          path: .ci/native-components/print-engine
+      - name: Verify exact native component receipts before the diagnostics
+        run: node scripts/release-native.mjs --assemble
+      - name: Set up the pinned diagnostics driver
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/playwright/cli.js install chromium
+      - name: Compare unmodified native references with explicit SVG renderer settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CANVAS_NATIVE_ENGINE="$PWD/native/bin/$CANVAS_RELEASE_TARGET/canvas-engine"
+          export TMPDIR="$(node -p "require('node:fs').realpathSync(require('node:os').tmpdir())")"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("test/native/design-svg-blends.test.cjs")
+          value = p.read_text()
+          start=value.index("const out=await service.render")
+          end=value.index("let core=0",start)
+          text=value[start:end]
+          needle="actual=await page.evaluate(async svg=>{"
+          assert text.count(needle)==1 and text.count("},svg);")==1
+          text=text.replace(needle, 'actual=await page.evaluate(async ({svg,variant})=>{const settings={gray:'-webkit-font-smoothing:antialiased',kerning:'font-kerning:none',optical:'font-optical-sizing:none',explicit:'font-kerning:normal;font-optical-sizing:none;font-synthesis:none',legibility:'text-rendering:optimizeLegibility'};if(settings[variant])svg=svg.replace('<text ','<text style="'+settings[variant]+'" ');')
+          text=text.replace("},svg);","},{svg,variant:process.env.CANVAS_SVG_EXPERIMENT});")
+          value=value[:start]+text+value[end:]
+          needle="console.log(JSON.stringify({mode,core,error,peak}));"
+          assert value.count(needle)==1
+          value=value.replace(needle,"const largest=native.findIndex((v,i)=>i%4!==3&&Math.abs(actual[i]-v)===peak);console.log(JSON.stringify({mode,core,error,peak,maxX:Math.floor(largest/4)%260,maxY:Math.floor(largest/1040),native:native[largest],actual:actual[largest]}));")
+          p.write_text(value)
+          PY
+          for variant in reference gray kerning optical explicit legibility; do
+            printf 'SVG diagnostics variant %s\n' "$variant"
+            if CANVAS_SVG_EXPERIMENT="$variant" node --test --test-name-pattern='Normalized vector page blends' test/native/design-svg-blends.test.cjs; then
+              printf 'Variant %s passed the existing pixel oracle.\n' "$variant"
+            else
+              printf 'Variant %s failed the existing pixel oracle.\n' "$variant"
+            fi
+          done
