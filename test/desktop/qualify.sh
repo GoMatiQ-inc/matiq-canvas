@@ -72,10 +72,13 @@ start_section models
 models_pid=$section_pid
 
 finish_section core "$core_pid"
+start_section design-viewport
+design_viewport_pid=$section_pid
 finish_section design-vector "$design_vector_pid"
 finish_section design-effects "$design_effects_pid"
 finish_section design-text "$design_text_pid"
 finish_section design-variants "$design_variants_pid"
 finish_section design "$design_pid"
+finish_section design-viewport "$design_viewport_pid"
 finish_section models "$models_pid"
 exit "$failed"

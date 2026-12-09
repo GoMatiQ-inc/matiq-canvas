@@ -64,7 +64,7 @@ const {preparePackage,loadPackage}=require('./package-fixture.cjs');
 const {capture,captureTree,verifyStopped}=require('@matiq-solutions/sdk/fixture-lifecycle.cjs');
 const source=path.resolve(__dirname,'../..'),suite=process.env.CANVAS_SUITE_ROOT;
 const section = process.env.CANVAS_DESKTOP_SECTION;
-if (section !== undefined && !['core', 'filters', 'models', 'design-vector', 'design-effects', 'design-text', 'design-variants', 'design'].includes(section)) {
+if (section !== undefined && !['core', 'filters', 'models', 'design-vector', 'design-effects', 'design-text', 'design-variants', 'design', 'design-viewport'].includes(section)) {
  throw Error('Choose a recognized desktop qualification section.');
 }
 const modes=process.env.CANVAS_DESKTOP_MODE?[process.env.CANVAS_DESKTOP_MODE]:['standalone','hosted'];if(modes.some(mode=>!['standalone','hosted'].includes(mode)))throw Error('Set CANVAS_DESKTOP_MODE to standalone or hosted, or omit it to test both.');
@@ -289,6 +289,7 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
      continue;
     }
    }
+   if (!section || section === 'design') {
    await fontStylesJourney(page,{folder:config.exports,navigation:shell});
    await designBlendsJourney(page,{folder:config.exports,navigation:shell});
    await objectBackgroundsJourney(page,{folder:config.exports,navigation:shell});
@@ -320,12 +321,24 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyTextStrokeReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': native glyph stroke settings survive actual app restart.');
    await textPathJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyTextPathReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': path text anchors and baseline placement survive actual app restart.');
+    if (section) {
+     await finishDesignSection();
+     continue;
+    }
+   }
+
+   if (!section || section === 'design-viewport') {
    await typographyJourney(page,{folder:config.exports,navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyTypographyReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': native curved/RTL/justified text and nested clipped children survive actual app restart.');
    await nativeViewportJourney(page,{folder:config.exports,navigation:shell,chooseFile:file=>app.evaluate((_electron,file)=>{globalThis.canvasFixtureOpen={canceled:false,filePaths:[file]};},file)});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);await stop();
    shell=await launch();if(mode==='hosted'){await shell.getByRole('button',{name:'Open app launcher',exact:true}).click();await shell.getByRole('dialog',{name:'Installed apps'}).getByRole('button',{name:'Canvas',exact:true}).click();}page=mode==='standalone'?shell:await workspace();page.on('pageerror',error=>errors.push(error.message));await verifyNativeViewportReopened(page,{navigation:shell});assert.deepEqual(errors,[]);assert.deepEqual(await app.evaluate(()=>globalThis.canvasFixtureErrors),[]);console.log(mode+': retained native viewport, HDR pixels, export parity, pointer editing, fallback recovery and actual app restart passed.');
+    if (section) {
+     await finishDesignSection();
+     continue;
+    }
+   }
    await stop();
-   console.log(mode+(section === 'design' ? ': design, text and native output desktop qualification passed.' : ': real SDK setup, folders/components/brand persistence, native Photo, print, undo/redo and reopen passed.'));
+   console.log(mode+': real SDK setup, folders/components/brand persistence, native Photo, print, undo/redo and reopen passed.');
   }
   assert.equal(expired,false);
  }catch(error){console.error('Desktop journey failed:',error);throw error;}finally{clearTimeout(watchdog);await stop();await fs.rm(root,{recursive:true,force:true});}
