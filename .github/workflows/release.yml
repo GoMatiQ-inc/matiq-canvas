@@ -19,6 +19,7 @@ jobs:
       qualification: ${{ steps.plan.outputs.qualification }}
       mac_native: ${{ steps.plan.outputs.mac_native }}
       mac_preview: ${{ steps.plan.outputs.mac_preview }}
+      mac_stable: ${{ steps.plan.outputs.mac_stable }}
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
@@ -188,6 +189,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {pattern: 'canvas-update-metadata-*', merge-multiple: true, path: upgrade-target}
       - name: Merge only verified per-target signed payloads for actual update acceptance
+        env: {CANVAS_MAC_STABLE: '${{ needs.route.outputs.mac_stable }}'}
         run: node scripts/release-feeds.cjs
       - uses: actions/upload-artifact@v4
         with: {name: canvas-upgrade-feeds, path: 'upgrade-feeds/*.yml', retention-days: 1, if-no-files-found: error}
@@ -226,9 +228,9 @@ jobs:
       - name: Use the publisher-signed Apple silicon preview feed
         if: needs.route.outputs.mac_preview == 'true'
         run: cp upgrade-target/darwin-arm64-latest-mac.yml upgrade-target/latest-mac.yml
-      - name: Independently verify and install the notarized preview package
-        if: needs.route.outputs.mac_preview == 'true'
-        run: node scripts/mac-preview-installer.cjs
+      - name: Independently verify and install the notarized Mac package
+        if: needs.route.outputs.mac_preview == 'true' || needs.route.outputs.mac_stable == 'true'
+        run: node scripts/verify-mac-installer.cjs
       - name: Install the exact Electron driver without rebuilding app source
         run: node node_modules/electron/install.js
       - name: Prepare the exact version sandbox helper in this disposable Linux VM

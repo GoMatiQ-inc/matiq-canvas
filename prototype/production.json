@@ -4,9 +4,9 @@
   "prototypeApprovalHash": "8fcdd8eb81c4635deea095b2813d4264dc7fd571389a7992401b393c2a4d65ea",
   "prototypeDigest": "a19aa1ef6d885e6353ff2cba0a9de22ca9a8e07f872a81b70ecbe77bcd7a09b7",
   "id": "com.matiq.canvas",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "authorizedBy": "Owner",
   "authorizationText": "ok keep building, your goal is to finish this and get it released",
-  "recordedAt": "2026-12-09T19:50:46.358Z",
-  "implementationDigest": "ab2c9f592131594602e72afa2cd5f82d5eac8dd59ec59ae623d4d5778df4908a"
+  "recordedAt": "2026-12-09T20:54:04.483Z",
+  "implementationDigest": "7a749d49ed30e925ebd780912ef72b4036a697b24af223716313d389dbf3edde"
 }

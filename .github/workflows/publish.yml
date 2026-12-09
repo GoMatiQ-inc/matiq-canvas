@@ -9,6 +9,10 @@ on:
         description: Publish the independently qualified Apple silicon installer as a prerelease
         type: boolean
         default: false
+      mac_stable:
+        description: Publish the independently qualified Apple silicon and Intel packages as stable
+        type: boolean
+        default: false
 permissions: {contents: read}
 concurrency:
   group: canvas-publish
@@ -19,6 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions: {actions: read, contents: write}
+    env: {CANVAS_MAC_STABLE: '${{ inputs.mac_stable }}'}
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
@@ -34,7 +39,7 @@ jobs:
         run: node scripts/publish-release.cjs publish
 
   publish-mac-preview:
-    if: inputs.mac_preview && github.ref == 'refs/heads/main' && github.repository == 'GoMatiQ-inc/matiq-canvas' && github.event.repository.private == false
+    if: inputs.mac_preview && !inputs.mac_stable && github.ref == 'refs/heads/main' && github.repository == 'GoMatiQ-inc/matiq-canvas' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions: {actions: read, contents: write}
