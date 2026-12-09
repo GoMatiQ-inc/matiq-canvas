@@ -44,7 +44,13 @@ run_section() {
   local status=0
   CANVAS_DESKTOP_SECTION="$1" xvfb-run -a npm run test:desktop || status=$?
   if [[ $1 == filters ]]; then
-    printf 'exited\n' > "$CANVAS_DESKTOP_FILTERS_EXITED"
+    if (( status == 0 )) && [[ ! -f "$CANVAS_DESKTOP_FILTERS_SETTLED" ]]; then
+      printf '%s\n' 'The filters process exited without its required completion receipt.' >&2
+      status=1
+    fi
+    if (( status != 0 )); then
+      printf 'failed\n' > "$CANVAS_DESKTOP_FILTERS_EXITED"
+    fi
   fi
   return "$status"
 }
