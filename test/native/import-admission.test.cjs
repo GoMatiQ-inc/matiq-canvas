@@ -8,8 +8,8 @@ function processPeakBytes(root,pid){
  const run=(command,args)=>execFileSync(command,args,{encoding:'utf8',timeout:5000}).trim();
  const nativePeak=(command,args)=>()=>{const out=run(command,args);assert.match(out,/^\d+$/);const bytes=Number(out);assert(Number.isSafeInteger(bytes)&&bytes>0);return bytes;};
  if(process.platform==='darwin'){
-  const probe=path.join(root,'process-memory-peak');
-  run('cc',[path.join(__dirname,'../qualification/process-peak-macos.c'),'-O2','-o',probe]);
+  const probe=process.env.CANVAS_MACOS_MEMORY_PROBE||path.join(root,'process-memory-peak');
+  if(!process.env.CANVAS_MACOS_MEMORY_PROBE)run('cc',[path.join(__dirname,'../qualification/process-peak-macos.c'),'-O2','-o',probe]);
   return nativePeak(probe,[String(pid)]);
  }
  if(process.platform==='win32')return nativePeak('pwsh',['-NoProfile','-NonInteractive','-Command','(Get-Process -Id '+pid+').PeakWorkingSet64']);
