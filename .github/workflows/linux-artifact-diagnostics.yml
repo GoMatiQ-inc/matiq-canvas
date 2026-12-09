@@ -1,0 +1,66 @@
+name: Diagnose Canvas Linux signed installation and upgrade
+on:
+  push:
+    branches: [codex/canvas-linux-artifact-diagnostics]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux:
+    if: github.repository == 'GoMatiQ-inc/matiq-canvas' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      CANVAS_RELEASE_TARGET: linux-x64
+      CANVAS_SUITE_ROOT: ${{ github.workspace }}/.ci/solutions
+      APPIMAGE_EXTRACT_AND_RUN: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: 0cc7fa729eab33049c57679363c5f6856404d517, fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22.23.4'}
+      - uses: actions/checkout@v4
+        with:
+          repository: GoMatiQ-inc/matiq-solutions
+          ref: 211963b5b0a446677a184b0b44697021194ae079
+          path: .ci/solutions
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48311188099
+          name: canvas-signed-linux-x64
+          path: .
+      - name: Restore exact driver and an isolated feed from the verified Linux payload
+        id: fixture
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/electron/install.js
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+          echo "CHROME_DEVEL_SANDBOX=$GITHUB_WORKSPACE/node_modules/electron/dist/chrome-sandbox" >> "$GITHUB_ENV"
+          node - <<'JS'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          const version=require('./package.json').version,manifest=require('./matiq-tool.json');
+          const source='0cc7fa729eab33049c57679363c5f6856404d517',target='linux-x64';
+          const proof=JSON.parse(fs.readFileSync('dist/'+target+'-signature.json','utf8'));
+          const feed=JSON.parse(fs.readFileSync('upgrade-target/'+target+'-latest-linux.yml','utf8'));
+          assert.equal(proof.commit,source);
+          assert.equal(proof.target,target);
+          assert.equal(feed.matiqReleases[target].signed.commit,source);
+          assert(require('./src/updates.cjs').releaseFile(feed,{platform:'linux',arch:'x64',current:version,manifest}));
+          fs.writeFileSync('upgrade-target/latest-linux.yml',JSON.stringify(feed)+'\n',{flag:'wx'});
+          JS
+      - name: Diagnose replacement of the actual Linux package in a disposable profile
+        run: timeout --kill-after=15s 480 xvfb-run -a node scripts/upgrade-test.cjs
+      - name: Diagnose native save and reopen through the signed Linux marketplace package
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        run: timeout --kill-after=15s 240 xvfb-run -a node scripts/marketplace-test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canvas-linux-diagnostic-installation-proofs
+          path: |
+            dist/*-upgrade-proof.json
+            dist/*-marketplace-proof.json
+          retention-days: 3
+          if-no-files-found: error
