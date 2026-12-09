@@ -57,23 +57,16 @@ jobs:
           start=value.index("const out=await service.render")
           end=value.index("let core=0",start)
           text=value[start:end]
-          geometry="let origins;if(mode==='live-text'&&process.env.CANVAS_SVG_EXPERIMENT==='positions'){const id=randomUUID(),frame=await service.render(id,input,{retain:true});const shape=await service.textGeometry({id,token:frame.textToken,target:'blend-text'});origins=[0,1,2,3].map(index=>shape.lines[0].carets.find(caret=>caret.index===index).path[0][0]);console.log(JSON.stringify({nativeTextOrigins:origins}));await service.closePreview(id);}"
-          text=geometry+text
           needle="actual=await page.evaluate(async svg=>{"
-          assert text.count(needle)==1 and text.count("},svg);")==1
-          text=text.replace(needle, "actual=await page.evaluate(async svg=>{")
-          text=text.replace("},svg);","},svg);")
-          text=text.replace("),native=decode", "),experiment=process.env.CANVAS_SVG_EXPERIMENT,native=decode",1)
-          text=text.replace("mode==='live-text'?'<g opacity=", "mode==='live-text'&&experiment==='outline'?'<g opacity=\".65\"><path d=\"'+out.outlines[0].paths.join(' ')+'\" fill=\"#208040\"/></g>':mode==='live-text'?'<g opacity=",1)
-          text=text.replace("},svg);", '''},experiment==='fallback'?svg.replace('font-family="Blend oracle"','font-family="serif"'):origins?svg.replace(' transform="translate(195 90)"','').replace('x="-14.875" y="4.398"','x="'+origins.join(' ')+'" y="94.398"'):experiment==='collapsed'?svg.replace('translate(195 90)','translate(180.125 94.398)').replace('x="-14.875" y="4.398"','x="0" y="0"'):experiment==='negative'?svg.replace('translate(195 90)','translate(194.75 90)'):svg);''',1)
-          text=text.replace("actual=await page.evaluate", "actual=mode==='live-text'&&experiment==='document'?await (async()=>{await page.setViewportSize({width:260,height:140});await page.goto('data:image/svg+xml;base64,'+Buffer.from(svg).toString('base64'));await page.evaluate(()=>document.fonts.ready);const screenshot=decode(await page.screenshot({omitBackground:true})),pixels=screenshot.channels===4?[...screenshot.data]:Array.from({length:260*140*4},(_,i)=>i%4===3?255:screenshot.data[Math.floor(i/4)*3+i%4]);await page.goto('about:blank');return pixels;})():await page.evaluate",1)
+          enter='''actual=await page.evaluate(async ({svg,value})=>{const gamma=Number(value);if(gamma>0&&gamma!==1&&svg.includes('<text ')){const defs='<defs><filter id="native-edge-sampling" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncA type="gamma" amplitude="1" exponent="'+gamma+'" offset="0"/></feComponentTransfer></filter></defs>';svg=svg.replace('<defs><style>',defs+'<defs><style>').replace('<text ','<text filter="url(#native-edge-sampling)" ');}'''
+          text=text.replace(needle,enter,1).replace("},svg);","},{svg,value:process.env.CANVAS_SVG_EXPERIMENT});",1)
           value=value[:start]+text+value[end:]
           needle="console.log(JSON.stringify({mode,core,error,peak}));"
           assert value.count(needle)==1
           value=value.replace(needle,"const largest=native.findIndex((v,i)=>i%4!==3&&Math.abs(actual[i]-v)===peak);console.log(JSON.stringify({mode,core,error,peak,maxX:Math.floor(largest/4)%260,maxY:Math.floor(largest/1040),native:native[largest],actual:actual[largest]}));")
           p.write_text(value)
           PY
-          for variant in reference positions; do
+          for variant in 1 0.95 1.025 1.05 1.10 1.18; do
             printf 'SVG diagnostics variant %s\n' "$variant"
             if CANVAS_SVG_EXPERIMENT="$variant" node --test --test-name-pattern='Normalized vector page blends' test/native/design-svg-blends.test.cjs; then
               printf 'Variant %s passed the existing pixel oracle.\n' "$variant"
