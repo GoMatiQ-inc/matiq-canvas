@@ -155,8 +155,15 @@ if(!suite)throw Error('Set CANVAS_SUITE_ROOT to the pinned Solutions source used
     });
     assert.equal(palette.background,appearance==='dark'?'#131a2a':'#ffffff');
     assert.match(palette.font,/MatiQSans/);
-    if(mode==='hosted')await expect(page.locator('.sidebar')).toBeHidden();
-    else await expect(page.locator('.sidebar')).toBeVisible();
+    const navigation=page.locator('.canvas-topbar');
+    if(mode==='hosted'){
+     await expect(page.locator('.canvas-topbar')).toBeHidden();
+     await expect(shell.getByRole('button',{name:'Editor',exact:true})).toBeVisible();
+    }else{
+     await expect(navigation).toBeVisible();
+     await expect(navigation.getByRole('button',{name:'Create',exact:true})).toBeVisible();
+     assert.equal(await page.locator('.workspace').evaluate(node=>Math.round(node.getBoundingClientRect().left)),0);
+    }
    }
    await expect(page.getByRole('dialog',{name:'Canvas setup',exact:true})).toBeVisible();assert.match(await page.evaluate(async()=>{try{await window.tool.request('load');return 'BYPASS';}catch(error){return error.message;}}),/Complete setup/);assert.equal(await page.evaluate(async()=>(await window.tool.request('context')).simulated),false);
    // Use the reference compositor for the independent design and exact output

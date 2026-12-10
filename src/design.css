@@ -64,3 +64,54 @@ button { cursor: pointer; }
     --color-border: var(--mq-line-strong, #c7cad1);
   }
 }
+
+#root {
+  display: flex;
+  flex-direction: column;
+}
+
+#root .canvas-credit {
+  flex: none;
+  min-width: 0;
+  gap: 12px;
+  padding: 3px 10px;
+  background: var(--color-surface);
+}
+
+.canvas-credit span:last-child { text-align: end; }
+
+#root #editor-mount {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
+#root [data-editor-root] {
+  --ed-topbar-h: 42px;
+  --ed-bg: var(--color-surface);
+  --ed-radius: var(--mq-radius-chip, 8px);
+}
+
+#root :is([data-testid="ed-topbar"], [data-testid="ed-tool-rail"], [data-testid^="sidebar-"]) {
+  background: var(--color-surface);
+}
+
+#root [data-testid="ed-tool-rail"][data-orientation="vertical"] {
+  width: 70px;
+  padding-block: 6px;
+  gap: 1px;
+}
+
+#root [data-testid="ed-tool-rail"][data-orientation="vertical"] > button {
+  width: 66px;
+  /* The hosted shell applies a generic important button size. Keep these
+     labelled rail controls within the existing editor tap targets. */
+  padding: 3px 0 !important;
+  font-size: 11px !important;
+}
+
+#root [data-testid="sidebar-close"] { padding: 0 !important; }
+
+@media (max-width: 640px) {
+  #root .canvas-credit { flex-wrap: wrap; gap: 0 8px; }
+}

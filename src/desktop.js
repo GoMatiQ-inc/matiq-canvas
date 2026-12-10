@@ -4,6 +4,8 @@ import {$,el,button,input,message,run,openDialog,closeDialog,actions} from './ui
 import {mountBrands} from './brand-manager.mjs';
 import {mountPhoto} from './photo-workspace.mjs';
 const context=await window.tool.request('context'),flow=(command,args={})=>window.tool.request('setup',{command,...args});
+document.documentElement.dataset.canvasMode=context.mode;
+document.querySelector('.photo-note').hidden=!context.simulated;
 let controllerReady=false,rendererReady=false;function notifyNavigation(){if(!context.simulated&&controllerReady&&rendererReady)run(()=>window.tool.request('navigation-changed'));}function navigationState(){for(const b of document.querySelectorAll('[data-page]'))b.disabled=!(controllerReady&&rendererReady);notifyNavigation();}
 let library=initialLibrary(),initialized=false;for(const family of ['Anton','Archivo','Crimson Text','Great Vibes','Josefin Sans','Manrope','Oswald','Pinyon Script','Playfair Display','Poppins'])if(!fonts.includes(family))fonts.push(family);
 const design=()=>{if(!window.canvasDesign)throw Error('Complete setup and wait for the design editor to open.');return window.canvasDesign;};

@@ -1,4 +1,4 @@
-/* ── Docked panel beside the tool rail (its width comes from the panel) ── */
+/* ── Docked panel beside the artwork (its width comes from the panel) ── */
 .sidebar {
   flex: none;
   z-index: 5;
@@ -8,7 +8,7 @@
   min-height: 0;
   padding: 14px 14px 0;
   background: var(--ed-surface);
-  border-right: 1px solid var(--ed-border);
+  border-left: 1px solid var(--ed-border);
   animation: sidebar-in 0.22s var(--ed-ease);
 }
 .sidebarHead {
@@ -65,7 +65,7 @@
 }
 @keyframes sidebar-in {
   from {
-    transform: translateX(-12px);
+    transform: translateX(12px);
     opacity: 0;
   }
 }

@@ -170,7 +170,6 @@ export const EditorApp = forwardRef<EditorHandle, EditorAppProps>(function Edito
           <MissingFontsNotice />
           <div className={styles.body}>
             <ToolRail edge="side" />
-            <SidebarHost />
             <div className={styles.main}>
               <ContextualToolbar />
               <Workspace stripOpen={stripOpen} onToggleStrip={() => setStripOpen((o) => !o)} />
@@ -178,6 +177,7 @@ export const EditorApp = forwardRef<EditorHandle, EditorAppProps>(function Edito
     
               {stripOpen ? <PageStrip /> : null}
             </div>
+            <SidebarHost />
           </div>
           <ToolRail edge="bottom" />
           <DrawerHost />

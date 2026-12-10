@@ -29,7 +29,7 @@ export function DrawerHost() {
 const keepOpen = (): void => undefined
 
 /**
- * The open tool, docked between the rail and the workspace (desktop). It stays until its rail entry is pressed
+ * The open tool, docked to the right of the workspace (desktop). It stays until its rail entry is pressed
  * again, its close button is used, or Escape is pressed inside it: clicking the design does not close it.
  */
 export function SidebarHost() {
