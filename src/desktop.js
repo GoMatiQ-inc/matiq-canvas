@@ -43,6 +43,13 @@ function requestedCanvasPage(){
   if(VALID_CANVAS_PAGES.has(h))return h;
   return null;
 }
+function syncFactoryStandaloneMode(){
+  const hasSolutionsShell=Boolean(getComputedStyle(document.documentElement).getPropertyValue('--mq-sidebar-width').trim());
+  if(!hasSolutionsShell)document.documentElement.dataset.factoryStandalone='true';
+  else delete document.documentElement.dataset.factoryStandalone;
+}
+syncFactoryStandaloneMode();
+window.addEventListener('load',syncFactoryStandaloneMode);
 if(document.documentElement.dataset.theme){syncBrandWordmark(document.documentElement.dataset.theme);}else{applyFactoryTheme(resolveFactoryTheme());}
 new MutationObserver(()=>{const t=document.documentElement.dataset.theme;if(t==='dark'||t==='light')syncBrandWordmark(t);}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 if(window.matchMedia){
