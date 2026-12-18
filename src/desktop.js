@@ -44,14 +44,14 @@ function requestedCanvasPage(){
   return null;
 }
 function syncFactoryStandaloneMode(){
-  const hasSolutionsShell=Boolean(getComputedStyle(document.documentElement).getPropertyValue('--mq-sidebar-width').trim());
+  const hasSolutionsShell=Boolean(getComputedStyle(document.documentElement).getPropertyValue('--mq-sidebar-width').trim())||(document.documentElement.hasAttribute('data-platform')&&!window.matiq);
   if(!hasSolutionsShell)document.documentElement.dataset.factoryStandalone='true';
   else delete document.documentElement.dataset.factoryStandalone;
 }
 syncFactoryStandaloneMode();
 window.addEventListener('load',syncFactoryStandaloneMode);
 if(document.documentElement.dataset.theme){syncBrandWordmark(document.documentElement.dataset.theme);}else{applyFactoryTheme(resolveFactoryTheme());}
-new MutationObserver(()=>{const t=document.documentElement.dataset.theme;if(t==='dark'||t==='light')syncBrandWordmark(t);}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+new MutationObserver(()=>{syncFactoryStandaloneMode();const t=document.documentElement.dataset.theme;if(t==='dark'||t==='light')syncBrandWordmark(t);}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-platform']});
 if(window.matchMedia){
   const mq=window.matchMedia('(prefers-color-scheme: dark)');
   mq.addEventListener?.('change',()=>{
