@@ -43,7 +43,8 @@ function requestedCanvasPage(){
   if(VALID_CANVAS_PAGES.has(h))return h;
   return null;
 }
-applyFactoryTheme(resolveFactoryTheme());
+if(document.documentElement.dataset.theme){syncBrandWordmark(document.documentElement.dataset.theme);}else{applyFactoryTheme(resolveFactoryTheme());}
+new MutationObserver(()=>{const t=document.documentElement.dataset.theme;if(t==='dark'||t==='light')syncBrandWordmark(t);}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 if(window.matchMedia){
   const mq=window.matchMedia('(prefers-color-scheme: dark)');
   mq.addEventListener?.('change',()=>{

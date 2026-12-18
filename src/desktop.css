@@ -1,14 +1,13 @@
-/* Calibrated MatiQ Factory Liquid Glass tokens (1:1 with factory-glass.tokens.css) */
-:root,
-:root[data-theme="light"],
-body:not([data-mf-dark-theme]) {
+/* Calibrated MatiQ Factory Liquid Glass tokens (1:1 with factory-glass.tokens.css, zero-specificity :where() so @matiq-solutions/shell wins when present) */
+:where(:root),
+:where(:root[data-theme="light"]) {
   color-scheme: light;
   --mq-radius-chip: 8px;
   --mq-radius-btn: 10px;
   --mq-radius-card: 13px;
   --mq-radius-pill: 100px;
-  --mq-font-sans: "Source Sans 3", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --mq-font-serif: "Source Serif 4", Georgia, serif;
+  --mq-font-sans: MatiQSans, "Source Sans 3", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --mq-font-serif: MatiQSerif, "Source Serif 4", Georgia, serif;
   --mq-font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --mq-dur-fast: 0.22s;
   --mq-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -36,7 +35,7 @@ body:not([data-mf-dark-theme]) {
   --mq-seam: 1px 0 0 var(--mq-line), 10px 0 24px -10px rgba(20, 40, 80, 0.25);
   --mq-glass: rgba(255, 255, 255, 0.62);
   --mq-glass-menu: rgba(255, 255, 255, 0.85);
-  --mq-glass-elevated: rgba(255, 255, 255, 0.94);
+  --mq-glass-elevated: rgba(255, 255, 255, 0.96);
   --mq-glass-filter: blur(32px) saturate(150%);
   --mq-glass-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 40%, rgba(255, 255, 255, 0.2));
   --mq-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 0 0 1px rgba(255, 255, 255, 0.4);
@@ -61,8 +60,8 @@ body:not([data-mf-dark-theme]) {
   --hover: var(--mq-signal-fill-hover);
 }
 
-:root[data-theme="dark"],
-body[data-mf-dark-theme] {
+:where(:root[data-theme="dark"]),
+:where(body[data-mf-dark-theme]) {
   color-scheme: dark;
   --mq-bg-0: #131a2a;
   --mq-bg-1: #1b2438;
@@ -87,7 +86,7 @@ body[data-mf-dark-theme] {
   --mq-seam: 1px 0 0 var(--mq-line), 10px 0 24px -8px rgba(0, 0, 0, 0.55);
   --mq-glass: rgba(104, 124, 178, 0.17);
   --mq-glass-menu: rgba(44, 58, 92, 0.88);
-  --mq-glass-elevated: rgba(24, 33, 52, 0.94);
+  --mq-glass-elevated: rgba(24, 33, 52, 0.96);
   --mq-glass-filter: blur(32px) saturate(135%) brightness(1.12);
   --mq-glass-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0) 36%, rgba(255, 255, 255, 0.05));
   --mq-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 -1px 0 rgba(255, 255, 255, 0.07);
@@ -113,7 +112,7 @@ body[data-mf-dark-theme] {
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :where(:root:not([data-theme="light"])) {
     color-scheme: dark;
     --mq-bg-0: #131a2a;
     --mq-bg-1: #1b2438;
@@ -133,12 +132,11 @@ body[data-mf-dark-theme] {
     --mq-state-ok: #34d399;
     --mq-state-warn: #e9a15a;
     --mq-state-crit: #f08c82;
-
     --mq-side: linear-gradient(180deg, #232f4b, #1e2840);
     --mq-seam: 1px 0 0 var(--mq-line), 10px 0 24px -8px rgba(0, 0, 0, 0.55);
     --mq-glass: rgba(104, 124, 178, 0.17);
     --mq-glass-menu: rgba(44, 58, 92, 0.88);
-    --mq-glass-elevated: rgba(24, 33, 52, 0.94);
+    --mq-glass-elevated: rgba(24, 33, 52, 0.96);
     --mq-glass-filter: blur(32px) saturate(135%) brightness(1.12);
     --mq-glass-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0) 36%, rgba(255, 255, 255, 0.05));
     --mq-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 -1px 0 rgba(255, 255, 255, 0.07);
@@ -153,7 +151,6 @@ body[data-mf-dark-theme] {
     --mq-input-bg: rgba(19, 26, 42, 0.72);
     --mq-btn-bg: rgba(255, 255, 255, 0.075);
     --mq-btn-hover: rgba(255, 255, 255, 0.13);
-
     --ink: var(--mq-fg-0);
     --muted: var(--mq-fg-1);
     --rule: var(--mq-line);
@@ -243,19 +240,35 @@ html[data-platform="darwin"] body { background-color: transparent; }
 #page-editor:not([hidden]){display:flex;flex-direction:column}#page-editor>#root{flex:1;min-height:0;height:auto}.native-preview-notice{margin:0;padding:6px 12px;background:var(--canvas-chrome-pane);color:var(--mq-fg-0, #1b1d21);font-size:12px;border-inline-start:3px solid var(--mq-state-warn, #b9822b);border-bottom:1px solid var(--canvas-chrome-line)}
 
 
-/* Calibrated Dark + Light Glass chrome parity across standalone & MatiQ Factory Apps host */
-body {
+/* Zero-specificity :where() shell layout & chrome parity for Factory Apps host without overriding @matiq-solutions/shell */
+:where(*) { box-sizing: border-box; }
+:where(html, body) { margin: 0; min-height: 100vh; }
+:where(body) {
+  display: flex;
   background: var(--mq-bg-0);
   color: var(--mq-fg-0);
   font-family: var(--mq-font-sans);
 }
-.sidebar {
+:where(.sidebar) {
+  width: 212px;
+  position: fixed;
+  inset: 0 auto 0 0;
+  display: flex;
+  flex-direction: column;
+  padding: 26px 14px 20px;
   background: var(--mq-glass-sheen), var(--mq-side);
   backdrop-filter: var(--mq-glass-filter);
   -webkit-backdrop-filter: var(--mq-glass-filter);
   border-right: 1px solid var(--mq-line);
   box-shadow: var(--mq-seam);
   color: var(--mq-fg-0);
+  z-index: 10;
+}
+:where(.sidebar .brand) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 4px 26px;
 }
 .sidebar .brand img.brand-wordmark {
   height: 21px;
@@ -264,142 +277,7 @@ body {
   object-fit: contain;
   display: block;
 }
-.sidebar nav button {
-  color: var(--mq-fg-1);
-  border-radius: var(--mq-radius-btn);
-}
-.sidebar nav button.active,
-.sidebar nav button[aria-current="page"] {
-  background: var(--mq-active-tint);
-  color: var(--mq-fg-0);
-  box-shadow: var(--mq-glass-edge);
-}
-.workspace {
-  background: var(--mq-bg-0);
-  color: var(--mq-fg-0);
-}
-.workspace header,
-.workspace footer {
-  background: var(--mq-pane);
-  border-color: var(--mq-line);
-  color: var(--mq-fg-1);
-}
-.workspace button {
-  background: var(--mq-glass-sheen), var(--mq-btn-bg);
-  border: 1px solid var(--mq-line);
-  border-radius: var(--mq-radius-btn);
-  color: var(--mq-fg-0);
-}
-.workspace button:hover:not(:disabled) {
-  background: var(--mq-glass-sheen), var(--mq-btn-hover);
-  border-color: var(--mq-line-strong);
-}
-.workspace button.primary {
-  background: var(--mq-signal-fill);
-  color: #ffffff;
-  border-color: transparent;
-}
-.workspace button.primary:hover:not(:disabled) {
-  background: var(--mq-signal-fill-hover);
-}
-.workspace input:not([type="checkbox"]):not([type="color"]),
-.workspace select,
-.workspace textarea {
-  background: var(--mq-input-bg);
-  border-color: var(--mq-line);
-  color: var(--mq-fg-0);
-  border-radius: var(--mq-radius-btn);
-}
-.toolbar,
-.selection-tools,
-.context-bar,
-.right-panel,
-.pages-dock,
-.stage-footer {
-  background: var(--canvas-chrome-pane);
-  border-color: var(--canvas-chrome-line);
-  color: var(--mq-fg-0);
-}
-.toolbar button.active,
-.selection-tools .active {
-  background: var(--canvas-chrome-active);
-  color: var(--mq-signal-text);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mq-signal) 38%, transparent);
-}
-.stage-column {
-  background: var(--mq-bg-2);
-}
-.ruler {
-  background-color: var(--mq-bg-1);
-  border-bottom-color: var(--mq-line);
-  color: var(--mq-fg-2);
-}
-.format-card,
-.item-card,
-.setting-section,
-.component-card {
-  background: var(--mq-glass-sheen), var(--canvas-chrome-card);
-  border-color: var(--canvas-chrome-line);
-  border-radius: var(--mq-radius-card);
-  color: var(--mq-fg-0);
-}
-.setting-section {
-  padding: 18px 20px;
-  border: 1px solid var(--canvas-chrome-line);
-  margin-bottom: 12px;
-}
-.brand-logo,
-.asset-image {
-  background: var(--mq-fill-2);
-}
-.photo-note {
-  color: var(--mq-fg-1);
-}
-dialog {
-  background: var(--mq-glass-sheen), var(--mq-glass-elevated);
-  backdrop-filter: var(--mq-glass-filter);
-  -webkit-backdrop-filter: var(--mq-glass-filter);
-  border-color: var(--mq-line-strong);
-  border-radius: var(--mq-radius-card);
-  box-shadow: var(--mq-glass-edge), var(--mq-glass-drop);
-  color: var(--mq-fg-0);
-}
-dialog::backdrop {
-  background: rgba(11, 16, 28, 0.52);
-  backdrop-filter: blur(6px);
-}
-
-
-/* Full standalone & Factory Apps host shell layout parity (mirrors @matiq-solutions/shell) */
-* {
-  box-sizing: border-box;
-}
-html, body {
-  margin: 0;
-  min-height: 100vh;
-}
-body {
-  display: flex;
-  background:
-    radial-gradient(1200px 600px at 84% -8%, var(--mq-signal-glow), transparent 62%),
-    var(--mq-bg-0);
-}
-.sidebar {
-  width: 212px;
-  position: fixed;
-  inset: 0 auto 0 0;
-  display: flex;
-  flex-direction: column;
-  padding: 26px 14px 20px;
-  z-index: 10;
-}
-.sidebar .brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 4px 26px;
-}
-.sidebar .brand span {
+:where(.sidebar .brand span) {
   font-size: 19px;
   font-weight: 600;
   letter-spacing: -0.015em;
@@ -407,31 +285,37 @@ body {
   border-left: 1px solid var(--mq-line-strong);
   padding-left: 11px;
 }
-.sidebar nav {
+:where(.sidebar nav) {
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: 6px;
 }
-.sidebar nav button {
+:where(.sidebar nav button) {
   text-align: left;
   padding: 10px 14px;
   background: transparent;
   border: 1px solid transparent;
+  border-radius: var(--mq-radius-btn);
   box-shadow: none;
   font-size: 14.5px;
   font-weight: 550;
+  color: var(--mq-fg-1);
   cursor: pointer;
 }
-.sidebar nav button:hover:not(:disabled) {
+:where(.sidebar nav button:hover:not(:disabled)) {
   background: var(--mq-fill-1);
   border-color: var(--mq-line);
   color: var(--mq-fg-0);
 }
-.sidebar nav button[data-matiq-settings] {
-  margin-top: auto;
+:where(.sidebar nav button.active),
+:where(.sidebar nav button[aria-current="page"]) {
+  background: var(--mq-active-tint);
+  color: var(--mq-fg-0);
+  box-shadow: var(--mq-glass-edge);
 }
-.sidebar-foot {
+:where(.sidebar nav button[data-matiq-settings]) { margin-top: auto; }
+:where(.sidebar-foot) {
   display: flex;
   flex-direction: column;
   font-size: 12px;
@@ -440,58 +324,84 @@ body {
   border-top: 1px solid var(--mq-line);
   gap: 3px;
 }
-.sidebar-foot strong { color: var(--mq-fg-0); }
-.sidebar-foot span { color: var(--mq-fg-2); }
-.workspace {
+:where(.sidebar-foot strong) { color: var(--mq-fg-0); }
+:where(.sidebar-foot span) { color: var(--mq-fg-2); }
+:where(.workspace) {
   margin-left: 212px;
   width: calc(100% - 212px);
   display: flex;
   flex-direction: column;
   min-height: 100vh;
+  background: var(--mq-bg-0);
+  color: var(--mq-fg-0);
 }
-.workspace > header {
+:where(.workspace > header) {
   height: 70px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 18px 34px;
+  background: var(--mq-pane);
   border-bottom: 1px solid var(--mq-line);
-  backdrop-filter: var(--mq-glass-filter);
-  -webkit-backdrop-filter: var(--mq-glass-filter);
   position: sticky;
   top: 0;
   z-index: 6;
 }
-.workspace > header strong {
-  font-size: 18px;
-  font-weight: 650;
-  color: var(--mq-fg-0);
-}
-.workspace > header span {
-  font-size: 13px;
-  color: var(--mq-fg-2);
-}
-.workspace > main {
-  padding: 28px 34px 40px;
-  flex: 1;
-  min-width: 0;
-}
-.workspace > footer {
+:where(.workspace > header strong) { font-size: 18px; font-weight: 650; color: var(--mq-fg-0); }
+:where(.workspace > header span) { font-size: 13px; color: var(--mq-fg-2); }
+:where(.workspace > main) { padding: 28px 34px 40px; flex: 1; min-width: 0; }
+:where(.workspace > footer) {
   border-top: 1px solid var(--mq-line);
   padding: 16px 34px;
   font-size: 12px;
+  color: var(--mq-fg-1);
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 16px;
   flex-wrap: wrap;
 }
-.workspace > footer a {
-  color: var(--mq-signal-text);
+:where(.workspace button) {
+  background: var(--mq-glass-sheen), var(--mq-btn-bg);
+  border: 1px solid var(--mq-line);
+  border-radius: var(--mq-radius-btn);
+  color: var(--mq-fg-0);
 }
-.prototype-controls {
-  background: var(--mq-bg-1) !important;
-  color: var(--mq-fg-0) !important;
-  border: 1px solid var(--mq-line-strong) !important;
-  border-radius: var(--mq-radius-chip) !important;
+:where(.workspace button:hover:not(:disabled)) {
+  background: var(--mq-glass-sheen), var(--mq-btn-hover);
+  border-color: var(--mq-line-strong);
+}
+:where(.workspace button.primary) {
+  background: var(--mq-signal-fill);
+  color: #ffffff;
+  border-color: transparent;
+}
+:where(.workspace input:not([type="checkbox"]):not([type="color"])),
+:where(.workspace select),
+:where(.workspace textarea) {
+  background: var(--mq-input-bg);
+  border: 1px solid var(--mq-line);
+  color: var(--mq-fg-0);
+  border-radius: var(--mq-radius-btn);
+}
+:where(.format-card, .item-card, .setting-section, .component-card) {
+  background: var(--mq-glass-sheen), var(--canvas-chrome-card);
+  border-color: var(--canvas-chrome-line);
+  border-radius: var(--mq-radius-card);
+  color: var(--mq-fg-0);
+}
+:where(.setting-section) {
+  padding: 18px 20px;
+  border: 1px solid var(--canvas-chrome-line);
+  margin-bottom: 12px;
+}
+:where(dialog) {
+  background: var(--mq-glass-elevated);
+  border-color: var(--mq-line-strong);
+  color: var(--mq-fg-0);
+}
+:where(.prototype-controls) {
+  background: var(--mq-bg-1);
+  color: var(--mq-fg-0);
+  border-color: var(--mq-line-strong);
 }
