@@ -1,0 +1,43 @@
+{
+  "$schema": "https://matiq.dev/schemas/factory-app-manifest.v1.json",
+  "schemaVersion": 1,
+  "id": "com.matiq.canvas",
+  "slug": "matiq-canvas",
+  "name": "MatiQ Canvas",
+  "version": "0.1.1",
+  "description": "Local design documents and non-destructive image editing with GPU/CPU compositing.",
+  "icon": "src/assets/app-icon.svg",
+  "kind": "native_suite",
+  "entry": "src/index.html",
+  "settingsEntry": "src/index.html#settings",
+  "adapter": "src/tool.cjs",
+  "preload": "src/preload.cjs",
+  "setupSteps": "src/setup-steps.json",
+  "permissionTier": "app_permissions",
+  "permissions": [
+    {
+      "id": "local-storage",
+      "label": "Local Project & Asset Storage",
+      "required": true,
+      "reason": "Store design documents, recovery drafts, brand kits, fonts, and imported assets locally."
+    },
+    {
+      "id": "optional-local-models",
+      "label": "Optional Local AI Selection Models",
+      "required": false,
+      "reason": "Import optional on-device segmentation, inpainting, depth, and upscaling models only when explicitly chosen."
+    }
+  ],
+  "capabilities": [
+    "files",
+    "storage",
+    "fs.pick",
+    "theme"
+  ],
+  "requiredSecrets": [],
+  "requiredConnectors": [],
+  "optInGlassTheme": true,
+  "openSource": true,
+  "githubUrl": "https://github.com/GoMatiQ-inc/matiq-canvas",
+  "license": "SEE LICENSE IN LICENSE"
+}

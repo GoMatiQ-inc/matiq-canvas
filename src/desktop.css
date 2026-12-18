@@ -75,3 +75,282 @@ html[data-platform="darwin"] body { background-color: transparent; }
 #page-photo .editor-layout{grid-template-columns:62px minmax(250px,1fr) 255px}#page-photo .toolbar{scrollbar-gutter:stable;align-items:flex-start}#page-photo .toolbar .photo-tool-arrow{right:0}
 
 #page-editor:not([hidden]){display:flex;flex-direction:column}#page-editor>#root{flex:1;min-height:0;height:auto}.native-preview-notice{margin:0;padding:6px 12px;background:var(--canvas-chrome-pane);color:var(--mq-fg-0, #1b1d21);font-size:12px;border-inline-start:3px solid var(--mq-state-warn, #b9822b);border-bottom:1px solid var(--canvas-chrome-line)}
+
+
+/* Official matiq-brand-identity wordmark sizing */
+.sidebar .brand img.brand-wordmark {
+  height: 21px;
+  width: auto;
+  max-width: 92px;
+  object-fit: contain;
+  display: block;
+  filter: none;
+}
+
+/* Calibrated MatiQ Factory Liquid Glass tokens & shell layout (active ONLY when @matiq-solutions/shell is not injected) */
+:root[data-factory-standalone="true"],
+:root[data-factory-standalone="true"][data-theme="light"] {
+  color-scheme: light;
+  --mq-radius-chip: 8px;
+  --mq-radius-btn: 10px;
+  --mq-radius-card: 13px;
+  --mq-radius-pill: 100px;
+  --mq-font-sans: MatiQSans, "Source Sans 3", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --mq-font-serif: MatiQSerif, "Source Serif 4", Georgia, serif;
+  --mq-font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --mq-dur-fast: 0.22s;
+  --mq-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --mq-bg-0: #ffffff;
+  --mq-bg-1: #f5f6f8;
+  --mq-bg-2: #eceef2;
+  --mq-bg-3: #e3e6eb;
+  --mq-arctic-0: #f4f8fd;
+  --mq-fg-0: #1b1d21;
+  --mq-fg-1: #4a4f57;
+  --mq-fg-2: #666c75;
+  --mq-line: #dcdee3;
+  --mq-line-strong: #c7cad1;
+  --mq-signal: #3282ff;
+  --mq-signal-text: #1f5fcc;
+  --mq-signal-fill: #1f5fcc;
+  --mq-signal-fill-hover: #14458f;
+  --mq-signal-glow: rgba(50, 130, 255, 0.12);
+  --mq-state-ok: #1f7a4d;
+  --mq-state-warn: #b9822b;
+  --mq-state-crit: #c0453c;
+
+  --mq-side: linear-gradient(180deg, #eef1f6, #e6eaf1);
+  --mq-seam: 1px 0 0 var(--mq-line), 10px 0 24px -10px rgba(20, 40, 80, 0.25);
+  --mq-glass: rgba(255, 255, 255, 0.62);
+  --mq-glass-menu: rgba(255, 255, 255, 0.85);
+  --mq-glass-elevated: rgba(255, 255, 255, 0.96);
+  --mq-glass-filter: blur(32px) saturate(150%);
+  --mq-glass-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 40%, rgba(255, 255, 255, 0.2));
+  --mq-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+  --mq-glass-drop: 0 30px 70px -20px rgba(20, 40, 80, 0.32);
+  --mq-glass-raised: linear-gradient(180deg, rgba(255, 255, 255, 0.84), rgba(245, 246, 248, 0.92));
+  --mq-glass-backing: rgba(255, 255, 255, 0.86);
+  --mq-pane: rgba(255, 255, 255, 0.78);
+  --mq-fill-1: rgba(20, 40, 80, 0.045);
+  --mq-fill-2: rgba(20, 40, 80, 0.08);
+  --mq-active-tint: rgba(50, 130, 255, 0.13);
+  --mq-card-bg: rgba(255, 255, 255, 0.68);
+  --mq-input-bg: rgba(255, 255, 255, 0.78);
+  --mq-btn-bg: rgba(255, 255, 255, 0.72);
+  --mq-btn-hover: rgba(20, 40, 80, 0.07);
+
+  --ink: var(--mq-fg-0);
+  --muted: var(--mq-fg-1);
+  --rule: var(--mq-line);
+  --band: var(--mq-bg-1);
+  --paper: var(--mq-bg-0);
+  --action: var(--mq-signal-fill);
+  --hover: var(--mq-signal-fill-hover);
+}
+
+:root[data-factory-standalone="true"][data-theme="dark"] {
+  color-scheme: dark;
+  --mq-bg-0: #131a2a;
+  --mq-bg-1: #1b2438;
+  --mq-bg-2: #243049;
+  --mq-bg-3: #2d3a57;
+  --mq-arctic-0: #1e2840;
+  --mq-fg-0: #ecf0f8;
+  --mq-fg-1: #b4bfd6;
+  --mq-fg-2: #8590ab;
+  --mq-line: rgba(190, 205, 240, 0.16);
+  --mq-line-strong: rgba(190, 205, 240, 0.28);
+  --mq-signal: #3282ff;
+  --mq-signal-text: #6fa6ff;
+  --mq-signal-fill: #2f7af0;
+  --mq-signal-fill-hover: #3f8bff;
+  --mq-signal-glow: rgba(50, 130, 255, 0.28);
+  --mq-state-ok: #34d399;
+  --mq-state-warn: #e9a15a;
+  --mq-state-crit: #f08c82;
+
+  --mq-side: linear-gradient(180deg, #232f4b, #1e2840);
+  --mq-seam: 1px 0 0 var(--mq-line), 10px 0 24px -8px rgba(0, 0, 0, 0.55);
+  --mq-glass: rgba(104, 124, 178, 0.17);
+  --mq-glass-menu: rgba(44, 58, 92, 0.88);
+  --mq-glass-elevated: rgba(24, 33, 52, 0.96);
+  --mq-glass-filter: blur(32px) saturate(135%) brightness(1.12);
+  --mq-glass-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0) 36%, rgba(255, 255, 255, 0.05));
+  --mq-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 -1px 0 rgba(255, 255, 255, 0.07);
+  --mq-glass-drop: 0 30px 70px -20px rgba(0, 0, 0, 0.62);
+  --mq-glass-raised: linear-gradient(180deg, rgba(42, 56, 88, 0.72), rgba(27, 36, 56, 0.82));
+  --mq-glass-backing: rgba(19, 26, 42, 0.86);
+  --mq-pane: rgba(19, 26, 42, 0.8);
+  --mq-fill-1: rgba(255, 255, 255, 0.055);
+  --mq-fill-2: rgba(255, 255, 255, 0.09);
+  --mq-active-tint: rgba(50, 130, 255, 0.22);
+  --mq-card-bg: rgba(27, 36, 56, 0.68);
+  --mq-input-bg: rgba(19, 26, 42, 0.72);
+  --mq-btn-bg: rgba(255, 255, 255, 0.075);
+  --mq-btn-hover: rgba(255, 255, 255, 0.13);
+
+  --ink: var(--mq-fg-0);
+  --muted: var(--mq-fg-1);
+  --rule: var(--mq-line);
+  --band: var(--mq-bg-1);
+  --paper: var(--mq-bg-0);
+  --action: var(--mq-signal-fill);
+  --hover: var(--mq-signal-fill-hover);
+}
+
+:root[data-factory-standalone="true"] * { box-sizing: border-box; }
+:root[data-factory-standalone="true"],
+:root[data-factory-standalone="true"] body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--mq-bg-0);
+  color: var(--mq-fg-0);
+  font-family: var(--mq-font-sans);
+}
+:root[data-factory-standalone="true"] .sidebar {
+  width: 212px;
+  position: fixed;
+  inset: 0 auto 0 0;
+  display: flex;
+  flex-direction: column;
+  padding: 26px 14px 20px;
+  background: var(--mq-glass-sheen), var(--mq-side);
+  backdrop-filter: var(--mq-glass-filter);
+  -webkit-backdrop-filter: var(--mq-glass-filter);
+  border-right: 1px solid var(--mq-line);
+  box-shadow: var(--mq-seam);
+  color: var(--mq-fg-0);
+  z-index: 10;
+}
+:root[data-factory-standalone="true"] .sidebar .brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 4px 26px;
+}
+:root[data-factory-standalone="true"] .sidebar .brand span {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--mq-fg-0);
+  border-left: 1px solid var(--mq-line-strong);
+  padding-left: 11px;
+}
+:root[data-factory-standalone="true"] .sidebar nav {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+}
+:root[data-factory-standalone="true"] .sidebar nav button {
+  text-align: left;
+  padding: 10px 14px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--mq-radius-btn);
+  box-shadow: none;
+  font-size: 14.5px;
+  font-weight: 550;
+  color: var(--mq-fg-1);
+  cursor: pointer;
+}
+:root[data-factory-standalone="true"] .sidebar nav button:hover:not(:disabled) {
+  background: var(--mq-fill-1);
+  border-color: var(--mq-line);
+  color: var(--mq-fg-0);
+}
+:root[data-factory-standalone="true"] .sidebar nav button.active,
+:root[data-factory-standalone="true"] .sidebar nav button[aria-current="page"] {
+  background: var(--mq-active-tint);
+  color: var(--mq-fg-0);
+  box-shadow: var(--mq-glass-edge);
+}
+:root[data-factory-standalone="true"] .sidebar nav button[data-matiq-settings] { margin-top: auto; }
+:root[data-factory-standalone="true"] .sidebar-foot {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  padding: 18px 10px 0;
+  margin-top: 12px;
+  border-top: 1px solid var(--mq-line);
+  gap: 3px;
+}
+:root[data-factory-standalone="true"] .sidebar-foot strong { color: var(--mq-fg-0); }
+:root[data-factory-standalone="true"] .sidebar-foot span { color: var(--mq-fg-2); }
+:root[data-factory-standalone="true"] .workspace {
+  margin-left: 212px;
+  width: calc(100% - 212px);
+  background: var(--mq-bg-0);
+  color: var(--mq-fg-0);
+}
+:root[data-factory-standalone="true"] .workspace > header {
+  height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 28px;
+  background: var(--mq-pane);
+  border-bottom: 1px solid var(--mq-line);
+}
+:root[data-factory-standalone="true"] .workspace > header strong { font-size: 16px; font-weight: 600; color: var(--mq-fg-0); }
+:root[data-factory-standalone="true"] .workspace > header span { font-size: 13px; color: var(--mq-fg-2); }
+:root[data-factory-standalone="true"] .workspace > main { padding: 26px 30px; min-height: calc(100vh - 100px); }
+:root[data-factory-standalone="true"] .workspace > footer {
+  border-top: 1px solid var(--mq-line);
+  padding: 12px 28px;
+  font-size: 12px;
+  color: var(--mq-fg-1);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+:root[data-factory-standalone="true"] .workspace button {
+  background: var(--mq-glass-sheen), var(--mq-btn-bg);
+  border: 1px solid var(--mq-line);
+  border-radius: var(--mq-radius-btn);
+  color: var(--mq-fg-0);
+}
+:root[data-factory-standalone="true"] .workspace button:hover:not(:disabled) {
+  background: var(--mq-glass-sheen), var(--mq-btn-hover);
+  border-color: var(--mq-line-strong);
+}
+:root[data-factory-standalone="true"] .workspace button.primary {
+  background: var(--mq-signal-fill);
+  color: #ffffff;
+  border-color: transparent;
+}
+:root[data-factory-standalone="true"] .workspace input:not([type="checkbox"]):not([type="color"]),
+:root[data-factory-standalone="true"] .workspace select,
+:root[data-factory-standalone="true"] .workspace textarea {
+  background: var(--mq-input-bg);
+  border: 1px solid var(--mq-line);
+  color: var(--mq-fg-0);
+  border-radius: var(--mq-radius-btn);
+}
+:root[data-factory-standalone="true"] .format-card,
+:root[data-factory-standalone="true"] .item-card,
+:root[data-factory-standalone="true"] .setting-section,
+:root[data-factory-standalone="true"] .component-card {
+  background: var(--mq-glass-sheen), var(--canvas-chrome-card);
+  border-color: var(--canvas-chrome-line);
+  border-radius: var(--mq-radius-card);
+  color: var(--mq-fg-0);
+}
+:root[data-factory-standalone="true"] .setting-section {
+  padding: 18px 20px;
+  border: 1px solid var(--canvas-chrome-line);
+  margin-bottom: 12px;
+}
+:root[data-factory-standalone="true"] dialog {
+  background: var(--mq-glass-elevated);
+  border-color: var(--mq-line-strong);
+  color: var(--mq-fg-0);
+}
+:root[data-factory-standalone="true"] .prototype-controls {
+  background: var(--mq-bg-1);
+  color: var(--mq-fg-0);
+  border-color: var(--mq-line-strong);
+}

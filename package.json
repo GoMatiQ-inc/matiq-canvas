@@ -97,7 +97,8 @@
       "licenses/**/*",
       "vendor/doory/LICENSE",
       "vendor/doory/NOTICE",
-      "models/*.json"
+      "models/*.json",
+      "matiq-app.json"
     ],
     "extraResources": [
       {

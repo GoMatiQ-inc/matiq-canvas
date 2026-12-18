@@ -3,6 +3,94 @@ import {clone,uid,initialLibrary,fonts} from './model.mjs';
 import {$,el,button,input,message,run,openDialog,closeDialog,actions} from './ui.mjs';
 import {mountBrands} from './brand-manager.mjs';
 import {mountPhoto} from './photo-workspace.mjs';
+
+const VALID_CANVAS_PAGES=new Set(['create','editor','photo','brands','assets','projects','settings']);
+function resolveFactoryTheme(){
+  const q=new URLSearchParams(location.search).get('theme');
+  if(q==='dark'||q==='light')return q;
+  const attr=document.documentElement.dataset.theme;
+  if(attr==='dark'||attr==='light')return attr;
+  if(document.body.hasAttribute('data-mf-dark-theme'))return 'dark';
+  return window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+}
+const isSolutionsElectronShell=Boolean(window.tool)&&/Electron/i.test(navigator.userAgent||'')&&!window.matiq;
+function syncBrandWordmark(theme){
+  const img=document.querySelector('.brand img.brand-wordmark');
+  if(!img)return;
+  const src1x=img.getAttribute(theme==='dark'?'data-logo-dark':'data-logo-light');
+  const src2x=img.getAttribute(theme==='dark'?'data-logo-dark-2x':'data-logo-light-2x');
+  if(src1x&&img.getAttribute('src')!==src1x)img.setAttribute('src',src1x);
+  if(src1x&&src2x){
+    const nextSrcset=src1x+' 1x, '+src2x+' 2x';
+    if(img.getAttribute('srcset')!==nextSrcset)img.setAttribute('srcset',nextSrcset);
+  }
+}
+function applyFactoryTheme(theme){
+  const next=theme==='dark'?'dark':'light';
+  document.documentElement.dataset.theme=next;
+  document.body.toggleAttribute('data-mf-dark-theme',next==='dark');
+  syncBrandWordmark(next);
+  try{
+    const tokens=window.matiq?.theme?.getTokens?.();
+    if(tokens&&typeof tokens==='object'){
+      for(const [k,v] of Object.entries(tokens)){
+        if(k.startsWith('--')&&typeof v==='string')document.documentElement.style.setProperty(k,v);
+      }
+    }
+  }catch{}
+}
+function requestedCanvasPage(){
+  const params=new URLSearchParams(location.search);
+  const q=(params.get('page')||params.get('view')||'').toLowerCase();
+  if(VALID_CANVAS_PAGES.has(q))return q;
+  const h=location.hash.replace(/^#\/?/,'').toLowerCase();
+  if(VALID_CANVAS_PAGES.has(h))return h;
+  return null;
+}
+function syncFactoryStandaloneMode(){
+  if(isSolutionsElectronShell){
+    if(document.documentElement.hasAttribute('data-factory-standalone'))delete document.documentElement.dataset.factoryStandalone;
+    return;
+  }
+  const hasSolutionsShell=!window.matiq&&Boolean(getComputedStyle(document.documentElement).getPropertyValue('--mq-sidebar-width').trim());
+  if(!hasSolutionsShell)document.documentElement.dataset.factoryStandalone='true';
+  else delete document.documentElement.dataset.factoryStandalone;
+}
+if(isSolutionsElectronShell){
+  syncBrandWordmark(resolveFactoryTheme());
+  new MutationObserver(()=>{
+    const t=document.documentElement.dataset.theme;
+    if(t==='dark'||t==='light')syncBrandWordmark(t);
+  }).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+}else{
+  syncFactoryStandaloneMode();
+  window.addEventListener('load',syncFactoryStandaloneMode);
+  applyFactoryTheme(resolveFactoryTheme());
+  new MutationObserver(()=>{
+    syncFactoryStandaloneMode();
+    const t=document.documentElement.dataset.theme;
+    if(t==='dark'||t==='light')syncBrandWordmark(t);
+  }).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-platform']});
+  if(window.matchMedia){
+    const mq=window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener?.('change',()=>{
+      const q=new URLSearchParams(location.search).get('theme');
+      if(q!=='dark'&&q!=='light')applyFactoryTheme(mq.matches?'dark':'light');
+    });
+  }
+}
+window.addEventListener('message',event=>{
+  const data=event?.data;
+  if(!data||typeof data!=='object')return;
+  if(data.type==='matiq:open-settings')go('settings');
+  else if(data.type==='matiq:navigate'&&VALID_CANVAS_PAGES.has(String(data.page||'').toLowerCase()))go(String(data.page).toLowerCase());
+  else if(data.type==='matiq:theme'&&(data.theme==='dark'||data.theme==='light'))applyFactoryTheme(data.theme);
+});
+window.addEventListener('hashchange',()=>{
+  const target=requestedCanvasPage();
+  if(target)go(target);
+});
+
 const context=await window.tool.request('context'),flow=(command,args={})=>window.tool.request('setup',{command,...args});
 let controllerReady=false,rendererReady=false;function notifyNavigation(){if(!context.simulated&&controllerReady&&rendererReady)run(()=>window.tool.request('navigation-changed'));}function navigationState(){for(const b of document.querySelectorAll('[data-page]'))b.disabled=!(controllerReady&&rendererReady);notifyNavigation();}
 let library=initialLibrary(),initialized=false;for(const family of ['Anton','Archivo','Crimson Text','Great Vibes','Josefin Sans','Manrope','Oswald','Pinyon Script','Playfair Display','Poppins'])if(!fonts.includes(family))fonts.push(family);
@@ -62,3 +150,15 @@ window.addEventListener('message',event=>{if(event.source!==window)return;if(eve
 window.canvasDesktop={save:()=>design().save(),design,photo,context};controllerReady=true;navigationState();go('create');
 
 if(context.simulated){const scenarios=button('Prototype · scenarios',async()=>{const flags=await window.tool.request('scenario-state'),root=openDialog('Preview scenarios','Native operations are simulated. These controls affect only this prototype.');for(const [id,label] of [['denyStorage','Simulate folder access denied'],['failSave','Simulate a failed save']]){const row=el('label',undefined,'check-row'),c=el('input');c.type='checkbox';c.checked=flags[id];c.setAttribute('aria-label',label);c.onchange=()=>run(async()=>{await window.tool.request('scenario',{id,enabled:c.checked});if(id==='denyStorage'&&c.checked){closeDialog();await setup.open();}});row.append(c,el('span',label));root.append(row);}actions(root,button('Close',closeDialog),button('Simulate safe restart',()=>location.reload()),button('Review first Open',async()=>{closeDialog();await setup.open();}));},'prototype-controls');document.body.append(scenarios);}
+
+
+window.matiqFactoryApp=Object.freeze({
+  id:'com.matiq.canvas',
+  openSettings:()=>go('settings'),
+  navigate:page=>{if(VALID_CANVAS_PAGES.has(page))go(page);},
+  setTheme:theme=>applyFactoryTheme(theme),
+  getTheme:()=>document.documentElement.dataset.theme||resolveFactoryTheme(),
+  openSetup:()=>run(()=>setup.open()),
+});
+const initialCanvasPage=requestedCanvasPage();
+if(initialCanvasPage)go(initialCanvasPage);
