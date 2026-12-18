@@ -84,6 +84,7 @@ html[data-platform="darwin"] body { background-color: transparent; }
   max-width: 92px;
   object-fit: contain;
   display: block;
+  filter: none;
 }
 
 /* Calibrated MatiQ Factory Liquid Glass tokens & shell layout (active ONLY when @matiq-solutions/shell is not injected) */
